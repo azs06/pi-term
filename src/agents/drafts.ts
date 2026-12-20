@@ -56,7 +56,7 @@ export function decidedText(decided: Decided): string {
  * USER.md narrow, and so does removing its schedule (it then runs only when messaged). A new model or purpose, more of
  * anything, a limit raised or removed, and a schedule or gate added or changed widen (§18.15, 6).
  */
-export const EDIT_FIELDS = ["purpose", "model", "extensions", "connectors", "dailyUsd", "runsPerDay", "whenMacSleeps", "shareUserMd", "schedule", "gate"] as const;
+export const EDIT_FIELDS = ["purpose", "model", "extensions", "connectors", "dailyUsd", "runsPerDay", "whenMacSleeps", "shareUserMd", "skillMode", "skills", "schedule", "gate"] as const;
 export type EditField = (typeof EDIT_FIELDS)[number];
 
 const subset = (a: readonly string[], b: readonly string[]) => a.every((each) => b.includes(each));
@@ -83,6 +83,10 @@ export function narrows(field: EditField, to: unknown, from: AgentRecord, schedu
 			return to === "wait" || to === from.whenMacSleeps;
 		case "shareUserMd":
 			return to === false || to === from.shareUserMd;
+		case "skillMode":
+			return to === "none" || to === from.skillMode;
+		case "skills":
+			return to === null || (from.skillMode === "selected" && Array.isArray(to) && subset(to as string[], from.skills ?? []));
 		case "model": {
 			const model = to as { provider?: unknown; modelId?: unknown } | null;
 			return model?.provider === from.model.provider && model?.modelId === from.model.modelId;

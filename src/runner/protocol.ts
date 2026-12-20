@@ -116,6 +116,8 @@ export type RunnerHello = {
 	 * too old to says nothing: the DO then reads files whole and lists directories in one call, as it did before.
 	 */
 	readonly readers?: boolean;
+	/** Supports bidirectional `/runner/skills` sync and `skills-sync` frames (older runners only send legacy `SkillsFrame`). */
+	readonly skillsSync?: boolean;
 };
 
 /**
@@ -247,12 +249,78 @@ export type InstructionsFrame = { readonly type: "instructions"; readonly text: 
 export const SKILLS_DIR = "pi-term/skills";
 export const MAX_SKILLS = 50;
 export const MAX_SKILL_DESCRIPTION = 300;
+/** Shared limits and validation rules used by both the Worker (`SkillsStore`) and the runner (`SkillsSync`). */
+export const SKILL_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+export const SKILL_MAX_BODY_BYTES = 64 * 1024;
+export const SKILL_MAX_FILE_BYTES = 512 * 1024;
+export const SKILL_MAX_TOTAL_BYTES = 2 * 1024 * 1024;
+export const SKILL_MAX_FILES = 50;
+export const SKILL_MAX_PATH_SEGMENTS = 6;
+
+/**
+ * Validate a supporting file path relative to a skill folder. Shared between Worker and runner so both accept and
+ * reject the exact same paths (e.g. `notes..md` is valid; `..` segment, dotfiles, `.git`, `node_modules`, `SKILL.md` are not).
+ */
+export function validateSkillFilePath(raw: unknown): { ok: true; path: string } | { ok: false; error: string } {
+	if (typeof raw !== "string") return { ok: false, error: "file path must be text" };
+	const normalized = raw.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+	if (!normalized || normalized.length > 200) return { ok: false, error: "file path must be 1-200 characters" };
+	if (/[\u0000-\u001f\u007f]/.test(normalized)) return { ok: false, error: "file path contains invalid characters" };
+	const parts = normalized.split("/");
+	if (parts.length > SKILL_MAX_PATH_SEGMENTS) return { ok: false, error: "file path is nested too deeply" };
+	for (const part of parts) {
+		if (!part || part === "." || part === ".." || part.startsWith(".")) return { ok: false, error: `invalid file path segment "${part}"` };
+		if (part === ".git" || part === "node_modules") return { ok: false, error: `reserved directory "${part}" is not allowed` };
+	}
+	if (normalized.toLowerCase() === "skill.md") return { ok: false, error: "SKILL.md is the skill body, not a supporting file" };
+	return { ok: true, path: parts.join("/") };
+}
+
+const strictUtf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const utf8Encoder = new TextEncoder();
+
+/**
+ * Returns decoded UTF-8 text ONLY if `bytes` has no NUL/control bytes, no UTF-8 BOM, and round-trips byte-for-byte
+ * through UTF-8 decoding and re-encoding. Otherwise returns `undefined` (caller must treat as binary/base64 so
+ * hashes and bytes round-trip losslessly across Worker and runner).
+ */
+export function decodeExactUtf8(bytes: Uint8Array): string | undefined {
+	if (bytes.byteLength >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return undefined;
+	for (let i = 0; i < bytes.byteLength; i++) {
+		const byte = bytes[i]!;
+		if (byte === 0 || byte < 0x09 || (byte > 0x0d && byte < 0x20 && byte !== 0x1b)) return undefined;
+	}
+	let text: string;
+	try {
+		text = strictUtf8Decoder.decode(bytes);
+	} catch {
+		return undefined;
+	}
+	const reencoded = utf8Encoder.encode(text);
+	if (reencoded.byteLength !== bytes.byteLength) return undefined;
+	for (let i = 0; i < bytes.byteLength; i++) {
+		if (reencoded[i] !== bytes[i]) return undefined;
+	}
+	return text;
+}
 
 /** One skill as listed in the prompt; the agent reads `file` (relative to the workspace folder) when it needs the rest. */
-export type SkillSummary = { readonly name: string; readonly description: string; readonly file: string };
+export type SkillSummary = {
+	readonly name: string;
+	readonly description: string;
+	readonly file: string;
+	/** Optional sync metadata sent by upgraded runners. */
+	readonly slug?: string;
+	readonly contentHash?: string;
+	readonly mtime?: number;
+	readonly fileCount?: number;
+};
 
 /** The skills found on a machine, sent after the hello and whenever the skills folder changes. */
 export type SkillsFrame = { readonly type: "skills"; readonly skills: readonly SkillSummary[] };
+
+/** Nudge from the AgentDO telling connected personal runners to sync `~/workspace/pi-term/skills` with `/runner/skills`. */
+export type SkillsSyncFrame = { readonly type: "skills-sync" };
 
 /** The answer to a `notes` frame's `flush`: ok when nothing written on this machine is missing from the notes repo. */
 export type NotesFlushed = {
@@ -365,7 +433,7 @@ export type AccessGrantFrame = {
 	readonly note?: string;
 };
 
-export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame | AccessGrantFrame;
+export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame | AccessGrantFrame | SkillsSyncFrame;
 export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */

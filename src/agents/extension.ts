@@ -184,6 +184,8 @@ const Parameters = Type.Object({
 	runsPerDay: Limit("propose_agent, propose_edit: runs a day it may start without the user: your messages to it count, the user's don't (default 24, at least 1); null for no limit"),
 	whenMacSleeps: Type.Optional(Type.Union([Type.Literal("fallback"), Type.Literal("wait")], { description: "propose_agent, propose_edit: with a model relayed through the Mac, use the paid model (fallback) or wait for the Mac" })),
 	shareUserMd: Type.Optional(Type.Boolean({ description: "propose_agent, propose_edit: whether it sees the user's USER.md (default true)" })),
+	skillMode: Type.Optional(Type.Union([Type.Literal("shared"), Type.Literal("selected"), Type.Literal("none")], { description: "propose_agent, propose_edit: which skills it sees: shared (all shared skills, never for scouts), selected (only the slugs in skills), or none" })),
+	skills: Type.Optional(Type.Array(Type.String(), { description: "propose_agent, propose_edit: skill slugs when skillMode is selected" })),
 	schedule: ScheduleArg({ ...ScheduleFields, watch_plugin: Type.Optional(WatchPlugin("check only when this integration's watch finds something new; the agent must have that integration")) }),
 });
 type Args = Static<typeof Parameters>;
@@ -233,6 +235,8 @@ function inputOf(args: Args): AgentInput {
 		runsPerDay: args.runsPerDay,
 		whenMacSleeps: args.whenMacSleeps,
 		shareUserMd: args.shareUserMd,
+		skillMode: args.skillMode,
+		skills: args.skills,
 		// Checked before (`scheduleInput`): here only a good one.
 		...(typeof scheduleInput(args.schedule) === "string" ? {} : (scheduleInput(args.schedule) as object)),
 	};
@@ -253,9 +257,10 @@ function agentLine(agent: ListedAgent, integrations: readonly Integration[] = []
 		const integration = named(name);
 		return integration === undefined ? [] : [`${integration.id} (${integration.label}${integration.ready ? "" : ", not set up now"})`];
 	});
+	const skillsSummary = agent.skillMode === "none" ? "skills none" : agent.skillMode === "selected" ? `skills ${(agent.skills ?? []).join(", ") || "none"}` : "skills shared";
 	return [
 		`- ${agent.name} (id ${agent.id}): ${purpose.length > 160 ? `${purpose.slice(0, 159)}…` : purpose}`,
-		`  ${state}; ${agent.model.provider}/${agent.model.modelId}; tools ${tools.join(", ") || "none"}${its.length === 0 ? "" : `; integrations ${its.join(", ")}`}; runs: ${agent.scheduleText.toLowerCase()}; ${spend}, ${runs}; ${agent.fixedBrief !== undefined ? "PiTerm's agent for its integrations, with PiTerm's brief" : agent.brief.trim() === "" ? (main ? "no brief from you" : "no brief from Main") : agent.briefBy === "user" ? "has the user's brief" : main ? "has your brief" : "has Main's brief"}`,
+		`  ${state}; ${agent.model.provider}/${agent.model.modelId}; tools ${tools.join(", ") || "none"}${its.length === 0 ? "" : `; integrations ${its.join(", ")}`}; ${skillsSummary}; runs: ${agent.scheduleText.toLowerCase()}; ${spend}, ${runs}; ${agent.fixedBrief !== undefined ? "PiTerm's agent for its integrations, with PiTerm's brief" : agent.brief.trim() === "" ? (main ? "no brief from you" : "no brief from Main") : agent.briefBy === "user" ? "has the user's brief" : main ? "has your brief" : "has Main's brief"}`,
 	].join("\n");
 }
 

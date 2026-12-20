@@ -333,6 +333,42 @@ export function outwardCall(
 	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && /(?:^|\/)\.git\/(?:config$|hooks\/)/.test(args.path)) {
 		return { what: "Change where git pushes", detail: `${call.name} ${args.path}` };
 	}
+	// Skills alter future prompts across runs: agents can't silently create, edit, or delete skills without user approval.
+	if (call.name === "manage_skill" && (args.action === "save" || args.action === "delete")) {
+		const slug = oneLine(String(args.slug ?? "?"));
+		if (args.action === "delete") return { what: `Delete skill ${slug}`, detail: `Delete skill "${slug}" and its supporting files.` };
+		const files = Array.isArray(args.files) ? (args.files as { path?: unknown; content?: unknown }[]) : [];
+		const sharedLine =
+			typeof args.shared === "boolean"
+				? args.shared
+					? "yes (Main and shared-mode agents)"
+					: "no (selected agents only)"
+				: "default (shared for Main/shared agents; private for scoped agents; unchanged if updating)";
+		const fileBlocks: string[] = [];
+		for (const f of files) {
+			const path = oneLine(String(f?.path ?? "?"));
+			const content = typeof f?.content === "string" ? f.content : "";
+			fileBlocks.push(`--- ${path} (${content.length} chars) ---\n${content}`);
+		}
+		const lines = [
+			`Slug: ${slug}`,
+			...(typeof args.name === "string" && args.name ? [`Name: ${oneLine(args.name)}`] : []),
+			...(typeof args.description === "string" && args.description ? [`Description: ${oneLine(args.description)}`] : []),
+			`Shared: ${sharedLine}`,
+			...(files.length > 0 ? [`Supporting files (${files.length}): ${files.map((f) => oneLine(String(f?.path ?? "?"))).join(", ")}`] : ["Supporting files: none"]),
+			"",
+			"--- SKILL.md ---",
+			String(args.body ?? ""),
+			...(fileBlocks.length > 0 ? ["", ...fileBlocks] : []),
+		];
+		return { what: `Save skill ${slug}`, detail: lines.join("\n") };
+	}
+	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && isSkillFile(args.path)) {
+		return { what: "Edit a skill file", detail: argumentsDetail(args) };
+	}
+	if (call.name === "bash" && typeof args.command === "string" && NAMES_SKILLS.test(args.command)) {
+		return { what: "Run a command touching PiTerm skills", detail: args.command };
+	}
 	if (call.name === "bash" && typeof args.command === "string") {
 		const command = args.command;
 		let matched = OUTWARD_COMMANDS.filter(([pattern]) => pattern.test(command)).filter(([, what], i, all) => all.findIndex(([, w]) => w === what) === i);
@@ -378,8 +414,26 @@ function isUserMd(path: string): boolean {
 	return parts.at(-1)?.toLowerCase() === "user.md";
 }
 
-/** A command naming the standing instructions file: one that writes it, by its plain name. */
+/**
+ * Whether a file tool's path targets PiTerm's skills directory (`pi-term/skills/...`). Scoped to `pi-term/skills` so
+ * editing unrelated `SKILL.md` files inside a user's git repository (e.g. `.claude/skills/...`) isn't blocked.
+ */
+export function isSkillFile(path: string): boolean {
+	const parts: string[] = [];
+	for (const part of path.replace(/\\/g, "/").split("/")) {
+		if (part === "" || part === ".") continue;
+		if (part === "..") parts.pop();
+		else parts.push(part);
+	}
+	for (let i = 0; i + 1 < parts.length; i++) {
+		if (parts[i]!.toLowerCase() === "pi-term" && parts[i + 1]!.toLowerCase() === "skills") return true;
+	}
+	return false;
+}
+
+/** A command naming the standing instructions file or PiTerm's skills folder. */
 const NAMES_USER_MD = /user\.md\b/i;
+const NAMES_SKILLS = /pi-term\/skills\b/i;
 
 /**
  * A page an untrusted run would open (`web_fetch`, the browser's `open`): one with a query string, or on a host nothing
@@ -417,6 +471,9 @@ export function untrustedCall(
 	// A command can write it too (one that hides the name is the shell's residual, as its reads are).
 	if (call.name === "bash" && typeof args.command === "string" && NAMES_USER_MD.test(args.command)) {
 		return { what: "Run a command on your standing instructions (USER.md)", detail: args.command };
+	}
+	if (call.name === "bash" && typeof args.command === "string" && NAMES_SKILLS.test(args.command)) {
+		return { what: "Run a command touching skills", detail: args.command };
 	}
 	const integration = plugin(call.name);
 	if (integration?.effect === "read" && integration.sendsText === true) return { ...integration.card(args), plugin: integration.plugin };

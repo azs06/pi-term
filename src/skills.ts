@@ -1,11 +1,14 @@
 import { defineExtension, section } from "@earendil-works/pi-durable";
 import { MAX_SKILLS, SKILLS_DIR, type SkillSummary, type SkillsFrame, WORKSPACE_FOLDER } from "./runner/protocol.ts";
 
+export * from "./skills/store.ts";
+export * from "./skills/zip.ts";
+export * from "./skills/import.ts";
+export * from "./skills/extension.ts";
+
 /**
- * The user's skills: how-tos the user taught the agent, kept as `~/workspace/pi-term/skills/<name>/SKILL.md` (synced to
- * every machine, history in git). Runners report each skill's name and description; the prompt lists them, and the
- * agent reads a skill's file with its own tools when a task calls for it. Only the user's own notes: nothing is
- * installed from elsewhere.
+ * Legacy runner-reported skill summaries (kept in KV for backwards compatibility with older runners that only send
+ * `SkillsFrame` metadata without calling `/runner/skills` for full sync).
  */
 
 const key = (runnerId: string) => `skills:${runnerId}`;
@@ -15,7 +18,15 @@ export function storeSkills(kv: SyncKvStorage, runnerId: string, frame: SkillsFr
 	const skills = frame.skills
 		.filter((s) => typeof s?.name === "string" && typeof s.description === "string" && typeof s.file === "string" && s.file.startsWith(`${SKILLS_DIR}/`) && !s.file.includes(".."))
 		.slice(0, MAX_SKILLS)
-		.map((s) => ({ name: s.name.slice(0, 64), description: s.description.slice(0, 300), file: s.file.slice(0, 200) }));
+		.map((s) => ({
+			name: s.name.slice(0, 64),
+			description: s.description.slice(0, 300),
+			file: s.file.slice(0, 200),
+			...(typeof s.slug === "string" ? { slug: s.slug.slice(0, 64) } : {}),
+			...(typeof s.contentHash === "string" ? { contentHash: s.contentHash.slice(0, 64) } : {}),
+			...(typeof s.mtime === "number" && Number.isFinite(s.mtime) ? { mtime: s.mtime } : {}),
+			...(typeof s.fileCount === "number" && Number.isFinite(s.fileCount) ? { fileCount: s.fileCount } : {}),
+		}));
 	kv.put(key(runnerId), skills);
 }
 
@@ -41,7 +52,7 @@ export function unionSkills(kv: SyncKvStorage, runners: readonly string[], fallb
 	return [...byFile.values()].slice(0, MAX_SKILLS);
 }
 
-/** `runners`: the user's machines, primary first; `fallback`: the cloud machine. */
+/** Legacy section-only skills extension (kept for backwards compatibility in tests). */
 export function skillsExtension(kv: SyncKvStorage, runners: () => readonly string[], fallback: readonly string[], workspace: () => string = () => `~/${WORKSPACE_FOLDER}`) {
 	return defineExtension({
 		name: "skills",
