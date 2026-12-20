@@ -355,7 +355,7 @@ function AddedProject({ project, repo, ghProject, shown, session, liveCtx, rail 
 			: ["git-clean", plural(project.files ?? 0, "file")];
 	const railDotTone = projectRun ?? (project.open ? "live" : stateClass === "git-dirty" ? "dirty" : hasFlyout ? "pr" : undefined);
 	return (
-		<div className="project-item">
+		<div className="project-item" data-folded={!expanded ? "" : undefined}>
 			<a
 				className="side-row project-link"
 				href={projectHash(id)}
@@ -408,7 +408,7 @@ function AddedProject({ project, repo, ghProject, shown, session, liveCtx, rail 
 					{expanded && !rail && <FolderFiles id={id} />}
 				</div>
 			) : allSessions.length > 0 && (
-				<div id={list} className="project-sessions" data-live={projectRun} hidden={visibleSessions.length === 0}>
+				<div id={list} className="project-sessions" hidden={!expanded || visibleSessions.length === 0}>
 					{visibleSessions.map((each) => (
 						<a
 							key={each.conversationId}

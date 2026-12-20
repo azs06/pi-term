@@ -124,4 +124,30 @@ describe("ThemeToggle shortcut and Devices Cloud pill", () => {
 		expect(pill!.getAttribute("data-tip")).toBe("Cloud");
 		expect(pill!.getAttribute("data-tip-sub")).toBe("stopped");
 	});
+
+	it("renders multiple machines with a single status dot and a clear machines label", () => {
+		patch("conv", {
+			runners: [
+				{ runnerId: "mac", hostname: "MacBook-Pro", online: true, models: [] },
+				{ runnerId: "cloud", hostname: "cloud-1", online: true, models: [] },
+			],
+		});
+		act(() => {
+			root.render(createElement(Devices));
+		});
+		const pill = host.querySelector<HTMLButtonElement>("#devices");
+		expect(pill!.querySelectorAll(".device-dot")).toHaveLength(1);
+		expect(pill!.textContent).toBe("2 machines");
+
+		act(() => {
+			patch("conv", {
+				runners: [
+					{ runnerId: "mac", hostname: "MacBook-Pro", online: true, models: [] },
+					{ runnerId: "cloud", hostname: "cloud-1", online: false, models: [] },
+				],
+			});
+		});
+		expect(pill!.querySelectorAll(".device-dot")).toHaveLength(1);
+		expect(pill!.textContent).toBe("1/2 machines");
+	});
 });

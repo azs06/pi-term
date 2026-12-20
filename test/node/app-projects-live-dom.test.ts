@@ -76,19 +76,38 @@ function renderSidebar() {
 	act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(ProjectsSection))));
 }
 
-it("peeks the active coding session under a folded project while keeping git status on the project row", () => {
+it("collapses a project even when a session is active, and shows the active session when expanded", () => {
 	renderSidebar();
+	const item = host.querySelector(".project-item");
 	const link = host.querySelector("a.project-link");
+	expect(item?.hasAttribute("data-folded")).toBe(true);
 	expect(link?.textContent).toContain("pi-term");
 	expect(link?.textContent).toContain("1 changed");
 	expect(link?.querySelector('.project-rail-dot[data-tone="working"]')).not.toBeNull();
 
+	const foldedList = host.querySelector(".project-sessions") as HTMLElement | null;
+	expect(foldedList?.hidden).toBe(true);
+	expect(host.querySelectorAll(".project-sessions a.session-link")).toHaveLength(0);
+
+	const foldButton = host.querySelector<HTMLButtonElement>("button.project-row-fold");
+	expect(foldButton?.getAttribute("aria-expanded")).toBe("false");
+	act(() => foldButton?.click());
+
+	expect(item?.hasAttribute("data-folded")).toBe(false);
+	expect(foldButton?.getAttribute("aria-expanded")).toBe("true");
+	expect(foldedList?.hidden).toBe(false);
 	const sessions = host.querySelectorAll(".project-sessions a.session-link");
-	expect(sessions).toHaveLength(1);
+	expect(sessions).toHaveLength(2);
 	expect(sessions[0]?.getAttribute("data-run")).toBe("working");
 	expect(sessions[0]?.getAttribute("href")).toBe("#s/40");
 	expect(sessions[0]?.textContent).toContain("replace gemini hydrogen");
 	expect(sessions[0]?.textContent).toContain("Working");
+
+	// Collapsing again hides the active session too.
+	act(() => foldButton?.click());
+	expect(item?.hasAttribute("data-folded")).toBe(true);
+	expect(foldedList?.hidden).toBe(true);
+	expect(host.querySelectorAll(".project-sessions a.session-link")).toHaveLength(0);
 });
 
 it("shows a live count badge and 1-click peeking card when Projects is collapsed", () => {
@@ -105,6 +124,7 @@ it("shows a live count badge and 1-click peeking card when Projects is collapsed
 });
 
 it("switches to waiting state when an approval holds the coding session", () => {
+	patch("prefs", { projectsOpen: true, sidebarOpen: true, foldedProjects: [] });
 	commit((s) => {
 		s.approvals = [{ id: "ap-1", kind: "shell", conversationId: 40 }];
 	}, { sync: true });

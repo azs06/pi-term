@@ -94,6 +94,11 @@ export const Devices = memo(function Devices() {
 	const onlineCount = machines.filter((d) => d.state === "online").length;
 	const overallState = !connected ? "unknown" : onlineCount > 0 ? "online" : "offline";
 	const railIcon = machines.length === 1 && primary.id === "cloud" ? DEVICE_ICONS.cloud : DEVICE_ICONS.mac;
+	const multiLabel = !connected
+		? "Machines"
+		: onlineCount === machines.length
+			? `${machines.length} machines`
+			: `${onlineCount}/${machines.length} machines`;
 	return (
 		<button
 			type="button"
@@ -109,14 +114,10 @@ export const Devices = memo(function Devices() {
 		>
 			<span className="devices-pill-icon" aria-hidden="true">
 				<Icon path={railIcon} />
-				<span className="devices-dots">
-					{machines.map((machine) => (
-						<span key={machine.id} className="device-dot" data-state={machine.state}></span>
-					))}
-				</span>
+				<span className="device-dot" data-state={overallState}></span>
 			</span>
 			<span className="devices-pill-text">
-				<span className="devices-pill-name">{machines.length === 1 ? primary.name : `${onlineCount}/${machines.length} online`}</span>
+				<span className="devices-pill-name">{machines.length === 1 ? primary.name : multiLabel}</span>
 				{machines.length === 1 && !cloudStandby && <span className="devices-pill-state">{primary.label}</span>}
 			</span>
 		</button>

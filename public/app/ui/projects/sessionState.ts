@@ -91,14 +91,14 @@ export function highestRunState(sessions: readonly { readonly run?: SessionRunSt
 }
 
 /**
- * Sessions shown under a project row in the sidebar (Option B):
- * - When folded: only currently active (waiting/working) sessions peek underneath.
+ * Sessions shown under a project row in the sidebar:
+ * - When folded: hidden (collapsing a project always collapses it).
  * - When unfolded: all active sessions first, then idle sessions up to `limit`.
  */
 export function sidebarSessionsFor(project: Project, ctx: LiveSessionCtx, folded: boolean, limit = 3): LiveSession[] {
+	if (folded) return [];
 	const all = liveProjectSessions(project.id, project.sessions, ctx);
 	const active = all.filter((session) => session.run !== undefined);
-	if (folded) return active;
 	if (active.length >= limit) return active;
 	return [...active, ...all.filter((session) => session.run === undefined).slice(0, limit - active.length)];
 }
