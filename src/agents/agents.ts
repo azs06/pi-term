@@ -111,6 +111,8 @@ const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 export type AgentStatus = "active" | "paused";
 export type PausedReason = "user" | "main" | "cap" | "failures";
+export type AgentSkillMode = "shared" | "selected" | "none";
+const SKILL_MODES: readonly AgentSkillMode[] = ["shared", "selected", "none"];
 
 export type AgentRecord = {
 	readonly id: string;
@@ -136,6 +138,10 @@ export type AgentRecord = {
 	readonly imageGen?: boolean;
 	readonly whenMacSleeps: "fallback" | "wait";
 	readonly shareUserMd: boolean;
+	/** Which skills this agent sees: all shared skills (never for scouts), explicitly selected slugs, or none. */
+	readonly skillMode: AgentSkillMode;
+	/** Skill slugs assigned to this agent when `skillMode === "selected"`. */
+	readonly skills?: readonly string[];
 	readonly extensions: readonly string[];
 	/** An allowlist inside the extensions; none for all of their tools. */
 	readonly tools?: readonly string[];
@@ -167,6 +173,8 @@ export type AgentInput = {
 	readonly imageGen?: unknown;
 	readonly whenMacSleeps?: unknown;
 	readonly shareUserMd?: unknown;
+	readonly skillMode?: unknown;
+	readonly skills?: unknown;
 	readonly extensions?: unknown;
 	readonly tools?: unknown;
 	readonly connectors?: unknown;
@@ -208,9 +216,10 @@ export type AgentInput = {
 	readonly briefFromMain?: unknown;
 };
 
-export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpose" | "model" | "whenMacSleeps" | "shareUserMd" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
+export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpose" | "model" | "whenMacSleeps" | "shareUserMd" | "skillMode" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
 	readonly thinkingLevel: string | undefined;
 	readonly imageGen?: boolean | undefined;
+	readonly skills: readonly string[] | undefined;
 	readonly tools: readonly string[] | undefined;
 	readonly connectors: readonly string[] | undefined;
 	readonly pausedReason: PausedReason | undefined;
@@ -257,6 +266,8 @@ export type AgentChoices = {
 	readonly held?: boolean;
 	readonly toolsOf: (extension: string) => readonly string[];
 	readonly connectors: () => readonly string[];
+	/** Known live skill slugs (optional: when provided, `skills` entries are checked against it). */
+	readonly skills?: () => readonly string[];
 	/** Whether another live agent has this name (any case). */
 	readonly nameTaken: (name: string) => boolean;
 	/**
@@ -443,7 +454,34 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		shareUserMd = input.shareUserMd as boolean;
 	}
 	// A scout never sees USER.md (`isScout`), nor one held as a scout: stored so, so its settings say so too.
-	if (choices.held === true || isScout(extensions, choices.plugins)) shareUserMd = false;
+	const scoutAgent = choices.held === true || isScout(extensions, choices.plugins);
+	if (scoutAgent) shareUserMd = false;
+
+	// Per-agent skills: regular agents default to "shared"; scouts only see explicitly selected skills or none (no global leakage).
+	let skillMode: AgentSkillMode = current?.skillMode ?? (scoutAgent ? "none" : "shared");
+	if (given("skillMode")) {
+		if (!SKILL_MODES.includes(input.skillMode as AgentSkillMode)) fail("skillMode must be shared, selected, or none");
+		skillMode = input.skillMode as AgentSkillMode;
+	} else if (current === undefined && given("skills") && Array.isArray(input.skills) && input.skills.length > 0) {
+		skillMode = "selected";
+	}
+	if (scoutAgent && skillMode === "shared") {
+		if (given("skillMode")) fail("scouts can't use all shared skills: pick specific skills (selected) or none");
+		skillMode = "none";
+	}
+	let skills = current?.skills;
+	if (input.skills === null) {
+		skills = undefined;
+	} else if (given("skills")) {
+		const slugs = list(input.skills, "skills");
+		if (choices.skills) {
+			const known = new Set(choices.skills());
+			for (const slug of slugs) if (!known.has(slug)) fail(`unknown skill ${slug}`);
+		}
+		skills = slugs;
+	}
+	if (skillMode !== "selected") skills = undefined;
+	else skills = skills ?? [];
 
 	let imageGen = current?.imageGen;
 	if (input.imageGen === null) {
@@ -492,6 +530,8 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		imageGen,
 		whenMacSleeps,
 		shareUserMd,
+		skillMode,
+		skills,
 		extensions: extensions!,
 		tools,
 		connectors,
@@ -585,6 +625,8 @@ CREATE TABLE IF NOT EXISTS ${name} (
 	image_gen INTEGER,
 	when_mac_sleeps TEXT NOT NULL DEFAULT 'fallback',
 	share_user_md INTEGER NOT NULL DEFAULT 1,
+	skill_mode TEXT NOT NULL DEFAULT 'shared',
+	skills TEXT,
 	extensions TEXT NOT NULL,
 	tools TEXT,
 	connectors TEXT,
@@ -601,7 +643,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 );
 `;
 const COLUMNS =
-	"id, conversation_id, name, avatar, color, face, purpose, brief, brief_at, brief_by, notes, model, thinking_level, image_gen, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
+	"id, conversation_id, name, avatar, color, face, purpose, brief, brief_at, brief_by, notes, model, thinking_level, image_gen, when_mac_sleeps, share_user_md, skill_mode, skills, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
 
 /**
  * The no-limit migration (docs/threads.md §18.3): a table made by PR 5 has `daily_usd` and `runs_per_day` NOT NULL,
@@ -637,6 +679,8 @@ type Row = {
 	image_gen: number | null;
 	when_mac_sleeps: string;
 	share_user_md: number;
+	skill_mode: string;
+	skills: string | null;
 	extensions: string;
 	tools: string | null;
 	connectors: string | null;
@@ -669,6 +713,8 @@ const fromRow = (row: Row): AgentRecord => ({
 	...(row.image_gen === null ? {} : { imageGen: row.image_gen === 1 }),
 	whenMacSleeps: row.when_mac_sleeps === "wait" ? "wait" : "fallback",
 	shareUserMd: row.share_user_md === 1,
+	skillMode: row.skill_mode === "selected" || row.skill_mode === "none" ? row.skill_mode : "shared",
+	...(row.skills === null ? {} : { skills: JSON.parse(row.skills) as string[] }),
 	extensions: JSON.parse(row.extensions) as string[],
 	...(row.tools === null ? {} : { tools: JSON.parse(row.tools) as string[] }),
 	...(row.connectors === null ? {} : { connectors: JSON.parse(row.connectors) as string[] }),
@@ -705,6 +751,9 @@ export class Agents {
 		if (!columns.some((column) => column.name === "brief_by")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN brief_by TEXT");
 		// Provider-paired image generation override (Nano Banana 3 / GPT Image): NULL inherits deployment default for existing agents.
 		if (!columns.some((column) => column.name === "image_gen")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN image_gen INTEGER");
+		// Per-agent skills: existing agents default to 'shared' (scouts are enforced at runtime & on next edit).
+		if (!columns.some((column) => column.name === "skill_mode")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN skill_mode TEXT NOT NULL DEFAULT 'shared'");
+		if (!columns.some((column) => column.name === "skills")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN skills TEXT");
 		allowNoLimit(storage);
 	}
 
@@ -759,8 +808,8 @@ export class Agents {
 	/** Store a new agent, configured onto its conversation already (`applied_rev = rev`). Call inside a transaction with its index row. */
 	insert(record: AgentRecord): void {
 		this.sql(
-			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, face, purpose, notes, model, thinking_level, image_gen, when_mac_sleeps, share_user_md, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, face, purpose, notes, model, thinking_level, image_gen, when_mac_sleeps, share_user_md, skill_mode, skills, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.id,
 			record.conversationId,
 			record.name,
@@ -774,6 +823,8 @@ export class Agents {
 			record.imageGen === undefined ? null : record.imageGen ? 1 : 0,
 			record.whenMacSleeps,
 			record.shareUserMd ? 1 : 0,
+			record.skillMode,
+			record.skills === undefined ? null : JSON.stringify(record.skills),
 			JSON.stringify(record.extensions),
 			record.tools === undefined ? null : JSON.stringify(record.tools),
 			record.connectors === undefined ? null : JSON.stringify(record.connectors),
@@ -792,7 +843,7 @@ export class Agents {
 	/** An edit: every field set from `fields`, and `rev` bumped (the caller configures the conversation, then `applied`). */
 	update(id: string, fields: AgentFields): AgentRecord {
 		this.sql(
-			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, face = ?, purpose = ?, notes = COALESCE(?, notes), model = ?, thinking_level = ?, image_gen = ?, when_mac_sleeps = ?, share_user_md = ?, extensions = ?, tools = ?, connectors = ?,
+			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, face = ?, purpose = ?, notes = COALESCE(?, notes), model = ?, thinking_level = ?, image_gen = ?, when_mac_sleeps = ?, share_user_md = ?, skill_mode = ?, skills = ?, extensions = ?, tools = ?, connectors = ?,
 			 daily_usd = ?, runs_per_day = ?, status = ?, paused_reason = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
 			fields.name,
 			fields.avatar,
@@ -805,6 +856,8 @@ export class Agents {
 			fields.imageGen === undefined ? null : fields.imageGen ? 1 : 0,
 			fields.whenMacSleeps,
 			fields.shareUserMd ? 1 : 0,
+			fields.skillMode,
+			fields.skills === undefined ? null : JSON.stringify(fields.skills),
 			JSON.stringify(fields.extensions),
 			fields.tools === undefined ? null : JSON.stringify(fields.tools),
 			fields.connectors === undefined ? null : JSON.stringify(fields.connectors),
@@ -864,6 +917,20 @@ export class Agents {
 	/** Deleted: hidden at once. Its row goes with its conversation in the purge. */
 	markDeleted(id: string): void {
 		this.sql("UPDATE pt_agents SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", this.now(), id);
+	}
+
+	/**
+	 * Remove a deleted skill's slug from every live agent's `skills` assignment so future edits don't fail on an
+	 * unknown slug and recreating the slug later cannot silently re-attach to a scout.
+	 */
+	removeSkill(slug: string): void {
+		const lower = slug.toLowerCase();
+		const now = this.now();
+		for (const agent of this.list()) {
+			if (agent.skills === undefined || !agent.skills.some((s) => s.toLowerCase() === lower)) continue;
+			const next = agent.skills.filter((s) => s.toLowerCase() !== lower);
+			this.sql("UPDATE pt_agents SET skills = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", JSON.stringify(next), now, agent.id);
+		}
 	}
 
 	madeFor(requestId: string): string | undefined {

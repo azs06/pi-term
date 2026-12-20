@@ -25,6 +25,8 @@ export type Agent = AgentRecord & {
 	/** A narrower allowlist by tool name, set outside the form (state.js agentChanges). */
 	tools?: string[] | null;
 	shareUserMd?: boolean;
+	skillMode?: "shared" | "selected" | "none";
+	skills?: string[];
 	whenMacSleeps?: string;
 	status?: string;
 	paused?: boolean;

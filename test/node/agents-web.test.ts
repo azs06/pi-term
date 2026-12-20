@@ -159,6 +159,7 @@ describe("the New agent form", () => {
 				imageGen: null,
 				extensions: ["web", "reminders"],
 				shareUserMd: true,
+				skillMode: "shared",
 				whenMacSleeps: "fallback",
 				dailyUsd: 1.25,
 				runsPerDay: 24,

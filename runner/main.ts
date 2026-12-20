@@ -28,7 +28,7 @@ import { applyGrants, removeGrant } from "./grant.ts";
 import { describeWsl, hostPlatform, runnerOs, runnerSandbox } from "./platform.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 import { InstructionsWatch } from "./instructions.ts";
-import { SkillsWatch } from "./skills.ts";
+import { SkillsSync, SkillsWatch, workerSkills } from "./skills.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { confinedFiles } from "./confined-files.ts";
 import { helperFiles, MediaSync, workerMedia } from "./media.ts";
@@ -117,6 +117,18 @@ const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (fram
 if (process.env.PI_TERM_NOTES_SYNC === "off") notes.off = "workspace sync is off on this machine (PI_TERM_NOTES_SYNC=off)";
 const instructions = new InstructionsWatch(notesDir, access, log);
 const skills = new SkillsWatch(notesDir, access, log);
+const skillsSync = new SkillsSync(
+	notesDir,
+	join(stateDir, "skills-sync.json"),
+	access,
+	workerSkills(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` })),
+	log,
+	() => {
+		notes.touched();
+		skills.check(sendCurrent);
+	},
+	machineName,
+);
 // pi's own auth file (PI_CODING_AGENT_DIR, else ~/.pi/agent): only its stamp is read here, never its contents.
 const authPath = join(process.env.PI_CODING_AGENT_DIR ? expandHome(process.env.PI_CODING_AGENT_DIR) : join(homedir(), ".pi/agent"), "auth.json");
 const relay = new RelayWatch(
@@ -212,7 +224,7 @@ function connect(): void {
 		afterChange: () => {
 			notes.touched();
 			instructions.check(send);
-			skills.check(send);
+			if (skills.check(send)) void skillsSync.sync();
 		},
 	});
 	let lastPong = Date.now();
@@ -226,6 +238,7 @@ function connect(): void {
 		if (heartbeat !== undefined) clearInterval(heartbeat);
 		server.close();
 		notes.disconnected();
+		skillsSync.disconnected();
 		relay.disconnected();
 		backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
 		setTimeout(connect, delay);
@@ -275,6 +288,7 @@ function connect(): void {
 				git,
 				checks: true,
 				readers: true,
+				skillsSync: true,
 			};
 		};
 		notes.connected();
@@ -305,6 +319,7 @@ function connect(): void {
 		if (frame === undefined) return;
 		if (frame.type === "notes") return notes.configure(frame);
 		if (frame.type === "notes-keep") return notes.keepNow(frame);
+		if (frame.type === "skills-sync") return void skillsSync.sync();
 		// Answered here, not by the server: a call waits for a notes sync first, and this must not.
 		if (frame.type === "check") return send({ type: "result", id: frame.id, ok: true, value: null });
 		if (frame.type === "reset-sessions") {
@@ -383,7 +398,7 @@ setInterval(() => access.policy(), 30_000).unref();
 // Edits from the user's editor, or a notes pull, reach the agent within this long.
 setInterval(() => {
 	instructions.check(sendCurrent);
-	skills.check(sendCurrent);
+	if (skills.check(sendCurrent)) void skillsSync.sync();
 	// A login with `pi` (or a broken one) reaches the picker without a restart; at least every five minutes regardless.
 	void relay.poll(sendCurrent);
 }, 15_000).unref();

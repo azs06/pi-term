@@ -15,6 +15,7 @@ import {
 	extensionLabel,
 	normalizeThinkingLevel,
 	providerImageInfo,
+	settingsHash,
 	severalMachines,
 	type SummaryAgent,
 	textCount,
@@ -28,6 +29,8 @@ import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
+import { goTo } from "../../store/route.ts";
+import type { SkillSummaryItem } from "../settings/types.ts";
 import { Icon } from "../common/Icon.tsx";
 import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
 import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
@@ -500,6 +503,11 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 	else if (fields.brief?.trim()) briefParts.push("Custom brief");
 	else briefParts.push("No brief yet");
 	briefParts.push(fields.shareUserMd ? "USER.md shared" : "USER.md off");
+	if (fields.skillMode === "none") briefParts.push("No skills");
+	else if (fields.skillMode === "selected") {
+		const n = (fields.skills ?? []).length;
+		briefParts.push(n === 0 ? "No skills selected" : `${n} ${n === 1 ? "skill" : "skills"}`);
+	} else briefParts.push("Shared skills");
 
 	const toolNames = [...(fields.extensions ?? []).map(extensionLabel), ...(fields.extensions?.includes("connectors") ? (fields.connectors ?? []) : [])];
 	const visibleTools = toolNames.slice(0, 3);
@@ -653,6 +661,111 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 	);
 }
 
+function SkillsField({ sheet }: { sheet: Sheet }) {
+	const { fields, errors, key } = sheet;
+	const { data } = useQuery(agentsQuery);
+	const allSkills = (data?.skills as SkillSummaryItem[] | undefined) ?? [];
+	const pluginIds = ((data?.plugins as { id?: string }[] | undefined) ?? []).map((p) => p.id).filter(Boolean);
+	const scout = fields.extensions.some((ext) => pluginIds.includes(ext)) || Boolean(sheet.record?.fixedBrief);
+	const mode: "shared" | "selected" | "none" = scout && fields.skillMode === "shared" ? "none" : (fields.skillMode as "shared" | "selected" | "none");
+	const selected = fields.skills ?? [];
+	const sharedCount = allSkills.filter((s) => s.shared).length;
+
+	const toggleSkill = (slug: string, checked: boolean) => {
+		const next = checked ? [...new Set([...selected, slug])] : selected.filter((s: string) => s !== slug);
+		setField(key, "skills", next);
+	};
+
+	return (
+		<div className="agent-field" data-field="skillMode">
+			<div className="agent-field-head">
+				<span id={`agent-skills-label-${key}`} className="agent-field-label">
+					Skills
+				</span>
+				<button type="button" className="link-button agent-field-action" onClick={() => goTo(settingsHash("skills"))}>
+					Manage skills
+				</button>
+			</div>
+			<div className="segmented" role="group" aria-labelledby={`agent-skills-label-${key}`}>
+				<button
+					type="button"
+					aria-pressed={mode === "shared"}
+					disabled={scout}
+					title={scout ? "Scouts can only use explicitly selected skills" : undefined}
+					onClick={() => setField(key, "skillMode", "shared")}
+				>
+					Shared
+				</button>
+				<button type="button" aria-pressed={mode === "selected"} onClick={() => setField(key, "skillMode", "selected")}>
+					Selected
+				</button>
+				<button type="button" aria-pressed={mode === "none"} onClick={() => setField(key, "skillMode", "none")}>
+					None
+				</button>
+			</div>
+			{scout && <small>Scouts never receive global shared skills automatically. Pick specific skills or leave set to None.</small>}
+			{!scout && mode === "shared" && (
+				<small>
+					{sharedCount === 0
+						? "Receives all shared skills (none saved yet). Create or import skills in Settings → Skills."
+						: `Receives all ${sharedCount} shared ${sharedCount === 1 ? "skill" : "skills"} automatically.`}
+				</small>
+			)}
+			{mode === "none" && !scout && <small>This agent will not see or read any skills.</small>}
+			{mode === "selected" && (
+				<div className="agent-skills-list" role="group" aria-label="Skills assigned to this agent">
+					{allSkills.length === 0 && selected.length === 0 ? (
+						<small>No skills in your library yet. Create or import them in Settings → Skills.</small>
+					) : (
+						<>
+							{allSkills.map((skill) => (
+								<label key={skill.slug} className="agent-skill-choice">
+									<input
+										type="checkbox"
+										checked={selected.includes(skill.slug)}
+										onChange={(e) => toggleSkill(skill.slug, e.target.checked)}
+									/>
+									<span className="agent-skill-choice-body">
+										<span className="agent-skill-choice-head">
+											<span>{skill.name}</span>
+											<code className="skill-slug">{skill.slug}</code>
+											{!skill.shared && <span className="tag tag-wide tag-quiet">Selected only</span>}
+										</span>
+										<small>{skill.description || "No description"}</small>
+									</span>
+								</label>
+							))}
+							{selected
+								.filter((slug: string) => !allSkills.some((s) => s.slug === slug))
+								.map((staleSlug: string) => (
+									<label key={staleSlug} className="agent-skill-choice">
+										<input
+											type="checkbox"
+											checked
+											onChange={() => toggleSkill(staleSlug, false)}
+										/>
+										<span className="agent-skill-choice-body">
+											<span className="agent-skill-choice-head">
+												<code className="skill-slug">{staleSlug}</code>
+												<span className="tag tag-wide tag-quiet">Removed skill</span>
+											</span>
+											<small>Untick to remove this deleted skill reference.</small>
+										</span>
+									</label>
+								))}
+						</>
+					)}
+				</div>
+			)}
+			{errors.skillMode && (
+				<small className="agent-error" role="alert">
+					{errors.skillMode}
+				</small>
+			)}
+		</div>
+	);
+}
+
 function KnowsSection({ sheet }: { sheet: Sheet }) {
 	const { fields, key } = sheet;
 	return (
@@ -677,6 +790,7 @@ function KnowsSection({ sheet }: { sheet: Sheet }) {
 				</span>
 				<input type="checkbox" className="switch" role="switch" checked={Boolean(fields.shareUserMd)} onChange={(event) => setField(key, "shareUserMd", event.target.checked)} />
 			</label>
+			<SkillsField sheet={sheet} />
 		</Section>
 	);
 }

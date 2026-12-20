@@ -61,8 +61,11 @@ export const qk = {
 	gallery: ["gallery"] as const,
 	/** GET /published?conversation: what a chat put online (its strip above the composer). */
 	published: (conversationId: number) => ["published", conversationId] as const,
-	/** GET /agents: records, the tools offered, integrations and connectors (agentsQuery). */
+	/** GET /agents: records, the tools offered, integrations, connectors and skills (agentsQuery). */
 	agents: ["agents"] as const,
+	/** GET /skills, and one skill's full detail. */
+	skills: ["skills"] as const,
+	skill: (slug: string) => ["skills", slug] as const,
 	/** GET /agents/<id>/grants: an agent's standing grants (its settings sheet), under agents so a change to them covers it. */
 	agentGrants: (id: string) => ["agents", id, "grants"] as const,
 	/** GET /reminders, /jobs, /capture: the Today page. */
@@ -90,7 +93,7 @@ export const qk = {
 
 /** An agent's record from GET /agents (what a summary row doesn't carry); its fields are the agents region's. */
 export type AgentRecord = { id: string; name: string; conversationId?: number; [field: string]: unknown };
-export type AgentsAnswer = { agents: AgentRecord[]; offered: unknown[]; plugins: unknown[]; connectors: unknown[]; imageModels?: string[]; defaultImageModels?: string[] };
+export type AgentsAnswer = { agents: AgentRecord[]; offered: unknown[]; plugins: unknown[]; connectors: unknown[]; skills?: unknown[]; imageModels?: string[]; defaultImageModels?: string[] };
 
 /**
  * GET /agents, which several regions read (the sheet, the bar's agent, a new agent's chat before it is listed). Loaded
@@ -99,10 +102,10 @@ export type AgentsAnswer = { agents: AgentRecord[]; offered: unknown[]; plugins:
 export const agentsQuery = queryOptions({
 	queryKey: qk.agents,
 	queryFn: async (): Promise<AgentsAnswer> => {
-		const { agents = [], offered = [], plugins = [], connectors = [], imageModels = [], defaultImageModels = [] } = await api<Partial<AgentsAnswer>>("/agents");
+		const { agents = [], offered = [], plugins = [], connectors = [], skills = [], imageModels = [], defaultImageModels = [] } = await api<Partial<AgentsAnswer>>("/agents");
 		// Integrations' names for their chips (src/plugins/): the form may open before any chat's snapshot named them.
 		learnPluginLabels(plugins);
-		return { agents, offered, plugins, connectors, imageModels, defaultImageModels };
+		return { agents, offered, plugins, connectors, skills, imageModels, defaultImageModels };
 	},
 	staleTime: Number.POSITIVE_INFINITY,
 });

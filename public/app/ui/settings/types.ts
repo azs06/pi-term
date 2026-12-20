@@ -94,6 +94,72 @@ export type DeployBuild = {
 	url?: string;
 };
 
+export type SkillFileMetaItem = {
+	path: string;
+	size: number;
+	sha256: string;
+	contentType: string;
+	binary: boolean;
+};
+
+export type SkillFilePayloadItem = SkillFileMetaItem & {
+	content: string;
+	encoding: "utf8" | "base64";
+};
+
+export type SkillSummaryItem = {
+	slug: string;
+	name: string;
+	description: string;
+	files: SkillFileMetaItem[];
+	shared: boolean;
+	source: "app" | "workspace" | "github" | "zip" | "agent";
+	sourceUrl?: string;
+	contentHash: string;
+	updatedAt: number;
+	updatedBy: "user" | "workspace" | "agent" | "import";
+	assignedAgents?: { id: string; name: string }[];
+};
+
+export type SkillDetailItem = Omit<SkillSummaryItem, "files"> & {
+	body: string;
+	files: SkillFilePayloadItem[];
+};
+
+export type SkillsAnswer = {
+	skills: SkillSummaryItem[];
+	workspace: string;
+	connectedRunners: number;
+};
+
+export type SkillImportPreviewItem = {
+	rootPath: string;
+	slug: string;
+	name: string;
+	description: string;
+	body: string;
+	contentHash: string;
+	fileSummaries: { path: string; size: number; binary: boolean; isScript: boolean; preview?: string; truncated?: boolean }[];
+	hasScripts: boolean;
+	sourceUrl?: string;
+	skippedFiles?: string[];
+	exists: boolean;
+};
+
+export type SkillImportPreviewAnswer = {
+	source: "github" | "zip";
+	url?: string;
+	commitSha?: string;
+	skills: SkillImportPreviewItem[];
+};
+
+export const skillsQuery = (enabled: boolean) =>
+	queryOptions({
+		queryKey: qk.skills,
+		queryFn: () => api<SkillsAnswer>("/skills"),
+		enabled,
+	});
+
 /** GET /deploys: not set up, or the status (src/deploy/status.ts DeployStatus), or why it couldn't be read. */
 export type DeploysAnswer =
 	| { configured: false }

@@ -1686,7 +1686,7 @@ export function parseRoute(hash, known = {}) {
 }
 
 /** Settings' sections as its URL names them; the token is a section of its own on a phone only. */
-export const SETTINGS_SECTIONS = ["general", "connectors", "approvals", "token"];
+export const SETTINGS_SECTIONS = ["general", "skills", "connectors", "approvals", "token"];
 
 /**
  * What a Settings URL names (its hash's name, without the `#` or a query): `settings` is General, `settings/<section>`
@@ -1695,7 +1695,7 @@ export const SETTINGS_SECTIONS = ["general", "connectors", "approvals", "token"]
  * newer form in its place). A section it doesn't know is General (`fallback`, also put right in the URL). Undefined
  * for any other route.
  * @param {string} name
- * @returns {{ section: "general" | "connectors" | "approvals" | "token" | "integration", plugin?: string, legacy?: true, fallback?: true } | undefined}
+ * @returns {{ section: "general" | "skills" | "connectors" | "approvals" | "token" | "integration", plugin?: string, legacy?: true, fallback?: true } | undefined}
  */
 export function settingsRoute(name) {
 	if (name === "settings") return { section: "general" };
@@ -1703,7 +1703,7 @@ export function settingsRoute(name) {
 	const plugin = setupTarget(`#${name}`);
 	if (plugin !== undefined) return { section: "integration", plugin, ...(name.startsWith("settings/integrations/") ? { legacy: true } : {}) };
 	const section = name.slice("settings/".length);
-	if (section !== "general" && SETTINGS_SECTIONS.includes(section)) return { section: /** @type {"connectors" | "approvals" | "token"} */ (section) };
+	if (section !== "general" && SETTINGS_SECTIONS.includes(section)) return { section: /** @type {"skills" | "connectors" | "approvals" | "token"} */ (section) };
 	return { section: "general", fallback: true };
 }
 
@@ -1768,6 +1768,8 @@ const FIELD_WORDS = {
 	imageGen: "its image generation",
 	extensions: "its tools",
 	connectors: "its tools",
+	skillMode: "its skills",
+	skills: "its skills",
 	runs: "when it runs",
 	everyCount: "when it runs",
 	everyUnit: "when it runs",
@@ -3381,6 +3383,8 @@ export function agentPayload(form) {
 			// Only with Connectors chosen: without it they are kept as they were, for when it is chosen again.
 			...(form.connectors === undefined || !(form.extensions ?? []).includes("connectors") ? {} : { connectors: [...new Set(form.connectors)] }),
 			shareUserMd: Boolean(form.shareUserMd),
+			skillMode: form.skillMode === "selected" || form.skillMode === "none" ? form.skillMode : "shared",
+			...(form.skillMode === "selected" ? { skills: [...new Set(form.skills ?? [])] } : {}),
 			whenMacSleeps: form.whenMacSleeps === "wait" ? "wait" : "fallback",
 			dailyUsd,
 			runsPerDay,
@@ -3415,6 +3419,7 @@ export function agentErrorField(message) {
 	if (/dailyUsd/.test(text)) return "dailyUsd";
 	if (/runsPerDay/.test(text)) return "runsPerDay";
 	if (/extension|\btools?\b|isn't set up|connector/i.test(text)) return "extensions";
+	if (/skill/i.test(text)) return "skillMode";
 	if (/whenMacSleeps/.test(text)) return "whenMacSleeps";
 	return "form";
 }
@@ -3439,6 +3444,8 @@ export function agentFormFields(record) {
 		extensions: [...(record?.extensions ?? [])],
 		connectors: [...(record?.connectors ?? [])],
 		shareUserMd: record?.shareUserMd ?? true,
+		skillMode: record?.skillMode === "selected" || record?.skillMode === "none" ? record.skillMode : "shared",
+		skills: [...(record?.skills ?? [])],
 		// A new agent's form only, unticked: Main is asked for a brief only when the user ticks it.
 		...(record === undefined ? { briefFromMain: false } : {}),
 		whenMacSleeps: record?.whenMacSleeps === "wait" ? "wait" : "fallback",
@@ -3481,6 +3488,7 @@ export function agentChanges(record, body, started) {
 		extensions: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
 		// None given is stored as none (undefined) and typed as [].
 		connectors: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
+		skills: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
 		// As the server compares them: days in any order, and all seven the same as none given.
 		schedule: (a, b) => JSON.stringify(normalSchedule(a)) === JSON.stringify(normalSchedule(b)),
 		gate: (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null),
@@ -3504,9 +3512,13 @@ export function agentChanges(record, body, started) {
 					? (record?.thinkingLevel ?? null)
 					: key === "imageGen"
 						? (typeof record?.imageGen === "boolean" ? record.imageGen : null)
-						: record?.[key] === undefined && (key === "color" || key === "avatar")
-						? ""
-						: record?.[key];
+						: key === "skillMode"
+							? (record?.skillMode ?? "shared")
+							: key === "skills"
+								? (record?.skills ?? [])
+								: record?.[key] === undefined && (key === "color" || key === "avatar")
+								? ""
+								: record?.[key];
 		if (!(same[key] ?? Object.is)(value, was)) changes[key] = value;
 	}
 	if (changes.extensions && Array.isArray(record?.tools)) changes.tools = null;

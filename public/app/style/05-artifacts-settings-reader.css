@@ -185,6 +185,7 @@ a.side-row > * {
 /* Each stays drawn while hidden, so what was typed in one is kept on coming back to it */
 .settings[data-page="general"] .settings-body > :not([data-page~="general"]),
 .settings[data-page="general"] .settings-general-rail > :not([data-page~="general"]),
+.settings[data-page="skills"] .settings-body > :not([data-page="skills"]),
 .settings[data-page="approvals"] .settings-body > :not([data-page="approvals"]),
 .settings[data-page="connectors"] .settings-body > :not([data-page="connectors"]),
 .settings[data-page="integration"] .settings-body > :not([data-page="integration"]),

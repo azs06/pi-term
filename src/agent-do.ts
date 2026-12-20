@@ -93,7 +93,7 @@ import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, RECOVERED_NOTES, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
+import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, RECOVERED_NOTES, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, SKILLS_DIR, type SkillsSyncFrame, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
 import { type CodeMachine, claudeCodeOrder, type RelayMachine, relayOrder } from "./runner/relay-route.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink, type Settled } from "./runner/remote-env.ts";
@@ -103,7 +103,7 @@ import { gitRunFor, gitRunKey, gitRunOwner } from "./runner/git-run.ts";
 import { type Decision, decideMachine, declined, effectivePref, fallbackTiming as routingTiming, homeMachine, type MachinePref, type RoutingInput, staysHome } from "./runner/routing.ts";
 import { repoDiff } from "./git-status.ts";
 import { CompareError, compareChanges, compareDiff } from "./github/compare.ts";
-import { type GitHubApp, gitHubAppFrom } from "./github/app.ts";
+import { appAccounts, type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { Branches, repoKey, validPatterns } from "./github/branches.ts";
 import { githubExtension } from "./github/extension.ts";
 import type { CiRequest, CiReview } from "./github/git-proxy.ts";
@@ -112,7 +112,8 @@ import { BackgroundHelpers, helpersOf, helperThreadKey } from "./helpers/backgro
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
 import { gitHubProjects, PullRequests } from "./github/prs.ts";
 import { instructionsExtension, storeInstructions } from "./instructions.ts";
-import { skillsExtension, storeSkills } from "./skills.ts";
+import { buildSkillsExtension, type ConversationSkillAccess, parseGitHubSkillUrl, SkillsStore, storeSkills, unionSkills } from "./skills.ts";
+import { runnerSkillsRoute, skillsRoute } from "./skills/routes.ts";
 import { applyForget, FORGOTTEN, type ForgetRequest, planForget, threadConversations } from "./memory/erase.ts";
 import { MemoryStore } from "./memory/store.ts";
 import { deployExtension } from "./deploy/extension.ts";
@@ -1236,6 +1237,8 @@ export class AgentDO extends DurableObject<Env> {
 	private background!: BackgroundHelpers;
 	private jobs!: Jobs;
 	private readonly prs: PullRequests;
+	/** Hybrid skills store (SQLite + bidirectional workspace sync, src/skills/). */
+	private readonly skillsStore: SkillsStore;
 	/** The projects the user added (src/projects/); the open one is the main chat's. */
 	private readonly projects: Projects;
 	private readonly sessions: Sessions;
@@ -1346,6 +1349,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.pairings = new Pairings(ctx.storage.kv);
 		this.usage = new UsageLedger(ctx.storage);
 		this.agents = new Agents(ctx.storage);
+		this.skillsStore = new SkillsStore(ctx.storage);
 		this.drafts = new AgentDrafts(ctx.storage.kv);
 		this.conversations = new Conversations({
 			storage: ctx.storage,
@@ -1524,14 +1528,21 @@ export class AgentDO extends DurableObject<Env> {
 			this.approvalsOn = approvals !== undefined;
 			const webTools = webExtension(web ?? evalWeb(env.EVAL_WEB_URL, ctx.id.name ?? "root") ?? webAccess(env));
 			// Where the primary's workspace is, as the agent should name it (a runner may sync another folder than ~/workspace).
-			const workspace = () => {
-				const first = this.workspaceMachines()[0]?.runnerId;
-				const primary = first === undefined ? undefined : ctx.storage.kv.get<RunnerHello>(`runner-hello:${first}`);
-				return primary === undefined ? `~/${WORKSPACE_FOLDER}` : shownPath(workspacePath(primary), primary.home);
-			};
+			const workspace = () => this.workspaceShown();
 			// An agent whose "Share my USER.md" is off, and the helpers and readers working for it, go without (§18.10).
 			const instructions = instructionsExtension(ctx.storage.kv, workspace, (conversationId) => this.sharesUserMd(conversationId));
-			const skills = skillsExtension(ctx.storage.kv, () => this.workspaceMachines().map((t) => t.runnerId), [CLOUD_RUNNER], workspace);
+			const skills = buildSkillsExtension({
+				store: () => this.skillsStore,
+				accessFor: (conversationId) => this.skillsAccessFor(conversationId),
+				workspace,
+				onChanged: () => this.nudgeSkillsSync(),
+				onDeleted: (slug) => this.agents.removeSkill(slug),
+				onAgentCreatedSkill: (conversationId, slug) => this.assignSkillToAgent(conversationId, slug),
+				approvalsEnabled: () => this.approvalsOn,
+				isUntrusted: (conversationId) => this.ctx.storage.kv.get<UntrustedRun>(untrustedRunKey(conversationId as unknown as number)) !== undefined,
+				approveImport: (conversationId, taskId, what, detail, digest, context) => this.approveSkillImport(conversationId, taskId, what, detail, digest, context),
+				githubOptions: (url) => this.githubSkillOptions(url),
+			});
 			const machine = machineExtension(
 				(runnerId) => ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`),
 				() => {
@@ -2037,7 +2048,7 @@ export class AgentDO extends DurableObject<Env> {
 				const listed = allow === undefined ? undefined : [...picked.flatMap((each) => (each.extension.tools ?? []).filter((tool) => (each.with !== undefined ? kept(tool) : allow.has(tool.name)))), ...(profileTools.tools ?? []), ...(commsTools.tools ?? [])];
 				const tools = !scout
 					? listed
-					: (listed ?? [...picked.flatMap((each) => each.extension.tools ?? []), ...(profileTools.tools ?? []), ...(commsTools.tools ?? [])]).filter((tool) => tool.name !== "ask_main");
+					: (listed ?? [...picked.flatMap((each) => each.extension.tools ?? []), ...(profileTools.tools ?? []), ...(commsTools.tools ?? [])]).filter((tool) => tool.name !== "ask_main" && tool.name !== "manage_skill");
 				return {
 					model: spec.model,
 					...(spec.thinkingLevel === undefined ? {} : { thinkingLevel: spec.thinkingLevel as ThinkingLevel }),
@@ -2438,6 +2449,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (url.pathname.startsWith("/runner/workspace/") && request.method === "GET") return this.serveWorkspace(url.pathname.slice("/runner/workspace/".length));
 		if (url.pathname.startsWith("/runner/project/")) return this.serveProjectToken(request, url.pathname.slice("/runner/project/".length), url);
 		if (url.pathname === "/runner/media" && request.method === "POST") return this.answerMedia(request, url);
+		if (url.pathname === "/runner/skills" || url.pathname.startsWith("/runner/skills/")) return this.answerRunnerSkills(request, url);
 		if (url.pathname.startsWith("/runner/media/") && request.method === "GET") {
 			if (this.media === undefined) return new Response("notes media is not configured", { status: 404 });
 			return this.media.serve(url.pathname.slice("/runner/media/".length));
@@ -2534,6 +2546,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (url.pathname === "/conversations" || url.pathname.startsWith("/conversations/")) return await this.conversationsRoute(request, url);
 			if (url.pathname === "/agents" || url.pathname.startsWith("/agents/")) return await this.agentsRoute(request, url);
+			if (url.pathname === "/skills" || url.pathname.startsWith("/skills/")) return await this.handleSkillsRoute(request, url);
 			if (request.method === "GET" && url.pathname === "/wait") {
 				const id = url.searchParams.get("submission");
 				const submission = id ? await this.harness.submission(id as never, context) : undefined;
@@ -2922,7 +2935,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (rest === "" || rest === "/") {
 				// With what the New agent form offers here: the tools this deployment has (in AGENT_EXTENSIONS' order).
 				// `connectors`: the servers an agent may be given (§18.3), when connectors are on.
-				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), plugins: this.plugins?.choices() ?? [], connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [], imageModels: this.baseImageMakers.map((maker) => maker.id), defaultImageModels: this.baseImageMakers.filter((maker) => maker.default !== false).map((maker) => maker.id) });
+				if (request.method === "GET") return Response.json({ agents: this.agents.list().map((record) => this.withToday(record)), offered: this.agentOffered(), plugins: this.plugins?.choices() ?? [], connectors: this.connectorsEnabled ? this.mcpServers().map((server) => server.name) : [], skills: this.skillsStore.listSummaries(), imageModels: this.baseImageMakers.map((maker) => maker.id), defaultImageModels: this.baseImageMakers.filter((maker) => maker.default !== false).map((maker) => maker.id) });
 				if (request.method === "POST") {
 					const body = (await request.json().catch(() => ({}))) as AgentInput & { requestId?: unknown };
 					return Response.json(this.withToday(await this.createAgent(body, typeof body.requestId === "string" ? body.requestId : undefined)), { status: 201 });
@@ -3238,6 +3251,191 @@ export class AgentDO extends DurableObject<Env> {
 		const record = agentId === undefined ? undefined : this.agents.get(agentId);
 		// A scout's never (`agentScout`), whatever its switch says.
 		return agentId === undefined || ((record?.shareUserMd ?? true) && !this.agentScout(record));
+	}
+
+	/** Where the primary's workspace is, as the agent should name it (`~/workspace` unless the primary syncs another). */
+	private workspaceShown(): string {
+		const first = this.workspaceMachines()[0]?.runnerId;
+		const primary = first === undefined ? undefined : this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${first}`);
+		return primary === undefined ? `~/${WORKSPACE_FOLDER}` : shownPath(workspacePath(primary), primary.home);
+	}
+
+	/**
+	 * Legacy runner-reported skill summaries (only from older runners without `skillsSync`), excluding EVERY slug already
+	 * managed in SQLite (live, private, or tombstoned) so private or deleted skills never leak back into prompts.
+	 */
+	private legacySkills() {
+		const legacyRunners = this.workspaceMachines()
+			.map((t) => t.runnerId)
+			.filter((id) => this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${id}`)?.skillsSync !== true);
+		const fallback = this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${CLOUD_RUNNER}`)?.skillsSync === true ? [] : [CLOUD_RUNNER];
+		const raw = unionSkills(this.ctx.storage.kv, legacyRunners, fallback);
+		if (raw === undefined || raw.length === 0) return raw;
+		const managed = this.skillsStore.allKnownSlugsLower();
+		const filtered = raw.filter((s) => {
+			const slug = s.file.slice(`${SKILLS_DIR}/`.length).replace(/\/SKILL\.md$/i, "").toLowerCase();
+			return !managed.has(slug);
+		});
+		return filtered.length > 0 ? filtered : undefined;
+	}
+
+	/**
+	 * Per-conversation skill access:
+	 * - Scouts and watch-woken plugin jobs NEVER see global/shared skills: scouts see only explicitly selected skills,
+	 *   and cannot manage skills.
+	 * - Dedicated agents respect `skillMode` ("shared" | "selected" | "none") and `skills`.
+	 * - Helpers inherit their parent agent's skills (never gaining `manage_skill`).
+	 * - Main, threads, and coding sessions see all shared skills (plus any legacy runner-only skills); temp chats cannot manage skills.
+	 */
+	private skillsAccessFor(conversationId: ConversationId): ConversationSkillAccess {
+		if (isPluginGate(this.jobs?.ofConversation(conversationId)?.gate)) {
+			return { skills: [], canManage: false, hasMachine: false, disabled: true };
+		}
+		const allLive = this.skillsStore.list();
+		const agentId = this.agentCaps?.agentFor(conversationId);
+		if (agentId !== undefined) {
+			const record = this.agents.live(agentId);
+			const scout = this.agentScout(record);
+			const isHelper = record !== undefined && record.conversationId !== (conversationId as unknown as number);
+			const hasMachine = !scout && (record?.extensions.includes("coding-tools") ?? false);
+			const canManage = !scout && !isHelper;
+			if (scout) {
+				if (record?.skillMode !== "selected" || !record.skills || record.skills.length === 0) {
+					return { skills: [], canManage: false, hasMachine: false, disabled: true };
+				}
+				const picked = new Set(record.skills);
+				const assigned = allLive.filter((s) => picked.has(s.slug));
+				return { skills: assigned, canManage: false, hasMachine: false, disabled: assigned.length === 0 };
+			}
+			const mode = record?.skillMode ?? "shared";
+			if (mode === "none") return { skills: [], canManage, manageScoped: true, hasMachine, disabled: true };
+			if (mode === "selected") {
+				const picked = new Set(record?.skills ?? []);
+				return { skills: allLive.filter((s) => picked.has(s.slug)), canManage, manageScoped: true, hasMachine };
+			}
+			return { skills: allLive.filter((s) => s.shared), legacy: this.legacySkills(), canManage, hasMachine };
+		}
+		const conv = this.conversations.row(conversationId as unknown as number);
+		const isRoot = conversationId === this.root?.id;
+		const isTemp = conv?.kind === "temp";
+		const isChild = !isRoot && conv === undefined;
+		return {
+			skills: allLive.filter((s) => s.shared),
+			legacy: this.legacySkills(),
+			canManage: !isTemp && !isChild,
+			hasMachine: true,
+		};
+	}
+
+	/** When a `"selected"`-mode agent saves a brand-new skill (approved by user), attach it to that agent so it can read it. */
+	private assignSkillToAgent(conversationId: ConversationId, slug: string): void {
+		const agentId = this.agentCaps?.agentFor(conversationId);
+		if (!agentId) return;
+		const record = this.agents.live(agentId);
+		if (!record || record.skillMode !== "selected" || this.agentScout(record)) return;
+		const current = record.skills ?? [];
+		if (current.includes(slug)) return;
+		this.agents.update(record.id, {
+			...record,
+			face: record.face,
+			notes: undefined,
+			skills: [...current, slug],
+			tools: record.tools,
+			connectors: record.connectors,
+			thinkingLevel: record.thinkingLevel,
+			pausedReason: record.pausedReason,
+		});
+	}
+
+	/** Nudge every connected personal workspace runner that supports `skillsSync` to sync with `/runner/skills`. */
+	private nudgeSkillsSync(exceptRunnerId?: string): void {
+		const frame = JSON.stringify({ type: "skills-sync" } satisfies SkillsSyncFrame);
+		for (const machine of this.workspaceMachines()) {
+			if (machine.runnerId === exceptRunnerId) continue;
+			const link = this.link(machine.runnerId);
+			if (link?.alive && link.hello?.skillsSync === true) {
+				try {
+					link.socket.send(frame);
+				} catch {
+					// Runner disconnected mid-send; it will sync on reconnect.
+				}
+			}
+		}
+	}
+
+	/**
+	 * Ask user approval on a card before installing an agent-requested GitHub skill import. Fails closed when approvals
+	 * are disabled, checks unattended/watch-woken restrictions unconditionally, binds approval to `digest`, and carries
+	 * untrusted-run attribution.
+	 */
+	private async approveSkillImport(
+		conversationId: ConversationId,
+		taskId: string,
+		what: string,
+		detail: string,
+		digest: string,
+		context: Context,
+	): Promise<"approved" | "denied" | "timed-out"> {
+		if (!this.approvalsOn) return "denied";
+		if (this.jobs?.ofConversation(conversationId) !== undefined || (await this.unattended(conversationId)) || (await this.watchWoken(String(conversationId)))) {
+			return "denied";
+		}
+		const existing = this.approvals.find(taskId);
+		// On replay after restart, if the fetched package's digest differs from the originally approved card, refuse!
+		if (existing !== undefined && existing.digest !== undefined && existing.digest !== digest) {
+			return "denied";
+		}
+		const agentId = this.agentCaps?.agentFor(conversationId);
+		const untrusted = (await this.untrustedRun(conversationId)) !== undefined;
+		return this.approvals.ask(taskId, String(conversationId), what, detail, context, {
+			digest,
+			...(agentId ? { agentId } : {}),
+			...(untrusted ? { untrusted: true as const } : {}),
+		});
+	}
+
+	private async githubSkillOptions(rawUrl: string): Promise<{ token?: string }> {
+		if (!this.github || !rawUrl) return {};
+		try {
+			const parsed = parseGitHubSkillUrl(rawUrl);
+			// Only attach the user's GitHub App token when the repo owner is one of their configured App accounts.
+			const configured = appAccounts(this.env.GITHUB_APP_ACCOUNTS).accounts ?? [];
+			if (configured.length === 0 || !configured.some((acct) => acct.login.toLowerCase() === parsed.owner.toLowerCase())) {
+				return {};
+			}
+			const token = await this.github.installationToken(parsed.owner).catch(() => undefined);
+			return token ? { token } : {};
+		} catch {
+			return {};
+		}
+	}
+
+	private handleSkillsRoute(request: Request, url: URL): Promise<Response> {
+		return skillsRoute(request, url, {
+			store: this.skillsStore,
+			agents: () => this.agents.list(),
+			workspace: () => this.workspaceShown(),
+			connectedRunners: () => this.workspaceMachines().filter((m) => this.link(m.runnerId)?.alive).length,
+			onChanged: (exceptRunnerId) => this.nudgeSkillsSync(exceptRunnerId),
+			onDeleted: (slug) => this.agents.removeSkill(slug),
+			githubOptions: (rawUrl) => this.githubSkillOptions(rawUrl),
+		});
+	}
+
+	/** A runner's hybrid skills sync request (`/runner/skills`), verified with its Bearer token (personal machines only). */
+	private async answerRunnerSkills(request: Request, url: URL): Promise<Response> {
+		const runnerId = url.searchParams.get("runner") ?? DEFAULT_RUNNER;
+		const token = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
+		if ((await this.tokens.verify(runnerId, token)) === undefined) return new Response("unauthorized runner", { status: 401 });
+		if (!this.tokens.caps(runnerId).workspace) return new Response("this machine does not sync the workspace", { status: 403 });
+		return runnerSkillsRoute(
+			request,
+			url,
+			runnerId,
+			this.skillsStore,
+			(except) => this.nudgeSkillsSync(except),
+			(slug) => this.agents.removeSkill(slug),
+		);
 	}
 
 	/**
@@ -3888,6 +4086,12 @@ export class AgentDO extends DurableObject<Env> {
 			held: except !== undefined && this.agentScout(this.agents.get(except)),
 			hasModel: (model: ModelRef) => this.registry?.getModel(model.provider, model.modelId) !== undefined,
 			connectors: () => this.mcpServers().map((server) => server.name),
+			skills: () => [
+				...new Set([
+					...this.skillsStore.list().map((s) => s.slug),
+					...(this.legacySkills() ?? []).map((s) => s.file.slice(`${SKILLS_DIR}/`.length).replace(/\/SKILL\.md$/i, "")),
+				]),
+			],
 			// Main's name too, once the user has given it one: an agent can't take it.
 			nameTaken: (name: string) => this.agents.list().some((agent) => agent.id !== except && agent.name.toLowerCase() === name.toLowerCase()) || this.conversations.mainName()?.toLowerCase() === name.toLowerCase(),
 			gateProblem: (gate: Gate, extensions: readonly string[], schedule: Schedule) => gateProblem(gate, this.github, { plugins: this.plugins, schedule, agent: extensions }),
@@ -4109,6 +4313,7 @@ export class AgentDO extends DurableObject<Env> {
 						// Left as they are: the agent may write its own at any time.
 						notes: undefined,
 						extensions: current.extensions.filter((name) => !unknown.includes(name)),
+						skills: current.skills,
 						tools: current.tools,
 						connectors: current.connectors,
 						thinkingLevel: modelGone ? undefined : current.thinkingLevel,
@@ -4981,7 +5186,16 @@ export class AgentDO extends DurableObject<Env> {
 				await this.jobs.runnerConnected(runnerId).catch((error: unknown) => console.error(`scheduled jobs: ${String(error)}`));
 				// Work held for a relayed model: any machine of the user's may relay it now.
 				if (this.tokens.caps(runnerId).relay) await this.agentCaps.machineConnected().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
-				if (this.tokens.caps(runnerId).workspace) void this.captures.flush().catch((error: unknown) => console.error(`capture: ${String(error)}`));
+				if (this.tokens.caps(runnerId).workspace) {
+					void this.captures.flush().catch((error: unknown) => console.error(`capture: ${String(error)}`));
+					if (frame.skillsSync === true) {
+						try {
+							socket.send(JSON.stringify({ type: "skills-sync" } satisfies SkillsSyncFrame));
+						} catch {
+							// Ignore if closed.
+						}
+					}
+				}
 			}
 			return;
 		}
@@ -4990,7 +5204,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (frame.type === "notes-report") return this.notesReported(runnerId, frame);
 		// Only a machine allowed to change the standing instructions; a revoked one has no capabilities left.
 		if (frame.type === "instructions") return void (this.tokens.caps(runnerId).instructions && storeInstructions(this.ctx.storage.kv, runnerId, frame));
-		if (frame.type === "skills") return storeSkills(this.ctx.storage.kv, runnerId, frame);
+		// Upgraded runners with `skillsSync: true` sync via `/runner/skills`; ignore their legacy metadata-only frames.
+		if (frame.type === "skills") return void (this.tokens.caps(runnerId).workspace && attachment.hello?.skillsSync !== true && storeSkills(this.ctx.storage.kv, runnerId, frame));
 		// Only the cloud machine answers for its own notes.
 		if (frame.type === "notes-flushed") {
 			const { type: _type, id, ...answer } = frame;

@@ -8,7 +8,7 @@ import { useApp } from "../../store/hooks.ts";
 import { type SettingsSection, useRoute } from "../../store/route.ts";
 import { pluginsQuery } from "./types.ts";
 
-export const SECTION_NAMES: Record<SettingsSection, string> = { general: "General", connectors: "Connectors", approvals: "Git", token: "Access token", integration: "Connectors" };
+export const SECTION_NAMES: Record<SettingsSection, string> = { general: "General", skills: "Skills", connectors: "Connectors", approvals: "Git", token: "Access token", integration: "Connectors" };
 
 /** The section Settings last showed: kept while a page is drawn over it (a diff), which comes back to it on closing. */
 let last: { section: SettingsSection; plugin?: string } = { section: "general" };

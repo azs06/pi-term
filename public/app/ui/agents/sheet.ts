@@ -145,13 +145,16 @@ export function setImageGenField(key: number, enabled: boolean): void {
 	}));
 }
 
-/** Update extensions; disabling `images` also clears provider-paired image generation so the switch stays in sync. */
+/** Update extensions; disabling `images` also clears provider-paired image generation, and enabling a scout plugin switches `skillMode` off `"shared"`. */
 export function setExtensionsField(key: number, extensions: string[]): void {
+	const pluginIds = ((queryClient.getQueryData(agentsQuery.queryKey)?.plugins as { id?: string }[] | undefined) ?? []).map((p) => p.id).filter(Boolean);
+	const isScoutNow = extensions.some((ext) => pluginIds.includes(ext));
 	change(key, (sheet) => ({
 		fields: {
 			...sheet.fields,
 			extensions,
 			...(!extensions.includes("images") && sheet.fields.imageGen !== null ? { imageGen: null } : {}),
+			...(isScoutNow && sheet.fields.skillMode === "shared" ? { skillMode: "none" } : {}),
 		},
 		...(!extensions.includes("images") ? { stashedImageGen: undefined } : {}),
 	}));
@@ -235,6 +238,8 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 		// Main's proposal, prefilled (agentFormFields reads it as a record); Create agent answers its card.
 		const proposal = target.approval as Proposal;
 		const fields = agentFormFields(proposal.agent);
+		const pluginIds = ((queryClient.getQueryData(agentsQuery.queryKey)?.plugins as { id?: string }[] | undefined) ?? []).map((p) => p.id).filter(Boolean);
+		if (fields.extensions.some((ext: string) => pluginIds.includes(ext)) && fields.skillMode === "shared") fields.skillMode = "none";
 		sheet = { key, mode: "new", proposal, ...(proposal.agent?.brief ? { proposalBrief: proposal.agent.brief } : {}), fields, pristine: fields, errors: {}, busy: unknown, picking: false, top };
 	} else if (target.mode === "settings" && target.agentId === MAIN_ID) {
 		// Main's page: what it has is on its row, so nothing is read; until the rows come (a link opened cold), it waits for

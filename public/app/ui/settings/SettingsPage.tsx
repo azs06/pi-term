@@ -24,12 +24,14 @@ import { DeploySection } from "./Deploys.tsx";
 import { MachinesSection } from "./Machines.tsx";
 import { DevicesSection } from "./Devices.tsx";
 import { IntegrationPage, IntegrationsGroup, IntegrationsProvider, reloadIntegrations } from "./Integrations.tsx";
-import { connectorsQuery, type IntegrationNotice, pluginsQuery } from "./types.ts";
+import { SkillsSection } from "./SkillsSection.tsx";
+import { connectorsQuery, type IntegrationNotice, pluginsQuery, skillsQuery } from "./types.ts";
 import { useSettingsAt } from "./where.ts";
 
 /** The sections the tabs pick between (a built-in connector's page is Connectors'; the token is a phone's only). */
 const SECTIONS: [SettingsSection, string][] = [
 	["general", "General"],
+	["skills", "Skills"],
 	["connectors", "Connectors"],
 	["approvals", "Git"],
 ];
@@ -56,7 +58,9 @@ export function SettingsPage() {
 	const ready = useApp((s) => shown && s.session.connected);
 	const plugins = useQuery(pluginsQuery(ready));
 	const connectors = useQuery(connectorsQuery(ready));
+	const skillsRes = useQuery(skillsQuery(ready));
 	const count = connectors.data?.servers.length ?? 0;
+	const skillCount = skillsRes.data?.skills.length ?? 0;
 	const plugin = section === "integration" ? plugins.data?.plugins.find((each) => each.id === shownPlugin) : undefined;
 
 	const openIntegration = (id: string) => {
@@ -126,6 +130,7 @@ export function SettingsPage() {
 		if (!shown) return;
 		const back = () => {
 			if (document.visibilityState !== "visible") return;
+			if (section === "skills") void queryClient.invalidateQueries({ queryKey: qk.skills });
 			if (section === "connectors") void queryClient.invalidateQueries({ queryKey: qk.connectors });
 			if (section === "connectors" || section === "integration") void reloadIntegrations();
 		};
@@ -196,6 +201,13 @@ export function SettingsPage() {
 									Agent
 								</h2>
 								<div id="settings-agent" className="settings-card">
+									<button type="button" className="setting setting-link" data-page="skills" onClick={() => goTo(settingsHash("skills"))}>
+										<span className="setting-text">Skills</span>
+										<span id="settings-skills-count" className="setting-value">
+											{skillCount > 0 ? String(skillCount) : ""}
+										</span>
+										{CHEVRON}
+									</button>
 									<button type="button" className="setting setting-link" data-page="connectors" onClick={() => goTo(settingsHash("connectors"))}>
 										<span className="setting-text">Connectors</span>
 										<span id="settings-connectors-count" className="setting-value">
@@ -274,6 +286,7 @@ export function SettingsPage() {
 						</section>
 					</aside>
 					{/* Shown once the list names one: a build with none looks as if there were no such group */}
+					<SkillsSection open={ready} />
 					<IntegrationsGroup />
 					<ConnectorsSection open={ready} />
 					<section id="integration-page" className="integration-page" data-page="integration">
