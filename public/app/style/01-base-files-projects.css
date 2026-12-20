@@ -1392,10 +1392,6 @@ a.side-row.session-link[aria-current="page"] {
 .project-card .changed-tree {
 	--trees-bg-override: var(--color-surface);
 }
-.repo-changes-box .changed-tree {
-	--color-surface: var(--color-canvas);
-	--trees-bg-override: var(--color-canvas);
-}
 .git-more {
 	font: var(--type-small);
 	color: var(--color-text-muted);
@@ -1786,15 +1782,66 @@ a.side-row.session-link[aria-current="page"] {
 	border: 1px solid var(--color-success-border);
 	color: var(--color-success);
 }
-.repo-changes-box {
+.repo-changes-link {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	width: 100%;
 	padding: var(--space-1-5) var(--space-2);
 	border-radius: var(--radius-md);
-	background: var(--color-canvas);
+	background: var(--color-fill);
 	border: 1px solid var(--color-border-subtle);
-	overflow: hidden;
+	color: var(--color-text);
+	font: var(--type-label-xs);
+	cursor: pointer;
+	transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
 }
-.repo-changes-box .git-more {
-	padding: var(--space-1) var(--space-1-5) var(--space-0-5);
+.repo-changes-link:hover {
+	background: var(--color-fill-hover);
+	border-color: var(--color-border-hover);
+}
+.repo-changes-link:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: 2px;
+}
+.repo-changes-stats {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	font-size: var(--font-size-12);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+.repo-stat-modified,
+.repo-stat-renamed {
+	color: var(--color-warning-mark);
+}
+.repo-stat-added,
+.repo-stat-untracked {
+	color: var(--color-success);
+}
+.repo-stat-deleted {
+	color: var(--color-danger);
+}
+.repo-stat-more {
+	color: var(--color-text-muted);
+}
+.repo-changes-cta {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-0-5);
+	color: var(--color-text-muted);
+	font: var(--type-label-xs);
+	flex: none;
+}
+.repo-changes-cta .icon {
+	width: var(--icon-size-sm);
+	height: var(--icon-size-sm);
+}
+.repo-changes-link:hover .repo-changes-cta {
+	color: var(--color-text);
 }
 .repo-count {
 	margin-left: auto;

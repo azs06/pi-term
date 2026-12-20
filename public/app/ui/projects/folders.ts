@@ -5,9 +5,9 @@
  */
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
-import type { BrowseFile, BrowseFolder, BrowseRoots } from "../../store/projects.ts";
+import type { BrowseFile, BrowseFolder, BrowseRoots, Repo } from "../../store/projects.ts";
 import { authHeaders } from "../../store/queries.ts";
-import { type BrowseEntry, type BrowseRoot, findReadme, mediaKind, owningRoot, rootKey, trimSlash } from "./files.ts";
+import { type BrowseEntry, type BrowseRoot, findReadme, mediaKind, owningRoot, pickRepoChangeFocus, rootKey, trimSlash } from "./files.ts";
 
 export type FileBody =
 	| { kind: "pick" }
@@ -58,6 +58,10 @@ export type FilesStore = {
 	body: FileBody;
 	readme?: ReadmeState;
 	filter: string;
+	/** Filter the file tree to only paths with uncommitted git changes. */
+	changedOnly: boolean;
+	/** For a changed file in the right pane: show its git diff or its full file body. */
+	fileView: "file" | "diff";
 };
 
 export const files = createStore<FilesStore>(() => ({
@@ -69,6 +73,8 @@ export const files = createStore<FilesStore>(() => ({
 	dirs: {},
 	body: { kind: "pick" },
 	filter: "",
+	changedOnly: false,
+	fileView: "file",
 }));
 
 /** DOM refs used for focus management and refresh button wiring in Bar.tsx. */
@@ -268,6 +274,8 @@ export async function loadTree(): Promise<void> {
 				facts: undefined,
 				body: { kind: "pick" },
 				readme: undefined,
+				changedOnly: false,
+				fileView: "file",
 			});
 			return;
 		}
@@ -306,6 +314,7 @@ export async function loadTree(): Promise<void> {
 			dirs: machineChanged ? {} : prevState.dirs,
 			selection,
 			readme: machineChanged || selection.kind !== "dir" ? undefined : prevState.readme,
+			...(machineChanged ? { changedOnly: false, fileView: "file" as const } : {}),
 			...(keepOpenFile ? {} : { path: undefined, facts: undefined, body: { kind: "pick" } }),
 		});
 
@@ -421,7 +430,11 @@ export function openFolder(rawPath: string, { switchPhoneView = false, focusHead
 	void loadDir(path);
 }
 
-export async function openFile(rawPath: string, factsOverride?: FileFacts, { focusHeader = false } = {}): Promise<void> {
+export async function openFile(
+	rawPath: string,
+	factsOverride?: FileFacts,
+	{ focusHeader = false, preferDiff = false, keepPhoneTree = false } = {},
+): Promise<void> {
 	const path = trimSlash(rawPath);
 	const seq = ++fileSeq;
 	const gen = generation;
@@ -435,7 +448,8 @@ export async function openFile(rawPath: string, factsOverride?: FileFacts, { foc
 			path,
 			facts,
 			body: media ? { kind: "media", path, media } : { kind: "note", text: "Loading…" },
-			view: "file",
+			fileView: preferDiff ? "diff" : "file",
+			...(keepPhoneTree ? { view: "tree" } : { view: "file" }),
 		}),
 	);
 	if (focusHeader) filesPath.current?.focus();
@@ -452,6 +466,43 @@ export async function openFile(rawPath: string, factsOverride?: FileFacts, { foc
 
 export function setFilter(filter: string): void {
 	files.setState({ filter });
+}
+
+export function setChangedOnly(changedOnly: boolean): void {
+	files.setState({ changedOnly });
+}
+
+export function setFileView(fileView: "file" | "diff"): void {
+	files.setState({ fileView });
+}
+
+/**
+ * Focus a git repository in the Files tree after navigating from its changes link:
+ * collapses unrelated folders inside that repo, auto-expands ancestor folders of changes,
+ * and selects the first changed file in diff view.
+ */
+export function focusRepoChanges(repoPath: string, repos: readonly Repo[]): boolean {
+	const s = files.getState();
+	const plan = pickRepoChangeFocus(repoPath, s.roots, repos);
+	if (!plan) return false;
+
+	// Clear previously expanded subdirectories under this repo so unchanged sibling folders stay collapsed.
+	const targetPrefix = plan.targetDir === "/" ? "/" : `${plan.targetDir}/`;
+	const nextExpanded: Record<string, true> = {};
+	for (const key of Object.keys(s.expanded)) {
+		if (!key.startsWith(targetPrefix)) nextExpanded[key] = true;
+	}
+	for (const dir of plan.expandDirs) nextExpanded[dir] = true;
+
+	files.setState({ expanded: nextExpanded, filter: "", changedOnly: false });
+	for (const dir of plan.expandDirs) void loadDir(dir);
+
+	if (plan.selectedFile) {
+		void openFile(plan.selectedFile, undefined, { preferDiff: true, keepPhoneTree: true });
+	} else {
+		openFolder(plan.targetDir);
+	}
+	return true;
 }
 
 export function backToFolders(): void {

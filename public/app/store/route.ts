@@ -199,6 +199,7 @@ function tabHash(name: Tab | undefined): string {
 	const kind = (parseRoute(location.hash, KNOWN) as ChatRoute).kind;
 	if (name === "settings") return kind === "settings" ? location.hash : settingsHash("general");
 	if (name === "agent-page" && kind === "agent-page") return location.hash;
+	if (name === "files" && readRoute().name === "files") return location.hash;
 	const { projectShown } = app.getState().ui;
 	if (name === "project" && projectShown) return projectHash(projectShown);
 	if (name && name !== "agent" && name !== "agent-page" && name !== "project") return `#${name}`;

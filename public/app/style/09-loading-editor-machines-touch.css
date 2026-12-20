@@ -1012,6 +1012,135 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	color: var(--color-text-muted);
 }
 
+/* Git change highlights, inline filter toggle, and inline diff container in FilesPanel */
+.files-search.has-changes input {
+	padding-right: var(--size-56);
+}
+.files-changed-toggle {
+	position: absolute;
+	right: var(--space-1);
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	height: var(--size-22);
+	padding: 0 var(--space-1-5);
+	border-radius: var(--radius-sm);
+	border: 1px solid var(--color-border-subtle);
+	background: var(--color-fill);
+	color: var(--color-text-muted);
+	font: var(--type-code-sm);
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+	transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.files-changed-toggle:hover {
+	background: var(--color-fill-hover);
+	border-color: var(--color-border-hover);
+	color: var(--color-text);
+}
+.files-changed-toggle.is-on {
+	background: var(--color-warning-bg);
+	border-color: var(--color-warning-border-hover);
+	color: var(--color-warning-mark);
+}
+.files-changed-toggle:focus-visible {
+	outline: var(--focus-ring-width) solid var(--color-focus);
+	outline-offset: 1px;
+}
+.files-changed-dot {
+	width: var(--size-6);
+	height: var(--size-6);
+	border-radius: var(--radius-full);
+	background: var(--color-warning-mark);
+	flex: none;
+}
+.files-node.is-git-modified:not(.is-active) .files-node-name,
+.files-node.is-git-renamed:not(.is-active) .files-node-name,
+.files-dir-btn.is-git-modified .files-dir-label,
+.files-dir-btn.is-git-renamed .files-dir-label {
+	color: var(--color-warning-mark);
+}
+.files-node.is-git-added:not(.is-active) .files-node-name,
+.files-node.is-git-untracked:not(.is-active) .files-node-name,
+.files-dir-btn.is-git-added .files-dir-label,
+.files-dir-btn.is-git-untracked .files-dir-label {
+	color: var(--color-success);
+}
+.files-node.is-git-deleted:not(.is-active) .files-node-name,
+.files-dir-btn.is-git-deleted .files-dir-label {
+	color: var(--color-danger);
+}
+.files-git-tag {
+	flex: none;
+	margin-left: auto;
+	padding-left: var(--space-1);
+	font: var(--type-code-sm);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+.files-git-tag.is-modified,
+.files-git-tag.is-renamed {
+	color: var(--color-warning-mark);
+}
+.files-git-tag.is-added,
+.files-git-tag.is-untracked {
+	color: var(--color-success);
+}
+.files-git-tag.is-deleted {
+	color: var(--color-danger);
+}
+.files-node.is-active .files-git-tag {
+	color: var(--color-on-selected);
+}
+.files-git-dot {
+	flex: none;
+	margin-left: auto;
+	width: var(--size-6);
+	height: var(--size-6);
+	border-radius: var(--radius-full);
+}
+.files-git-dot.is-modified,
+.files-git-dot.is-renamed {
+	background: var(--color-warning-mark);
+}
+.files-git-dot.is-added,
+.files-git-dot.is-untracked {
+	background: var(--color-success);
+}
+.files-git-dot.is-deleted {
+	background: var(--color-danger);
+}
+.files-node.is-active .files-git-dot {
+	background: var(--color-on-selected);
+}
+.files-git-pill {
+	padding: var(--space-0-5) var(--space-1-5);
+	border-radius: var(--radius-xs);
+	font: var(--type-label-xs);
+	font-weight: 500;
+}
+.files-git-pill.is-modified,
+.files-git-pill.is-renamed {
+	background: var(--color-warning-bg);
+	border: 1px solid var(--color-warning-border);
+	color: var(--color-warning-mark);
+}
+.files-git-pill.is-added,
+.files-git-pill.is-untracked {
+	background: var(--color-success-bg);
+	border: 1px solid var(--color-success-border);
+	color: var(--color-success);
+}
+.files-git-pill.is-deleted {
+	background: var(--color-danger-bg);
+	border: 1px solid var(--color-danger-border);
+	color: var(--color-danger);
+}
+.files-diff-view {
+	padding-bottom: env(safe-area-inset-bottom);
+}
+
 /*
  * Forced colours drop backgrounds and shadows, so what is current or picked takes a system outline (in :where(), so a
  * focus ring still wins); selects and checks go back to the system's own, which keep their arrow and tick.
