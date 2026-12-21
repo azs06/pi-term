@@ -491,6 +491,7 @@ export function untrustedCall(
 		if (args.action === "unshare") return { what: "Make an app private", detail: `${name}: its public link stops working` };
 		if (args.action === "preview") return { what: "Preview an app", detail: `${name}: creates a 30-minute link anyone with it can open without signing in` };
 		if (args.action === "demo") return { what: "Publish a demo", detail: `${name}: uploads ${String(args.folder ?? "?")} as a new version` };
+		if (typeof args.folder === "string" && args.folder !== "") return { what: "Publish an app", detail: `${name}: uploads ${args.folder} from the machine as a new version; own-origin file links in its files are bundled too` };
 		const fileNames = args.files !== null && typeof args.files === "object" ? Object.keys(args.files) : [];
 		const assetEntries =
 			args.assets !== null && typeof args.assets === "object"
