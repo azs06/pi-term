@@ -11,9 +11,13 @@ const MISTRAL_5_NANO_ID = "mistral-5-nano";
 export function mistralWithV5(): ReturnType<typeof mistralProvider> {
 	const provider = mistralProvider();
 	const models = provider.getModels();
-	const base = models.find((each) => each.id === "mistral-large-latest") ?? models[0];
+	const base = models.find((each) => each.id === "mistral-large-latest");
+	if (!base) {
+		console.error("Mistral 5 Flash/Nano: the bundled pi-ai catalog no longer lists mistral-large-latest, so they are not offered");
+		return provider;
+	}
 	const extra = [];
-	if (!models.some((each) => each.id === MISTRAL_5_FLASH_ID) && base) {
+	if (!models.some((each) => each.id === MISTRAL_5_FLASH_ID)) {
 		extra.push({
 			...base,
 			id: MISTRAL_5_FLASH_ID,
@@ -23,7 +27,7 @@ export function mistralWithV5(): ReturnType<typeof mistralProvider> {
 			cost: { input: 0.21, output: 0.6, cacheRead: 0, cacheWrite: 0 },
 		});
 	}
-	if (!models.some((each) => each.id === MISTRAL_5_NANO_ID) && base) {
+	if (!models.some((each) => each.id === MISTRAL_5_NANO_ID)) {
 		extra.push({
 			...base,
 			id: MISTRAL_5_NANO_ID,
