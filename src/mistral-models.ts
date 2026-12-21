@@ -16,7 +16,7 @@ export function mistralWithV5(): ReturnType<typeof mistralProvider> {
 		console.error("Mistral 5 Flash/Nano: the bundled pi-ai catalog no longer lists mistral-large-latest, so they are not offered");
 		return provider;
 	}
-	const extra = [];
+	const extra: (typeof base)[] = [];
 	if (!models.some((each) => each.id === MISTRAL_5_FLASH_ID)) {
 		extra.push({
 			...base,
