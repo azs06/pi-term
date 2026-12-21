@@ -36,6 +36,7 @@ import { agentsQuery } from "../../store/queries.ts";
 import { goTo } from "../../store/route.ts";
 import type { SkillSummaryItem } from "../settings/types.ts";
 import { Icon } from "../common/Icon.tsx";
+import { AgentNotesUpkeep } from "./AgentNotes.tsx";
 import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
 import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
 import { SavePill } from "../common/SavePill.tsx";
@@ -795,6 +796,7 @@ function KnowsSection({ sheet }: { sheet: Sheet }) {
 					before={sheet.theirs?.notes !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.notes || "(It cleared them.)"}</span>}
 				/>
 			)}
+			{fields.notes !== undefined && sheet.mode === "settings" && <AgentNotesUpkeep sheet={sheet} />}
 			<label className="setting agent-share">
 				<span className="setting-text">
 					<span>Share USER.md</span>
