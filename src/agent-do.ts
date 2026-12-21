@@ -2272,7 +2272,7 @@ export class AgentDO extends DurableObject<Env> {
 						return true;
 					}
 					// The caps follow a run they start (`started`), now or once the Mac is back.
-					await this.agentCaps.deliver(record, report);
+					await this.agentCaps.deliver(record, { ...report, source: "helper" });
 					return false;
 				},
 				// Its report is as far along a chain of messages between agents as the run that started it (src/agents/messages.ts).
@@ -2326,7 +2326,7 @@ export class AgentDO extends DurableObject<Env> {
 					},
 					deliver: async (agentId, work) => {
 						const record = this.agents.live(agentId);
-						return record === undefined ? "refused" : await this.agentCaps.deliver(record, work);
+						return record === undefined ? "refused" : await this.agentCaps.deliver(record, { ...work, source: "scheduled" });
 					},
 					pending: (agentId, requestId) => this.agentCaps.pending(agentId, requestId),
 					failed: (agentId, why) => this.agentCaps.checksFailed(agentId, why),
@@ -3607,8 +3607,13 @@ export class AgentDO extends DurableObject<Env> {
 		// A rerun's message was admitted, so it may be in the receiver's chat already: its deliver dedupes, and a pause
 		// since would only say it wasn't sent.
 		if (current !== undefined && admittedTo === undefined) {
+			// Paused for the day's limit: said by the limit that is reached, never as a pause someone could lift.
+			const capped = current.status === "paused" && current.pausedReason === "cap" ? (this.agentCaps.overWhy(current) ?? `${current.name} has all but spent today's limit, so it takes no more until midnight.`) : undefined;
+			if (capped !== undefined) throw new AgentInputError(`Not sent, and nothing is in its chat: ${capped}${from.id === "main" ? " The user changes limits in its settings." : " Don't send it again today."}`);
 			if (current.status === "paused") throw new AgentInputError(`${current.name} is paused${current.pausedReason === "cap" ? " for today's limit" : ""}, so it takes no messages.${from.id === "main" ? ` Resume it first${current.pausedReason === "failures" || current.pausedReason === "cap" ? " (only the user can, in its settings)" : ""}.` : " Don't send it again; say so in this chat if it matters."}`);
-			if (this.agentCaps.today(current).overLimit) throw new AgentInputError(`${current.name} is over today's limit, so it takes no messages until midnight.${from.id === "main" ? " The user can raise its limit in its settings." : " Don't send it again today."}`);
+			// By the limit that is reached: more money doesn't buy a run once the day's runs are used.
+			const over = this.agentCaps.overWhy(current);
+			if (over !== undefined) throw new AgentInputError(`Not sent, and nothing is in its chat: ${over}${from.id === "main" ? " The user changes limits in its settings." : " Don't send it again today."}`);
 		}
 		const admitted = await this.messages.admit({ requestId, from: from.id, fromName: from.name, to: current?.id ?? "main", toName: current?.name ?? "Main", conversationId: from.conversationId });
 		if ("refused" in admitted) throw new AgentInputError(admitted.refused);
@@ -3625,7 +3630,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (sender !== undefined) await this.writeReport(sender, from.conversationId, text, ref, admitted.record);
 			return "Sent to Main. It answers when it gets to it, in its own chat; if it messages you back, that comes in here.";
 		}
-		const delivered = await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${from.name}` });
+		const delivered = await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${from.name}`, source: from.id === "main" ? "main" : "agent" });
 		if (asked !== undefined) {
 			const said = asked.text.length > 80 ? `${asked.text.slice(0, 79)}…` : asked.text;
 			const back = "Its answer comes in here as its message after your turn: end your turn now, saying in a line that you asked it, and don't answer for it.";
@@ -3979,7 +3984,7 @@ export class AgentDO extends DurableObject<Env> {
 			return `Paused ${agent.name}: it starts nothing on its own until it is resumed. The user can still chat with it.`;
 		}
 		if (current.status === "active") return `${agent.name} isn't paused.`;
-		if (current.pausedReason === "cap") throw new AgentInputError(`${agent.name} is paused for today's limit: it resumes at midnight, or when the user raises the limit in its settings.`);
+		if (current.pausedReason === "cap") throw new AgentInputError(`${this.agentCaps.overWhy(current) ?? `${agent.name} has all but spent today's limit.`} Resuming it wouldn't change that: it starts again at midnight, or when the user raises that limit in its settings.`);
 		if (current.pausedReason === "failures") throw new AgentInputError(`${agent.name} was paused after its runs failed: only the user can resume it, in its settings.`);
 		this.agents.setPause(agent.id, "active", undefined);
 		this.clients.broadcastSummaries();

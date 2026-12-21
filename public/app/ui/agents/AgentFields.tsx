@@ -5,6 +5,8 @@ import {
 	agentBriefHead,
 	agentGrantRows,
 	agentGrantsNote,
+	AGENT_RUNS_NOTE,
+	agentRunsBreakdown,
 	agentRunsLine,
 	agentShellNote,
 	agentTextFolds,
@@ -388,6 +390,7 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 	if (!sheet.record) return null;
 	const agent = { ...sheet.record, ...live } as SummaryAgent & Agent;
 	const runs = agentRunsLine(agent);
+	const breakdown = agentRunsBreakdown(agent);
 
 	const usd = agent.today?.usd ?? 0;
 	const dailyUsd = agent.dailyUsd;
@@ -449,6 +452,13 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 							<div className="agent-meter-fill" data-tone={runOver ? "danger" : undefined} style={{ width: `${runOver ? 100 : ranCount > 0 ? Math.max(4, runPct) : 0}%` }}></div>
 						</div>
 					) : null}
+					{(breakdown.sources || breakdown.left || breakdown.reset) && (
+						<div className="agent-metric-foot" data-runs-breakdown>
+							{breakdown.sources && <div>{breakdown.sources}</div>}
+							{(breakdown.left || breakdown.reset) && <div>{[breakdown.left, breakdown.reset].filter(Boolean).join(" · ")}</div>}
+							{runOver && !usdOver && <div>A higher spend limit won't add runs.</div>}
+						</div>
+					)}
 				</div>
 
 				<div className="agent-metric">
@@ -815,7 +825,7 @@ function RunsSection({ sheet }: { sheet: Sheet }) {
 					<LimitField sheet={sheet} label="Daily spend" field="dailyUsd" noField="noDailyLimit" placeholder="$0.50" inputMode="decimal" />
 					<LimitField sheet={sheet} label="Daily runs" field="runsPerDay" noField="noRunLimit" placeholder="24" inputMode="numeric" />
 				</div>
-				<small className="agent-limits-note">Applies to scheduled runs only. Your messages always get a reply.</small>
+				<small className="agent-limits-note">{AGENT_RUNS_NOTE}</small>
 			</fieldset>
 			<fieldset className="agent-field agent-runs">
 				<legend className="agent-field-label">Offline fallback</legend>

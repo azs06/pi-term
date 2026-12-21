@@ -599,7 +599,7 @@ It needs a per-conversation hook in `relayProvider`, which today decides once pe
 
 **Caps.** Every agent has two:
 - `daily_usd`: the sum of `usage_calls.cost` with `agent_id = ?` since local midnight (§18.11);
-- `runs_per_day`: the number of runs started in its conversation, user turns excluded.
+- `runs_per_day`: the number of runs started in its conversation, user turns excluded. Scheduled checks, requests from Main or another agent, and background helpers' reports each take one. The day's count is also kept by who asked (`agent-run-sources:<agent>:<day>`), and `today` carries that breakdown, the runs left, which limit is reached, and the next local midnight with its time zone, so the app and a sender's refusal name the limit that is actually reached.
 
 Each can be set to none (`null`, the user's ask of 2026-10-20), on its own: one can be unlimited and the other not. An unlimited cap is above the hard ceilings and is never checked: not in the reservation, the mid-run abort, the tool block or a helper's spend watch, and it never sets the `cap` pause. Its spend and runs are still counted and shown. Omitting a cap on create still gets the default ($0.50, 24); only an explicit `null` means no limit.
 
