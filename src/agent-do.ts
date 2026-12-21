@@ -1772,6 +1772,8 @@ export class AgentDO extends DurableObject<Env> {
 							// A demo's files come up through the file uploads (src/files/shares.ts), and it is served by the demos host.
 							this.shares === undefined || !env.DEMOS_URL ? undefined : { url: env.DEMOS_URL, publish: (machine, name, folder, context) => publishDemo(env.FILES!, this.shares!, machine as DemoMachine, name, folder, context) },
 							[env.PUBLIC_URL, ...(env.FORMER_PUBLIC_URLS ?? "").split(",")].map((url) => url?.trim()).filter((url): url is string => Boolean(url)),
+							// What `publish` reads a folder on the machine through.
+							this.shares,
 						)
 					: undefined;
 			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.attributeHelper(helper, parent, context), returned: (helper, parent) => this.helperReturned(helper, parent), stopFor: (helper) => this.agentCaps.helperStop(helper) });

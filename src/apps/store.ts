@@ -70,6 +70,8 @@ const EXTRA_ASSET_TYPES: Record<string, string> = {
 	otf: "font/otf",
 };
 const REWRITABLE_TEXT = /\.(?:html|css|svg|m?js|json)$/i;
+/** Types `files` takes that are plain data too: from a folder they are bundled as assets (src/apps/folder.ts). */
+const PLAIN_DATA = /\.(?:txt|md|csv)$/i;
 
 export type PublishAppOptions = {
 	/** Timestamp for this version (defaults to Date.now()). */
@@ -78,7 +80,11 @@ export type PublishAppOptions = {
 	readonly assets?: Readonly<Record<string, string>>;
 	/** Own PiTerm origins (PUBLIC_URL, FORMER_PUBLIC_URLS) whose `/files/<id>/…` and `/s/<id>/…` links are auto-bundled into the app. */
 	readonly sharedOrigins?: readonly string[];
+	/** Assets already uploaded from a folder (src/apps/folder.ts): their path in the app, the key holding them now, and size. */
+	readonly staged?: readonly StagedAsset[];
 };
+
+export type StagedAsset = { readonly path: string; readonly key: string; readonly size: number };
 
 const plainPath = (path: string) => FILE_PATH.test(path) && !path.split("/").some((part) => part === "." || part === "..");
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -103,6 +109,33 @@ function allowedAsset(path: string, contentType: string): boolean {
 	if (pathType !== undefined && !ALLOWED_ASSET_TYPES.has(baseMime(pathType))) return false;
 	if (/\.(?:html?|xhtml|xml|svg|m?js|css|webmanifest)$/i.test(path)) return false;
 	return ALLOWED_ASSET_TYPES.has(baseMime(contentType));
+}
+
+/** A folder's file that goes into an app as `files` would (text), rather than as an asset. */
+export const isTextFile = (path: string) => appContentType(path) !== undefined && !PLAIN_DATA.test(path);
+
+/** A folder asset's type, by its name; throws when an app can't take it. */
+export function folderAssetType(path: string): string {
+	const contentType = assetContentType(path, path);
+	if (!allowedAsset(path, contentType)) throw new Error(`${path}: an app can't take this type of file (only HTML, CSS, JS, JSON and SVG text, raster images, audio, video, fonts, PDF, and plain data)`);
+	return contentType;
+}
+
+export function checkPath(path: string): void {
+	if (!plainPath(path)) throw new Error(`${path} is not a plain relative path (letters, digits, dots, dashes and underscores)`);
+}
+
+type Sized = { readonly path: string; readonly size: number };
+
+/** Throws when the text files or the assets total more than an app may hold, naming the largest. */
+export function checkSizes(text: readonly Sized[], assets: readonly Sized[]): void {
+	const check = (files: readonly Sized[], limit: number, what: string) => {
+		if (files.reduce((sum, file) => sum + file.size, 0) <= limit) return;
+		const largest = files.reduce((a, b) => (b.size > a.size ? b : a));
+		throw new Error(`the ${what} total more than ${limit / 1024 / 1024} MB: the largest is ${largest.path} (${(largest.size / 1024 / 1024).toFixed(1)} MB)`);
+	};
+	check(text, MAX_APP_BYTES, "files");
+	check(assets, MAX_APP_ASSET_BYTES, "assets");
 }
 
 function safeAssetName(name: string): string {
@@ -171,7 +204,13 @@ export async function currentApp(bucket: R2Bucket, name: string): Promise<AppMan
 }
 
 type SharedFileEntry = { readonly key: string; readonly name: string; readonly size: number; readonly contentType?: string };
-type BundledAsset = { readonly path: string; readonly id: string; readonly sourceKey: string; readonly contentType: string; readonly size: number };
+/** `id`: the shared file it is copied from; none for a folder's staged upload. */
+type BundledAsset = { readonly path: string; readonly id?: string; readonly sourceKey: string; readonly contentType: string; readonly size: number };
+
+export function checkAppName(name: string): void {
+	if (!APP_NAME.test(name)) throw new Error("an app name is lower-case letters, digits, and dashes, starting with a letter");
+	if (name === PUBLIC_PREFIX || name === PREVIEW_PREFIX) throw new Error(`"${name}" is reserved (public links and previews live under /${PUBLIC_PREFIX}/ and /${PREVIEW_PREFIX}/)`);
+}
 
 /**
  * Publish a new version of `name`. Each version keeps its own copy of its files and bundled assets in
@@ -187,8 +226,7 @@ export async function publishApp(
 ): Promise<AppManifest> {
 	const options: PublishAppOptions | undefined = typeof nowOrOptions === "number" ? extraOptions : (nowOrOptions ?? extraOptions);
 	const now = typeof nowOrOptions === "number" ? nowOrOptions : (options?.now ?? Date.now());
-	if (!APP_NAME.test(name)) throw new Error("an app name is lower-case letters, digits, and dashes, starting with a letter");
-	if (name === PUBLIC_PREFIX || name === PREVIEW_PREFIX) throw new Error(`"${name}" is reserved (public links and previews live under /${PUBLIC_PREFIX}/ and /${PREVIEW_PREFIX}/)`);
+	checkAppName(name);
 	const paths = Object.keys(files);
 	if (paths.length === 0) throw new Error("an app needs at least one file (index.html)");
 	if (paths.length > MAX_APP_FILES) throw new Error(`at most ${MAX_APP_FILES} files`);
@@ -211,6 +249,12 @@ export async function publishApp(
 	const occupied = new Set(paths);
 	const bundledAssets: BundledAsset[] = [];
 	const bundledPathById = new Map<string, string>();
+	for (const { path, key, size } of options?.staged ?? []) {
+		checkPath(path);
+		if (occupied.has(path)) throw new Error(`${path} is in both files and assets`);
+		occupied.add(path);
+		bundledAssets.push({ path, sourceKey: key, contentType: folderAssetType(path), size });
+	}
 	for (const [path, ref] of Object.entries(options?.assets ?? {})) {
 		if (!plainPath(path)) throw new Error(`${path} is not a plain relative path`);
 		if (path === "worker.js") throw new Error("worker.js must be in files, not assets");
@@ -284,10 +328,10 @@ export async function publishApp(
 
 	const allPaths = [...paths, ...bundledAssets.map((asset) => asset.path)];
 	if (allPaths.length > MAX_APP_FILES) throw new Error(`at most ${MAX_APP_FILES} files`);
-	const textTotal = paths.reduce((sum, path) => sum + new TextEncoder().encode(finalFiles[path]).byteLength, 0);
-	if (textTotal > MAX_APP_BYTES) throw new Error(`the files total more than ${MAX_APP_BYTES / 1024 / 1024} MB`);
-	const assetTotal = bundledAssets.reduce((sum, asset) => sum + asset.size, 0);
-	if (assetTotal > MAX_APP_ASSET_BYTES) throw new Error(`the assets total more than ${MAX_APP_ASSET_BYTES / 1024 / 1024} MB`);
+	checkSizes(
+		paths.map((path) => ({ path, size: new TextEncoder().encode(finalFiles[path]).byteLength })),
+		bundledAssets,
+	);
 
 	const current = await currentApp(bucket, name);
 	if (current?.demo) throw new Error(`there is a demo called ${name}: pick another name for the app`);
@@ -304,7 +348,7 @@ export async function publishApp(
 		let writtenAssetBytes = 0;
 		for (const asset of bundledAssets) {
 			const source = await bucket.get(asset.sourceKey);
-			if (source === null) throw new Error(`${asset.path}: the shared file ${asset.id} is gone`);
+			if (source === null) throw new Error(`${asset.path}: ${asset.id === undefined ? "its upload" : `the shared file ${asset.id}`} is gone`);
 			writtenAssetBytes += source.size;
 			if (writtenAssetBytes > MAX_APP_ASSET_BYTES) throw new Error(`the assets total more than ${MAX_APP_ASSET_BYTES / 1024 / 1024} MB`);
 			const key = fileKey(name, version, asset.path);

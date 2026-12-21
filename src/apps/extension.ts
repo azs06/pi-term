@@ -2,6 +2,9 @@ import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { type ChatOf, mainChatOnly } from "../conversations/deliver.ts";
+import type { FileShares } from "../files/shares.ts";
+import type { DemoMachine } from "./demo.ts";
+import { listed, publishAppFolder } from "./folder.ts";
 import { createPreview, currentApp, deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_APP_ASSET_BYTES, MAX_APP_BYTES, MAX_APP_FILES, PREVIEW_MS, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp, publishApp } from "./store.ts";
 
 /**
@@ -21,10 +24,18 @@ const actions = (canShare: boolean, canDemo: boolean) => {
 		: Type.Union([Type.Literal("publish"), ...demo, Type.Literal("list"), Type.Literal("delete"), Type.Literal("preview")], { description: `publish an app (new version)${demoWords}, list apps, delete one (an app or a demo: takes it down), or preview it (a link to look at it)` });
 };
 
-const parameters = (canShare: boolean, canDemo: boolean) =>
+const WHERE = "on the machine (absolute, ~/..., or relative to the working folder), e.g. build/ or dist/ after a";
+
+const folderWords = (canDemo: boolean, canRead: boolean) =>
+	[
+		...(canRead ? [`publish: a folder ${WHERE} build, to read the app's files from instead of \`files\` and \`assets\` (use it for built bundles and anything too large to type)`] : []),
+		...(canDemo ? [`demo: the build's output folder ${WHERE} static build`] : []),
+	].join("; ");
+
+const parameters = (canShare: boolean, canDemo: boolean, canRead: boolean) =>
 	Type.Object({
 		action: actions(canShare, canDemo),
-		...(canDemo && { folder: Type.Optional(Type.String({ description: "demo: the build's output folder on the machine (absolute, ~/..., or relative to the working folder), e.g. build/ or dist/ after a static build" })) }),
+		...((canDemo || canRead) && { folder: Type.Optional(Type.String({ description: folderWords(canDemo, canRead) })) }),
 		name: Type.Optional(Type.String({ description: "the app's name, lower-case letters, digits, dashes (its URL path)" })),
 		...(canShare && { version: Type.Optional(Type.Number({ description: "share: the version to make public, the current one (from publish or list)" })) }),
 		files: Type.Optional(
@@ -53,7 +64,8 @@ function text(value: string, isError = false) {
  * `isJob`: whether a conversation is a scheduled job's run, which may use the tool but never share or unshare.
  * `published`: told of each app or demo published, and the chat it was published in (src/published.ts: the app's strip
  * of what a chat put online). `demo`: hosts a built site's folder from the run's machine (src/apps/demo.ts), served at
- * `demo.url`, the demos host, an origin apart from the apps'.
+ * `demo.url`, the demos host, an origin apart from the apps'. `shares`: the file uploads `publish` reads a folder of the
+ * run's machine through (src/apps/folder.ts).
  */
 export function appsExtension(
 	bucket: R2Bucket,
@@ -65,6 +77,7 @@ export function appsExtension(
 	published: (conversationId: ConversationId, name: string) => void = () => {},
 	demo?: { readonly url: string; readonly publish: PublishDemo },
 	sharedOrigins: readonly string[] = [],
+	shares?: Pick<FileShares, "store">,
 ) {
 	const base = appsUrl.replace(/\/$/, "");
 	const demosBase = demo?.url.replace(/\/$/, "") ?? base;
@@ -76,14 +89,17 @@ export function appsExtension(
 	const demoText = demo
 		? ` demo shows the user a site you built in a repo: run its static build on the machine, then demo with name and folder (the output folder, with index.html). Use it, not a local server, tunnel or Cloudflare branch preview, which you can't take down. It is at ${demosBase}/<name>/, theirs only; delete takes it down. Not in a scheduled job.`
 		: "";
+	const folderText = shares
+		? ` For a built app (a minified bundle, images) or anything too large to type, don't send \`files\`: build into a folder on the machine and publish with name and \`folder\`. Its HTML, CSS, JS, JSON, SVG and worker.js count as \`files\`, everything else (media, fonts, PDF, plain data) as \`assets\`, under the same limits; other types (a source map, .wasm) are refused, and dotfiles, node_modules, symlinks and precompressed .br/.gz copies are left out. \`folder\` is the whole app: it can't be combined with \`files\` or \`assets\`. Build with relative asset paths. Not in a scheduled job.`
+		: "";
 	const app = defineTool({
 		name: "app",
 		description: `Build small web apps for the user and host them at ${base}/<name>/ (private, behind their sign-in): a tracker, a calculator, a dashboard for something you made. ${
 			canShare
 				? `When the user wants an app public, use share with its current version: they approve or deny it in the app, then it's also served without sign-in at ${base}/${PUBLIC_PREFIX}/<name>/. Never share unasked; a public link is open to anyone who has it. The public link keeps serving the version they approved, so a new publish stays private until you share it again (with their OK). unshare takes the public link down.`
 				: `Only the user can make an app public, with the button under its link in the chat; a public link (${base}/${PUBLIC_PREFIX}/<name>/) keeps serving the version they approved, so a new publish stays private until they update it there. You can't make an app public.`
-		} Send every file each time you publish; the new version replaces the old. Static files (HTML, CSS, JS, JSON, SVG) at most ${MAX_APP_FILES} files and ${MAX_APP_BYTES / 1024 / 1024} MB, plus optional bundled media/binary assets via \`assets\` (up to ${MAX_APP_ASSET_BYTES / 1024 / 1024} MB, from generate_image or share_file: raster images, audio, video, fonts, PDF — put SVG in \`files\`, not \`assets\`). Pass \`{"hero.jpg": fileLinkOrId}\` in \`assets\` and use relative \`hero.jpg\` in HTML/CSS; own-origin \`/files/\` or \`/s/\` links left in \`files\` are also bundled and rewritten automatically (so don't pass the same file both ways), ensuring images load under the app's strict CSP and work in previews and public links. An optional worker.js (an ES module with a default fetch handler) answers requests no file matches, e.g. api/…; it runs with no network and no storage. Pages can only talk to their own origin. Use relative paths inside an app (style.css, hero.jpg, api/sum, never /style.css or cross-origin URLs): the same files are served at /<name>/, at its public link, and in previews. For lasting data, keep it in the page (localStorage).${look}${demoText}`,
-		parameters: parameters(canShare, demo !== undefined),
+		} Send every file each time you publish; the new version replaces the old.${folderText} Static files (HTML, CSS, JS, JSON, SVG) at most ${MAX_APP_FILES} files and ${MAX_APP_BYTES / 1024 / 1024} MB, plus optional bundled media/binary assets via \`assets\` (up to ${MAX_APP_ASSET_BYTES / 1024 / 1024} MB, from generate_image or share_file: raster images, audio, video, fonts, PDF — put SVG in \`files\`, not \`assets\`). Pass \`{"hero.jpg": fileLinkOrId}\` in \`assets\` and use relative \`hero.jpg\` in HTML/CSS; own-origin \`/files/\` or \`/s/\` links left in \`files\` are also bundled and rewritten automatically (so don't pass the same file both ways), ensuring images load under the app's strict CSP and work in previews and public links. An optional worker.js (an ES module with a default fetch handler) answers requests no file matches, e.g. api/…; it runs with no network and no storage. Pages can only talk to their own origin. Use relative paths inside an app (style.css, hero.jpg, api/sum, never /style.css or cross-origin URLs): the same files are served at /<name>/, at its public link, and in previews. For lasting data, keep it in the page (localStorage).${look}${demoText}`,
+		parameters: parameters(canShare, demo !== undefined, shares !== undefined),
 		async execute(args, api, context) {
 			const action = args.action as string;
 			const job = isJob(api.conversationId);
@@ -122,10 +138,10 @@ export function appsExtension(
 						`Preview of ${args.name} v${preview.app.version} until ${until} UTC: ${baseOf(preview.app)}/${PREVIEW_PREFIX}/${args.name}/${preview.token}/ — for looking at it yourself (it opens without sign-in until then), not for sharing; give the user ${baseOf(preview.app)}/${args.name}/.`,
 					);
 				}
+				const folder = (args as { folder?: string }).folder;
 				if (demo !== undefined && action === "demo") {
 					// A job runs on the machine its schedule names, or none: reading a folder could reach a machine it wasn't given.
 					if (job) return text("A scheduled job can't publish a demo: ask in a chat.", true);
-					const folder = (args as { folder?: string }).folder;
 					if (!folder) return text("demo needs folder: the build's output folder on the machine", true);
 					if (api.env === undefined) return text("No machine is available to read the folder from.", true);
 					const made = await demo.publish(api.env, args.name, folder, context);
@@ -134,6 +150,20 @@ export function appsExtension(
 					return text(`Published demo ${args.name} v${made.version} (${made.files.length} files, ${size}): ${demosBase}/${args.name}/ — only the user can open it (behind their sign-in). Give the user this link; delete takes it down.`);
 				}
 				if (action !== "publish") return text(`unknown action ${action}`, true);
+				if (folder) {
+					if (Object.keys(args.files ?? {}).length > 0 || Object.keys(args.assets ?? {}).length > 0) return text("publish takes folder, or files and assets, not both: the folder is the whole app, so put those files in it", true);
+					if (job) return text("A scheduled job can't publish from a folder: send files, or ask in a chat.", true);
+					if (shares === undefined) return text("Publishing from a folder isn't set up here: send files.", true);
+					if (api.env === undefined) return text("No machine is available to read the folder from.", true);
+					const made = await publishAppFolder(bucket, shares, api.env as unknown as DemoMachine, args.name, folder, context, { sharedOrigins });
+					published(api.conversationId, made.name);
+					const left = made.leftOut.length > 0 ? ` Left out, as always from a folder: ${listed(made.leftOut)}.` : "";
+					const broken =
+						made.rootLinks.length > 0
+							? ` Warning: these links start at the host's root, so they won't load under /${made.name}/: ${listed(made.rootLinks, 5)}. Rebuild with relative paths (Vite: base "./") and publish again before giving the user the link.`
+							: "";
+					return text(`Published ${made.name} v${made.version} from ${folder} (${made.files.length} files): ${base}/${made.name}/ — give the user this link.${left}${broken}`);
+				}
 				const manifest = await publishApp(bucket, args.name, args.files ?? {}, { assets: args.assets, sharedOrigins });
 				published(api.conversationId, manifest.name);
 				return text(`Published ${manifest.name} v${manifest.version}: ${base}/${manifest.name}/ — give the user this link.`);
