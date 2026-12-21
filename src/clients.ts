@@ -206,6 +206,7 @@ export type ServerToClient =
 	| { readonly type: "notice"; readonly message: string }
 	/** Outward actions waiting for the user's approval (src/approvals/), sent on attach and whenever the list changes. */
 	| { readonly type: "approvals"; readonly pending: readonly unknown[] }
+	| { readonly type: "handoffs"; readonly list: readonly unknown[] }
 	/** What memory's compactor has spent in all (dollars), outside the chat's own usage; on attach and as it grows. */
 	| { readonly type: "memory_spend"; readonly usd: number }
 	| { readonly type: "activity" }
@@ -905,6 +906,14 @@ export class ClientHub {
 	/** Set by the AgentDO. */
 	pendingApprovals: () => readonly unknown[] = () => [];
 
+	/** What became of each message between agents (src/agents/handoffs.ts), for the cards: every device, on each change. */
+	broadcastHandoffs(list: readonly unknown[]): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "handoffs", list });
+	}
+
+	/** Set by the AgentDO. */
+	handoffs: () => readonly unknown[] = () => [];
+
 	/** Set by the AgentDO. */
 	memorySpend: () => number = () => 0;
 
@@ -1361,6 +1370,7 @@ export class ClientHub {
 			if (this.owesGlobals.delete(socket)) {
 				for (const message of this.takeNotices()) send(socket, { type: "notice", message });
 				send(socket, { type: "approvals", pending: this.pendingApprovals() });
+				send(socket, { type: "handoffs", list: this.handoffs() });
 				send(socket, { type: "memory_spend", usd: this.memorySpend() });
 				void this.conversations()
 					.then((list) => send(socket, { type: "conversations", list }))

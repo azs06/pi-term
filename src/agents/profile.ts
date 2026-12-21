@@ -7,6 +7,8 @@ import { localDay } from "../jobs/schedule.ts";
 import type { Project } from "../projects/projects.ts";
 import { AGENT_NOTES_CHARS, type AgentRecord } from "./agents.ts";
 import { stopBeforeRequest } from "./caps.ts";
+import { notesNear } from "./notes.ts";
+import { OUTCOME_NOTE_CHARS, type RunResult, type SourcesState } from "./health.ts";
 import { shortenOldResults } from "./old-results.ts";
 
 /**
@@ -87,6 +89,8 @@ export type AgentProfileDeps = {
 	readonly timeZone: string;
 	readonly agentOf: (conversationId: ConversationId) => AgentRecord | undefined;
 	readonly setNotes: (agentId: string, notes: string) => void;
+	/** What the agent says of the run it is in (`run_outcome`), kept for its health (src/agents/health.ts). */
+	readonly said?: (agentId: string, outcome: { readonly result: RunResult; readonly sources: SourcesState; readonly note?: string }) => void;
 	/** Whether the agent is a scout (`isScout`): it has no ask_main. */
 	readonly scout?: (agent: AgentRecord) => boolean;
 	/** pi-term's brief for a scout it made (src/agents/scouts.ts), read as the section is; undefined for any other agent. */
@@ -105,6 +109,11 @@ export type AgentProfileDeps = {
 };
 
 const NotesParameters = Type.Object({ notes: Type.String({ maxLength: AGENT_NOTES_CHARS, description: "The complete notes, Markdown: they replace the ones you have" }) });
+const OutcomeParameters = Type.Object({
+	result: Type.Union([Type.Literal("useful"), Type.Literal("nothing_new"), Type.Literal("blocked")], { description: "useful: the run produced something the user or Main can use. nothing_new: you looked and there was nothing to report. blocked: you couldn't do what the run was for" }),
+	sources: Type.Union([Type.Literal("checked"), Type.Literal("partial"), Type.Literal("unavailable")], { description: "checked: you could read everything you needed to. partial: some of it was missing, stale or cut short. unavailable: you could read none of it" }),
+	note: Type.Optional(Type.String({ maxLength: OUTCOME_NOTE_CHARS, description: "One line. Needed unless useful and checked: what was missing, stale or in the way, by name (an archive last updated in May, a service out of credits, a sign-in that expired)" })),
+});
 const AskParameters = Type.Object({ question: Type.String({ minLength: 1, maxLength: 2000, description: "One clear question for Main's memory, self-contained: Main doesn't see this chat" }) });
 
 export function agentProfileExtension(deps: AgentProfileDeps) {
@@ -120,7 +129,27 @@ export function agentProfileExtension(deps: AgentProfileDeps) {
 			const notes = args.notes.trim();
 			if (notes.length > AGENT_NOTES_CHARS) return out(`Notes can be at most ${AGENT_NOTES_CHARS.toLocaleString("en-US")} characters; these are ${notes.length.toLocaleString("en-US")}. Shorten them and send them again.`, true);
 			deps.setNotes(agent.id, notes);
+			if (notesNear(notes)) {
+				return out(`Saved your notes (${notes.length.toLocaleString("en-US")} of ${AGENT_NOTES_CHARS.toLocaleString("en-US")} characters). They are nearly full: next time, merge what repeats and cut finished work down to a line each before adding more. Keep the user's decisions with their dates, and what was ruled out.`);
+			}
 			return out(`Saved your notes (${notes.length} characters).`);
+		},
+	});
+
+	const runOutcome = defineTool({
+		name: "run_outcome",
+		description:
+			"Say how this run went, once, at its end, when it was a scheduled check or answered Main, another agent or an event (not for the user's own messages): whether it produced something useful, and whether you could check your sources. The user sees it in your settings as your health. A run that finished but could not see its sources is not a good run: say partial or unavailable, and name what was missing. Your next run's word replaces this one.",
+		parameters: OutcomeParameters,
+		// The newest word stands: said twice, it stands the same.
+		replay: "safe",
+		async execute(args, api) {
+			const agent = deps.agentOf(api.conversationId);
+			if (agent === undefined) return out("Only an agent's own chat says how its runs went.", true);
+			const note = args.note?.replace(/\s+/g, " ").trim() ?? "";
+			if (note === "" && (args.result !== "useful" || args.sources !== "checked")) return out("Add a note: one line naming what was missing or in the way, or why there was nothing new.", true);
+			deps.said?.(agent.id, { result: args.result, sources: args.sources, ...(note === "" ? {} : { note }) });
+			return out("Noted.");
 		},
 	});
 
@@ -204,7 +233,7 @@ export function agentProfileExtension(deps: AgentProfileDeps) {
 
 	return defineExtension({
 		name: "agent-profile",
-		tools: [agentNotes, askMain],
+		tools: [agentNotes, runOutcome, askMain],
 		hooks: [oldResults],
 		sections: [
 			section("agent_profile", ({ conversationId }) => {

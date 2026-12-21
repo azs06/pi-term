@@ -258,6 +258,16 @@ describe("Transcript card dates in the DOM", () => {
 		expect(mainOpen?.hasAttribute("hidden")).toBe(false);
 		expect(mainCard?.querySelector(".report-body")?.textContent?.trim()).toBe("Drafted the page.");
 
+		// Its handoff's state (the `handoffs` frame, by the message's ref) shows in its head once there is one.
+		expect(mainCard?.querySelector(".handoff-state")).toBeNull();
+		act(() => {
+			receive({ type: "handoffs", list: [{ id: "1:t1", from: { id: "main", name: "Main" }, to: { id: "a9fg", name: "Factory Growth" }, status: "completed", reached: true, createdAt: at, updatedAt: at, deadline: at }] }, { sync: true });
+		});
+		const handed = [...host.querySelectorAll(".item.agent-message")];
+		expect(handed[0]?.getAttribute("data-handoff")).toBe("completed");
+		expect(handed[0]?.querySelector(".report-meta .handoff-state")?.textContent).toBe("completed");
+		expect(handed[1]?.querySelector(".handoff-state")).toBeNull();
+
 		const scoutCard = rows[1]?.querySelector(".report-card");
 		expect(scoutCard?.querySelector(".report-title")?.textContent).toBe("Scout answered");
 		expect(scoutCard?.querySelector("a.report-open")?.getAttribute("href")).toBe("#c/8");
@@ -275,6 +285,7 @@ describe("Transcript card dates in the DOM", () => {
 		expect(location.hash).toBe("");
 
 		act(() => {
+			receive({ type: "handoffs", list: [] }, { sync: true });
 			receive({ type: "summaries", list: [] }, { sync: true });
 			receive({ type: "opened", conversationId: 1, kind: "main", title: "" }, { sync: true });
 		});

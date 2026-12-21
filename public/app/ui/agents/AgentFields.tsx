@@ -3,13 +3,17 @@ import { type InputHTMLAttributes, type ReactNode, type Ref, useLayoutEffect, us
 import {
 	AGENT_LIMITS,
 	agentBriefHead,
+	agentConnectorRows,
 	agentGrantRows,
 	agentGrantsNote,
+	AGENT_RUNS_NOTE,
+	agentRunsBreakdown,
 	agentRunsLine,
 	agentShellNote,
 	agentTextFolds,
 	agentToolToggle,
 	changedLine,
+	connectorMentionsNote,
 	DAY_LETTERS,
 	dollars,
 	extensionLabel,
@@ -32,6 +36,9 @@ import { agentsQuery } from "../../store/queries.ts";
 import { goTo } from "../../store/route.ts";
 import type { SkillSummaryItem } from "../settings/types.ts";
 import { Icon } from "../common/Icon.tsx";
+import { AgentNotesUpkeep } from "./AgentNotes.tsx";
+import { AgentTriggers } from "./AgentTriggers.tsx";
+import { AgentHealthSection } from "./AgentHealth.tsx";
 import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
 import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
 import { SavePill } from "../common/SavePill.tsx";
@@ -388,6 +395,7 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 	if (!sheet.record) return null;
 	const agent = { ...sheet.record, ...live } as SummaryAgent & Agent;
 	const runs = agentRunsLine(agent);
+	const breakdown = agentRunsBreakdown(agent);
 
 	const usd = agent.today?.usd ?? 0;
 	const dailyUsd = agent.dailyUsd;
@@ -449,6 +457,13 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 							<div className="agent-meter-fill" data-tone={runOver ? "danger" : undefined} style={{ width: `${runOver ? 100 : ranCount > 0 ? Math.max(4, runPct) : 0}%` }}></div>
 						</div>
 					) : null}
+					{(breakdown.sources || breakdown.left || breakdown.reset) && (
+						<div className="agent-metric-foot" data-runs-breakdown>
+							{breakdown.sources && <div>{breakdown.sources}</div>}
+							{(breakdown.left || breakdown.reset) && <div>{[breakdown.left, breakdown.reset].filter(Boolean).join(" · ")}</div>}
+							{runOver && !usdOver && <div>A higher spend limit won't add runs.</div>}
+						</div>
+					)}
 				</div>
 
 				<div className="agent-metric">
@@ -783,6 +798,7 @@ function KnowsSection({ sheet }: { sheet: Sheet }) {
 					before={sheet.theirs?.notes !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.notes || "(It cleared them.)"}</span>}
 				/>
 			)}
+			{fields.notes !== undefined && sheet.mode === "settings" && <AgentNotesUpkeep sheet={sheet} />}
 			<label className="setting agent-share">
 				<span className="setting-text">
 					<span>Share USER.md</span>
@@ -815,7 +831,7 @@ function RunsSection({ sheet }: { sheet: Sheet }) {
 					<LimitField sheet={sheet} label="Daily spend" field="dailyUsd" noField="noDailyLimit" placeholder="$0.50" inputMode="decimal" />
 					<LimitField sheet={sheet} label="Daily runs" field="runsPerDay" noField="noRunLimit" placeholder="24" inputMode="numeric" />
 				</div>
-				<small className="agent-limits-note">Applies to scheduled runs only. Your messages always get a reply.</small>
+				<small className="agent-limits-note">{AGENT_RUNS_NOTE}</small>
 			</fieldset>
 			<fieldset className="agent-field agent-runs">
 				<legend className="agent-field-label">Offline fallback</legend>
@@ -836,6 +852,7 @@ function RunsSection({ sheet }: { sheet: Sheet }) {
 					</small>
 				)}
 			</fieldset>
+			{settings && sheet.id !== undefined && <AgentTriggers id={sheet.id} />}
 		</Section>
 	);
 }
@@ -848,7 +865,8 @@ function MayDoSection({ sheet }: { sheet: Sheet }) {
 	// Tools: a chip per extension this deployment offers (GET /agents' `offered`).
 	const offered = [...new Set([...((data?.offered as string[] | undefined) ?? []), ...fields.extensions])];
 	// Which connectors it may use, once Connectors is on (§18.3): none unless ticked here.
-	const servers = [...new Set([...((data?.connectors as string[] | undefined) ?? []), ...(fields.connectors ?? [])])];
+	const servers = agentConnectorRows(data?.connectors as string[] | undefined, fields.connectors);
+	const mentionsNote = connectorMentionsNote(sheet.record?.connectorMentions as { name: string; in: string[] }[] | undefined);
 	const shellNote = agentShellNote(fields.extensions);
 	return (
 		<Section id="agent-sec-maydo" title="Tools & permissions">
@@ -865,19 +883,31 @@ function MayDoSection({ sheet }: { sheet: Sheet }) {
 				{fields.extensions.includes("connectors") && (
 					<div className="agent-connectors" role="group" aria-label="Connectors it may use">
 						{servers.length === 0 && <small>No connectors added yet. Add them in Settings → Connectors.</small>}
-						{servers.map((name) => (
-							<label key={name} className="agent-check">
-								<input
-									type="checkbox"
-									checked={(fields.connectors ?? []).includes(name)}
-									onChange={(event) => set("connectors", event.target.checked ? [...(fields.connectors ?? []), name] : (fields.connectors ?? []).filter((each: string) => each !== name))}
-								/>
-								<span>{name}</span>
-							</label>
-						))}
+						{servers.map(({ name, checked, gone }) =>
+							gone ? (
+								// Not a tick: it can't use it. Cleared here, or by any save of its connectors.
+								<div key={name} className="agent-check agent-connector-gone" data-unavailable>
+									<span>{`${name} · no longer connected`}</span>
+									<button type="button" className="link-button" onClick={() => set("connectors", (fields.connectors ?? []).filter((each: string) => each !== name))}>
+										Clear
+									</button>
+								</div>
+							) : (
+								<label key={name} className="agent-check">
+									<input
+										type="checkbox"
+										checked={checked}
+										onChange={(event) => set("connectors", event.target.checked ? [...(fields.connectors ?? []), name] : (fields.connectors ?? []).filter((each: string) => each !== name))}
+									/>
+									<span>{name}</span>
+								</label>
+							),
+						)}
+						{servers.some((each) => each.gone) && <small className="agent-warning">A connector it was set to use is gone, so it can't use it. Connecting one with that name later won't give it back.</small>}
 					</div>
 				)}
 				<small>Write actions (sending, posting, pushing) require approval.</small>
+				{mentionsNote && <small className="agent-warning">{mentionsNote}</small>}
 				{shellNote && <small className="agent-warning">{shellNote}</small>}
 				{/* A narrower tool list set outside the form (by tool name) is cleared by a change here (state.js agentChanges). */}
 				{settings && Array.isArray(sheet.record?.tools) && <small>{`${sheet.record.tools.length} specific tool functions enabled; changing tools resets to all functions.`}</small>}
@@ -942,6 +972,7 @@ export function ProfileTab({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenCon
 		<>
 			<HeroIdentitySection sheet={sheet} />
 			<TodaySection sheet={sheet} onEditSchedule={onOpenConfigure ? () => onOpenConfigure("agent-sec-schedule") : undefined} />
+			{sheet.mode === "settings" && sheet.id !== undefined && sheet.record && <AgentHealthSection id={sheet.id} stamp={sheet.record.updatedAt} />}
 			<GlanceSection sheet={sheet} onOpenConfigure={onOpenConfigure} />
 			<FormError sheet={sheet} />
 			<DeleteSection sheet={sheet} />

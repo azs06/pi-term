@@ -8,13 +8,17 @@ import { Icon } from "../common/Icon.tsx";
 import { PLUS_ICON } from "../common/icons.ts";
 import { connectorsOpen, handoff } from "./boot.ts";
 import { CopyRow } from "./CopyRow.tsx";
-import { type Connector, type ConnectorNote, type ConnectorTool, connectorsQuery, suggestedName } from "./types.ts";
+import { type Connector, type ConnectorDependents, type ConnectorNote, type ConnectorTool, connectorsQuery, suggestedName } from "./types.ts";
+import { connectorAccessLines } from "../../state.js";
+import { Dialog } from "../common/Dialog.tsx";
 
 const TOKEN_NOTE = "Leave it empty to sign in instead, where the server offers that. A token is encrypted before it is stored, and never shown again.";
 const ENCRYPTION_COMMAND = "openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY";
 const OFF_NOTE = 'Connectors are off while approvals are off (APPROVALS = "off"): the agent can\'t use these.';
 
 const reload = () => queryClient.invalidateQueries({ queryKey: qk.connectors });
+/** After a removal that changed agents: their settings read their records again. */
+const reloadAgents = () => queryClient.invalidateQueries({ queryKey: qk.agents });
 
 /** What a run in a connector's row answers: false when nothing changed (a sign-in page to go to), so no reload. */
 type Run = () => Promise<unknown>;
@@ -60,7 +64,7 @@ export function ConnectorsSection({ open }: { open: boolean }) {
 			</p>
 			{!data && isFetching && <PageSkeleton layout="list" label="Loading servers" />}
 			<ul id="connectors-list" hidden={!data} className="connectors-list settings-card">
-				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">No MCP servers connected yet.</li>}
+				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} others={servers.filter((each) => each.name !== server.name).map((each) => each.name)} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">No MCP servers connected yet.</li>}
 			</ul>
 			<ConnectorAdd canStoreTokens={data?.canStoreTokens ?? true} />
 		</section>
@@ -90,7 +94,119 @@ function ConnectorButton({ label, run, act, className = "ghost" }: { label: stri
 	);
 }
 
-function ConnectorRow({ server, act, failed }: { server: Connector; act: (run: Run) => Promise<void>; failed: (text: string) => void }) {
+const listed = (names: string[]) => names.join(", ").replace(/, ([^,]*)$/, " and $1");
+
+/**
+ * Removing a connector agents are on: who they are, and the choice the removal needs, to take it off them or move them
+ * to another connector, whose difference in tools and approvals is shown before anything is applied.
+ */
+function ConnectorRemoveDialog({ server, deps, others, close }: { server: Connector; deps: ConnectorDependents | undefined; others: string[]; close: (removed: boolean) => void }) {
+	const [mode, setMode] = useState<"detach" | "replace">("detach");
+	const [target, setTarget] = useState("");
+	const [access, setAccess] = useState<ConnectorDependents["access"]>();
+	const [busy, setBusy] = useState(false);
+	const [failed, setFailed] = useState<string>();
+	const path = `/connectors/${encodeURIComponent(server.name)}`;
+	const open = deps !== undefined;
+	useEffect(() => {
+		setMode("detach");
+		setTarget(others[0] ?? "");
+		setFailed(undefined);
+	}, [open]);
+	// What the chosen replacement would change, asked each time it is chosen: nothing is applied by looking.
+	useEffect(() => {
+		setAccess(undefined);
+		if (!open || mode !== "replace" || !target) return;
+		let current = true;
+		api<ConnectorDependents>(`${path}/agents?with=${encodeURIComponent(target)}`).then(
+			(answer) => current && setAccess(answer.access),
+			(error: Error) => current && setFailed(error.message),
+		);
+		return () => {
+			current = false;
+		};
+	}, [open, mode, target]);
+	const agents = deps?.agents ?? [];
+	const names = agents.map((agent) => agent.name);
+	const mentioned = (deps?.references ?? []).map((agent) => agent.name);
+	const waiting = mode === "replace" && (!target || access === undefined);
+	const remove = async () => {
+		setBusy(true);
+		setFailed(undefined);
+		try {
+			await api(`${path}?agents=${mode}${mode === "replace" ? `&with=${encodeURIComponent(target)}` : ""}`, { method: "DELETE" });
+			await Promise.all([reload(), reloadAgents()]);
+			close(true);
+		} catch (error) {
+			setFailed((error as Error).message);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<Dialog className="token chat-delete connector-remove" aria-labelledby="connector-remove-title" open={open} onClose={() => close(false)} closeOnBackdrop>
+			<form
+				method="dialog"
+				onSubmit={(event) => {
+					event.preventDefault();
+					void remove();
+				}}
+			>
+				<p id="connector-remove-title" className="token-title">{`Remove ${server.name}?`}</p>
+				<p>{`${listed(names)} ${names.length === 1 ? "uses" : "use"} it. PiTerm deletes its ${server.credential === "oauth" ? "sign-in" : server.hasToken ? "token" : "settings"} and everything allowed for its tools.`}</p>
+				<fieldset className="connector-remove-choice">
+					<legend className="visually-hidden">What happens to those agents</legend>
+					<label className="agent-check">
+						<input type="radio" name="connector-remove-mode" checked={mode === "detach"} onChange={() => setMode("detach")} />
+						<span>{`Take it off ${names.length === 1 ? names[0] : "them"}`}</span>
+					</label>
+					<label className="agent-check">
+						<input type="radio" name="connector-remove-mode" checked={mode === "replace"} disabled={others.length === 0} onChange={() => setMode("replace")} />
+						<span>{others.length === 0 ? "Replace it (no other connector to move to)" : "Replace it with"}</span>
+						{others.length > 0 && (
+							<select aria-label="Replacement connector" value={target} disabled={mode !== "replace"} onChange={(event) => setTarget(event.target.value)}>
+								{others.map((name) => (
+									<option key={name} value={name}>
+										{name}
+									</option>
+								))}
+							</select>
+						)}
+					</label>
+				</fieldset>
+				{mode === "detach" && <p className="sheet-note">{`${names.length === 1 ? "It keeps" : "They keep"} working without ${server.name}'s tools. A connector added later under this name is not given back to ${names.length === 1 ? "it" : "them"}.`}</p>}
+				{mode === "replace" && (
+					<ul className="connector-remove-access" aria-label={`What changes with ${target}`}>
+						{access === undefined && !failed && <li>Comparing…</li>}
+						{connectorAccessLines(access).map((line) => (
+							<li key={line.text} className={line.warn ? "connector-expired" : undefined}>
+								{line.text}
+							</li>
+						))}
+					</ul>
+				)}
+				{mentioned.length > 0 && <p className="sheet-note">{`${listed(mentioned)} ${mentioned.length === 1 ? "names" : "name"} ${server.name} in ${mentioned.length === 1 ? "its" : "their"} brief, purpose or notes. Those words aren't changed: review them after.`}</p>}
+				{failed && (
+					<p className="sheet-note connectors-warn" role="alert">
+						{failed}
+					</p>
+				)}
+				<div className="chat-delete-actions">
+					<button type="button" className="ghost" onClick={() => close(false)}>
+						Cancel
+					</button>
+					<button type="submit" className="danger-button" disabled={busy || waiting}>
+						{mode === "replace" ? "Replace and remove" : "Remove"}
+					</button>
+				</div>
+			</form>
+		</Dialog>
+	);
+}
+
+function ConnectorRow({ server, others, act, failed }: { server: Connector; others: string[]; act: (run: Run) => Promise<void>; failed: (text: string) => void }) {
+	// Set while the removal's dialog is asked: the agents on it, read when Remove was pressed.
+	const [removing, setRemoving] = useState<ConnectorDependents>();
 	let where = server.url;
 	try {
 		where = new URL(server.url).host;
@@ -135,17 +251,27 @@ function ConnectorRow({ server, act, failed }: { server: Connector; act: (run: R
 					<button
 						type="button"
 						className="ghost danger"
-						onClick={() =>
+						onClick={async () => {
+							// Who is on it first: with agents, the removal asks what becomes of them (ConnectorRemoveDialog).
+							let deps: ConnectorDependents;
+							try {
+								deps = await api<ConnectorDependents>(`${path}/agents`);
+							} catch (error) {
+								failed((error as Error).message);
+								return;
+							}
+							if (deps.agents.length > 0) return setRemoving(deps);
+							const mentioned = deps.references.map((agent) => agent.name);
 							askToConfirm({
 								title: `Remove ${server.name}?`,
-								body: `The agent stops using its tools, and PiTerm deletes its ${signsIn ? "sign-in" : server.hasToken ? "token" : "settings"}. You can connect it again with its URL.`,
+								body: `No agent is set to use it. Main stops using its tools, and PiTerm deletes its ${signsIn ? "sign-in" : server.hasToken ? "token" : "settings"}. You can connect it again with its URL.${mentioned.length > 0 ? ` ${listed(mentioned)} ${mentioned.length === 1 ? "names" : "name"} it in ${mentioned.length === 1 ? "its" : "their"} brief, purpose or notes: review those after.` : ""}`,
 								action: "Remove",
 								run: async () => {
 									await api(path, { method: "DELETE" });
-									await reload();
+									await Promise.all([reload(), reloadAgents()]);
 								},
-							})
-						}
+							});
+						}}
 					>
 						Remove
 					</button>
@@ -163,6 +289,7 @@ function ConnectorRow({ server, act, failed }: { server: Connector; act: (run: R
 					</ul>
 				</details>
 			)}
+			<ConnectorRemoveDialog server={server} deps={removing} others={others} close={() => setRemoving(undefined)} />
 		</li>
 	);
 }

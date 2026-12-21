@@ -180,7 +180,7 @@ describe("the user's own turns", () => {
 		expect((await inside(stub, (_instance, state) => state.storage.kv.get<any[]>(REMINDERS_KEY)))?.map((r) => r.text)).toEqual(["The user's own"]);
 		expect(await notices(stub, conversationId)).toEqual([]);
 		const shown = await record(stub, id);
-		expect(shown.today).toEqual({ usd: expect.any(Number), runs: 0, overLimit: true });
+		expect(shown.today).toMatchObject({ usd: expect.any(Number), runs: 0, overLimit: true });
 		expect(shown.today.usd).toBeGreaterThanOrEqual(0.75);
 		const summary = (await inside(stub, (instance) => instance.summaries())).find((row: any) => row.agent?.id === id);
 		expect(summary.agent.today).toMatchObject({ runs: 0, overLimit: true });
@@ -1063,5 +1063,76 @@ describe("no limit", () => {
 		expect(after.old).toMatchObject({ id: "aold1", conversationId: 7, name: "Old", dailyUsd: 1.5, runsPerDay: 12, rev: 3, createdAt: 1, updatedAt: 2 });
 		expect(after.tables).toEqual(["pt_agents"]);
 		expect(await inside(stub, (instance) => instance.agents.get("aold1").dailyUsd)).toBeNull();
+	});
+});
+
+describe("the day's runs, by who asked", () => {
+	const send = (stub: DurableObjectStub, from: { id: string; name: string; conversationId?: number } | "main", to: string, ref: string) =>
+		inside(stub, (instance) =>
+			instance
+				.sendMessage(from === "main" ? { id: "main", name: "Main", conversationId: instance.root.id } : from, to, "A request.", ref)
+				.then((text: string) => ({ text }), (error: Error) => ({ refused: error.message })),
+		) as Promise<{ text?: string; refused?: string }>;
+
+	it("counts a scheduled check, a request from Main and one from another agent alike, and names the run limit when money remains", async () => {
+		const stub = agent("caps-run-sources");
+		const { id, conversationId } = await make(stub, { runsPerDay: 3, dailyUsd: 5 });
+		const other = await make(stub, { name: "Ricky" });
+		faux.setResponses(Array.from({ length: 8 }, () => fauxAssistantMessage("Done.")));
+		expect(await inside(stub, (instance) => instance.agentCaps.deliver(instance.agents.live(id), { content: "[check]", requestId: "job:test-1", what: "a scheduled check", source: "scheduled" }))).toBe("submitted");
+		await settle(stub);
+		expect((await send(stub, "main", id, "0:call-1")).text).toContain("Sent to Reddit scout");
+		await settle(stub);
+		// A rerun of the same call is the same run, counted once.
+		expect((await send(stub, "main", id, "0:call-1")).text).toContain("Sent to Reddit scout");
+		expect((await send(stub, { id: other.id, name: "Ricky", conversationId: other.conversationId }, id, `${other.conversationId}:call-1`)).text).toContain("Sent to Reddit scout");
+		await settle(stub);
+		// The user's own message starts a run that isn't counted.
+		await ask(stub, conversationId, "How is it going?");
+		const shown = await record(stub, id);
+		expect(shown.today).toMatchObject({ runs: 3, runsLeft: 0, limit: "runs", overLimit: true, timeZone: "Asia/Dhaka", bySource: { scheduled: 1, main: 1, agent: 1, helper: 0, other: 0 } });
+		expect(shown.today.resetAt).toBeGreaterThan(Date.now());
+		expect(shown.today.resetAt - Date.now()).toBeLessThanOrEqual(25 * 3_600_000);
+		expect(shown.today.usd).toBeLessThan(5);
+
+		// Used up: the refusal names the runs, says the message reached nobody, and doesn't send the user to the spend limit.
+		const refused = (await send(stub, "main", id, "0:call-2")).refused ?? "";
+		expect(refused).toContain("Not sent, and nothing is in its chat");
+		expect(refused).toContain("has used its 3 runs for today");
+		expect(refused).toContain("requests from Main or other agents each take one");
+		expect(refused).toContain("A higher spending limit wouldn't help");
+		expect(refused).toContain("(Asia/Dhaka)");
+		// More money changes nothing; one more run a day does, at once.
+		expect((await call(stub, `/agents/${id}`, "PATCH", { dailyUsd: 4 })).status).toBe(200);
+		expect((await send(stub, "main", id, "0:call-3")).refused).toContain("has used its 3 runs for today");
+		expect((await call(stub, `/agents/${id}`, "PATCH", { runsPerDay: 4 })).status).toBe(200);
+		expect((await record(stub, id)).today).toMatchObject({ runs: 3, runsLeft: 1, overLimit: false });
+		expect((await record(stub, id)).today.limit).toBeUndefined();
+		expect((await send(stub, "main", id, "0:call-4")).text).toContain("Sent to Reddit scout");
+		await settle(stub);
+		expect((await record(stub, id)).today).toMatchObject({ runs: 4, runsLeft: 0, limit: "runs", bySource: { scheduled: 1, main: 2, agent: 1 } });
+
+		// The next local day starts both counts again.
+		const tomorrow = (await record(stub, id)).today.resetAt + 60_000;
+		await inside(stub, (instance) => {
+			instance.agentCaps.deps.now = () => tomorrow;
+		});
+		const next = (await record(stub, id)).today;
+		expect(next).toMatchObject({ runs: 0, runsLeft: 4, overLimit: false, bySource: { scheduled: 0, main: 0, agent: 0, helper: 0, other: 0 } });
+		expect(next.resetAt).toBeGreaterThan(tomorrow);
+	});
+
+	it("names the spend limit when that is the one reached, and both when both are", async () => {
+		const stub = agent("caps-run-sources-budget");
+		const { id } = await make(stub, { runsPerDay: 3, dailyUsd: 0.5 });
+		await spend(stub, id, 0.6);
+		const refused = (await send(stub, "main", id, "0:call-1")).refused ?? "";
+		expect(refused).toContain("has reached its $0.50 daily spending limit");
+		expect(refused).toContain("More runs a day wouldn't help");
+		expect((await record(stub, id)).today).toMatchObject({ limit: "budget", runsLeft: 3 });
+		await inside(stub, (_instance, state) => state.storage.kv.put(`agent-runs:${id}:${new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Dhaka" }).format(Date.now())}`, 3));
+		// Counted before sources were kept: shown as "other", so the parts still add up.
+		expect((await record(stub, id)).today).toMatchObject({ limit: "both", runs: 3, bySource: { other: 3 } });
+		expect((await send(stub, "main", id, "0:call-2")).refused).toContain("it would need both limits raised");
 	});
 });

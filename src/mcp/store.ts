@@ -158,3 +158,15 @@ export class Connectors {
 		return this.vault.seal(name, secret);
 	}
 }
+
+/** Connectors removed in Settings, by name, with when: an agent's words that still name one are flagged for a month. */
+export const REMOVED_CONNECTORS_KEY = "connectors-removed";
+export const REMOVED_CONNECTOR_KEEP_MS = 30 * 24 * 3_600_000;
+export type RemovedConnectors = Record<string, number>;
+export type ConnectorMention = { readonly name: string; readonly in: readonly ("purpose" | "brief" | "notes")[] };
+
+/** Where an agent's own words name a connector, as a whole word (names are lower-case; the words needn't be). */
+export function connectorMentionedIn(record: { readonly purpose?: string; readonly brief?: string; readonly notes?: string }, name: string): ("purpose" | "brief" | "notes")[] {
+	const named = new RegExp(`(^|[^a-z0-9_-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^a-z0-9_-])`, "i");
+	return (["purpose", "brief", "notes"] as const).filter((field) => named.test(record[field] ?? ""));
+}

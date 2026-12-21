@@ -2,7 +2,7 @@
 /**
  * npm run eval: run the eval scenarios against the real agent, locally, on real models.
  *
- *   npm run eval                         every scenario on Sonnet 5.5 and DeepSeek Flash, once each
+ *   npm run eval                         every scenario on Sonnet 5.6 and DeepSeek Flash, once each
  *   npm run eval -- --models sonnet      one model (sonnet, flash, haiku, or provider/modelId)
  *   npm run eval -- --filter shell       scenarios whose id or tags contain the word (comma-separated: any)
  *   npm run eval -- --runs 3             each scenario 3 times per model (a pass rate, since models vary)
@@ -25,7 +25,7 @@ import type { Scenario } from "./lib/scenario.ts";
 import { modelsOf, renderTrajectory, tallyErrors } from "./lib/trajectory.ts";
 
 const MODELS: Record<string, ModelRef> = {
-	sonnet: { provider: "anthropic", modelId: "claude-sonnet-5-5" },
+	sonnet: { provider: "anthropic", modelId: "claude-sonnet-5-6" },
 	flash: { provider: "deepseek", modelId: "deepseek-flash" },
 	haiku: { provider: "anthropic", modelId: "claude-haiku-5-5" },
 	"deepseek-pro": { provider: "deepseek", modelId: "deepseek-v4-pro" },

@@ -430,7 +430,7 @@ describe("message_agent", () => {
 		expect(results.at(-1)?.text).toContain("Beta is paused, so it takes no messages");
 		await call(stub, `/agents/${b.id}`, "PATCH", { paused: false, dailyUsd: 0 });
 		await ask(stub, a.conversationId, "say hello");
-		expect(results.at(-1)?.text).toContain("over today's limit");
+		expect(results.at(-1)?.text).toContain("Beta has reached its $0.00 daily spending limit");
 		await call(stub, `/agents/${b.id}`, "DELETE");
 		await ask(stub, a.conversationId, "say hello");
 		expect(results.at(-1)?.text).toContain(`There is no agent ${b.id}`);

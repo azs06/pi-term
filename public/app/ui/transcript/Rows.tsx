@@ -3,11 +3,12 @@
  * React keeps each row's element, so a <details> the user opened stays open while its row changes.
  */
 import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { agentAskParts, askBody, askNotSent, askNotSentBody, askState, briefRequestView, chatHash, MAIN_CONVERSATION, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
+import { agentAskParts, askBody, askNotSent, askNotSentBody, askState, briefRequestView, chatHash, handoffState, MAIN_CONVERSATION, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, type LivePrefix, markdown, markdownGeneration, subscribeMarkdown, syncArtifactLinks } from "../../lib/markdown.ts";
 import { useDayNow } from "../../lib/time.ts";
 import { app } from "../../store/app.ts";
 import { goToChat } from "../../store/chat.ts";
+import { api } from "../../store/queries.ts";
 import { useConv, useLiveConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
 import type {
 	AgentAskItem,
@@ -284,6 +285,50 @@ function tagPieces(text: string, tags: UserItem["tags"]): (string | { kind: stri
 	return out;
 }
 
+/** The user's answer to a handoff's card (POST /handoffs/<id>/cancel or /retry); the `handoffs` frame redraws it. */
+function HandoffActions({ item, showDetail }: { item: AgentAskItem; showDetail: boolean }) {
+	const handed = handoffState(item.handoff);
+	const [busy, setBusy] = useState(false);
+	const [failed, setFailed] = useState<string>();
+	const detail = showDetail ? handed?.detail : "";
+	if (!handed || !item.handoff || (!detail && !handed.canCancel && !handed.canRetry)) return null;
+	const act = async (action: "cancel" | "retry") => {
+		setBusy(true);
+		setFailed(undefined);
+		try {
+			await api(`/handoffs/${encodeURIComponent(item.handoff!.id)}/${action}`, { method: "POST" });
+		} catch (error) {
+			setFailed((error as Error).message);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<div className="handoff-note" data-tone={handed.tone}>
+			{detail && <p className="ask-why">{detail}</p>}
+			{failed && (
+				<p className="ask-why" role="alert">
+					{failed}
+				</p>
+			)}
+			{(handed.canCancel || handed.canRetry) && (
+				<div className="handoff-actions">
+					{handed.canCancel && (
+						<button type="button" className="ghost" disabled={busy} onClick={() => void act("cancel")}>
+							Cancel message
+						</button>
+					)}
+					{handed.canRetry && (
+						<button type="button" className="ghost" disabled={busy} onClick={() => void act("retry")}>
+							Try again
+						</button>
+					)}
+				</div>
+			)}
+		</div>
+	);
+}
+
 /**
  * Card for another agent's or Main's message in a chat: its tile, sender title, time, Open chat link, quoted Markdown
  * body, and optional source chips. `hosts` is the security boundary for `Quoted`: only links to those hosts stay live,
@@ -299,6 +344,7 @@ function AgentCard({
 	text,
 	hosts,
 	sources = [],
+	handoff,
 }: {
 	className: string;
 	name: string;
@@ -309,10 +355,13 @@ function AgentCard({
 	text: string;
 	hosts?: readonly string[];
 	sources?: ReportItem["sources"];
+	/** Where the message's handoff stands (src/agents/handoffs.ts), in the chat it was delivered to. */
+	handoff?: AgentMessageItem["handoff"];
 }) {
+	const handed = handoffState(handoff);
 	const href = chat === undefined ? undefined : chat === MAIN_CONVERSATION ? "#agent" : chatHash(chat);
 	return (
-		<li className={className}>
+		<li className={className} data-handoff={handoff?.status}>
 			<article className="report-card">
 				{/* Its head opens its chat while the agent is there, not only the Open chat link in it. */}
 				<header className="report-head" data-openable={href !== undefined ? "" : undefined} onClick={(event) => openOnTap(event, "report-open")}>
@@ -329,6 +378,11 @@ function AgentCard({
 						)}
 					</span>
 					<span className="report-meta">
+						{handed && handoff?.status !== "accepted" && (
+							<span className="handoff-state" data-tone={handed.tone}>
+								{handed.label}
+							</span>
+						)}
 						<CardTime at={at} />
 						<a
 							className="report-open"
@@ -371,7 +425,7 @@ function AgentMessage({ item }: { item: AgentMessageItem }) {
 	const focusId = useConv((c) => c.focusId);
 	const targetChat = item.chat ?? (item.agentId === "main" ? MAIN_CONVERSATION : undefined);
 	const chat = targetChat !== undefined && targetChat !== focusId ? targetChat : undefined;
-	return <AgentCard className="item agent-message" name={item.name} tile={item.tile} answers={item.answers} at={item.at} chat={chat} text={item.text} />;
+	return <AgentCard className="item agent-message" name={item.name} tile={item.tile} answers={item.answers} at={item.at} chat={chat} text={item.text} handoff={item.handoff} />;
 }
 
 /**
@@ -405,7 +459,7 @@ function AgentAsk({ item }: { item: AgentAskItem }) {
 	const hasBody = Boolean(why || bodyText.trim());
 	return (
 		// Not sent: "· not sent" and the left rail in the colour of a failure, not of a step that went.
-		<li className="item agent-ask" data-status={item.status} data-working={String(Boolean(item.working))} data-error={notSent ? "true" : undefined} data-open={open ? "true" : undefined}>
+		<li className="item agent-ask" data-status={item.status} data-working={String(Boolean(item.working))} data-error={notSent || handoffState(item.handoff)?.tone === "danger" ? "true" : undefined} data-handoff={item.handoff?.status} data-open={open ? "true" : undefined}>
 			<div className="agent-ask-bar">
 				<button type="button" className="agent-ask-toggle" aria-expanded={open} aria-controls={hasBody ? panelId : undefined} disabled={!hasBody} data-static={hasBody ? undefined : ""} onClick={() => setOpen((v) => !v)}>
 					<Icon path={CHEVRON_RIGHT} size={14} />
@@ -425,6 +479,8 @@ function AgentAsk({ item }: { item: AgentAskItem }) {
 			</div>
 			{hasBody && (
 				<div id={panelId} className="agent-ask-rail" hidden={!open}>
+					{/* Where its handoff stands, with the reason; one refused at once already says why below. */}
+					<HandoffActions item={item} showDetail={!why} />
 					{why ? (
 						<p className="ask-why">
 							{why.text}

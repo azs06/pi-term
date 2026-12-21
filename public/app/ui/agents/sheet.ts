@@ -379,6 +379,25 @@ export async function askBrief(key: number, id: string): Promise<void> {
 	change(key, (now) => takeRecord(now, updated));
 }
 
+/** A kept version of an agent's notes, and a tidy waiting for an answer (src/agents/notes.ts). */
+export type NotesVersion = { at: number; by: "agent" | "user" | "tidy" | "restore"; notes: string };
+export type NotesTidy = { at: number; before: string; notes: string; conflicts: string[]; restoredLinks: string[] };
+export type NotesUpkeep = { agent: Agent; near: boolean; history: NotesVersion[]; tidy: NotesTidy | null };
+
+export const notesUpkeepPath = (id: string, rest = "") => `/agents/${encodeURIComponent(id)}/notes${rest}`;
+
+/**
+ * Upkeep of an agent's notes on the server (tidy, apply, discard, restore): what it answers with is the page's record
+ * now, so the notes field follows it.
+ */
+export async function notesUpkeep(key: number, id: string, rest: string, method: "POST" | "DELETE", body?: unknown): Promise<NotesUpkeep> {
+	const upkeep = await api<NotesUpkeep>(notesUpkeepPath(id, rest), { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+	putRecord(upkeep.agent);
+	agentsChanged();
+	change(key, (now) => takeRecord(now, upkeep.agent));
+	return upkeep;
+}
+
 /** Revoke one of an agent's standing grants, then read them again (a failure of either is the caller's to show). */
 export async function revokeGrant(id: string, kind: string): Promise<void> {
 	await api(agentGrantsPath(id, kind), { method: "DELETE" });

@@ -397,8 +397,11 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 	else if (given("connectors")) {
 		const names = list(input.connectors, "connectors");
 		const configured = new Set(choices.connectors());
-		for (const each of names) if (!configured.has(each)) fail(`unknown connector ${each}`);
-		connectors = names;
+		// One it had whose connector is gone since (removed, or off MCP_SERVERS) is dropped rather than refused: the form
+		// sends the whole list back, and a name left in it must not block the edit or wait for a server to take that name.
+		const had = new Set(current?.connectors ?? []);
+		for (const each of names) if (!configured.has(each) && !had.has(each)) fail(`unknown connector ${each}`);
+		connectors = names.filter((each) => configured.has(each));
 	}
 
 	// Null is no limit, and the ceilings are for a limit; omitted, a new agent gets the default and an edit keeps its own.
@@ -931,6 +934,23 @@ export class Agents {
 			const next = agent.skills.filter((s) => s.toLowerCase() !== lower);
 			this.sql("UPDATE pt_agents SET skills = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", JSON.stringify(next), now, agent.id);
 		}
+	}
+
+	/**
+	 * A connector is gone, or its name is being given to a new server: every live agent listing `name` has it taken off
+	 * its list, or swapped for `replacement` (once, if it lists that too). Which agents changed. A name left on a record
+	 * would look assigned in settings, and would reach whatever server took that name next.
+	 */
+	replaceConnector(name: string, replacement?: string): AgentRecord[] {
+		const now = this.now();
+		const changed: AgentRecord[] = [];
+		for (const agent of this.list()) {
+			if (agent.connectors === undefined || !agent.connectors.includes(name)) continue;
+			const next = [...new Set(agent.connectors.flatMap((each) => (each !== name ? [each] : replacement === undefined ? [] : [replacement])))];
+			this.sql("UPDATE pt_agents SET connectors = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", JSON.stringify(next), now, agent.id);
+			changed.push(agent);
+		}
+		return changed;
 	}
 
 	madeFor(requestId: string): string | undefined {

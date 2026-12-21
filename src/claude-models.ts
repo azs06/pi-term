@@ -27,6 +27,22 @@ const HAIKU_5_5: Model<Api> = {
 	compat: { forceAdaptiveThinking: true, supportsTemperature: false, supportsStrictTools: true },
 } as Model<Api>;
 
+/**
+ * Claude Sonnet 5.6 and Claude Opus 5.6 (released 2026-12-21): same pricing, 1M context, 128K max output, always-on
+ * adaptive thinking, and effort levels (low–max) as 5.5, newer than the bundled pi-ai 1.7 catalog.
+ */
+const SONNET_5_6: Model<Api> = {
+	...ANTHROPIC_MODELS["claude-sonnet-5-5"],
+	id: "claude-sonnet-5-6",
+	name: "Claude Sonnet 5.6",
+} as Model<Api>;
+
+const OPUS_5_6: Model<Api> = {
+	...ANTHROPIC_MODELS["claude-opus-5-5"],
+	id: "claude-opus-5-6",
+	name: "Claude Opus 5.6",
+} as Model<Api>;
+
 type CacheControl = Record<string, unknown>;
 type Block = { type?: string; text?: string; cache_control?: CacheControl };
 type Payload = { system?: Block[]; tools?: Block[]; messages?: { role?: string; content?: unknown }[] };
@@ -70,7 +86,7 @@ function withSettledView<T extends { onPayload?: (payload: unknown, model: Model
  */
 export function claudeProvider(outputLimits: Readonly<Record<string, (cost: Model<Api>["cost"]) => number>> = {}): Provider<Api> {
 	const base = anthropicProvider() as unknown as Provider<Api>;
-	const own = [HAIKU_5_5];
+	const own = [HAIKU_5_5, SONNET_5_6, OPUS_5_6];
 	const limited = (model: Model<Api>): Model<Api> => {
 		const limit = outputLimits[model.id];
 		return limit === undefined ? model : { ...model, maxTokens: Math.min(model.maxTokens, limit(model.cost)) };

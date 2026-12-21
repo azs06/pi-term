@@ -599,7 +599,7 @@ It needs a per-conversation hook in `relayProvider`, which today decides once pe
 
 **Caps.** Every agent has two:
 - `daily_usd`: the sum of `usage_calls.cost` with `agent_id = ?` since local midnight (§18.11);
-- `runs_per_day`: the number of runs started in its conversation, user turns excluded.
+- `runs_per_day`: the number of runs started in its conversation, user turns excluded. Scheduled checks, requests from Main or another agent, and background helpers' reports each take one. The day's count is also kept by who asked (`agent-run-sources:<agent>:<day>`), and `today` carries that breakdown, the runs left, which limit is reached, and the next local midnight with its time zone, so the app and a sender's refusal name the limit that is actually reached.
 
 Each can be set to none (`null`, the user's ask of 2026-10-20), on its own: one can be unlimited and the other not. An unlimited cap is above the hard ceilings and is never checked: not in the reservation, the mid-run abort, the tool block or a helper's spend watch, and it never sets the `cap` pause. Its spend and runs are still counted and shown. Omitting a cap on create still gets the default ($0.50, 24); only an explicit `null` means no limit.
 
@@ -609,6 +609,18 @@ Enforcement, in `AgentCaps` (src/agents/caps.ts), called from three places:
 3. **User turns** are never refused by the cap. The user is the one spending. The composer shows "Over today's limit · runs only when you send" and the agent's unattended work stays off until midnight.
 
 Hitting a cap sets `paused_reason='cap'` for the rest of the day and clears it at midnight. Three failed ticks in a row set `paused_reason='failures'`, which the user clears.
+
+### 18.3a Health: the last seven days
+
+`GET /agents/<id>/health` (`src/agents/health.ts`), shown on an agent's profile under Today, keeps two things apart.
+
+- **Execution.** Each unattended run that ends is kept as finished or failed (`AgentCaps.settle` → `ran`); one a person stopped, or one waiting for the Mac, is neither. Seven-day spend is the ledger's (`usage.agentSpent`).
+- **Coverage.** `run_outcome {result: useful | nothing_new | blocked, sources: checked | partial | unavailable, note?}` is the agent's own word on a run, given at its end. Anything but useful and checked needs a note naming what was missing. A run can finish and still have seen nothing: "4 runs finished" and "1 useful, 2 nothing new, 1 it said nothing of" are separate lines.
+- **Dependencies** are read from what the settings depend on, not from what the agent said: an assigned connector that is gone or needs a sign-in, an integration that isn't set up, a machine its model waits for, a pause its failed runs caused, today's limit. Approval cards waiting on the user are counted.
+- **State**, the first that holds: paused by a person (meant, not a fault); blocked (a dependency, or its newest word was blocked or unavailable); failing (its last 3 runs failed); partial coverage; on demand (no schedule, nothing ran); quiet (it ran, and nothing useful came of it all week); healthy.
+- **Observations expire.** Only the agent's newest word is an observation: a later run that could check its sources clears "the archive was stale". Everything is dropped after 7 days.
+
+Main's `agents` list carries the state's line for an agent that is blocked, failing, partial, quiet or paused.
 
 ### 18.4 Memory: brief, notes, scoped search, ask_main
 
@@ -623,6 +635,8 @@ Agents never write into Main's OptChat memory. Main's log reads only Main's own 
 
 **The agent's own notes.** `agent_notes {notes}` replaces all of the notes, at most 8,000 characters, following the `project_notes` pattern (projects/extension.ts:180-193). The agent conversation is compacted lossily (§6), so the notes are what survives months of running, and the prompt section tells the agent so. The user can read and edit them in settings. Each change to the brief or the notes changes the section, so the prompt cache is rebuilt once. The section says to batch note writes at the end of a run.
 
+**Upkeep of the notes** (`src/agents/notes.ts`). Each replacement of the notes, by the agent, the user's edit, a tidy or a restore, keeps the version it replaced (`agent-notes-history:<agent>`, newest 20, 90 days), so a decision written over can be read and put back (settings → Agent notes → History → Restore). Notes at 85% of the limit are "nearly full": `agent_notes` tells the agent as it saves them, and settings says so. **Tidy notes** has the job model rewrite the notes under fixed headings (Objectives, Decisions with their dates, Verified facts, Active work, Rejected ideas, History, where superseded decisions go) as a preview: nothing is replaced until the user applies it, and it applies only over the notes it was made from (409 once they changed). The model is given the purpose and brief only to list where the notes contradict them; those lines are shown with the preview and left for the user to settle. `finishTidy` refuses a rewrite that is no shorter, and puts every link the rewrite dropped back under "Sources". A forget reaches kept versions, and drops a waiting tidy that held the words (`forgetInNotes`). Routes: `GET /agents/<id>/notes`, `POST …/notes/tidy`, `POST …/notes/tidy/apply`, `DELETE …/notes/tidy`, `POST …/notes/restore {at}`.
+
 **Scoped search: not shipped.** OptChat has no topic or tag index, only an all-words LIKE (store.ts:191), and `zoom` (memory.ts:440) opens any id. A "topic-scoped recall" would leak unrelated messages and miss relevant ones, and without an allow-list `zoom` walks the whole memory. Agents reach Main's memory only through `ask_main`, where a model with the memory tools judges what is relevant. If that proves too slow or costly, a later PR can add a `recall` wrapper with fixed terms and an id allow-list for `zoom`.
 
 **ask_main.** **Decision:** a synchronous tool answered by a short-lived **reader**, not by Main's live conversation.
@@ -634,6 +648,8 @@ Agents never write into Main's OptChat memory. Main's log reads only Main's own 
 - An agent that wants Main to *do* something, not answer, uses `message_agent {to:"main"}` (§18.5).
 
 ### 18.5 Agent-to-agent messaging
+
+**Handoffs** (`src/agents/handoffs.ts`). Every message is one handoff, keyed by its sending tool call's ref (`handoff:<conversation>:<call>`): sender, recipient (by id), the original request, a deadline, a status and how it ended. Statuses are `pending` (not in the recipient's chat yet; `wait` is `limit`, `paused` or `mac`), `accepted` (delivered, run not started), `working`, `completed` (with the start of the answer), `failed`, `declined` (`reached` says whether its words are in the recipient's chat), `cancelled` and `expired`. A settled handoff never moves again, except that one declined before it reached anyone can be tried again by the user. A message to a paused or over-limit agent is declined at send time with nothing written there, unless the sender passes `defer: true`: then it is kept for 24 hours and delivered once the recipient can take it, through its limits as they are then. A pause is never lifted for a message; a limit-deferred one goes on at the next local midnight or when the user raises the limit that is reached. Deferred deliveries, retries and reruns use the original requestId (delivered once), go to the recipient's id (never to whoever has its name now), and keep the original trust mark. `AgentCaps.deliver` reports each decision through `outcome`, runs' starts and ends move delivered handoffs on, and the alarm's sweep expires overdue ones and settles runs that ended unseen. The app gets them as the `handoffs` frame and `GET /handoffs`; `POST /handoffs/<id>/cancel` and `/retry` are the user's answers from a card.
 
 `agent-comms` extension, in every agent and in Main:
 
@@ -673,6 +689,20 @@ Main → agent messages are the same tool, and they count as hop 1 of a new chai
 - **Reminders and tickers** an agent sets with its own tools are delivered to its conversation through `deliverTo`, as a thread's are (§16.3). A reminder card or a ticker's ending line is written there. A reminder runs no model. A ticker's push carries the agent's name.
 - **Background helpers** an agent starts report back into its conversation with `whenBusy:"followUp"`, as a thread's do (§16.3), and the report is framed like a message from an agent.
 - **Purge records** (agent-do.ts:1914-1920) gain the `job-run:` and `job-conversation:` records of an agent's jobs, and deleting an agent deletes its jobs (§18.8).
+
+### 18.6a Events that wake an agent
+
+A scheduled check polls. An event says that something happened (`src/agents/events.ts`).
+
+- **Sources.** Settings → Connectors → Events lists who may send events. The user adds a source by name; pi-term makes its id (`src_<12 hex>`, random, so a later source is never taken for it) and its secret, shown once. pi-term's own source is `github`: the App's webhook deliveries about the agent's branches and pull requests (`githubNotice`), with the types `failed`, `passed`, `merged`, `closed`, `approved`, `changes_requested`, `commented`.
+- **Deliveries in.** `POST /runner/events/<source id>`, public under the `/runner` Access bypass as pairing is. The body is JSON `{id, type, text, subject?, url?, expiresInMinutes?}` (at most 32 KB; `text` at most 4,000 characters; `url` https). Headers: `X-PiTerm-Timestamp` (Unix seconds, within 5 minutes of now) and `X-PiTerm-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<body>")>`. A wrong signature and an unknown source get the same 401. A source may send 60 new events an hour (429 after).
+- **Once.** `<source>:<id>` is the event. The same id again answers 200 with what became of it and starts nothing, whatever else the delivery says; the id is remembered for 14 days, after its record is pruned too. Each agent's run has one request id (`agent-event:<source>:<id>:<agent>`), so a retry or a restart starts it once.
+- **Triggers.** An agent's settings → Wake on events: a source, a type, and what the user wants done when one arrives (their words, at most 10 per agent). `PUT /agents/<id>/triggers`. Removing a source removes the triggers on it.
+- **What an event may do.** Start one unattended run of an agent with a trigger, counted toward its daily runs as a message is. The agent's state is read at each try, not when the event came: a paused agent is not resumed and one over its limit is not started. Such a delivery waits (looked at again when the agent is resumed or its limits change, and every 15 minutes) until the event expires: a day by default, at most 7. A trigger removed meanwhile skips it. A start that throws is tried again after 1 and 5 minutes, 3 tries in all.
+- **Evidence only.** The agent gets the event framed as its source's words, never the user's or their approval, above the user's own instruction from the trigger. The run is marked as started by other people's words (`scoutToldInputKey`, as a scout's message is), so everything outward in it asks the user and no standing grant applies: an event can't approve a plan, publish or spend.
+- **What became of it.** `GET /events` lists the last events with each agent's delivery: waiting (with why), started, held for the Mac, skipped, expired or failed.
+
+Not built: events for Main or for a coding session (a session's GitHub news is still a card in its chat, §5 of docs/coding-sessions.md), and a per-source choice of which agents it may wake beyond their triggers.
 
 ### 18.7 Approvals for outward actions
 

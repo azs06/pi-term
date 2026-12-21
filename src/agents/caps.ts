@@ -50,8 +50,18 @@ const MEND_RETRY_MS = 60_000;
 export const AGENT_NOTICE_KIND = "pt.agent-notice";
 export type AgentNoticeData = { readonly text: string; readonly detail?: string };
 
-/** Work that would start a run in an agent's chat with nobody asking: the input, and what it is, for the lines about it. */
-export type Unattended = { readonly content: string; readonly requestId: string; readonly what: string };
+/**
+ * Who asked for an unattended run: the agent's own schedule, Main, another agent, or a background helper reporting
+ * back. Each takes one of the day's runs alike; the day's count is kept by these so the app can say where they went.
+ */
+export type RunSource = "scheduled" | "main" | "agent" | "helper";
+const RUN_SOURCES: readonly RunSource[] = ["scheduled", "main", "agent", "helper"];
+
+/**
+ * Work that would start a run in an agent's chat with nobody asking: the input, and what it is, for the lines about it.
+ * `source`: who asked (`RunSource`), for the day's breakdown; work without one is counted as "other".
+ */
+export type Unattended = { readonly content: string; readonly requestId: string; readonly what: string; readonly source?: RunSource };
 
 /**
  * What happened to unattended work: a run was started, it waits (for the Mac, or for its failed submit's `retryAt`), or
@@ -59,8 +69,29 @@ export type Unattended = { readonly content: string; readonly requestId: string;
  */
 export type Delivered = "submitted" | "held" | "refused";
 
-/** An agent's day so far: what it spent (`cost`, real spend), the runs it started on its own, and whether it is over. */
-export type Today = { readonly usd: number; readonly runs: number; readonly overLimit: boolean };
+/**
+ * What `deliver` decided for a piece of work, said each time it decides (a held one is said again when it goes on):
+ * submitted, with its input's submission; held; or written down without a run, with why, and whether its words are in
+ * the agent's chat (`reached`: not when the agent or its chat is gone).
+ */
+export type DeliveryOutcome = { readonly delivered: "submitted"; readonly submissionId: string } | { readonly delivered: "held" } | { readonly delivered: "refused"; readonly reached: boolean; readonly why: string };
+
+/**
+ * An agent's day so far: what it spent (`cost`, real spend), the runs it started on its own, and whether it is over.
+ * `limit`: which limit is reached, when one is. `bySource`: the runs by who asked for them (`other`: counted before
+ * sources were kept, or with none given). `runsLeft`: under `runs_per_day`, null with no limit. `resetAt`: the next
+ * local midnight, in `timeZone` (the deployment's), when both counts start again.
+ */
+export type Today = {
+	readonly usd: number;
+	readonly runs: number;
+	readonly overLimit: boolean;
+	readonly limit?: "runs" | "budget" | "both";
+	readonly bySource: Readonly<Record<RunSource | "other", number>>;
+	readonly runsLeft: number | null;
+	readonly resetAt: number;
+	readonly timeZone: string;
+};
 
 /**
  * An unattended run admitted: its input (so a crash before the submit is mended by submitting it), and its submission.
@@ -79,10 +110,15 @@ type Reservation = {
 	readonly day?: string;
 	readonly started?: true;
 	readonly what?: string;
+	readonly source?: RunSource;
 };
 type Held = Unattended & { readonly agentId: string; readonly heldAt: number };
 
 const runsKey = (agentId: string, day: string) => `agent-runs:${agentId}:${day}`;
+/** The day's runs by who asked for them (`RunSource`): a part of `runsKey`'s count, never more than it. */
+const sourcesPrefix = (agentId: string) => `agent-run-sources:${agentId}:`;
+const sourcesKey = (agentId: string, day: string) => `${sourcesPrefix(agentId)}${day}`;
+type Sources = Partial<Record<RunSource, number>>;
 const reservePrefix = (agentId: string) => `agent-run:${agentId}:`;
 const seqKey = (agentId: string) => `agent-run-seq:${agentId}`;
 /** Work admitted (counted) on a day, by its requestId: a replay of it is the same run, counted once, settled or not. */
@@ -132,6 +168,8 @@ type SpendCapped = AgentRecord & { readonly dailyUsd: number };
 const spentOver = (record: AgentRecord, spent: number): record is SpendCapped => record.dailyUsd !== null && spent >= record.dailyUsd;
 
 export type CapsDeps = {
+	/** An unattended run ended, well or not (one stopped by a person, or waiting for the Mac, is neither): for its health (src/agents/health.ts). */
+	readonly ran?: (agentId: string, ok: boolean, what?: string) => void;
 	readonly kv: SyncKvStorage;
 	readonly agents: Agents;
 	readonly spent: (agentId: string, since: number) => number;
@@ -150,6 +188,8 @@ export type CapsDeps = {
 	/** An agent's pause or day changed: the sidebar's rows. */
 	readonly changed: () => void;
 	readonly alarmBy: (at: number) => Promise<void>;
+	/** What became of work `deliver` was given, by its requestId: a message's handoff follows it (src/agents/handoffs.ts). */
+	readonly outcome?: (requestId: string, outcome: DeliveryOutcome) => void;
 	readonly now?: () => number;
 };
 
@@ -185,7 +225,46 @@ export class AgentCaps {
 	today(record: AgentRecord): Today {
 		const spent = this.deps.spent(record.id, this.dayStart());
 		const runs = this.deps.kv.get<number>(runsKey(record.id, this.day())) ?? 0;
-		return { usd: spent, runs, overLimit: spentOver(record, spent) || (record.runsPerDay !== null && runs >= record.runsPerDay) };
+		const counted = this.deps.kv.get<Sources>(sourcesKey(record.id, this.day())) ?? {};
+		const by = Object.fromEntries(RUN_SOURCES.map((source) => [source, Math.max(0, Math.floor(Number(counted[source]) || 0))])) as Record<RunSource, number>;
+		const known = RUN_SOURCES.reduce((sum, source) => sum + by[source], 0);
+		const budgetOver = spentOver(record, spent);
+		const runsOver = record.runsPerDay !== null && runs >= record.runsPerDay;
+		return {
+			usd: spent,
+			runs,
+			overLimit: budgetOver || runsOver,
+			...(budgetOver || runsOver ? { limit: budgetOver && runsOver ? ("both" as const) : runsOver ? ("runs" as const) : ("budget" as const) } : {}),
+			bySource: { ...by, other: Math.max(0, runs - known) },
+			runsLeft: record.runsPerDay === null ? null : Math.max(0, record.runsPerDay - runs),
+			resetAt: this.nextMidnight(),
+			timeZone: this.deps.timeZone,
+		};
+	}
+
+	/**
+	 * Why the agent takes no unattended work for the rest of today, for whoever asked it to (a sender's refusal): the
+	 * limit that is reached, by name, with what counts toward it and when it starts again. It never suggests raising the
+	 * limit that isn't the one reached. Undefined when it is under both.
+	 */
+	overWhy(record: AgentRecord): string | undefined {
+		const today = this.today(record);
+		if (today.limit === undefined) return undefined;
+		const until = `until midnight (${today.timeZone})`;
+		const ran = `${record.name} has used its ${record.runsPerDay} run${record.runsPerDay === 1 ? "" : "s"} for today: its scheduled checks and requests from Main or other agents each take one (the user's own messages don't)`;
+		const spent = `${record.name} has reached its ${usd(record.dailyUsd ?? 0)} daily spending limit`;
+		if (today.limit === "runs") return `${ran}. It takes no more ${until}. A higher spending limit wouldn't help: only more runs a day would.`;
+		if (today.limit === "budget") return `${spent}. It takes no more ${until}. More runs a day wouldn't help: only a higher spending limit would.`;
+		return `${ran}, and it has reached its ${usd(record.dailyUsd ?? 0)} daily spending limit too. It takes no more ${until}; it would need both limits raised.`;
+	}
+
+	/** One more of today's runs, asked for by `source`. */
+	private count(agentId: string, day: string, source: RunSource | undefined, by = 1): void {
+		const kv = this.deps.kv;
+		kv.put(runsKey(agentId, day), (kv.get<number>(runsKey(agentId, day)) ?? 0) + by);
+		if (source === undefined) return;
+		const counted = kv.get<Sources>(sourcesKey(agentId, day)) ?? {};
+		kv.put(sourcesKey(agentId, day), { ...counted, [source]: (Number(counted[source]) || 0) + by } satisfies Sources);
 	}
 
 	/**
@@ -239,6 +318,7 @@ export class AgentCaps {
 		const live = this.deps.agents.live(record.id);
 		if (conversation === undefined || live === undefined) {
 			kv.delete(heldKey);
+			this.deps.outcome?.(work.requestId, { delivered: "refused", reached: false, why: `${record.name} is no longer there.` });
 			return "refused";
 		}
 		const agent = this.current(live);
@@ -252,21 +332,26 @@ export class AgentCaps {
 			if (settled !== undefined) {
 				await this.note(agent, settled.text, settled.note, work.content);
 				kv.delete(heldKey);
+				this.deps.outcome?.(work.requestId, { delivered: "refused", reached: true, why: settled.text });
 				return "refused";
 			}
 			// Paused for the limit, the limit is why (`current` lifted it if it no longer holds).
 			const refused = agent.status === "paused" && agent.pausedReason !== "cap" ? { why: `${agent.name} is paused`, day: false } : this.refusal(agent);
 			if (refused !== undefined) {
 				if (agent.status === "active" && refused.day) await this.capReached(agent);
-				await this.writtenDown(agent, outcomeKey, `${refused.why}, so ${work.what} came in without starting a run.`, `agent-refused:${work.requestId}`, work.content);
+				const why = `${refused.why}, so ${work.what} came in without starting a run.`;
+				await this.writtenDown(agent, outcomeKey, why, `agent-refused:${work.requestId}`, work.content);
 				kv.delete(heldKey);
+				this.deps.outcome?.(work.requestId, { delivered: "refused", reached: true, why });
 				return "refused";
 			}
 			// Held past its wait: skipped, even if the Mac is back now (an alarm late, or cut short, didn't skip it in time).
 			const held = heldAt ?? kv.get<Held>(heldKey)?.heldAt;
 			if (held !== undefined && this.now() - held >= capsTiming.macWaitMs) {
-				await this.writtenDown(agent, outcomeKey, `Skipped: ${agent.name} waited ${capsTiming.macWaitMs / 3_600_000} h for the Mac, which stayed asleep, so ${work.what} didn't start a run.`, `agent-skipped:${work.requestId}`, work.content);
+				const why = `Skipped: ${agent.name} waited ${capsTiming.macWaitMs / 3_600_000} h for the Mac, which stayed asleep, so ${work.what} didn't start a run.`;
+				await this.writtenDown(agent, outcomeKey, why, `agent-skipped:${work.requestId}`, work.content);
 				kv.delete(heldKey);
+				this.deps.outcome?.(work.requestId, { delivered: "refused", reached: true, why });
 				return "refused";
 			}
 			if (agent.whenMacSleeps === "wait" && this.deps.relayed(agent.model) && !this.deps.relayServes(agent.model)) {
@@ -275,18 +360,20 @@ export class AgentCaps {
 					kv.put(heldKey, { ...work, agentId: agent.id, heldAt: since } satisfies Held);
 					await this.deps.alarmBy(since + capsTiming.macWaitMs);
 				}
+				this.deps.outcome?.(work.requestId, { delivered: "held" });
 				return "held";
 			}
 			// Counted and reserved before the submit: a crash in between counts a run that never was, never the reverse.
 			const day = this.day();
 			const yesterday = this.day(this.dayStart() - 1);
 			for (const [key] of kv.list({ prefix: `agent-runs:${agent.id}:` })) if (key !== runsKey(agent.id, day)) kv.delete(key);
+			for (const [key] of kv.list({ prefix: sourcesPrefix(agent.id) })) if (key !== sourcesKey(agent.id, day)) kv.delete(key);
 			for (const [key, admitted] of kv.list<string>({ prefix: admittedPrefix(agent.id) })) if (admitted < yesterday) kv.delete(key);
-			kv.put(runsKey(agent.id, day), (kv.get<number>(runsKey(agent.id, day)) ?? 0) + 1);
+			this.count(agent.id, day, work.source);
 			kv.put(`${admittedPrefix(agent.id)}${work.requestId}`, day);
 			const seq = (kv.get<number>(seqKey(agent.id)) ?? 0) + 1;
 			kv.put(seqKey(agent.id), seq);
-			kv.put(reserveKey, { at: this.now(), seq, day, what: work.what, content: work.content } satisfies Reservation);
+			kv.put(reserveKey, { at: this.now(), seq, day, what: work.what, content: work.content, ...(work.source === undefined ? {} : { source: work.source }) } satisfies Reservation);
 		}
 		// Admitted, and its submit failed: tried again when its retryAt is due (the alarm's), not by an early look (a sweep's
 		// release of held work, the Mac saying hello), as `mended` leaves it. Held work stays held until then.
@@ -305,8 +392,19 @@ export class AgentCaps {
 		if (reserved !== undefined && reserved.submissionId === undefined) kv.put(reserveKey, { ...reserved, submissionId: String(submission.id) } satisfies Reservation);
 		// Held work goes only once it is submitted: a failed submit leaves it for the next look.
 		kv.delete(heldKey);
+		this.deps.outcome?.(work.requestId, { delivered: "submitted", submissionId: String(submission.id) });
 		await this.deps.started(conversation.id);
 		return "submitted";
+	}
+
+	/**
+	 * Work held for the Mac is dropped before it starts (its sender's handoff was cancelled, or expired): whether it was.
+	 * Not once it is admitted: its run is counted and its input may be in the chat already.
+	 */
+	drop(agentId: string, requestId: string): boolean {
+		const kv = this.deps.kv;
+		if (kv.get(`${reservePrefix(agentId)}${requestId}`) !== undefined || kv.get(`${admittedPrefix(agentId)}${requestId}`) !== undefined) return false;
+		return kv.delete(`${HELD_PREFIX}${requestId}`);
 	}
 
 	/** Work refused or skipped: its outcome recorded before its note, so a replay finds it (`Outcome`), and old ones go. */
@@ -443,6 +541,7 @@ export class AgentCaps {
 		if (now === undefined) return reservation;
 		const mended = { ...now, submissionId: String(submission.id) } satisfies Reservation;
 		this.deps.kv.put(key, mended);
+		this.deps.outcome?.(key.slice(reservePrefix(agentId).length), { delivered: "submitted", submissionId: String(submission.id) });
 		await this.deps.started(conversation.id);
 		return mended;
 	}
@@ -464,9 +563,11 @@ export class AgentCaps {
 		if (status === undefined) return;
 		if (status.status === "done") {
 			kv.delete(failuresKey(agentId));
+			this.deps.ran?.(agentId, true, reservation.what);
 			return;
 		}
 		if (status.status !== "unanswered" || status.reason === "aborted" || JSON.stringify(status.detail ?? "").includes(WAITS_FOR_MAC)) return;
+		this.deps.ran?.(agentId, false, reservation.what);
 		const failures = (kv.get<number>(failuresKey(agentId)) ?? 0) + 1;
 		kv.put(failuresKey(agentId), failures);
 		const record = this.deps.agents.live(agentId);
@@ -550,7 +651,7 @@ export class AgentCaps {
 	/** An agent was deleted: what these kept for it goes (its held work is dropped; its helpers' records go with the purge). */
 	forget(agentId: string): void {
 		const kv = this.deps.kv;
-		for (const prefix of [`agent-runs:${agentId}:`, reservePrefix(agentId), admittedPrefix(agentId), outcomePrefix(agentId)]) for (const [key] of kv.list({ prefix })) kv.delete(key);
+		for (const prefix of [`agent-runs:${agentId}:`, sourcesPrefix(agentId), reservePrefix(agentId), admittedPrefix(agentId), outcomePrefix(agentId)]) for (const [key] of kv.list({ prefix })) kv.delete(key);
 		kv.delete(seqKey(agentId));
 		for (const [key, held] of kv.list<Held>({ prefix: HELD_PREFIX })) if (held.agentId === agentId) kv.delete(key);
 		kv.delete(failuresKey(agentId));
@@ -663,7 +764,8 @@ export class AgentCaps {
 		if (record.runsPerDay !== null && stale.length > 0 && runs + stale.length > record.runsPerDay) {
 			return stale.map(({ reservation, requestId }) => ({ what: reservation.what ?? "work it took on before midnight", content: reservation.content, requestId }));
 		}
-		if (stale.length > 0) kv.put(runsKey(record.id, today), runs + stale.length);
+		// Each by who asked for it, as it was admitted: today's breakdown adds up to today's runs.
+		for (const { reservation } of stale) this.count(record.id, today, reservation.source);
 		for (const { admittedKey } of stale) kv.put(admittedKey, today);
 		for (const [key, reservation] of answered) kv.put(key, { ...reservation, day: today, started: true } satisfies Reservation);
 		return [];
