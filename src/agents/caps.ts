@@ -70,6 +70,13 @@ export type Unattended = { readonly content: string; readonly requestId: string;
 export type Delivered = "submitted" | "held" | "refused";
 
 /**
+ * What `deliver` decided for a piece of work, said each time it decides (a held one is said again when it goes on):
+ * submitted, with its input's submission; held; or written down without a run, with why, and whether its words are in
+ * the agent's chat (`reached`: not when the agent or its chat is gone).
+ */
+export type DeliveryOutcome = { readonly delivered: "submitted"; readonly submissionId: string } | { readonly delivered: "held" } | { readonly delivered: "refused"; readonly reached: boolean; readonly why: string };
+
+/**
  * An agent's day so far: what it spent (`cost`, real spend), the runs it started on its own, and whether it is over.
  * `limit`: which limit is reached, when one is. `bySource`: the runs by who asked for them (`other`: counted before
  * sources were kept, or with none given). `runsLeft`: under `runs_per_day`, null with no limit. `resetAt`: the next
@@ -179,6 +186,8 @@ export type CapsDeps = {
 	/** An agent's pause or day changed: the sidebar's rows. */
 	readonly changed: () => void;
 	readonly alarmBy: (at: number) => Promise<void>;
+	/** What became of work `deliver` was given, by its requestId: a message's handoff follows it (src/agents/handoffs.ts). */
+	readonly outcome?: (requestId: string, outcome: DeliveryOutcome) => void;
 	readonly now?: () => number;
 };
 
@@ -307,6 +316,7 @@ export class AgentCaps {
 		const live = this.deps.agents.live(record.id);
 		if (conversation === undefined || live === undefined) {
 			kv.delete(heldKey);
+			this.deps.outcome?.(work.requestId, { delivered: "refused", reached: false, why: `${record.name} is no longer there.` });
 			return "refused";
 		}
 		const agent = this.current(live);
@@ -320,21 +330,26 @@ export class AgentCaps {
 			if (settled !== undefined) {
 				await this.note(agent, settled.text, settled.note, work.content);
 				kv.delete(heldKey);
+				this.deps.outcome?.(work.requestId, { delivered: "refused", reached: true, why: settled.text });
 				return "refused";
 			}
 			// Paused for the limit, the limit is why (`current` lifted it if it no longer holds).
 			const refused = agent.status === "paused" && agent.pausedReason !== "cap" ? { why: `${agent.name} is paused`, day: false } : this.refusal(agent);
 			if (refused !== undefined) {
 				if (agent.status === "active" && refused.day) await this.capReached(agent);
-				await this.writtenDown(agent, outcomeKey, `${refused.why}, so ${work.what} came in without starting a run.`, `agent-refused:${work.requestId}`, work.content);
+				const why = `${refused.why}, so ${work.what} came in without starting a run.`;
+				await this.writtenDown(agent, outcomeKey, why, `agent-refused:${work.requestId}`, work.content);
 				kv.delete(heldKey);
+				this.deps.outcome?.(work.requestId, { delivered: "refused", reached: true, why });
 				return "refused";
 			}
 			// Held past its wait: skipped, even if the Mac is back now (an alarm late, or cut short, didn't skip it in time).
 			const held = heldAt ?? kv.get<Held>(heldKey)?.heldAt;
 			if (held !== undefined && this.now() - held >= capsTiming.macWaitMs) {
-				await this.writtenDown(agent, outcomeKey, `Skipped: ${agent.name} waited ${capsTiming.macWaitMs / 3_600_000} h for the Mac, which stayed asleep, so ${work.what} didn't start a run.`, `agent-skipped:${work.requestId}`, work.content);
+				const why = `Skipped: ${agent.name} waited ${capsTiming.macWaitMs / 3_600_000} h for the Mac, which stayed asleep, so ${work.what} didn't start a run.`;
+				await this.writtenDown(agent, outcomeKey, why, `agent-skipped:${work.requestId}`, work.content);
 				kv.delete(heldKey);
+				this.deps.outcome?.(work.requestId, { delivered: "refused", reached: true, why });
 				return "refused";
 			}
 			if (agent.whenMacSleeps === "wait" && this.deps.relayed(agent.model) && !this.deps.relayServes(agent.model)) {
@@ -343,6 +358,7 @@ export class AgentCaps {
 					kv.put(heldKey, { ...work, agentId: agent.id, heldAt: since } satisfies Held);
 					await this.deps.alarmBy(since + capsTiming.macWaitMs);
 				}
+				this.deps.outcome?.(work.requestId, { delivered: "held" });
 				return "held";
 			}
 			// Counted and reserved before the submit: a crash in between counts a run that never was, never the reverse.
@@ -374,8 +390,19 @@ export class AgentCaps {
 		if (reserved !== undefined && reserved.submissionId === undefined) kv.put(reserveKey, { ...reserved, submissionId: String(submission.id) } satisfies Reservation);
 		// Held work goes only once it is submitted: a failed submit leaves it for the next look.
 		kv.delete(heldKey);
+		this.deps.outcome?.(work.requestId, { delivered: "submitted", submissionId: String(submission.id) });
 		await this.deps.started(conversation.id);
 		return "submitted";
+	}
+
+	/**
+	 * Work held for the Mac is dropped before it starts (its sender's handoff was cancelled, or expired): whether it was.
+	 * Not once it is admitted: its run is counted and its input may be in the chat already.
+	 */
+	drop(agentId: string, requestId: string): boolean {
+		const kv = this.deps.kv;
+		if (kv.get(`${reservePrefix(agentId)}${requestId}`) !== undefined || kv.get(`${admittedPrefix(agentId)}${requestId}`) !== undefined) return false;
+		return kv.delete(`${HELD_PREFIX}${requestId}`);
 	}
 
 	/** Work refused or skipped: its outcome recorded before its note, so a replay finds it (`Outcome`), and old ones go. */
@@ -512,6 +539,7 @@ export class AgentCaps {
 		if (now === undefined) return reservation;
 		const mended = { ...now, submissionId: String(submission.id) } satisfies Reservation;
 		this.deps.kv.put(key, mended);
+		this.deps.outcome?.(key.slice(reservePrefix(agentId).length), { delivered: "submitted", submissionId: String(submission.id) });
 		await this.deps.started(conversation.id);
 		return mended;
 	}
