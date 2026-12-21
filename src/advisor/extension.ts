@@ -40,21 +40,35 @@ const Parameters = Type.Object({
  * is written to it).
  */
 export const BRIEF_CHARS_PER_TOKEN = 2;
+export const ADVISOR_MIN_OUTPUT_TOKENS = 1024;
+
+export function advisorBriefTokens(): number {
+	return Math.ceil((ADVISOR_INSTRUCTIONS.length + QUESTION_CHARS + CONTEXT_CHARS) / BRIEF_CHARS_PER_TOKEN) + 200;
+}
+
+/** Whether a model's worst-case brief plus minimum output stays within ADVISOR_CAP_USD. */
+export function fitsAdvisorCap(cost: { readonly input: number; readonly output: number; readonly cacheWrite: number }): boolean {
+	const minSpend = (advisorBriefTokens() * Math.max(cost.input, cost.cacheWrite) + ADVISOR_MIN_OUTPUT_TOKENS * cost.output) / 1e6;
+	return minSpend <= ADVISOR_CAP_USD;
+}
 
 export function advisorMaxTokens(cost: { readonly input: number; readonly output: number; readonly cacheWrite: number }): number {
-	const briefTokens = Math.ceil((ADVISOR_INSTRUCTIONS.length + QUESTION_CHARS + CONTEXT_CHARS) / BRIEF_CHARS_PER_TOKEN) + 200;
-	const left = ADVISOR_CAP_USD - (briefTokens * Math.max(cost.input, cost.cacheWrite)) / 1e6;
-	return Math.max(1024, Math.floor(left / (cost.output / 1e6)));
+	const left = ADVISOR_CAP_USD - (advisorBriefTokens() * Math.max(cost.input, cost.cacheWrite)) / 1e6;
+	return Math.max(ADVISOR_MIN_OUTPUT_TOKENS, Math.floor(left / (cost.output / 1e6)));
 }
 
 export type AdvisorDeps = {
 	readonly harness: () => Harness;
 	/** Includes an agent's limits hook (src/agents/caps.ts) that stops it before a request once its agent is over the day's. */
 	readonly agentFor: () => AgentChange;
-	/** Whether this deployment can ask it at all (Claude's key is set and the model resolves); undefined: yes. */
+	/** Whether this deployment can ask it at all (the configured or default model resolves); undefined: yes. */
 	readonly available?: () => boolean;
+	/** Why the advisor isn't available when `available()` is false. */
+	readonly unavailableMessage?: () => string;
 	/** The advisor's conversation was made for this one: an agent's advisor is counted against the agent (src/agents/caps.ts). */
 	readonly attribute?: (advisor: ConversationId, parent: ConversationId, context: Context) => Promise<void>;
+	/** Called after the advisor's child finishes (answered, stopped, or failed). */
+	readonly cleanup?: (advisor: ConversationId) => void;
 };
 
 function text(value: string, isError = false) {
@@ -84,28 +98,42 @@ export async function stopReasonOf(harness: Harness, id: ConversationId, context
 export function advisorExtension(deps: AdvisorDeps) {
 	const advisor = defineTool({
 		name: "advisor",
-		description: `Ask a stronger model (Claude Opus 5.5) for a second opinion: a separate conversation that sees only what you give it and returns only its answer. Use it when a decision is expensive, or a plan or diff should be checked by someone with fresh eyes. It has no tools, reaches no files or the machine, and changes nothing: its answer is an opinion, never an action. It sees nothing of this chat, so put the plan, the diff or the facts in context. It is slower and dearer than a helper: reach for it now and then, not on every step. Each call is held to $${ADVISOR_CAP_USD.toFixed(2)} and ${advisorTiming.runMs / 60_000} min.`,
+		description: `Ask the advisor model (default: Claude Opus 5.5) for a second opinion: a separate conversation that sees only what you give it and returns only its answer. Use it when a decision is expensive, or a plan or diff should be checked by someone with fresh eyes. It has no tools, reaches no files or the machine, and changes nothing: its answer is an opinion, never an action. It sees nothing of this chat, so put the plan, the diff or the facts in context. It is slower and dearer than a helper: reach for it now and then, not on every step. Each call is held to $${ADVISOR_CAP_USD.toFixed(2)} and ${advisorTiming.runMs / 60_000} min.`,
 		parameters: Parameters,
 		replay: "safe",
 		async execute(args, api, context) {
-			if (deps.available?.() === false) return text("The advisor isn't available here: it answers on Claude Opus 5.5, and this deployment has no Anthropic key (ANTHROPIC_API_KEY), so there is no stronger model to ask. Say so instead of guessing.", true);
-			const run = await runChild(api, context, {
-				harness: deps.harness(),
-				agent: deps.agentFor,
-				content: briefOf(args),
-				requestId: `advisor:${api.taskId}`,
-				runMs: advisorTiming.runMs,
-				attribute: deps.attribute,
-			});
-			// No `returned` as the helper has: the advisor has no tools, so it read nothing its parent hadn't already.
-			if (run === undefined) return text("The advisor's conversation is gone.", true);
-			const { usage, answer, stopped } = run;
-			const spent = `(advisor spent $${usage.cost.total.toFixed(4)})`;
-			if (stopped !== undefined) return { ...text(`The advisor was stopped: ${stopped}.${answer ? ` Its advice so far:\n${answer}` : ""}\n${spent}`, true), usage };
-			// Its one reply ran into its output limit (advisorMaxTokens): what it wrote is whole as far as it goes.
-			const cut = (await stopReasonOf(deps.harness(), run.child, context)) === "length";
-			if (!answer) return { ...text(cut ? `The advisor used its whole $${ADVISOR_CAP_USD.toFixed(2)} limit thinking, and wrote no answer. Ask a narrower question, or give it less context. ${spent}` : `The advisor finished without an answer. ${spent}`, true), usage };
-			return { ...text(`${answer}${cut ? `\n(cut off at its $${ADVISOR_CAP_USD.toFixed(2)} limit)` : ""}\n${spent}`), usage };
+			if (deps.available?.() === false) {
+				return text(
+					deps.unavailableMessage?.() ??
+						"The advisor isn't available here: it answers on Claude Opus 5.5, and this deployment has no Anthropic key (ANTHROPIC_API_KEY), so there is no stronger model to ask. Say so instead of guessing.",
+					true,
+				);
+			}
+			let advisorChild: ConversationId | undefined;
+			try {
+				const run = await runChild(api, context, {
+					harness: deps.harness(),
+					agent: deps.agentFor,
+					content: briefOf(args),
+					requestId: `advisor:${api.taskId}`,
+					runMs: advisorTiming.runMs,
+					attribute: async (child, parent, at) => {
+						advisorChild = child;
+						await deps.attribute?.(child, parent, at);
+					},
+				});
+				// No `returned` as the helper has: the advisor has no tools, so it read nothing its parent hadn't already.
+				if (run === undefined) return text("The advisor's conversation is gone.", true);
+				const { usage, answer, stopped } = run;
+				const spent = `(advisor spent $${usage.cost.total.toFixed(4)})`;
+				if (stopped !== undefined) return { ...text(`The advisor was stopped: ${stopped}.${answer ? ` Its advice so far:\n${answer}` : ""}\n${spent}`, true), usage };
+				// Its one reply ran into its output limit (advisorMaxTokens): what it wrote is whole as far as it goes.
+				const cut = (await stopReasonOf(deps.harness(), run.child, context)) === "length";
+				if (!answer) return { ...text(cut ? `The advisor used its whole $${ADVISOR_CAP_USD.toFixed(2)} limit thinking, and wrote no answer. Ask a narrower question, or give it less context. ${spent}` : `The advisor finished without an answer. ${spent}`, true), usage };
+				return { ...text(`${answer}${cut ? `\n(cut off at its $${ADVISOR_CAP_USD.toFixed(2)} limit)` : ""}\n${spent}`), usage };
+			} finally {
+				if (advisorChild !== undefined) deps.cleanup?.(advisorChild);
+			}
 		},
 	});
 	return defineExtension({ name: "advisor", tools: [advisor] });

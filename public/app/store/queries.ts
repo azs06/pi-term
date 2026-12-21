@@ -77,6 +77,8 @@ export const qk = {
 	branchRules: ["branch-rules"] as const,
 	/** GET /git-policy (Settings' Git). */
 	gitPolicy: ["git-policy"] as const,
+	/** GET /advisor-model (Settings' General → Advisor). */
+	advisorModel: ["advisor-model"] as const,
 	/** GET /github-ci (Settings' Git). */
 	githubCi: ["github-ci"] as const,
 	/** GET /deploys: pi-term's live build and its last few Workers Builds (Settings' Deployment). */

@@ -188,6 +188,25 @@ export const pluginsQuery = (open: boolean) => queryOptions({ queryKey: qk.plugi
 export const grantsQuery = (open: boolean) =>
 	queryOptions({ queryKey: qk.approvalGrants, queryFn: () => api<{ grants?: Grant[] }>("/approval-grants").catch(() => ({}) as { grants?: Grant[] }), enabled: open });
 export const branchRulesQuery = (open: boolean) => queryOptions({ queryKey: qk.branchRules, queryFn: () => api<BranchRules>("/branch-rules"), enabled: open });
+export type AdvisorModelRef = { provider: string; modelId: string };
+export type AdvisorModelOption = {
+	value: string;
+	label: string;
+	provider: string;
+	modelId: string;
+	viaMac: boolean;
+	isDefault?: boolean;
+};
+export type AdvisorModelAnswer = {
+	model: AdvisorModelRef | null;
+	custom: boolean;
+	defaultModel: AdvisorModelRef | null;
+	available: boolean;
+	choices: AdvisorModelOption[];
+};
+export const advisorModelQuery = (open: boolean) =>
+	queryOptions({ queryKey: qk.advisorModel, queryFn: () => api<AdvisorModelAnswer>("/advisor-model"), enabled: open });
+
 export const DEFAULT_GIT_POLICY: GitPolicy = { autoGithubPush: true, protectDefaultBranch: true, allowTags: false, allowDeletes: false };
 export const gitPolicyQuery = (open: boolean) =>
 	queryOptions({
