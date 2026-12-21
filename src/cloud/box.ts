@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../index.ts";
+import { AwakeLog, type CloudUsage, type InstanceSize } from "./awake.ts";
 
 export const CLOUD_RUNNER = "cloud";
 
@@ -9,6 +10,8 @@ export const CLOUD_RUNNER = "cloud";
  * installing a TypeScript project's packages.
  */
 export const CLOUD_INSTANCE = { vcpu: 2, memoryMib: 4096, diskMb: 8000 } as const satisfies ContainerStartResources;
+/** What a container found running with no record of its start was started as: the size before awake time was recorded. */
+const UNRECORDED_INSTANCE: InstanceSize = { vcpu: 0.5, memoryMib: 4096, diskMb: 8000 };
 /** The same size, as the agent is told it. */
 export const CLOUD_SIZE = `${CLOUD_INSTANCE.vcpu} CPUs, ${CLOUD_INSTANCE.memoryMib / 1024} GiB memory, ${CLOUD_INSTANCE.diskMb / 1000} GB disk`;
 /** What cloud/Dockerfile installs, and where the agent can add more (cloud/entrypoint.sh), as the agent is told it. */
@@ -183,13 +186,57 @@ export type BoxStart = {
 
 /**
  * Owns the cloud machine's container. The machine itself is pi-term's runner, which connects back to the AgentDO like
- * the Mac does; this object only starts it and stops it after IDLE_STOP_MS without use.
+ * the Mac does; this object only starts it, stops it after IDLE_STOP_MS without use, and records how long it was awake
+ * (awake.ts).
  */
 export class Box extends DurableObject<Env> {
+	/** Cloudflare stops a container INACTIVITY_TIMEOUT_MS after its object goes quiet, which bounds an end nobody saw. */
+	private readonly awake: AwakeLog;
+
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
-		// The timeout does not survive a restart of this object.
-		if (ctx.container?.running) void ctx.blockConcurrencyWhile(() => ctx.container!.setInactivityTimeout(INACTIVITY_TIMEOUT_MS));
+		this.awake = new AwakeLog(ctx.storage, INACTIVITY_TIMEOUT_MS, Date.now());
+		this.observe();
+		// The timeout and the watch on the container do not survive a restart of this object.
+		if (ctx.container?.running) {
+			void ctx.blockConcurrencyWhile(() => ctx.container!.setInactivityTimeout(INACTIVITY_TIMEOUT_MS));
+			this.watch();
+		}
+	}
+
+	/** Bring the awake record up to what the container is doing now. */
+	private observe(): void {
+		const container = this.ctx.container;
+		if (container === undefined) return;
+		const now = Date.now();
+		if (!container.running) this.awake.lost(now);
+		else if (!this.awake.seen(now)) this.awake.open(this.awake.lastSize() ?? UNRECORDED_INSTANCE, now);
+	}
+
+	/** Record the end when the container stops by itself (a crash, the inactivity timeout), while this object is up to see it. */
+	private watch(): void {
+		const container = this.ctx.container!;
+		const id = this.awake.openId();
+		if (id === undefined) return;
+		// A monitor that settles with the container still running says nothing about it (this object being reset, say).
+		const ended = () => {
+			if (!container.running) this.awake.close(id, Date.now());
+		};
+		this.ctx.waitUntil(container.monitor().then(ended, ended));
+	}
+
+	/** Destroy the container and record that its awake time ended. A destroy that throws leaves it open: it may still run. */
+	private async destroy(): Promise<void> {
+		this.observe();
+		const id = this.awake.openId();
+		await this.ctx.container!.destroy();
+		if (id !== undefined) this.awake.close(id, Date.now());
+	}
+
+	/** This month's awake time and estimated cost. Reading it is not use: the idle stop stays where it is. */
+	async usage(timeZone: string): Promise<CloudUsage> {
+		this.observe();
+		return this.awake.usage(Date.now(), timeZone);
 	}
 
 	/**
@@ -202,7 +249,7 @@ export class Box extends DurableObject<Env> {
 	async start(options: BoxStart): Promise<void> {
 		const container = this.ctx.container;
 		if (container === undefined) throw new Error("the Box binding has no container configured");
-		if (container.running) await container.destroy();
+		if (container.running) await this.destroy();
 		this.ctx.storage.kv.put("agent", options.agent);
 		this.ctx.storage.kv.put("started-at", Date.now());
 		container.start({
@@ -225,6 +272,8 @@ export class Box extends DurableObject<Env> {
 				}),
 			},
 		});
+		this.awake.open(CLOUD_INSTANCE, Date.now());
+		this.watch();
 		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
 		await this.touch();
 	}
@@ -235,6 +284,7 @@ export class Box extends DurableObject<Env> {
 	 * (which records a new start time first) is what brings the machine back.
 	 */
 	async touch(): Promise<void> {
+		this.observe();
 		const startedAt = this.ctx.storage.kv.get<number>("started-at");
 		if (this.ctx.container?.running && outlived(Date.now(), startedAt)) {
 			if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
@@ -250,6 +300,7 @@ export class Box extends DurableObject<Env> {
 	async alarm(): Promise<void> {
 		const kv = this.ctx.storage.kv;
 		const container = this.ctx.container;
+		this.observe();
 		if (container === undefined || !container.running) {
 			kv.delete(STOPPING);
 			return;
@@ -268,7 +319,11 @@ export class Box extends DurableObject<Env> {
 		const touches = kv.get<number>(TOUCHES) ?? 0;
 		const state: StopState = {
 			mark: () => kv.get<StopMark>(STOPPING),
-			set: (mark) => kv.put(STOPPING, mark),
+			// A stop takes minutes: each of its stages is a sighting too.
+			set: (mark) => {
+				this.observe();
+				kv.put(STOPPING, mark);
+			},
 			successor: () => this.ctx.storage.setAlarm(Date.now() + STOP_SUCCESSOR_MS),
 			touched: () => (kv.get<number>(TOUCHES) ?? 0) !== touches,
 			done: async () => {
@@ -277,7 +332,7 @@ export class Box extends DurableObject<Env> {
 				await this.ctx.storage.deleteAlarm();
 			},
 		};
-		const outcome = await stopIdle(agent, container, attempts >= FLUSH_ATTEMPTS, state);
+		const outcome = await stopIdle(agent, { destroy: () => this.destroy() }, attempts >= FLUSH_ATTEMPTS, state);
 		// "in use": the touch's own state stands. "stopped": stopIdle ended it.
 		if (outcome === "retry") {
 			kv.delete(STOPPING);
