@@ -16,10 +16,28 @@ export function listed(paths: readonly string[], most = 10): string {
 	return paths.length > most ? `${paths.slice(0, most).join(", ")} and ${paths.length - most} more` : paths.join(", ");
 }
 
+/** A root link in a page's `src` or `href`, or a stylesheet's `url()`: its path. `//host/…` is another site's. */
+const ROOT_LINK = /(?:\s(?:src|href)\s*=\s*["']?|url\(\s*["']?)(\/(?!\/)[^"'\s>)]*)/gi;
+/** PiTerm's own file links: publishApp bundles those it finds. */
+const FILE_LINK = /^\/(?:files|s)\/[A-Za-z0-9_-]{22}\//;
+
+/**
+ * The links in an app's pages and stylesheets that start at the host's root (`/assets/app.js`, what Vite writes unless
+ * its `base` is "./"): an app is served under /<name>/, so they lead out of it. Each once, as `file: link`.
+ */
+export function rootLinks(sources: Readonly<Record<string, string>>): string[] {
+	const found = new Set<string>();
+	for (const [path, source] of Object.entries(sources)) {
+		if (!/\.(?:html|css)$/i.test(path)) continue;
+		for (const [, link] of source.matchAll(ROOT_LINK)) if (!FILE_LINK.test(link!)) found.add(`${path}: ${link}`);
+	}
+	return [...found];
+}
+
 /**
  * Publish the folder `folder` on the machine as app `name`. Every file's name, type and size is checked before any is
  * uploaded. Returns the new version and `leftOut`: what of the folder is never published (dotfiles, node_modules,
- * symlinks, precompressed copies). Throws with a message for the agent, and then nothing changed.
+ * symlinks, precompressed copies), and `rootLinks`, links that won't work where an app is served. Throws with a message for the agent, and then nothing changed.
  */
 export async function publishAppFolder(
 	bucket: R2Bucket,
@@ -29,7 +47,7 @@ export async function publishAppFolder(
 	folder: string,
 	context: Context,
 	options: Pick<PublishAppOptions, "now" | "sharedOrigins"> = {},
-): Promise<AppManifest & { leftOut: string[] }> {
+): Promise<AppManifest & { leftOut: string[]; rootLinks: string[] }> {
 	checkAppName(name);
 	if ((await currentApp(bucket, name))?.demo) throw new Error(`there is a demo called ${name}: pick another name for the app`);
 	const { absolute, inside } = await folderRoot(machine, folder, context);
@@ -70,7 +88,7 @@ export async function publishAppFolder(
 		}
 		const staged = assets.map((file) => ({ path: file.path, key: keyOf(file), size: file.size }));
 		const manifest = await publishApp(bucket, name, sources, { ...options, staged });
-		return { ...manifest, leftOut };
+		return { ...manifest, leftOut, rootLinks: rootLinks(sources) };
 	} finally {
 		await bucket.delete(files.map(keyOf)).catch((error: unknown) => console.warn(`app ${name}: removing its upload failed: ${String(error)}`));
 	}

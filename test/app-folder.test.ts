@@ -4,7 +4,7 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import type { DemoMachine } from "../src/apps/demo.ts";
 import { appsExtension } from "../src/apps/extension.ts";
-import { publishAppFolder } from "../src/apps/folder.ts";
+import { publishAppFolder, rootLinks } from "../src/apps/folder.ts";
 import { handleApps, handlePublicApps } from "../src/apps/host.ts";
 import { currentApp, deleteApp, makeAppPublic, publishApp } from "../src/apps/store.ts";
 import { untrustedCall } from "../src/approvals/approvals.ts";
@@ -184,6 +184,25 @@ describe("publishing an app from a folder", () => {
 		expect(make().parameters.properties.folder).toBeUndefined();
 		expect(make().description).not.toContain("`folder`");
 		await deleteApp(bucket(), "built");
+	});
+
+	it("warns of links that start at the host's root, which an app under /<name>/ can't load", async () => {
+		const id = "FolderLinkId1234567890";
+		expect(
+			rootLinks({
+				"index.html": `<script type="module" crossorigin src="/assets/app.js"></script><link href='/assets/app.css'><a href=/about>x</a><img src="/assets/app.js"><img src="//cdn.example/x.png"><img src="/files/${id}/cat.jpg"><img src="ok.png"><a href="https://x.example/a">y</a>`,
+				"css/a.css": "a{background:url(/img/a.png)}b{background:url( '/img/b.png' )}i{background:url(../img/c.png)}",
+				"app.js": 'const x = "/api/sum"; s = \' src="/no"\'',
+			}),
+		).toEqual(["index.html: /assets/app.js", "index.html: /assets/app.css", "index.html: /about", "css/a.css: /img/a.png", "css/a.css: /img/b.png"]);
+
+		const say = async (tree: Tree) => {
+			const tool = (appsExtension(bucket(), "https://apps.example/", false, false, mainChatOnly, () => false, () => {}, undefined, [], store(tree)) as any).tools[0];
+			return (await tool.execute({ action: "publish", name: "rooted", folder: "dist" }, { conversationId: ROOT_CONVERSATION_ID, env: machine(tree) }, context)).output[0].text as string;
+		};
+		expect(await say({ "index.html": '<script src="/assets/app.js"></script>', "assets/app.js": "1" })).toContain("won't load under /rooted/: index.html: /assets/app.js.");
+		expect(await say({ "index.html": '<script src="./assets/app.js"></script>', "assets/app.js": "1" })).not.toContain("Warning");
+		await deleteApp(bucket(), "rooted");
 	});
 
 	it("won't publish over a demo", async () => {

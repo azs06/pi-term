@@ -158,7 +158,11 @@ export function appsExtension(
 					const made = await publishAppFolder(bucket, shares, api.env as unknown as DemoMachine, args.name, folder, context, { sharedOrigins });
 					published(api.conversationId, made.name);
 					const left = made.leftOut.length > 0 ? ` Left out, as always from a folder: ${listed(made.leftOut)}.` : "";
-					return text(`Published ${made.name} v${made.version} from ${folder} (${made.files.length} files): ${base}/${made.name}/ — give the user this link.${left}`);
+					const broken =
+						made.rootLinks.length > 0
+							? ` Warning: these links start at the host's root, so they won't load under /${made.name}/: ${listed(made.rootLinks, 5)}. Rebuild with relative paths (Vite: base "./") and publish again before giving the user the link.`
+							: "";
+					return text(`Published ${made.name} v${made.version} from ${folder} (${made.files.length} files): ${base}/${made.name}/ — give the user this link.${left}${broken}`);
 				}
 				const manifest = await publishApp(bucket, args.name, args.files ?? {}, { assets: args.assets, sharedOrigins });
 				published(api.conversationId, manifest.name);
