@@ -2,6 +2,28 @@ import { peek } from "./text.ts";
 
 export const RUN_MIN = 3;
 
+export type CiCardStatus = { tone: "failed" | "passed"; label: string; subject: string };
+
+const CI_FAILED_PREFIX = /^CI failed(?::\s*|$)/i;
+const CI_PASSED_PREFIX = /^CI (?:passes again|passed)(?::\s*|$)/i;
+
+/**
+ * A GitHub CI card's status pill and check name. Uses the server's `event` outcome ("failed" / "passed") when present
+ * and falls back to the webhook title format for older entries written before `event` was stored. Non-CI GitHub cards
+ * return undefined and keep their title unchanged.
+ */
+export function ciCardStatus(item: { readonly kind: string; readonly title?: string; readonly event?: string }): CiCardStatus | undefined {
+	if (item.kind !== "github") return undefined;
+	const title = item.title ?? "";
+	if (item.event === "failed" || (item.event === undefined && CI_FAILED_PREFIX.test(title))) {
+		return { tone: "failed", label: "CI failed", subject: title.replace(CI_FAILED_PREFIX, "").trim() };
+	}
+	if (item.event === "passed" || (item.event === undefined && CI_PASSED_PREFIX.test(title))) {
+		return { tone: "passed", label: "CI passed", subject: title.replace(CI_PASSED_PREFIX, "").trim() };
+	}
+	return undefined;
+}
+
 /** A job's report, not a reminder: a reminder is a nudge meant to be seen, so it never folds away. */
 export function isReport(item: { kind: string; title?: string } | undefined): boolean {
 	return item?.kind === "job" && item.title !== "Reminder";

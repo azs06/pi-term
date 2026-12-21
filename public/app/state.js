@@ -548,7 +548,15 @@ export function transcript(state) {
 		// coding session's own (its CI, its reviews) stays in its chat.
 		else if (entry.kind === "pt.github-event" && main) continue;
 		else if (entry.kind === "pt.github-event")
-			items.push({ kind: "github", id: entry.id, title: entry.data?.title ?? "GitHub", text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
+			items.push({
+				kind: "github",
+				id: entry.id,
+				title: entry.data?.title ?? "GitHub",
+				text: entry.data?.text ?? "",
+				url: entry.data?.url ?? "",
+				at: entry.data?.at,
+				...(typeof entry.data?.event === "string" && { event: entry.data.event }),
+			});
 		// A notice from an integration (src/plugins/types.ts): other people's words, folded like a GitHub card.
 		else if (entry.kind === "pt.plugin-event")
 			items.push({ kind: "plugin", id: entry.id, title: `${entry.data?.source ?? "Integration"}: ${entry.data?.title ?? ""}`, text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
