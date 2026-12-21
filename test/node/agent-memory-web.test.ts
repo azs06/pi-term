@@ -4,6 +4,8 @@ import {
 	agentNotesTidyLine,
 	agentNotesVersionLine,
 	agentTextFolds,
+	eventDeliveryLine,
+	eventTitle,
 	agentBriefHead,
 	agentTextConflict,
 	agentToday,
@@ -298,5 +300,15 @@ describe("upkeep of an agent's notes", () => {
 		expect(agentNotesVersionLine({ at: now, by: "tidy", notes: "x" }, now)).toContain("Replaced by a tidy");
 		expect(agentNotesTidyLine({ before: "x".repeat(7400), notes: "x".repeat(3100), restoredLinks: [] })).toBe("7,400 → 3,100 characters. Every link is kept.");
 		expect(agentNotesTidyLine({ before: "x".repeat(7400), notes: "x".repeat(3100), restoredLinks: ["https://a.example"] })).toBe("7,400 → 3,100 characters. 1 link the rewrite dropped was put back under Sources.");
+	});
+});
+
+describe("events that wake agents", () => {
+	it("says what became of an event for each agent, and titles it", () => {
+		expect(eventDeliveryLine({ agentName: "Manager", status: "started" })).toBe("Manager: Started a run");
+		expect(eventDeliveryLine({ agentName: "Growth", status: "waiting", reason: "Growth is paused, and an event can't resume it" })).toBe("Growth: Waiting. Growth is paused, and an event can't resume it.");
+		expect(eventDeliveryLine({ agentName: "Growth", status: "expired", reason: "it expired before it could start" })).toBe("Growth: Expired. It expired before it could start.");
+		expect(eventTitle({ type: "customer.paid", sourceName: "Factory", subject: "Acme", text: "Acme paid.", deliveries: [] })).toBe("customer.paid · Factory · Acme");
+		expect(eventTitle({ type: "failed", sourceName: "GitHub", text: `CI failed\n${"x".repeat(100)}`, deliveries: [] })).toHaveLength("failed · GitHub · ".length + 80);
 	});
 });

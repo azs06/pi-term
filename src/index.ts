@@ -15,6 +15,7 @@ import { GIT_RUN_HEADER } from "./runner/protocol.ts";
 import { machineRefusal, readCapped } from "./runner/pairing.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 import { secretMatches } from "./telegram.ts";
+import { EVENT_MAX_BODY } from "./agents/events.ts";
 import { shellResponse } from "./app-shell.ts";
 
 export interface Env {
@@ -152,6 +153,7 @@ type GitHubLender = {
 };
 /** A runner's git request to an Artifacts repo: the AgentDO verifies the runner, then lends a token for that request. */
 type ArtifactsLender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write", run?: string): Promise<LentRemote> };
+type EventsListener = { eventIn(source: string, timestamp: string | null, signature: string | null, raw: string): Promise<{ status: number; body: unknown }> };
 type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
 /** What the Worker asks of the AgentDO for a signed webhook delivery: whether its branch is the agent's, then its news recorded (Today; a session's chat). */
 type GitHubListener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void>; agentBranch(repo: string, branch: string): Promise<boolean> };
@@ -163,7 +165,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/advisor-model"]);
+const AGENT_PATHS = new Set(["/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/advisor-model"]);
 
 /**
  * The AgentDO a request names with `?agent=` (default "root"). Before any credential check (`checked` false: the paths
@@ -256,6 +258,20 @@ export default {
 			return proxyArtifactsGit(request, route, lent, fetch);
 		}
 
+		// An event source's delivery (src/agents/events.ts). Under the /runner bypass, as pairing is, so the owner adds no
+		// Access app for it: public, so only a small JSON POST reaches the root object, which checks the source's signature.
+		if (url.pathname.startsWith("/runner/events/")) {
+			const source = decodeURIComponent(url.pathname.slice("/runner/events/".length));
+			if (request.method !== "POST") return new Response("POST only\n", { status: 405 });
+			if (!/^src_[0-9a-f]{12}$/.test(source)) return Response.json({ error: "unauthorized" }, { status: 401 });
+			if (Number(request.headers.get("content-length") ?? "0") > EVENT_MAX_BODY) return Response.json({ error: "the body is too large" }, { status: 413 });
+			const raw = await request.text();
+			if (raw.length > EVENT_MAX_BODY) return Response.json({ error: "the body is too large" }, { status: 413 });
+			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as EventsListener;
+			const answer = await stub.eventIn(source, request.headers.get("x-piterm-timestamp"), request.headers.get("x-piterm-signature"), raw);
+			return Response.json(answer.body, { status: answer.status });
+		}
+
 		// GitHub's webhook deliveries (Access bypasses this path): the signature, checked here, is their credential.
 		if (url.pathname === "/github/webhook") {
 			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as GitHubListener;
@@ -308,7 +324,7 @@ export default {
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
-			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/");
+			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/");
 		if (!isData && !accessConfigured(env)) return shellResponse(await env.ASSETS.fetch(request), url);
 
 		const identity = await authorizeClient(request, env);
@@ -318,7 +334,7 @@ export default {
 			return receiveAttachment(request, env.FILES);
 		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null, formerUrls: formerUrls(env) });
-		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/")) return agent(identity);
+		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/")) return agent(identity);
 		if (url.pathname.startsWith("/files/") && request.method === "DELETE") {
 			const id = sharedFileId(url.pathname);
 			if (id === undefined || env.FILES === undefined) return Response.json({ error: "not found" }, { status: 404 });

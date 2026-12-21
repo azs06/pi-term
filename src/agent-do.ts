@@ -136,6 +136,7 @@ import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { draftKey } from "./drafts.ts";
 import { finishTidy, forgetInNotes, NotesHistory, notesNear, type NotesBy, TIDY_PROMPT, TidyError, tidyRequest } from "./agents/notes.ts";
+import { AgentEvents, checkTriggers, eventContent, EventError, type EventInput, EVENT_DEFAULT_MINUTES, EVENT_RETRY_MS, EVENT_TEXT_CHARS, EVENT_TRIES, eventRequestId, forgetInEvents, GITHUB_SOURCE, parseEvent } from "./agents/events.ts";
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
@@ -1213,6 +1214,7 @@ export class AgentDO extends DurableObject<Env> {
 	/** What Main proposed for them (`propose_agent`, `propose_edit`), waiting for the user's card (src/agents/drafts.ts). */
 	private readonly drafts: AgentDrafts;
 	private readonly notesHistory: NotesHistory;
+	private readonly events: AgentEvents;
 	/** Their daily limits, pauses and waits for the Mac (src/agents/caps.ts), once the harness's deps are known. */
 	private agentCaps!: AgentCaps;
 	private messages!: AgentMessages;
@@ -1369,6 +1371,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.skillsStore = new SkillsStore(ctx.storage);
 		this.drafts = new AgentDrafts(ctx.storage.kv);
 		this.notesHistory = new NotesHistory(ctx.storage.kv);
+		this.events = new AgentEvents(ctx.storage.kv);
 		this.conversations = new Conversations({
 			storage: ctx.storage,
 			harness: () => this.harness,
@@ -2469,6 +2472,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Agents' pauses for a limit from a day gone by lift, and their runs that ended while no instance watched settle.
 			await this.agentCaps.sweep().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
 			await this.sweepHandoffs().catch((error: unknown) => console.error(`handoffs: ${String(error)}`));
+			await this.sweepEvents().catch((error: unknown) => console.error(`agent events: ${String(error)}`));
 			const due = this.nextDue();
 			if (due !== undefined) await this.alarmBy(due);
 			const bootMs = Date.now() - bootStart;
@@ -2747,6 +2751,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
 			if (url.pathname === "/connectors" || url.pathname.startsWith("/connectors/")) return await this.connectorsRoute(request, url);
 			if (url.pathname === "/handoffs" || url.pathname.startsWith("/handoffs/")) return await this.handoffsRoute(request, url);
+			if (url.pathname === "/events" || url.pathname.startsWith("/events/")) return await this.eventsRoute(request, url);
 			if (url.pathname === "/projects" || url.pathname.startsWith("/projects/")) return await this.projectsRoute(request, url);
 			if (url.pathname === "/connector-callback" && request.method === "GET") return await this.connectorCallback(url);
 			// Before /plugins/: the Worker lets this one through without the app's token (its one-time state is its credential).
@@ -3034,6 +3039,20 @@ export class AgentDO extends DurableObject<Env> {
 			if (notesAt > 0 && (rest.length === notesAt + "/notes".length || rest[notesAt + "/notes".length] === "/")) {
 				return await this.agentNotesRoute(request, decodeURIComponent(rest.slice(1, notesAt)), rest.slice(notesAt + "/notes".length));
 			}
+			if (rest.endsWith("/triggers")) {
+				const agentId = decodeURIComponent(rest.slice(1, -"/triggers".length));
+				if (this.agents.live(agentId) === undefined) return fail("unknown agent", 404);
+				if (request.method === "PUT") {
+					const body = (await request.json().catch(() => ({}))) as { triggers?: unknown };
+					try {
+						this.events.setTriggers(agentId, checkTriggers(body.triggers, new Set(this.eventSources().map((source) => source.id))));
+					} catch (error) {
+						if (error instanceof EventError) return fail(error.message, error.status);
+						throw error;
+					}
+				} else if (request.method !== "GET") return fail("not found", 404);
+				return Response.json({ triggers: this.events.triggers(agentId), sources: this.eventSources() });
+			}
 			const brief = rest.endsWith("/brief");
 			const grants = rest.endsWith("/grants");
 			const id = decodeURIComponent(rest.slice(1, brief ? -"/brief".length : grants ? -"/grants".length : undefined));
@@ -3158,6 +3177,120 @@ export class AgentDO extends DurableObject<Env> {
 		} finally {
 			clearTimeout(timer);
 		}
+	}
+
+	/** The event sources an agent's trigger may name: the user's, and pi-term's own `github` when the App is set up. */
+	private eventSources() {
+		return this.events.sourceViews(this.github !== undefined);
+	}
+
+	/**
+	 * Events that wake agents (docs/threads.md §18.6a, src/agents/events.ts): `GET /events` lists the sources (never
+	 * their secrets) and the events of the last two weeks with what became of each; `POST /events/sources {name}` adds a
+	 * source and answers, this once, with the secret it signs with; `DELETE /events/sources/<id>` removes one, with the
+	 * triggers on it. Its deliveries come in at `/runner/events/<id>` (`eventIn`), not here.
+	 */
+	private async eventsRoute(request: Request, url: URL): Promise<Response> {
+		const rest = url.pathname.slice("/events".length);
+		const view = () => ({ sources: this.eventSources(), events: this.events.list().slice(0, 50), path: "/runner/events/" });
+		try {
+			if (rest === "" && request.method === "GET") return Response.json(view());
+			if (rest === "/sources" && request.method === "POST") {
+				const body = (await request.json().catch(() => ({}))) as { name?: unknown };
+				const source = this.events.addSource(body.name);
+				return Response.json({ ...view(), added: { id: source.id, name: source.name, secret: source.secret } }, { status: 201 });
+			}
+			if (rest.startsWith("/sources/") && request.method === "DELETE") {
+				const id = decodeURIComponent(rest.slice("/sources/".length));
+				if (this.events.source(id) === undefined) return Response.json({ error: "unknown event source" }, { status: 404 });
+				this.events.removeSource(id);
+				return Response.json(view());
+			}
+			return Response.json({ error: "not found" }, { status: 404 });
+		} catch (error) {
+			if (error instanceof EventError) return Response.json({ error: error.message }, { status: error.status });
+			throw error;
+		}
+	}
+
+	/**
+	 * A delivery from an event source, as the Worker got it (its route is public, so the signature is its credential):
+	 * 202 with what became of it for each agent with a trigger, 200 for an event already taken (nothing starts twice).
+	 */
+	async eventIn(sourceId: string, timestamp: string | null, signature: string | null, raw: string): Promise<{ status: number; body: unknown }> {
+		try {
+			const source = await this.events.verify(sourceId, timestamp, signature, raw);
+			const taken = await this.takeEvent(source, parseEvent(raw, Date.now()));
+			return { status: taken.duplicate ? 200 : 202, body: taken };
+		} catch (error) {
+			if (error instanceof EventError) return { status: error.status, body: { error: error.message } };
+			throw error;
+		}
+	}
+
+	/** An event from a source that was checked (a signature, or pi-term's own): kept once, then tried for each agent with a trigger. */
+	private async takeEvent(source: { readonly id: string; readonly name: string }, input: EventInput): Promise<{ event: string; duplicate: boolean; deliveries: { agent: string; status: string; reason?: string }[] }> {
+		const agents = this.events.subscribers(source.id, input.type).flatMap((id) => {
+			const record = this.agents.live(id);
+			return record === undefined ? [] : [{ id: record.id, name: record.name }];
+		});
+		const { record, fresh } = this.events.take(source, input, agents);
+		const shown = (key: string) => (this.events.get(key)?.deliveries ?? []).map((each) => ({ agent: each.agentName, status: each.status, ...(each.reason === undefined ? {} : { reason: each.reason }) }));
+		if (!fresh || record === undefined) return { event: `${source.id}:${input.id}`, duplicate: true, deliveries: record === undefined ? [] : shown(record.key) };
+		for (const delivery of record.deliveries) await this.deliverEvent(record.key, delivery.agentId);
+		const due = this.events.nextDue();
+		if (due !== undefined) await this.alarmBy(due);
+		return { event: record.key, duplicate: false, deliveries: shown(record.key) };
+	}
+
+	/**
+	 * One try of one event for one agent. What the agent may do is read now, not when the event came: one that is paused
+	 * or over its limit is neither started nor resumed (the delivery waits, to its expiry), and one whose trigger is gone
+	 * is skipped. The run it starts is marked as started by other people's words (`scoutToldInputKey`), so everything
+	 * outward in it asks the user and no standing grant applies. Its request id is the same on every try: it runs once.
+	 */
+	private async deliverEvent(key: string, agentId: string): Promise<void> {
+		const record = this.events.get(key);
+		const delivery = record?.deliveries.find((each) => each.agentId === agentId);
+		if (record === undefined || delivery === undefined || delivery.status !== "waiting") return;
+		const now = Date.now();
+		// Moved even when the reason is the same: when it was last looked at is what the next look is timed from.
+		const wait = (reason: string) => void this.events.move(key, agentId, { reason });
+		if (now >= record.expiresAt) return void this.events.move(key, agentId, { status: "expired", reason: delivery.reason === undefined ? "it expired before it could start" : `it expired while it waited: ${delivery.reason}` });
+		const agent = this.agents.live(agentId);
+		if (agent === undefined) return void this.events.move(key, agentId, { status: "skipped", reason: "the agent was deleted" });
+		const trigger = this.events.trigger(agentId, record.source, record.type);
+		if (trigger === undefined) return void this.events.move(key, agentId, { status: "skipped", reason: `${agent.name} no longer has a trigger for it` });
+		if (delivery.retryAt !== undefined && now < delivery.retryAt) return;
+		const current = this.agentCaps.current(agent);
+		if (current.status === "paused" && current.pausedReason !== "cap") return wait(`${current.name} is paused, and an event can't resume it`);
+		if (current.status === "paused" || this.agentCaps.today(current).overLimit) return wait(`${current.name} is over today's limit`);
+		const requestId = eventRequestId(key, agentId);
+		const kv = this.ctx.storage.kv;
+		kv.put(scoutToldInputKey(requestId), current.conversationId as unknown as number);
+		try {
+			const when = `${localDay(record.at, this.reminders.timeZone)} ${localTime(record.at, this.reminders.timeZone)}`;
+			const delivered = await this.agentCaps.deliver(current, { content: eventContent(record, trigger.note, when), requestId, what: `the event "${record.type}" from ${record.sourceName}` });
+			if (delivered === "submitted") this.events.move(key, agentId, { status: "started" });
+			else if (delivered === "held") this.events.move(key, agentId, { status: "held", reason: `${current.name} waits for the Mac to run it` });
+			else {
+				kv.delete(scoutToldInputKey(requestId));
+				this.events.move(key, agentId, { status: "skipped", reason: `${current.name} couldn't take it (paused or over its limit); it is noted in its chat without a run` });
+			}
+		} catch (error) {
+			kv.delete(scoutToldInputKey(requestId));
+			const tries = delivery.tries + 1;
+			console.error(`agent event ${key} for ${agentId}: ${String(error)}`);
+			if (tries >= EVENT_TRIES) this.events.move(key, agentId, { status: "failed", tries, reason: `it couldn't be started after ${tries} tries` });
+			else this.events.move(key, agentId, { tries, retryAt: now + EVENT_RETRY_MS[Math.min(tries, EVENT_RETRY_MS.length) - 1]!, reason: "a try failed; it is tried again shortly" });
+		}
+	}
+
+	/** Every delivery that waits, tried again: at the alarm, at startup, and when an agent is resumed or its limits change. */
+	private async sweepEvents(): Promise<void> {
+		for (const { record, delivery } of this.events.waiting()) await this.deliverEvent(record.key, delivery.agentId);
+		const due = this.events.nextDue();
+		if (due !== undefined) await this.alarmBy(due);
 	}
 
 	/**
@@ -4654,6 +4787,8 @@ export class AgentDO extends DurableObject<Env> {
 		else if (due !== undefined) await this.alarmBy(due);
 		// Resumed, or its limits changed: messages kept for it go on, if it can take them now.
 		if (current.status !== record.status || current.dailyUsd !== record.dailyUsd || current.runsPerDay !== record.runsPerDay) await this.releaseHandoffs(id).catch((error: unknown) => console.warn(`handoffs: ${String(error)}`));
+		// Events that waited on its pause or limit are looked at again now (they start only if it is active and under them).
+		if (current.status !== record.status || current.dailyUsd !== record.dailyUsd || current.runsPerDay !== record.runsPerDay) void this.sweepEvents().catch((error: unknown) => console.error(`agent events: ${String(error)}`));
 		// Narrowed: its cards for connectors it may no longer use go now (§18.15, 6), rather than wait to be refused.
 		const connectors = new Set(this.agentConnectors(record));
 		this.approvals.cancelFor(id, (approval) => approval.grant?.key.startsWith("mcp:") === true && !connectors.has(approval.grant.key.split(":")[1]!));
@@ -4721,6 +4856,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.jobs.unscheduleAgent(id);
 		this.agentCaps.forget(id);
 		this.notesHistory.forget(id);
+		this.events.forgetAgent(id);
 		this.messages.forget(id);
 		this.handoffs.forget(id);
 		// Its standing grants go with it, so a new agent never finds them (§18.8).
@@ -4908,6 +5044,11 @@ export class AgentDO extends DurableObject<Env> {
 		if (event !== undefined) {
 			const added = this.activity.record({ id: `github:${deliveryId}`, ...event, title: notice.title, text: notice.text, url: notice.url, repo: notice.repo, branch: notice.branch, ...(notice.pr === undefined ? {} : { pr: notice.pr.number }), ...(record === undefined ? {} : { session: record.conversationId }) });
 			if (added) this.clients.broadcastActivity();
+		}
+		// An event for the agents with a trigger on it (src/agents/events.ts): the delivery id makes a redelivery the same one.
+		if (event !== undefined) {
+			const input: EventInput = { id: deliveryId, type: event.outcome, subject: `${notice.repo} ${notice.branch}`, text: `${notice.title}\n${notice.text}`.slice(0, EVENT_TEXT_CHARS), ...(notice.url.startsWith("https://") ? { url: notice.url } : {}), expiresAt: Date.now() + EVENT_DEFAULT_MINUTES * 60_000 };
+			await this.takeEvent({ id: GITHUB_SOURCE, name: "GitHub" }, input).catch((error: unknown) => console.error(`github event: ${String(error)}`));
 		}
 		const data: GitHubEventData = { repo: notice.repo, title: notice.title, text: notice.text, url: notice.url, at: Date.now(), ...(event === undefined ? {} : { event: event.outcome }) };
 		const entry = { type: "write" as const, entry: { kind: GITHUB_EVENT_KIND, data }, requestId: `github:${deliveryId}` };
@@ -8138,6 +8279,8 @@ export class AgentDO extends DurableObject<Env> {
 				forgetInHandoffs(kv, erase);
 				// The versions of agents' notes kept after a replacement, and tidies waiting for an answer (src/agents/notes.ts).
 				forgetInNotes(kv, erase);
+				// And the evidence events brought, kept to show what woke an agent (src/agents/events.ts).
+				forgetInEvents(kv, erase);
 				// And what jobs keep to show a later run: the gate's last excerpt, runs' inputs, reports (src/jobs/jobs.ts).
 				forgetInJobs(kv, erase);
 				// And what integrations keep (src/plugins/host.ts): caches, the record of writes sent and inboxes go whole, and
@@ -10589,6 +10732,7 @@ export class AgentDO extends DurableObject<Env> {
 		await this.tickers.pollDue().catch((error) => console.error(`tickers: ${String(error)}`));
 		await this.agentCaps.sweep().catch((error) => console.error(`agent caps: ${String(error)}`));
 		await this.sweepHandoffs().catch((error) => console.error(`handoffs: ${String(error)}`));
+		await this.sweepEvents().catch((error) => console.error(`agent events: ${String(error)}`));
 		// Integrations' cached values past their expiry (Durable Object storage has none of its own).
 		try {
 			this.plugins?.sweep();
@@ -10659,7 +10803,7 @@ export class AgentDO extends DurableObject<Env> {
 	private nextDue(): number | undefined {
 		const expiry = this.conversations.nextExpiry();
 		const temps = expiry === undefined ? undefined : Math.max(expiry, this.tempsRetryAt);
-		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.handoffs.nextDue(), this.background.nextDue(), this.plugins?.nextSweep(), this.pairings.nextExpiry()].filter((at): at is number => at !== undefined);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.handoffs.nextDue(), this.events.nextDue(), this.background.nextDue(), this.plugins?.nextSweep(), this.pairings.nextExpiry()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 

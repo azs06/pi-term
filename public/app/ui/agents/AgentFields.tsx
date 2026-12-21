@@ -37,6 +37,7 @@ import { goTo } from "../../store/route.ts";
 import type { SkillSummaryItem } from "../settings/types.ts";
 import { Icon } from "../common/Icon.tsx";
 import { AgentNotesUpkeep } from "./AgentNotes.tsx";
+import { AgentTriggers } from "./AgentTriggers.tsx";
 import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
 import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
 import { SavePill } from "../common/SavePill.tsx";
@@ -850,6 +851,7 @@ function RunsSection({ sheet }: { sheet: Sheet }) {
 					</small>
 				)}
 			</fieldset>
+			{settings && sheet.id !== undefined && <AgentTriggers id={sheet.id} />}
 		</Section>
 	);
 }

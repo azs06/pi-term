@@ -1202,6 +1202,31 @@ export function agentNotesTidyLine(tidy) {
 	return links === 0 ? `${size}. Every link is kept.` : `${size}. ${links === 1 ? "1 link the rewrite dropped was" : `${links} links the rewrite dropped were`} put back under Sources.`;
 }
 
+const DELIVERY_WORDS = { waiting: "Waiting", started: "Started a run", held: "Waiting for the Mac", skipped: "Skipped", expired: "Expired", failed: "Failed" };
+
+/**
+ * What became of an event for one agent (src/agents/events.ts), in a line: "Manager: Started a run",
+ * "Growth: Waiting. Growth is paused, and an event can't resume it".
+ * @param {{ agentName: string, status: string, reason?: string }} delivery
+ */
+export function eventDeliveryLine(delivery) {
+	const words = DELIVERY_WORDS[delivery.status] ?? delivery.status;
+	const reason = delivery.reason && !delivery.reason.startsWith(delivery.agentName) ? `${delivery.reason[0].toUpperCase()}${delivery.reason.slice(1)}` : delivery.reason;
+	return reason ? `${delivery.agentName}: ${words}. ${reason}.` : `${delivery.agentName}: ${words}`;
+}
+
+/**
+ * An event as Settings lists it: its type and source, and what it was about.
+ * @param {{ type: string, sourceName: string, subject?: string, text: string, deliveries: readonly unknown[] }} event
+ */
+export function eventTitle(event) {
+	const about = (event.subject || event.text).replace(/\s+/g, " ").trim();
+	return `${event.type} · ${event.sourceName}${about ? ` · ${about.length > 80 ? `${about.slice(0, 79)}…` : about}` : ""}`;
+}
+
+/** How a source signs a delivery, for the page that shows its secret once. */
+export const EVENT_SIGNING_NOTE = 'POST JSON {"id", "type", "text", "subject"?, "url"?, "expiresInMinutes"?} with two headers: X-PiTerm-Timestamp (Unix seconds) and X-PiTerm-Signature: sha256= then the hex HMAC-SHA256, keyed with the secret, of the timestamp, a dot, and the body exactly as sent. The same id again is the same event.';
+
 /** @param {string | undefined} brief */
 export function agentTextFolds(brief) {
 	const text = String(brief ?? "");
