@@ -8,7 +8,8 @@ import { AGENT_BRIEF_CHARS, AGENT_EXTENSIONS, AGENT_PURPOSE_CHARS, type AgentInp
 import { AGENT_NOTICE_KIND, type AgentNoticeData, type Today } from "./caps.ts";
 import { BACKGROUND_REPORT_PREFIX } from "../helpers/background.ts";
 import { type AgentDraft, decidedText } from "./drafts.ts";
-import { AGENT_MESSAGE_CHARS, messageHeader, parseMessage } from "./messages.ts";
+import { type Handoff, handoffWords } from "./handoffs.ts";
+import { AGENT_MESSAGE_CHARS, DEFER_ARG, messageHeader, parseMessage } from "./messages.ts";
 
 /**
  * Main's `agents` tool (docs/threads.md §18.9), root only: what Main may do with the user's dedicated agents.
@@ -54,7 +55,9 @@ export type AgentsExtensionDeps = {
 	 * Send Main's words into the agent's chat, framed as from Main, under the hop, chain and pair limits of messages
 	 * between agents (src/agents/messages.ts); `ref` is the tool call's. What became of them, for Main.
 	 */
-	readonly message: (agent: AgentRecord, text: string, ref: string) => Promise<string>;
+	readonly message: (agent: AgentRecord, text: string, ref: string, options?: { readonly defer?: boolean }) => Promise<string>;
+	/** Main's own messages that haven't completed: waiting, in progress, or ended some other way in the last day (`list` says so). */
+	readonly handoffs?: () => readonly Handoff[];
 	/** Pause or resume, as Main: what was done, for Main. Throws `AgentInputError` when it can't. */
 	readonly setPaused: (agent: AgentRecord, paused: boolean) => string;
 	/** Propose a new agent: the draft (checked first; an `AgentInputError` says why not). */
@@ -171,6 +174,7 @@ const Parameters = Type.Object({
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: READ_MAX, description: `read: messages a page, at most (default ${READ_LIMIT})` })),
 	integration: Type.Optional(Type.String({ description: "message: an integration's id, instead of agentId" })),
 	text: Type.Optional(Type.String({ maxLength: MESSAGE_CHARS, description: "message: what to ask or tell the agent, self-contained (it doesn't see this chat)" })),
+	defer: Type.Optional(Type.Boolean({ description: `message: ${DEFER_ARG}` })),
 	brief: Type.Optional(
 		Type.String({ maxLength: AGENT_BRIEF_CHARS, description: `set_brief, propose_agent: what the agent needs to know from your memory, plain notes, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters` }),
 	),
@@ -264,6 +268,13 @@ function agentLine(agent: ListedAgent, integrations: readonly Integration[] = []
 	].join("\n");
 }
 
+/** One of Main's messages as `list` shows it: to whom, where it stands, whether it reached them, and its first words. */
+function handoffLine(handoff: Handoff): string {
+	const first = handoff.text.replace(/\s+/g, " ");
+	const settled = handoff.status === "declined" || handoff.status === "expired" || handoff.status === "cancelled" || handoff.status === "failed";
+	return `- to ${handoff.to.name} (${handoff.to.id}): ${handoffWords(handoff)}${settled && !handoff.reached ? " (it never reached its chat)" : ""}: "${first.length > 80 ? `${first.slice(0, 79)}…` : first}"`;
+}
+
 /** A draft as `list` shows it, so Main doesn't propose it again. */
 function draftLine(draft: AgentDraft, name: (agentId: string) => string | undefined): string {
 	if (draft.kind === "create") return `- a new agent, ${String(draft.input.name ?? "")} (waiting for the user's approval)`;
@@ -339,7 +350,7 @@ function agentsDescription(integrations: boolean): string {
 	return [
 		"The user's dedicated agents: each has its own chat, purpose, model, tools and daily limits. Main chat only.",
 		"list: each agent with its state and day, and proposals waiting for the user. read {agentId, around?, limit?}: its chat, a page at a time, oldest first.",
-		`message {agentId, text}: send it a request; it answers in its own chat, under its limits (not while it is paused or over its limit). To have its answer come in here, after your turn, ask for it back in text.${integrations ? " message {integration, text}: the same, to PiTerm's agent for that integration." : ""} pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
+		`message {agentId, text, defer?}: send it a request; it answers in its own chat, under its limits. While it is paused or over its limit it is refused and nothing reaches it, unless defer is true: then it is kept for up to 24 hours and delivered once it can take it. Sent is not answered: list shows your messages that aren't completed. To have its answer come in here, after your turn, ask for it back in text.${integrations ? " message {integration, text}: the same, to PiTerm's agent for that integration." : ""} pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
 		`set_brief {agentId, brief}: replace its brief, what it needs from your memory for its purpose (decisions, preferences, what was tried or ruled out) and nothing else, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters; it sees it at its next turn and can ask your memory more with ask_main.`,
 		"propose_agent {name, purpose, extensions, brief, model?, avatar?, connectors?, dailyUsd?, runsPerDay?, whenMacSleeps?, shareUserMd?, schedule?}: when a recurring or separate job would fit an agent better than this chat. Nothing is made: the user approves, edits or denies it on a card. With a schedule it checks on its own (prefer a watch_url or watch_github for \"tell me when\" requests: a check runs only when that changed); without one it works only when the user or you message it.",
 		"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac, not sharing USER.md or removing its schedule (schedule null) applies at once; anything else (a model, purpose, more tools, a higher limit, a new or changed schedule) goes to the user's card.",
@@ -371,6 +382,9 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 					const lines = [all.length === 0 ? "The user has no dedicated agents yet." : `The user's agents:\n${all.map((agent) => agentLine(agent, integrations)).join("\n")}`];
 					if (drafts.length > 0) lines.push(`Proposed, not made yet:\n${drafts.map((draft) => draftLine(draft, (id) => deps.live(id)?.name)).join("\n")}`);
 					const offered = deps.offered?.() ?? [];
+					// Its own messages that aren't done: delivered is not completed, and one kept for later is in nobody's chat yet.
+					const handoffs = deps.handoffs?.() ?? [];
+					if (handoffs.length > 0) lines.push(`Your messages not completed:\n${handoffs.map(handoffLine).join("\n")}`);
 					if (offered.length > 0) lines.push(`The extensions an agent can have here, with their tools: ${offered.map((each) => `${each.name} (${each.tools.join(", ") || "no tools of its own"})`).join("; ")}.`);
 					return out(lines.join("\n\n"));
 				}
@@ -411,7 +425,7 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 					case "message": {
 						const text = (args.text ?? "").trim();
 						if (text === "") return out("message needs text.", true);
-						return sentTo(await deps.message(agent, text, requestId), agent);
+						return sentTo(await deps.message(agent, text, requestId, { defer: args.defer === true }), agent);
 					}
 					case "pause":
 					case "resume":

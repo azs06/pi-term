@@ -635,6 +635,8 @@ Agents never write into Main's OptChat memory. Main's log reads only Main's own 
 
 ### 18.5 Agent-to-agent messaging
 
+**Handoffs** (`src/agents/handoffs.ts`). Every message is one handoff, keyed by its sending tool call's ref (`handoff:<conversation>:<call>`): sender, recipient (by id), the original request, a deadline, a status and how it ended. Statuses are `pending` (not in the recipient's chat yet; `wait` is `limit`, `paused` or `mac`), `accepted` (delivered, run not started), `working`, `completed` (with the start of the answer), `failed`, `declined` (`reached` says whether its words are in the recipient's chat), `cancelled` and `expired`. A settled handoff never moves again, except that one declined before it reached anyone can be tried again by the user. A message to a paused or over-limit agent is declined at send time with nothing written there, unless the sender passes `defer: true`: then it is kept for 24 hours and delivered once the recipient can take it, through its limits as they are then. A pause is never lifted for a message; a limit-deferred one goes on at the next local midnight or when the user raises the limit that is reached. Deferred deliveries, retries and reruns use the original requestId (delivered once), go to the recipient's id (never to whoever has its name now), and keep the original trust mark. `AgentCaps.deliver` reports each decision through `outcome`, runs' starts and ends move delivered handoffs on, and the alarm's sweep expires overdue ones and settles runs that ended unseen. The app gets them as the `handoffs` frame and `GET /handoffs`; `POST /handoffs/<id>/cancel` and `/retry` are the user's answers from a card.
+
 `agent-comms` extension, in every agent and in Main:
 
 | Tool | What it does |

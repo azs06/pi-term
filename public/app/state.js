@@ -350,6 +350,11 @@ export function reduce(state, message) {
 		state.approvals = message.pending ?? [];
 		return state;
 	}
+	// What became of each message between agents (src/agents/handoffs.ts): the cards' states.
+	if (message.type === "handoffs") {
+		state.handoffs = Array.isArray(message.list) ? message.list : [];
+		return state;
+	}
 	// Live ticker cards (src/ticker/) of the chat shown; the skew turns the server's times into this device's clock.
 	// Another chat's (in flight from before a switch) would pin its cards here.
 	if (message.type === "tickers") {
@@ -501,7 +506,7 @@ export function transcript(state) {
 			items.push({ kind: "report", id: entry.id, ...reportOf(sent, reports.get(sent.ref)), ...(typeof message?.timestamp === "number" && { at: message.timestamp }) });
 		} else if (sent !== undefined) {
 			// A message from another agent or Main (src/agents/messages.ts): theirs, not the user's, so "from <name>".
-			items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text });
+			items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text, ref: sent.ref });
 		} else if (entry.kind === "pi.user" && briefRequestFor(userText(message)) !== undefined) {
 			// pi-term asking Main for an agent's brief (src/agent-do.ts requestBrief): not the user's words, so a folded card.
 			const text = userText(message);
@@ -573,6 +578,7 @@ export function transcript(state) {
 		if (item) Object.assign(item, { output: tool.output, status: tool.status });
 	}
 	followAgents(items, state.summaries ?? []);
+	followHandoffs(items, state.handoffs ?? [], state.focusId ?? MAIN_CONVERSATION);
 	attachReactions(items, reactions(state));
 	return items;
 }
@@ -608,6 +614,62 @@ function followAgents(items, summaries) {
 		item.answered = items.slice(index + 1).some((later) => (later.kind === "report" || later.kind === "agent-message") && later.agentId === item.agentId);
 		item.working = !item.answered && row?.busy === true;
 	});
+}
+
+/**
+ * Each message between agents with what became of it (the `handoffs` frame, src/agents/handoffs.ts): Main's or an
+ * agent's sending step by its tool call (a handoff's id is `<conversation>:<call>`), and a message that came in by the
+ * ref its header shows.
+ * @param {any[]} items
+ * @param {{ id: string }[]} handoffs
+ * @param {number} conversationId
+ */
+function followHandoffs(items, handoffs, conversationId) {
+	if (handoffs.length === 0) return;
+	const byId = new Map(handoffs.map((each) => [each.id, each]));
+	for (const item of items) {
+		const id = item.kind === "agent-ask" && item.callId ? `${conversationId}:${item.callId}` : item.kind === "agent-message" ? item.ref : undefined;
+		const handoff = id === undefined ? undefined : byId.get(id);
+		if (handoff) item.handoff = handoff;
+	}
+}
+
+/**
+ * A handoff as its card says it: its state in a word or two, whether that is a failure (`tone`), the reason under it
+ * when there is one, and what the user can do. Delivered is not completed: "delivered" says only that it is in the
+ * other chat. One that never reached the other chat says so.
+ * @param {{ status?: string, wait?: string, reached?: boolean, reason?: string, result?: string, deadline?: number } | undefined} handoff
+ * @param {number} [now]
+ * @returns {{ label: string, tone?: "danger" | "waiting" | "done", detail: string, canCancel: boolean, canRetry: boolean } | undefined}
+ */
+export function handoffState(handoff, now = Date.now()) {
+	if (!handoff?.status) return undefined;
+	const reason = String(handoff.reason ?? "");
+	const until = Number.isFinite(handoff.deadline) ? ` Kept until ${nearTime(handoff.deadline, now)}, then it expires.` : "";
+	switch (handoff.status) {
+		case "pending": {
+			const label = handoff.wait === "limit" ? "waiting for its limit to reset" : handoff.wait === "paused" ? "waiting for it to be resumed" : handoff.wait === "mac" ? "waiting for the Mac" : "sending…";
+			return { label, tone: "waiting", detail: handoff.wait ? `Not delivered yet: nothing is in its chat.${handoff.wait === "mac" ? "" : until}` : "", canCancel: Boolean(handoff.wait), canRetry: false };
+		}
+		case "accepted":
+			return { label: "delivered", detail: "", canCancel: false, canRetry: false };
+		case "working":
+			return { label: "working…", detail: "", canCancel: false, canRetry: false };
+		case "completed":
+			return { label: "completed", tone: "done", detail: "", canCancel: false, canRetry: false };
+		case "failed":
+			return { label: "failed", tone: "danger", detail: reason, canCancel: false, canRetry: false };
+		case "declined":
+			return handoff.reached
+				? { label: "declined · left in its chat", tone: "danger", detail: reason, canCancel: false, canRetry: false }
+				: { label: "not delivered", tone: "danger", detail: reason, canCancel: false, canRetry: true };
+		case "cancelled":
+			return { label: "cancelled", tone: "danger", detail: "It was never delivered.", canCancel: false, canRetry: false };
+		case "expired":
+			return { label: "expired", tone: "danger", detail: reason || "It was never delivered.", canCancel: false, canRetry: false };
+		default:
+			return undefined;
+	}
 }
 
 /**
@@ -688,6 +750,10 @@ export function agentAskView(item, names) {
 	const integration = typeof item.args?.integration === "string" ? item.args.integration : undefined;
 	const who = item.name || names?.get(item.args?.agentId) || (integration ? `the ${extensionLabel(integration)} agent` : String(item.args?.agentId ?? "an agent"));
 	if (item.status !== "done") return { line: `Asking ${who}: ${words}`, state: "" };
+	// What became of it, when the server says (the `handoffs` frame): the words of the result are a guess next to that.
+	const handed = handoffState(item.handoff);
+	// An answer that came back says more than "completed" does.
+	if (handed && item.handoff.status !== "accepted" && !item.answered) return { line: item.handoff.status === "working" ? `${who} is working…` : `Asked ${who}: ${words}`, state: item.handoff.status === "working" ? "" : handed.label };
 	if (askNotSent(item)) return { line: `Asked ${who}: ${words}`, state: "not sent" };
 	if (item.working) return { line: `${who} is working…`, state: "" };
 	if (item.answered) return { line: `Asked ${who}: ${words}`, state: "answered" };
@@ -710,6 +776,8 @@ export function agentAskParts(item, names) {
 	const integration = typeof item.args?.integration === "string" ? item.args.integration : undefined;
 	const who = item.name || names?.get(item.args?.agentId) || (integration ? `the ${extensionLabel(integration)} agent` : String(item.args?.agentId ?? "an agent"));
 	if (item.status !== "done") return { verb: "Asking", who, preview, state: "" };
+	const handed = handoffState(item.handoff);
+	if (handed && item.handoff.status !== "accepted" && !item.answered) return { verb: "Asked", who, preview, state: handed.label };
 	if (askNotSent(item)) return { verb: "Asked", who, preview, state: "not sent" };
 	if (item.working) return { verb: "Asked", who, preview, state: "working…" };
 	if (item.answered) return { verb: "Asked", who, preview, state: "answered" };

@@ -38,7 +38,8 @@ import { Type } from "typebox";
 import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
 import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, avatarOf, faceInput, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
-import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
+import { type Handoff as AgentHandoff, HANDOFF_WAIT_MS, Handoffs, forgetInHandoffs, handoffSettled, handoffWords } from "./agents/handoffs.ts";
+import { type DeliveryOutcome, AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { ADVISOR_CAP_USD, ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens, fitsAdvisorCap } from "./advisor/extension.ts";
 import { REVIEWER_INSTRUCTIONS } from "./review/brief.ts";
@@ -1211,6 +1212,7 @@ export class AgentDO extends DurableObject<Env> {
 	/** Their daily limits, pauses and waits for the Mac (src/agents/caps.ts), once the harness's deps are known. */
 	private agentCaps!: AgentCaps;
 	private messages!: AgentMessages;
+	private handoffs!: Handoffs;
 	/** What a chat's conversation gets (`agentFor`), once the extensions are built: a thread's, a temporary chat's, or an agent's. */
 	private agentSpec: ((spec: AgentSpec) => AgentChange) | undefined;
 	/** What this deployment offers an agent (the installed `AGENT_EXTENSIONS` and their tools), once the extensions are built. */
@@ -1649,7 +1651,11 @@ export class AgentDO extends DurableObject<Env> {
 				started: (conversationId) => this.submitted(conversationId),
 				changed: () => this.clients.broadcastSummaries(),
 				alarmBy: (at) => this.alarmBy(at),
+				outcome: (requestId, outcome) => this.handoffOutcome(requestId, outcome),
 			});
+			// What became of each message between agents, for its sender and the cards (src/agents/handoffs.ts).
+			this.handoffs = new Handoffs({ kv: ctx.storage.kv, changed: () => this.clients.broadcastHandoffs(this.handoffs.views()) });
+			this.clients.handoffs = () => this.handoffs.views();
 			this.messages = new AgentMessages({
 				kv: ctx.storage.kv,
 				harness: () => this.harness,
@@ -1830,7 +1836,7 @@ export class AgentDO extends DurableObject<Env> {
 				},
 				list: () => this.agents.list().map((record) => this.agentCaps.current(record)),
 				scout: (agent) => this.agentScout(agent),
-				send: (from, conversationId, to, text, ref) => this.sendMessage({ id: from.id, name: from.name, conversationId }, to, text, ref),
+				send: (from, conversationId, to, text, ref, options) => this.sendMessage({ id: from.id, name: from.name, conversationId }, to, text, ref, undefined, options),
 				push: (_from, conversationId) => this.pushWanted(conversationId),
 			});
 			// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
@@ -1931,7 +1937,8 @@ export class AgentDO extends DurableObject<Env> {
 					isRoot: (conversationId) => conversationId === this.root.id,
 					drafts: () => this.drafts.list(),
 					setBrief: (agentId, brief) => this.setBrief(agentId, brief),
-					message: (agent, text, ref) => this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, agent.id, text, ref),
+					message: (agent, text, ref, options) => this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, agent.id, text, ref, undefined, options),
+					handoffs: () => this.handoffs.list().filter((handoff) => handoff.from.id === "main" && (!handoffSettled(handoff.status) || (handoff.status !== "completed" && handoff.updatedAt > Date.now() - HANDOFF_WAIT_MS))),
 					setPaused: (agent, paused) => this.pauseByMain(agent, paused),
 					propose: (input, brief, requestId) => this.proposeAgent(input, brief, requestId),
 					proposeEdit: (agent, changes, requestId) => this.proposeEdit(agent, changes, requestId),
@@ -2456,6 +2463,7 @@ export class AgentDO extends DurableObject<Env> {
 			await this.jobs.reattach();
 			// Agents' pauses for a limit from a day gone by lift, and their runs that ended while no instance watched settle.
 			await this.agentCaps.sweep().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
+			await this.sweepHandoffs().catch((error: unknown) => console.error(`handoffs: ${String(error)}`));
 			const due = this.nextDue();
 			if (due !== undefined) await this.alarmBy(due);
 			const bootMs = Date.now() - bootStart;
@@ -2733,6 +2741,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/devices" || url.pathname.startsWith("/devices/")) return await this.devicesRoute(request, url);
 			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
 			if (url.pathname === "/connectors" || url.pathname.startsWith("/connectors/")) return await this.connectorsRoute(request, url);
+			if (url.pathname === "/handoffs" || url.pathname.startsWith("/handoffs/")) return await this.handoffsRoute(request, url);
 			if (url.pathname === "/projects" || url.pathname.startsWith("/projects/")) return await this.projectsRoute(request, url);
 			if (url.pathname === "/connector-callback" && request.method === "GET") return await this.connectorCallback(url);
 			// Before /plugins/: the Worker lets this one through without the app's token (its one-time state is its credential).
@@ -3593,8 +3602,21 @@ export class AgentDO extends DurableObject<Env> {
 	 * to the receiver the first run admitted it for (by id, from its record), never to whoever has that name now.
 	 * `asked`: Main asked one of pi-term's scouts by integration (`askIntegration`), whose answer comes back as a message.
 	 */
-	private async sendMessage(from: { readonly id: string; readonly name: string; readonly conversationId: ConversationId }, to: string, text: string, ref: string, asked?: { readonly text: string }): Promise<string> {
+	private async sendMessage(
+		from: { readonly id: string; readonly name: string; readonly conversationId: ConversationId },
+		to: string,
+		text: string,
+		ref: string,
+		asked?: { readonly text: string },
+		options: { readonly defer?: boolean } = {},
+	): Promise<string> {
 		const requestId = `${MESSAGE_PREFIX}${ref}`;
+		// A rerun of a call whose handoff waits, or ended before it reached anyone: told the same again, and nothing sent.
+		const before = this.handoffs.get(ref);
+		if (before !== undefined && before.status === "pending" && (before.wait === "limit" || before.wait === "paused")) return this.deferredText(before);
+		if (before !== undefined && !before.reached && (before.status === "declined" || before.status === "cancelled" || before.status === "expired")) {
+			throw new AgentInputError(before.status === "declined" ? (before.reason ?? "Not sent.") : `Not sent again: this message was ${before.status} before it reached ${before.to.name}.`);
+		}
 		const admittedTo = this.messages.admitted(requestId)?.to;
 		if (admittedTo !== undefined && admittedTo !== "main" && this.agents.live(admittedTo) === undefined) throw new AgentInputError("Not sent again: the agent this message went to is no longer there.");
 		const named = (admittedTo ?? to).toLowerCase();
@@ -3604,32 +3626,40 @@ export class AgentDO extends DurableObject<Env> {
 		if (named !== "main" && agent === undefined) throw new AgentInputError(`There is no agent ${to}${from.id === "main" ? "" : " (list_agents names them)"}.`);
 		if ((agent?.id ?? "main") === from.id) throw new AgentInputError(from.id === "main" ? "Main is you: that is this chat." : "That is you: answer in this chat.");
 		const current = agent === undefined ? undefined : this.agentCaps.current(agent);
+		// A scout's words, or a message from a run they started: the run it starts asks for everything outward (`untrusted`).
+		// Kept on the handoff: a delivery made later, when the sender's run is long over, is marked the same.
+		const untrusted = before?.untrusted === true || (from.id !== "main" && this.agentScout(this.agents.live(from.id))) || (await this.untrusted(String(from.conversationId)));
+		// Its handoff from here on: whatever becomes of it is on record, for the sender and the cards.
+		this.handoffs.open({ id: ref, from: { id: from.id, name: from.name }, to: { id: current?.id ?? "main", name: current?.name ?? "Main" }, text, origin: from.conversationId as unknown as number, defer: options.defer, untrusted });
+		const declined = (why: string): never => {
+			this.handoffs.move(ref, "declined", { reached: false, reason: why });
+			throw new AgentInputError(why);
+		};
 		// A rerun's message was admitted, so it may be in the receiver's chat already: its deliver dedupes, and a pause
 		// since would only say it wasn't sent.
-		if (current !== undefined && admittedTo === undefined) {
-			// Paused for the day's limit: said by the limit that is reached, never as a pause someone could lift.
-			const capped = current.status === "paused" && current.pausedReason === "cap" ? (this.agentCaps.overWhy(current) ?? `${current.name} has all but spent today's limit, so it takes no more until midnight.`) : undefined;
-			if (capped !== undefined) throw new AgentInputError(`Not sent, and nothing is in its chat: ${capped}${from.id === "main" ? " The user changes limits in its settings." : " Don't send it again today."}`);
-			if (current.status === "paused") throw new AgentInputError(`${current.name} is paused${current.pausedReason === "cap" ? " for today's limit" : ""}, so it takes no messages.${from.id === "main" ? ` Resume it first${current.pausedReason === "failures" || current.pausedReason === "cap" ? " (only the user can, in its settings)" : ""}.` : " Don't send it again; say so in this chat if it matters."}`);
-			// By the limit that is reached: more money doesn't buy a run once the day's runs are used.
-			const over = this.agentCaps.overWhy(current);
-			if (over !== undefined) throw new AgentInputError(`Not sent, and nothing is in its chat: ${over}${from.id === "main" ? " The user changes limits in its settings." : " Don't send it again today."}`);
-		}
+		const blocked = current !== undefined && admittedTo === undefined ? this.messageBlocked(current, from.id === "main") : undefined;
+		// Refused at send time unless the sender asked for it to wait: nothing is written in the receiver's chat.
+		if (blocked !== undefined && options.defer !== true) declined(blocked.why);
 		const admitted = await this.messages.admit({ requestId, from: from.id, fromName: from.name, to: current?.id ?? "main", toName: current?.name ?? "Main", conversationId: from.conversationId });
-		if ("refused" in admitted) throw new AgentInputError(admitted.refused);
-		const content = `${messageHeader(from.name, from.id, ref)}\n\n${text}`;
-		// A scout's words, or a message from a run they started: the run it starts asks for everything outward (`untrusted`).
-		if ((from.id !== "main" && this.agentScout(this.agents.live(from.id))) || (await this.untrusted(String(from.conversationId)))) {
-			this.ctx.storage.kv.put(scoutToldInputKey(requestId), (current?.conversationId ?? ROOT_CONVERSATION_ID) as unknown as number);
+		if ("refused" in admitted) return declined(admitted.refused);
+		if (untrusted) this.ctx.storage.kv.put(scoutToldInputKey(requestId), (current?.conversationId ?? ROOT_CONVERSATION_ID) as unknown as number);
+		if (blocked !== undefined) {
+			// Deferred: its place in its chain is taken now, its run started only once the receiver can take it.
+			const waiting = this.handoffs.move(ref, "pending", { wait: blocked.wait, reason: blocked.why });
+			await this.alarmBy(Math.min(waiting?.deadline ?? Date.now() + HANDOFF_WAIT_MS, blocked.wait === "limit" ? this.agentCaps.nextMidnight() : Number.POSITIVE_INFINITY));
+			return this.deferredText(waiting ?? this.handoffs.get(ref)!);
 		}
+		const content = `${messageHeader(from.name, from.id, ref)}\n\n${text}`;
 		if (current === undefined) {
 			// Main has no limits of its own: the chain's limits are what bound it.
-			await this.root.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
+			const submission = await this.root.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
+			this.handoffs.move(ref, "accepted", { reached: true, submissionId: String(submission.id) });
 			await this.submitted(this.root.id);
 			const sender = from.id === "main" ? undefined : this.agents.live(from.id);
 			if (sender !== undefined) await this.writeReport(sender, from.conversationId, text, ref, admitted.record);
 			return "Sent to Main. It answers when it gets to it, in its own chat; if it messages you back, that comes in here.";
 		}
+		// Its handoff follows what `deliver` decides (`handoffOutcome`), now and when held work goes on.
 		const delivered = await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${from.name}`, source: from.id === "main" ? "main" : "agent" });
 		if (asked !== undefined) {
 			const said = asked.text.length > 80 ? `${asked.text.slice(0, 79)}…` : asked.text;
@@ -3645,6 +3675,160 @@ export class AgentDO extends DurableObject<Env> {
 		if (delivered === "held") return `Sent. ${current.name} waits for the Mac to answer (up to 6 hours). ${where}`;
 		if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the message is in its chat for its next turn.`;
 		return `Sent to ${current.name}. ${where}`;
+	}
+
+	/**
+	 * Why an agent can't be handed a message now, in the sender's words, and what a deferred one would wait for: its
+	 * day's limit to start again (`limit`: by the limit that is reached, never as a pause someone could lift), or an
+	 * explicit resume (`paused`: a pause is never lifted for a message). Undefined when it can take one.
+	 */
+	private messageBlocked(current: AgentRecord, fromMain: boolean): { readonly wait: "limit" | "paused"; readonly why: string } | undefined {
+		const nothing = "Not sent, and nothing is in its chat:";
+		if (current.status === "paused" && current.pausedReason !== "cap") {
+			const onlyUser = current.pausedReason === "failures";
+			return { wait: "paused", why: `${nothing} ${current.name} is paused, so it takes no messages.${fromMain ? ` Resume it first${onlyUser ? " (only the user can, in its settings)" : ""}.` : " Don't send it again; say so in this chat if it matters."}` };
+		}
+		const over = this.agentCaps.overWhy(current) ?? (current.status === "paused" ? `${current.name} has all but spent today's limit, so it takes no more until midnight.` : undefined);
+		if (over === undefined) return undefined;
+		return { wait: "limit", why: `${nothing} ${over}${fromMain ? " The user changes limits in its settings." : " Don't send it again today."}` };
+	}
+
+	/** What the sender is told of a message kept for later: what it waits for, until when, and that nothing is delivered yet. */
+	private deferredText(handoff: AgentHandoff): string {
+		const by = new Intl.DateTimeFormat("en-GB", { timeZone: this.reminders.timeZone, weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(handoff.deadline);
+		const waits = handoff.wait === "paused" ? `${handoff.to.name} is paused. It gets this once someone resumes it: it is not resumed for a message` : `${handoff.to.name} is over today's limit. It gets this once its day starts again, or the user raises that limit`;
+		return `Not delivered yet, and nothing is in its chat: ${waits}. Kept until ${by} (${this.reminders.timeZone}); after that it expires undelivered. Don't send it again: tell the user it is waiting, and why.`;
+	}
+
+	/**
+	 * What `AgentCaps.deliver` decided for a message (its requestId), on its handoff: delivered into the receiver's chat,
+	 * held for the Mac, or written there without a run. A held one going on later, or skipped after its wait, comes
+	 * through here again.
+	 */
+	private handoffOutcome(requestId: string, outcome: DeliveryOutcome): void {
+		if (!requestId.startsWith(MESSAGE_PREFIX)) return;
+		const id = requestId.slice(MESSAGE_PREFIX.length);
+		if (outcome.delivered === "submitted") this.handoffs.move(id, "accepted", { reached: true, submissionId: outcome.submissionId });
+		else if (outcome.delivered === "held") this.handoffs.move(id, "pending", { wait: "mac", reason: "Waiting for the Mac to wake (up to 6 hours)." });
+		else this.handoffs.move(id, "declined", { reached: outcome.reached, reason: outcome.why });
+	}
+
+	/**
+	 * Deferred handoffs go on, oldest first: for one receiver (it was resumed, or its limits changed), or all (the alarm,
+	 * a start). Each is checked as things stand now: past its deadline it expires and never starts, its receiver gone it
+	 * fails, still paused or over its limit it keeps waiting, and otherwise it is delivered through the receiver's
+	 * limits, to the agent it was sent to (by id), under its original requestId, so it is delivered once.
+	 */
+	private async releaseHandoffs(agentId?: string): Promise<void> {
+		for (const expired of this.handoffs.overdue()) this.expireHandoff(expired);
+		for (const handoff of this.handoffs.deferred(agentId)) {
+			const live = this.agents.live(handoff.to.id);
+			if (live === undefined) {
+				this.handoffs.move(handoff.id, "failed", { reason: `${handoff.to.name} is no longer there.` });
+				continue;
+			}
+			const current = this.agentCaps.current(live);
+			const blocked = this.messageBlocked(current, handoff.from.id === "main");
+			if (blocked !== undefined) {
+				this.handoffs.move(handoff.id, "pending", { wait: blocked.wait, reason: blocked.why });
+				continue;
+			}
+			await this.deliverHandoff(handoff, current).catch((error: unknown) => console.warn(`handoff ${handoff.id}: ${String(error)}`));
+		}
+		const due = this.handoffs.nextDue();
+		if (due !== undefined) await this.alarmBy(due);
+	}
+
+	/**
+	 * `GET /handoffs`: what became of each message between agents, for the cards. `POST /handoffs/<id>/cancel` and
+	 * `/retry` are the user's answers to one (`answerHandoff`); the id is the message's ref, URL-encoded.
+	 */
+	private async handoffsRoute(request: Request, url: URL): Promise<Response> {
+		const [, , rawId, action, extra] = url.pathname.split("/");
+		if (rawId === undefined && request.method === "GET") return Response.json({ handoffs: this.handoffs.views() });
+		if (rawId === undefined || extra !== undefined || request.method !== "POST" || (action !== "cancel" && action !== "retry")) return Response.json({ error: "not found" }, { status: 404 });
+		try {
+			const { text: _text, untrusted: _untrusted, submissionId: _submission, origin: _origin, ...view } = await this.answerHandoff(decodeURIComponent(rawId), action);
+			return Response.json({ handoff: view });
+		} catch (error) {
+			if (error instanceof AgentInputError) return Response.json({ error: error.message }, { status: error.message === "unknown handoff" ? 404 : 409 });
+			throw error;
+		}
+	}
+
+	/** A handoff's message into its receiver's chat, as unattended work under its limits (`handoffOutcome` follows it). */
+	private async deliverHandoff(handoff: AgentHandoff, current: AgentRecord): Promise<void> {
+		const requestId = `${MESSAGE_PREFIX}${handoff.id}`;
+		// As it was when sent: the run it starts asks for everything outward if the sender's run held outside words.
+		if (handoff.untrusted === true) this.ctx.storage.kv.put(scoutToldInputKey(requestId), current.conversationId as unknown as number);
+		const content = `${messageHeader(handoff.from.name, handoff.from.id, handoff.id)}\n\n${handoff.text}`;
+		await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${handoff.from.name}`, source: handoff.from.id === "main" ? "main" : "agent" });
+	}
+
+	/** A pending handoff past its deadline: expired, and what waited for the Mac under it dropped, so it never starts. */
+	private expireHandoff(handoff: AgentHandoff): void {
+		if (handoff.wait === "mac" && !this.agentCaps.drop(handoff.to.id, `${MESSAGE_PREFIX}${handoff.id}`)) return;
+		this.handoffs.move(handoff.id, "expired", { reason: `Expired: ${handoff.to.name} couldn't take it within ${HANDOFF_WAIT_MS / 3_600_000} hours, so it was never delivered.` });
+	}
+
+	/**
+	 * A run started or ended in a conversation: the handoffs among its inputs are working, or settled by how each input
+	 * ended (answered: completed, with the start of the answer; not: failed, with why).
+	 */
+	private async handoffRun(inputs: readonly unknown[], phase: "start" | "end", answer?: string): Promise<void> {
+		for (const handoff of this.handoffs.ofInputs(inputs)) {
+			if (phase === "start") this.handoffs.move(handoff.id, "working");
+			else await this.settleHandoff(handoff, answer);
+		}
+	}
+
+	/** A delivered handoff, by its input's status: left as it is while that is queued or in a run. */
+	private async settleHandoff(handoff: AgentHandoff, answer?: string): Promise<void> {
+		if (handoff.submissionId === undefined) return;
+		const status = await (await this.harness.submission(handoff.submissionId as never, context))?.status(context);
+		if (status === undefined || status.status === "queued" || status.status === "placed") return;
+		if (status.status === "done") this.handoffs.move(handoff.id, "completed", { result: answer });
+		else this.handoffs.move(handoff.id, "failed", { reason: status.reason === "aborted" ? "Its run was stopped before it answered." : `Its run ended without an answer (${String(status.reason)}).` });
+	}
+
+	/** From the alarm and at startup: overdue handoffs expire, runs that ended unseen settle theirs, deferred ones go on. */
+	private async sweepHandoffs(): Promise<void> {
+		for (const handoff of this.handoffs.inFlight()) await this.settleHandoff(handoff).catch((error: unknown) => console.warn(`handoff ${handoff.id}: ${String(error)}`));
+		await this.releaseHandoffs();
+	}
+
+	/**
+	 * The user's answer to a handoff's card. `cancel`: a pending one never starts (one held for the Mac only if it hasn't
+	 * been admitted meanwhile). `retry`: one declined before it reached anyone is tried again, to the agent it was for
+	 * (by id), with its original words, ref and trust mark, through that agent's limits as they are now; still blocked,
+	 * it is declined again with today's reason.
+	 */
+	private async answerHandoff(id: string, action: "cancel" | "retry"): Promise<AgentHandoff> {
+		const handoff = this.handoffs.get(id);
+		if (handoff === undefined) throw new AgentInputError("unknown handoff");
+		if (action === "cancel") {
+			if (handoff.status !== "pending") throw new AgentInputError(`It is ${handoffWords(handoff)}: only a message that is still waiting can be cancelled.`);
+			if (handoff.wait === "mac" && !this.agentCaps.drop(handoff.to.id, `${MESSAGE_PREFIX}${id}`)) throw new AgentInputError("It was just delivered, so it can't be cancelled.");
+			return this.handoffs.move(id, "cancelled", { reason: "Cancelled by the user before it was delivered." }) ?? handoff;
+		}
+		if (handoff.status !== "declined" || handoff.reached) throw new AgentInputError(`It is ${handoffWords(handoff)}: only a message that was not delivered can be tried again.`);
+		const live = handoff.to.id === "main" ? undefined : this.agents.live(handoff.to.id);
+		if (handoff.to.id === "main" || live === undefined) throw new AgentInputError(`${handoff.to.name} is no longer there.`);
+		const current = this.agentCaps.current(live);
+		const blocked = this.messageBlocked(current, handoff.from.id === "main");
+		if (blocked !== undefined) {
+			this.handoffs.move(id, "pending");
+			return this.handoffs.move(id, "declined", { reached: false, reason: blocked.why }) ?? handoff;
+		}
+		const requestId = `${MESSAGE_PREFIX}${id}`;
+		const admitted = await this.messages.admit({ requestId, from: handoff.from.id, fromName: handoff.from.name, to: current.id, toName: current.name, conversationId: handoff.origin as unknown as ConversationId });
+		if ("refused" in admitted) {
+			this.handoffs.move(id, "pending");
+			return this.handoffs.move(id, "declined", { reached: false, reason: admitted.refused }) ?? handoff;
+		}
+		this.handoffs.move(id, "pending", { deadline: Date.now() + HANDOFF_WAIT_MS });
+		await this.deliverHandoff(this.handoffs.get(id)!, current);
+		return this.handoffs.get(id)!;
 	}
 
 	/**
@@ -3986,6 +4170,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (current.status === "active") return `${agent.name} isn't paused.`;
 		if (current.pausedReason === "cap") throw new AgentInputError(`${this.agentCaps.overWhy(current) ?? `${agent.name} has all but spent today's limit.`} Resuming it wouldn't change that: it starts again at midnight, or when the user raises that limit in its settings.`);
 		if (current.pausedReason === "failures") throw new AgentInputError(`${agent.name} was paused after its runs failed: only the user can resume it, in its settings.`);
+		// Messages kept for it while it was paused go on once it is active again (below), after this returns.
+		queueMicrotask(() => void this.releaseHandoffs(agent.id).catch((error: unknown) => console.warn(`handoffs: ${String(error)}`)));
 		this.agents.setPause(agent.id, "active", undefined);
 		this.clients.broadcastSummaries();
 		// From the next slot, with no catch-up for the checks its pause skipped.
@@ -4284,6 +4470,8 @@ export class AgentDO extends DurableObject<Env> {
 		// Resumed: its checks start again from the next slot, with none made up for the ones the pause skipped.
 		if (current.status === "paused" && record.status === "active") await this.jobs.agentResumed(id);
 		else if (due !== undefined) await this.alarmBy(due);
+		// Resumed, or its limits changed: messages kept for it go on, if it can take them now.
+		if (current.status !== record.status || current.dailyUsd !== record.dailyUsd || current.runsPerDay !== record.runsPerDay) await this.releaseHandoffs(id).catch((error: unknown) => console.warn(`handoffs: ${String(error)}`));
 		// Narrowed: its cards for connectors it may no longer use go now (§18.15, 6), rather than wait to be refused.
 		const connectors = new Set(this.agentConnectors(record));
 		this.approvals.cancelFor(id, (approval) => approval.grant?.key.startsWith("mcp:") === true && !connectors.has(approval.grant.key.split(":")[1]!));
@@ -4351,6 +4539,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.jobs.unscheduleAgent(id);
 		this.agentCaps.forget(id);
 		this.messages.forget(id);
+		this.handoffs.forget(id);
 		// Its standing grants go with it, so a new agent never finds them (§18.8).
 		this.approvals.revokeScope(id);
 		// Main's proposed edits of it go with it (their cards too).
@@ -7763,6 +7952,7 @@ export class AgentDO extends DurableObject<Env> {
 				// The words a message or report to an agent carries while it waits to run, too (src/agents/caps.ts).
 				const erase = (text: string) => plan.strings.reduce((out, each) => out.split(each).join(FORGOTTEN), text);
 				forgetInWork(kv, erase);
+				forgetInHandoffs(kv, erase);
 				// And what jobs keep to show a later run: the gate's last excerpt, runs' inputs, reports (src/jobs/jobs.ts).
 				forgetInJobs(kv, erase);
 				// And what integrations keep (src/plugins/host.ts): caches, the record of writes sent and inboxes go whole, and
@@ -10189,6 +10379,7 @@ export class AgentDO extends DurableObject<Env> {
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));
 		await this.tickers.pollDue().catch((error) => console.error(`tickers: ${String(error)}`));
 		await this.agentCaps.sweep().catch((error) => console.error(`agent caps: ${String(error)}`));
+		await this.sweepHandoffs().catch((error) => console.error(`handoffs: ${String(error)}`));
 		// Integrations' cached values past their expiry (Durable Object storage has none of its own).
 		try {
 			this.plugins?.sweep();
@@ -10259,7 +10450,7 @@ export class AgentDO extends DurableObject<Env> {
 	private nextDue(): number | undefined {
 		const expiry = this.conversations.nextExpiry();
 		const temps = expiry === undefined ? undefined : Math.max(expiry, this.tempsRetryAt);
-		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.background.nextDue(), this.plugins?.nextSweep(), this.pairings.nextExpiry()].filter((at): at is number => at !== undefined);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.handoffs.nextDue(), this.background.nextDue(), this.plugins?.nextSweep(), this.pairings.nextExpiry()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
@@ -10368,7 +10559,11 @@ export class AgentDO extends DurableObject<Env> {
 				if (event.entry.kind === GITHUB_EVENT_KIND && (data.event === "merged" || data.event === "closed" || data.event === "passed")) continue;
 				const fallback = event.entry.kind === GITHUB_EVENT_KIND ? "GitHub" : event.entry.kind === PLUGIN_EVENT_KIND ? (data.source ?? "Integration") : event.entry.kind === REMINDER_KIND ? "Reminder" : "Scheduled job";
 				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: tag(`entry-${event.entry.id}`), url });
+			} else if (event.type === "run_start" || (event.type === "snapshot" && event.run !== undefined)) {
+				// A run going: seen as it starts, or in the snapshot of a watcher that opened after it did.
+				void this.handoffRun(event.type === "snapshot" ? event.run!.inputs : event.inputs, "start").catch((error: unknown) => console.warn(`handoffs: ${String(error)}`));
 			} else if (event.type === "run_end") {
+				void this.handoffRun(event.inputs, "end", this.lastAnswer.get(conversationId)).catch((error: unknown) => console.warn(`handoffs: ${String(error)}`));
 				void this.scoutToldAnswered(event.inputs).catch((error: unknown) => console.warn(`scout-told inputs: ${String(error)}`));
 				void this.untrustedRunEnded(conversationId).catch((error: unknown) => console.warn(`untrusted run: ${String(error)}`));
 				void this.saveAfterRun().catch((error: unknown) => console.warn(`~/cloud not saved after a run: ${String(error)}`));
