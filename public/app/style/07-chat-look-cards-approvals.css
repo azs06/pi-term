@@ -912,6 +912,20 @@ body[data-thread] .bar-agent-next,
 	align-self: center;
 	color: var(--color-text-muted);
 }
+.card-status {
+	flex: none;
+	padding-inline: var(--space-1-5) var(--space-2);
+}
+.card-status[data-tone="failed"] {
+	background: var(--color-danger-bg);
+	border-color: var(--color-danger-border);
+	color: var(--color-danger);
+}
+.card-status[data-tone="passed"] {
+	background: var(--color-success-bg);
+	border-color: var(--color-success-border);
+	color: var(--color-success);
+}
 .card-when {
 	flex: none;
 	margin-left: auto;
@@ -1336,6 +1350,22 @@ body[data-thread] .bar-agent-next,
 		grid-row: 2;
 		justify-self: start;
 		margin-left: 0;
+	}
+	.item.github > details.card > summary:has(> .card-status) {
+		grid-template-columns: auto auto minmax(0, 1fr) auto;
+	}
+	.item.github > details.card > summary > .card-status {
+		grid-column: 2;
+		grid-row: 1;
+	}
+	.item.github > details.card > summary:has(> .card-status) > .item-label {
+		grid-column: 3;
+	}
+	.item.github > details.card > summary:has(> .card-status)::after {
+		grid-column: 4;
+	}
+	.item.github > details.card > summary:has(> .card-status) > .card-when {
+		grid-column: 2 / 4;
 	}
 	/* Open too: the rule that keeps an open card's preview as hidden room would put its whole line in the icon's
 	   column here, leaving the title none. */

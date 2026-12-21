@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { emptyState, reduce, transcript } from "../../public/app/state.js";
-import { cardRuns as foldRuns, cardWhen, reportMask, RUN_MIN, runDigest, runRange as range, validTimestamp } from "../../public/app/ui/transcript/cards.ts";
+import { cardRuns as foldRuns, cardWhen, ciCardStatus, reportMask, RUN_MIN, runDigest, runRange as range, validTimestamp } from "../../public/app/ui/transcript/cards.ts";
 
 type Row = { id: string; kind: string; title?: string };
 const cardRuns = (rows: Row[], pinned?: Set<string>) => {
@@ -145,5 +145,35 @@ it("carries timestamps on brief, project-notes, and agent report cards so their 
 		{ kind: "brief", id: 2, at: at + 60_000 },
 		{ kind: "report", id: 3, name: "Scout", at: at + 120_000 },
 		{ kind: "report", id: 4, name: "Writer", at: at + 180_000 },
+	]);
+});
+
+it("extracts CI status pills from GitHub cards using event or legacy title fallback, leaving non-CI cards unchanged", () => {
+	expect(ciCardStatus({ kind: "github", title: "CI failed: Checks", event: "failed" })).toEqual({ tone: "failed", label: "CI failed", subject: "Checks" });
+	expect(ciCardStatus({ kind: "github", title: "CI passes again: Checks", event: "passed" })).toEqual({ tone: "passed", label: "CI passed", subject: "Checks" });
+	expect(ciCardStatus({ kind: "github", title: "CI failed", event: "failed" })).toEqual({ tone: "failed", label: "CI failed", subject: "" });
+	// Older entries written before `event` was stored fall back to the webhook title format.
+	expect(ciCardStatus({ kind: "github", title: "CI failed: Vercel: build" })).toEqual({ tone: "failed", label: "CI failed", subject: "Vercel: build" });
+	expect(ciCardStatus({ kind: "github", title: "CI passes again: Tests" })).toEqual({ tone: "passed", label: "CI passed", subject: "Tests" });
+	// Non-CI GitHub events and non-GitHub cards keep their original title.
+	expect(ciCardStatus({ kind: "github", title: "PR #7 merged", event: "merged" })).toBeUndefined();
+	expect(ciCardStatus({ kind: "github", title: "Review on PR #4: alice requested changes", event: "changes_requested" })).toBeUndefined();
+	expect(ciCardStatus({ kind: "github", title: "CI failed: Checks", event: "commented" })).toBeUndefined();
+	expect(ciCardStatus({ kind: "job", title: "CI failed: Checks", event: "failed" })).toBeUndefined();
+
+	const opened = reduce(emptyState(), { type: "opened", conversationId: 2, kind: "session", title: "Work" });
+	const state = reduce(opened, {
+		type: "snapshot",
+		conversationId: 2,
+		snapshot: {
+			entries: [
+				{ id: 1, kind: "pt.github-event", data: { repo: "azs06/pi-term", title: "CI failed: Checks", text: "Checks failed.", url: "https://github.com/azs06/pi-term/runs/1", at: 1000, event: "failed" } },
+				{ id: 2, kind: "pt.github-event", data: { repo: "azs06/pi-term", title: "PR #7 merged", text: "Merged.", url: "https://github.com/azs06/pi-term/pull/7", at: 2000, event: "merged" } },
+			],
+		},
+	});
+	expect(transcript(state)).toMatchObject([
+		{ kind: "github", id: 1, title: "CI failed: Checks", event: "failed" },
+		{ kind: "github", id: 2, title: "PR #7 merged", event: "merged" },
 	]);
 });

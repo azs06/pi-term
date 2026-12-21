@@ -148,4 +148,48 @@ describe("Transcript card dates in the DOM", () => {
 		expect(childTimes).toHaveLength(3);
 		expect(childTimes.every((text) => text.includes(expectedYear))).toBe(true);
 	});
+
+	it("renders tinted CI status pills on GitHub CI cards while leaving other GitHub cards unchanged", () => {
+		const at = new Date(2026, 10, 23, 17, 26).getTime();
+		receive({ type: "opened", conversationId: 2, kind: "session", title: "Work" }, { sync: true });
+		receive(
+			{
+				type: "snapshot",
+				conversationId: 2,
+				snapshot: {
+					entries: [
+						{ id: 30, kind: "pt.github-event", data: { repo: "azs06/pi-term", title: "CI failed: Checks", text: "Checks failed on pi/x.", url: "https://github.com/azs06/pi-term/runs/1", at, event: "failed" } },
+						{ id: 31, kind: "pt.github-event", data: { repo: "azs06/pi-term", title: "CI passes again: Checks", text: "Checks passes again on pi/x.", url: "https://github.com/azs06/pi-term/runs/2", at: at + 60_000, event: "passed" } },
+						{ id: 32, kind: "pt.github-event", data: { repo: "azs06/pi-term", title: "PR #7 merged", text: '#7 "Fix" was merged.', url: "https://github.com/azs06/pi-term/pull/7", at: at + 120_000, event: "merged" } },
+					],
+				},
+			},
+			{ sync: true },
+		);
+
+		act(() => {
+			root.render(createElement("ol", null, createElement(Row, { id: "30" }), createElement(Row, { id: "31" }), createElement(Row, { id: "32" })));
+		});
+
+		const rows = [...host.querySelectorAll(".item.github")];
+		expect(rows).toHaveLength(3);
+
+		const failPill = rows[0]?.querySelector(".card-status");
+		expect(failPill?.getAttribute("data-tone")).toBe("failed");
+		expect(failPill?.textContent?.trim()).toBe("CI failed");
+		expect(rows[0]?.querySelector(".item-label")?.textContent).toBe("Checks");
+
+		const passPill = rows[1]?.querySelector(".card-status");
+		expect(passPill?.getAttribute("data-tone")).toBe("passed");
+		expect(passPill?.textContent?.trim()).toBe("CI passed");
+		expect(rows[1]?.querySelector(".item-label")?.textContent).toBe("Checks");
+
+		expect(rows[2]?.querySelector(".card-status")).toBeNull();
+		expect(rows[2]?.querySelector(".item-label")?.textContent).toBe("PR #7 merged");
+
+		// Restore main conversation focus for any subsequent tests.
+		act(() => {
+			receive({ type: "opened", conversationId: 1, kind: "main", title: "" }, { sync: true });
+		});
+	});
 });

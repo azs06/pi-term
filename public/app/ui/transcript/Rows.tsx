@@ -32,7 +32,9 @@ import {
 	ASKED_ICON,
 	BELL_ICON as BELL,
 	BRAIN_ICON,
+	CHECK_ICON,
 	CHEVRON_RIGHT_ICON,
+	CLOSE_ICON,
 	GITHUB_ICON,
 	LINK_ICON,
 	NOTE_ICON,
@@ -42,7 +44,7 @@ import {
 	toolIcon,
 	workIcon,
 } from "../common/icons.ts";
-import { cardWhen, runDigest, validTimestamp } from "./cards.ts";
+import { cardWhen, ciCardStatus, runDigest, validTimestamp } from "./cards.ts";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
@@ -767,12 +769,19 @@ function BriefSection({ section }: { section: ReturnType<typeof briefRequestView
  * run forming around it (ChatView.tsx useCardRuns).
  */
 function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: boolean }) {
-	const title = item.kind === "capture" ? "Note" : item.title;
+	const ci = item.kind === "github" ? ciCardStatus(item) : undefined;
+	const title = ci ? ci.subject : item.kind === "capture" ? "Note" : item.title;
 	return (
 		<li className={`item ${item.kind}`} data-row-id={own ? String(item.id) : undefined}>
 			<details className="card">
 				<summary>
 					<Icon path={cardIcon(item)} size={14} className="icon card-icon" />
+					{ci && (
+						<span className="tag card-status" data-tone={ci.tone}>
+							<Icon path={ci.tone === "failed" ? CLOSE_ICON : CHECK_ICON} size={12} className="icon" />
+							{ci.label}
+						</span>
+					)}
 					{title && <span className="item-label">{title}</span>}
 					<span className="card-peek">{peek(item.text)}</span>
 					<CardTime at={item.at} />
