@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { mainModel, sessionCard, sessionModel, sessionModelOptions, sessionRequest, sessionStartBody, sessionTaskKey, sessionTaskTooLong, transcript } from "../../public/app/state.js";
+import { mainModel, sessionCard, sessionCardPr, sessionModel, sessionModelOptions, sessionRequest, sessionStartBody, sessionTaskKey, sessionTaskTooLong, transcript } from "../../public/app/state.js";
 
 describe("the coding session card", () => {
 	it("names the session from the result's first line and links to it", () => {
@@ -136,5 +136,18 @@ describe("a new coding session's model (the project page's Coding sessions card)
 		// The server would give back the session made on the first model for a repeated requestId.
 		expect(sessionRequest(first, "Fix it", "anthropic/claude-opus-5-5", newId).requestId).toBe("r2");
 		expect(sessionRequest(first, "Fix that", "", newId).requestId).toBe("r3");
+	});
+});
+
+describe("a coding session card's pull request", () => {
+	it("is none until the session opens one", () => {
+		expect(sessionCardPr(undefined)).toBeUndefined();
+		expect(sessionCardPr({})).toBeUndefined();
+	});
+	it("settles the card once merged or closed", () => {
+		expect(sessionCardPr({ pr: 5, prState: "open" })).toEqual({ number: 5, label: "PR #5", tone: "open", settled: undefined });
+		expect(sessionCardPr({ pr: 5 })?.settled).toBeUndefined();
+		expect(sessionCardPr({ pr: 5, prState: "merged" })).toEqual({ number: 5, label: "PR #5 merged", tone: "merged", settled: "merged" });
+		expect(sessionCardPr({ pr: 5, prState: "closed" })).toEqual({ number: 5, label: "PR #5 closed", tone: "done", settled: "closed" });
 	});
 });

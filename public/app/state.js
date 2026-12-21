@@ -1124,6 +1124,19 @@ export function sessionCard(item) {
 }
 
 /**
+ * The pull request a coding session's card shows beside where the work went: none before the session opens one. Once it
+ * is merged or closed the session is `settled`, and the card is drawn as done with.
+ * @param {{ pr?: number, prState?: string } | undefined} session the card's session, as its project lists it
+ * @returns {{ number: number, label: string, tone: "open" | "merged" | "done", settled: "merged" | "closed" | undefined } | undefined}
+ */
+export function sessionCardPr(session) {
+	if (session?.pr === undefined) return undefined;
+	const settled = session.prState === "merged" || session.prState === "closed" ? session.prState : undefined;
+	const tone = settled === "merged" ? "merged" : settled === "closed" ? "done" : "open";
+	return { number: session.pr, label: settled ? `PR #${session.pr} ${settled}` : `PR #${session.pr}`, tone, settled };
+}
+
+/**
  * Whether a click on a card in Main's chat that has an Open link (a coding session's, an agent's report) opens what the
  * link names: a plain left click anywhere on the card, as a tap on a phone, where the small "Open" word is a hard target
  * to hit. Not a click that is another control's (a link or button on the card, its own: `onControl`), one a handler already

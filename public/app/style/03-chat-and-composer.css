@@ -1291,29 +1291,74 @@
 .item.ask[data-error="true"] .ask-state {
 	color: var(--color-danger);
 }
+/* The title, then what became of it, with Open beside both. */
 .session-card {
-	display: flex;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: center;
-	gap: var(--space-2);
+	gap: var(--space-1) var(--space-2);
 	min-width: 0;
-	/* Why a start failed can be long: it wraps under the title rather than pushing Open off the card. */
-	flex-wrap: wrap;
 }
-.item.session[data-error="true"] .ask-state {
+.session-card .ask-question {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	color: var(--color-text);
+}
+.session-meta {
+	grid-column: 1;
+	display: flex;
+	/* On a phone the branch takes a line of its own, under the pill, rather than being cut to nothing beside it. */
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-0-5) var(--space-1);
+	min-width: 0;
+}
+.session-meta .chat-status-pr {
+	margin-right: var(--space-1);
+}
+.session-detail {
+	flex: 1 1 12rem;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+/* Not beside a pill: there the branch may wrap, and would start its line with the dot. */
+.session-meta .ask-state:first-child + .session-detail::before {
+	content: "· ";
+}
+/* Why a start failed can be long: all of it shows. */
+.item.session[data-error="true"] .session-meta {
+	align-items: baseline;
+}
+.item.session[data-error="true"] .session-detail {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.item.session[data-error="true"] :is(.ask-state, .session-detail) {
 	color: var(--color-danger);
 }
-.session-card .ask-state {
-	flex: 1 1 auto;
-	min-width: 0;
-	overflow-wrap: anywhere;
+/* Merged or closed: done with, so it lies flat and quiet, and its pill says how it ended. */
+.session-card[data-settled] {
+	background: transparent;
+	box-shadow: none;
+}
+.session-card[data-settled="merged"] {
+	border-color: var(--color-merged-border);
+}
+.session-card[data-settled] :is(.ask-question, .session-open) {
+	color: var(--color-text-muted);
 }
 .session-card[data-openable],
 .report-head[data-openable] {
 	cursor: pointer;
 }
 .session-open {
-	flex: none;
-	margin-left: auto;
+	grid-column: 2;
+	grid-row: 1 / span 2;
 	padding-left: var(--space-2);
 	color: var(--color-text);
 	font-weight: 600;
