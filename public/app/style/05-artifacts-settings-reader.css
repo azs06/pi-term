@@ -362,17 +362,29 @@ a.side-row > * {
 	color: var(--color-text);
 	background: var(--color-tint-subtle);
 }
-.theme-setting {
+.theme-setting,
+.setting-select {
 	flex-direction: column;
 	align-items: stretch;
+}
+.setting-select > select {
+	font: var(--type-body);
+	min-width: 0;
+	max-width: 100%;
+	padding: var(--space-1-5) var(--space-8) var(--space-1-5) var(--space-2-5);
 }
 label.setting {
 	cursor: pointer;
 }
 @media (min-width: 720px) {
-	.theme-setting {
+	.theme-setting,
+	.setting-select {
 		flex-direction: row;
 		align-items: center;
+	}
+	.setting-select > select {
+		flex: none;
+		max-width: min(260px, 50%);
 	}
 }
 .connectors-warn,

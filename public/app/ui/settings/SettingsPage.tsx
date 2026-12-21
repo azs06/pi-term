@@ -17,6 +17,7 @@ import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
 import { AlertsRow } from "../pages/AlertsSection.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { ExperimentalRow } from "../sidebar/Experimental.tsx";
+import { AdvisorSection } from "./AdvisorSection.tsx";
 import { ApprovalsSection } from "./Approvals.tsx";
 import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
@@ -193,6 +194,7 @@ export function SettingsPage() {
 								<ExperimentalRow />
 							</div>
 						</section>
+						<AdvisorSection open={ready} />
 						<MachinesSection />
 						<DevicesSection open={ready} />
 						{!twoPanes && (

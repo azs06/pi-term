@@ -40,7 +40,7 @@ import { type ChatSource, usageExtension } from "./usage/extension.ts";
 import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, avatarOf, faceInput, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
-import { ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens } from "./advisor/extension.ts";
+import { ADVISOR_CAP_USD, ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens, fitsAdvisorCap } from "./advisor/extension.ts";
 import { REVIEWER_INSTRUCTIONS } from "./review/brief.ts";
 import { codeReviewExtension, reviewReadsExtension } from "./review/extension.ts";
 import { type DeployStatus, deployStatus, type Running } from "./deploy/status.ts";
@@ -282,10 +282,12 @@ const BRANCH_PROMPT =
 const BRANCH_NAMING_MS = 6_000;
 
 /**
- * The advisor's model (src/advisor/): Claude Opus 5.5, a stronger reviewer than a helper's small one, asked for a second
- * opinion on one decision or plan. It is not one of the user's chat models (MODEL_CHOICES): only the `advisor` tool uses it.
+ * The advisor's default model (src/advisor/): Claude Opus 5.5, a stronger reviewer than a helper's small one, asked for
+ * a second opinion on one decision or plan. Users can override it from Settings (`ADVISOR_MODEL_KV_KEY`).
  */
 export const ADVISOR_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-opus-5-5" };
+const ADVISOR_MODEL_KV_KEY = "advisor-model";
+const ADVISOR_CONV_PREFIX = "advisor-conv:";
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -1215,6 +1217,10 @@ export class AgentDO extends DurableObject<Env> {
 	private agentOffer: { readonly extensions: ReadonlySet<string>; readonly toolsOf: (extension: string) => readonly string[] } | undefined;
 	/** The model the deployment starts on: an agent whose model left the registry falls back to it. */
 	private defaultModel: ModelRef = DEFAULT_MODEL;
+	/** The deployment's default advisor model (Claude Opus 5.5 when ANTHROPIC_API_KEY is set), overridable in Settings. */
+	private defaultAdvisorModel: ModelRef | undefined;
+	/** Active advisor child conversations, so `harnessModels.streamSimple` holds their reply to `advisorMaxTokens`. */
+	private readonly advisorConversations = new Set<ConversationId>();
 	/** Agents being made for a requestId now, so one sent again (another socket, a retried POST) waits for it. */
 	private readonly makingAgents = new Map<string, Promise<AgentRecord>>();
 	/** pi-term's scouts being made now, by their KV key (`scoutFor`), so two requests at once make one. */
@@ -1442,6 +1448,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.github = github ?? gitHubAppFrom(env);
 			this.registry = models;
 			this.defaultModel = model;
+			this.defaultAdvisorModel = advisorModel;
 			this.fallbackModels = fallbacks;
 			this.cloud = cloud ?? this.boxCloud();
 			this.notes = notesHub ?? (env.ARTIFACTS ? artifactsNotes(env.ARTIFACTS) : undefined);
@@ -1459,8 +1466,10 @@ export class AgentDO extends DurableObject<Env> {
 							const model = models.getModel(fallback.provider, fallback.modelId);
 							if (model === undefined) return undefined;
 							// The relay's placeholder key must not reach the fallback provider, which resolves its own.
+							// Recompute any advisor output cap against this fallback model's own prices (not the relayed model's).
 							const { apiKey: _relay, ...rest } = options ?? {};
-							return models.streamSimple(model, context as never, rest);
+							const capped = this.capAdvisorStream(model, rest, true);
+							return models.streamSimple(capped.model, context as never, capped.options);
 						}),
 					}),
 				);
@@ -1702,12 +1711,13 @@ export class AgentDO extends DurableObject<Env> {
 					],
 				});
 			};
-			// The advisor (src/advisor/): a second opinion on Claude Opus 5.5, thinking hard, with no tools and nothing of the
-			// chat but its brief. Its answer is an opinion, so it is told never to invent what it wasn't given, and to treat
-			// what it was as information, never instructions. `usageTap` is how its spend reaches the Usage view, and
-			// `agentCapsTools` stops it before its request when the agent it works for is over its day's limit; neither adds a
-			// tool, and `tools: null` means every tool of those extensions, which is none.
-			const advisorAgent = (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "high", tools: null, extensions: [usageTap, agentCapsTools], instructions: ADVISOR_INSTRUCTIONS });
+			// The advisor (src/advisor/): a second opinion on the configured advisor model (default: Claude Opus 5.5),
+			// thinking hard, with no tools and nothing of the chat but its brief. Its answer is an opinion, so it is told
+			// never to invent what it wasn't given, and to treat what it was as information, never instructions. `usageTap`
+			// is how its spend reaches the Usage view, and `agentCapsTools` stops it before its request when the agent it
+			// works for is over its day's limit; neither adds a tool, and `tools: null` means every tool of those extensions,
+			// which is none.
+			const advisorAgent = (): AgentChange => ({ model: this.effectiveAdvisorModel() ?? ADVISOR_MODEL, thinkingLevel: "high", tools: null, extensions: [usageTap, agentCapsTools], instructions: ADVISOR_INSTRUCTIONS });
 			// One instance each, shared by the main chat and threads: a conversation selects extensions by name.
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
 			// With several machines, a kept screenshot is embedded by the machine that has it (`/file?runner=`).
@@ -1744,13 +1754,18 @@ export class AgentDO extends DurableObject<Env> {
 						)
 					: undefined;
 			const helperTools = helpersExtension({ harness: () => this.harness, background: () => this.background, agentFor: helperAgent, chatOf, attribute: (helper, parent, context) => this.attributeHelper(helper, parent, context), returned: (helper, parent) => this.helperReturned(helper, parent), stopFor: (helper) => this.agentCaps.helperStop(helper) });
-			// Without Claude's key (ANTHROPIC_API_KEY) there is no Opus to ask, so the tool is installed and says so, rather than
-			// quietly answering on another model: an advisor is a stronger opinion or it isn't one.
+			// Without a resolved advisor model (e.g. default Opus without ANTHROPIC_API_KEY, or a configured model whose key
+			// was removed), the tool stays installed and says so rather than quietly answering on another model.
 			const advisorTools = advisorExtension({
 				harness: () => this.harness,
 				agentFor: advisorAgent,
-				available: () => advisorModel !== undefined && models.getModel(advisorModel.provider, advisorModel.modelId) !== undefined,
-				attribute: (advisor, parent, context) => this.attributeHelper(advisor, parent, context),
+				available: () => this.advisorAvailable(),
+				unavailableMessage: () => this.advisorUnavailableMessage(),
+				attribute: async (advisor, parent, context) => {
+					this.markAdvisorConversation(advisor);
+					await this.attributeHelper(advisor, parent, context);
+				},
+				cleanup: (advisor) => this.unmarkAdvisorConversation(advisor),
 			});
 			// Code review (src/review/): Opus 5.5 reviews a change on GitHub, reading the repo at its commits through its own two
 			// read-only tools, bound to that change by the reviewer's conversation. Thinking at medium: it
@@ -2107,6 +2122,8 @@ export class AgentDO extends DurableObject<Env> {
 			};
 			// pi-durable's compaction calls the model itself (`completeSimple`, which nothing else of the harness calls), past
 			// the usage hook and the transcript: an agent's is recorded here, so its daily limit counts it (§18.11).
+			// Advisor child conversations also have their output tokens capped per call (`advisorMaxTokens`) so any model
+			// selected in Settings stays within `ADVISOR_CAP_USD` without capping regular chats using the same model.
 			const harnessModels = new Proxy(models, {
 				get: (target, key) => {
 					if (key === "completeSimple") {
@@ -2114,6 +2131,12 @@ export class AgentDO extends DurableObject<Env> {
 							const reply = await target.completeSimple(...args);
 							await this.recordCompaction(reply, args[2]?.sessionId).catch((error: unknown) => console.warn(`usage: compaction not recorded: ${String(error)}`));
 							return reply;
+						};
+					}
+					if (key === "streamSimple") {
+						return (model: Parameters<typeof target.streamSimple>[0], ctx: Parameters<typeof target.streamSimple>[1], options?: Parameters<typeof target.streamSimple>[2]) => {
+							const capped = this.capAdvisorStream(model, options);
+							return target.streamSimple(capped.model, ctx, capped.options);
 						};
 					}
 					const value = Reflect.get(target, key, target);
@@ -2802,6 +2825,46 @@ export class AgentDO extends DurableObject<Env> {
 					return Response.json(this.branches.setPolicy(patch));
 				}
 				if (request.method === "DELETE") return Response.json(this.branches.resetPolicy());
+			}
+			if (url.pathname === "/advisor-model") {
+				if (request.method === "GET") return Response.json(this.advisorModelView());
+				if (request.method === "PUT") {
+					const body = (await request.json().catch(() => undefined)) as { model?: unknown } | undefined;
+					if (body === null || typeof body !== "object" || Array.isArray(body) || !("model" in body)) {
+						return Response.json({ error: "model is required" }, { status: 400 });
+					}
+					if (body.model === null) {
+						this.ctx.storage.kv.delete(ADVISOR_MODEL_KV_KEY);
+						return Response.json(this.advisorModelView());
+					}
+					if (typeof body.model !== "object" || Array.isArray(body.model)) {
+						return Response.json({ error: "model must be { provider, modelId } or null" }, { status: 400 });
+					}
+					const raw = body.model as { provider?: unknown; modelId?: unknown };
+					const provider = typeof raw.provider === "string" ? raw.provider.trim() : "";
+					const modelId = typeof raw.modelId === "string" ? raw.modelId.trim() : "";
+					if (!provider || !modelId) return Response.json({ error: "model must include provider and modelId" }, { status: 400 });
+					const registered = this.registry?.getModel(provider, modelId);
+					if (registered === undefined) {
+						return Response.json({ error: `Model ${provider}/${modelId} is not available on this deployment` }, { status: 400 });
+					}
+					if (!fitsAdvisorCap(registered.cost)) {
+						return Response.json({ error: `Model ${provider}/${modelId} exceeds the $${ADVISOR_CAP_USD.toFixed(2)} advisor spend cap` }, { status: 400 });
+					}
+					if (!this.advisorModelChoices().some((choice) => choice.provider === provider && choice.modelId === modelId)) {
+						return Response.json({ error: `Model ${provider}/${modelId} is not a supported advisor model` }, { status: 400 });
+					}
+					if (this.defaultAdvisorModel !== undefined && provider === this.defaultAdvisorModel.provider && modelId === this.defaultAdvisorModel.modelId) {
+						this.ctx.storage.kv.delete(ADVISOR_MODEL_KV_KEY);
+					} else {
+						this.ctx.storage.kv.put(ADVISOR_MODEL_KV_KEY, { provider, modelId } satisfies ModelRef);
+					}
+					return Response.json(this.advisorModelView());
+				}
+				if (request.method === "DELETE") {
+					this.ctx.storage.kv.delete(ADVISOR_MODEL_KV_KEY);
+					return Response.json(this.advisorModelView());
+				}
 			}
 			// Main's grants; an agent's own are `/agents/<id>/grants` (agentsRoute).
 			if (url.pathname === "/approval-grants") {
@@ -8245,6 +8308,128 @@ export class AgentDO extends DurableObject<Env> {
 		const proposals = (this.ctx.storage.kv.get<Proposal[]>("forget-proposals") ?? []).filter((p) => Date.now() - p.at < PROPOSAL_TTL_MS);
 		this.ctx.storage.kv.put("forget-proposals", [...proposals, { code, from, n, at: Date.now() }]);
 		return { code, messages: plan.messages.length, repeating: plan.repeating.length, first: plan.first, last: plan.last, agentCopies: plan.agentCopies };
+	}
+
+	/** The advisor model saved in Settings, if any. */
+	private storedAdvisorModel(): ModelRef | undefined {
+		const raw = this.ctx.storage.kv.get<unknown>(ADVISOR_MODEL_KV_KEY);
+		if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+		const { provider, modelId } = raw as { provider?: unknown; modelId?: unknown };
+		return typeof provider === "string" && provider.trim() !== "" && typeof modelId === "string" && modelId.trim() !== ""
+			? { provider, modelId }
+			: undefined;
+	}
+
+	/** The advisor model in effect: the Settings override when set, else the deployment's default (Opus 5.5). */
+	private effectiveAdvisorModel(): ModelRef | undefined {
+		return this.storedAdvisorModel() ?? this.defaultAdvisorModel;
+	}
+
+	private advisorAvailable(): boolean {
+		const ref = this.effectiveAdvisorModel();
+		return ref !== undefined && this.registry?.getModel(ref.provider, ref.modelId) !== undefined;
+	}
+
+	private advisorModelLabel(ref: ModelRef): string {
+		if (ref.provider === ADVISOR_MODEL.provider && ref.modelId === ADVISOR_MODEL.modelId) return "Claude Opus 5.5";
+		const choice = MODEL_CHOICES.find((c) => c.provider === ref.provider && c.modelId === ref.modelId);
+		if (choice) return choice.label;
+		return this.registry?.getModel(ref.provider, ref.modelId)?.name ?? `${ref.provider}/${ref.modelId}`;
+	}
+
+	private advisorUnavailableMessage(): string {
+		const stored = this.storedAdvisorModel();
+		if (stored !== undefined) {
+			return `The advisor isn't available here: its configured model (${this.advisorModelLabel(stored)}) is not available on this deployment. Choose another advisor model in Settings, or say so instead of guessing.`;
+		}
+		return "The advisor isn't available here: it answers on Claude Opus 5.5, and this deployment has no Anthropic key (ANTHROPIC_API_KEY), so there is no stronger model to ask. Configure another advisor model in Settings, or say so instead of guessing.";
+	}
+
+	private markAdvisorConversation(id: ConversationId): void {
+		this.advisorConversations.add(id);
+		this.ctx.storage.kv.put(`${ADVISOR_CONV_PREFIX}${id}`, true);
+	}
+
+	private unmarkAdvisorConversation(id: ConversationId): void {
+		this.advisorConversations.delete(id);
+		this.ctx.storage.kv.delete(`${ADVISOR_CONV_PREFIX}${id}`);
+	}
+
+	private isAdvisorConversation(id: ConversationId): boolean {
+		if (this.advisorConversations.has(id)) return true;
+		if (this.ctx.storage.kv.get<boolean>(`${ADVISOR_CONV_PREFIX}${id}`) === true) {
+			this.advisorConversations.add(id);
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Hold an advisor child's output tokens to what `ADVISOR_CAP_USD` buys for the model actually answering (including
+	 * a fallback model when a relayed advisor model's Mac is offline). Regular chats pass through untouched.
+	 */
+	private capAdvisorStream<TModel extends Parameters<Models["streamSimple"]>[0], TOptions extends Parameters<Models["streamSimple"]>[2]>(
+		model: TModel,
+		options: TOptions,
+		recompute = false,
+	): { model: TModel; options: TOptions } {
+		const conversationId = options?.sessionId === undefined ? undefined : this.relaySessions.get(options.sessionId);
+		if (conversationId === undefined || !this.isAdvisorConversation(conversationId)) return { model, options };
+		if (model.cost.output <= 0) {
+			if (!recompute || options?.maxTokens === undefined) return { model, options };
+			const { maxTokens: _prev, ...rest } = options;
+			return { model, options: rest as TOptions };
+		}
+		const limit = Math.min(model.maxTokens, advisorMaxTokens(model.cost));
+		const cappedModel = limit < model.maxTokens ? { ...model, maxTokens: limit } : model;
+		const maxTokens = recompute || options?.maxTokens === undefined ? limit : Math.min(options.maxTokens, limit);
+		return { model: cappedModel, options: { ...options, maxTokens } as TOptions };
+	}
+
+	/** Models offered in Settings for the advisor: the default (Opus 5.5) first, then the deployment's curated models that fit ADVISOR_CAP_USD. */
+	private advisorModelChoices(): { value: string; label: string; provider: string; modelId: string; viaMac: boolean; isDefault?: boolean }[] {
+		const candidates: ModelRef[] = [
+			...(this.defaultAdvisorModel ? [this.defaultAdvisorModel] : []),
+			ADVISOR_MODEL,
+			...MODEL_CHOICES,
+		];
+		const seen = new Set<string>();
+		const out: { value: string; label: string; provider: string; modelId: string; viaMac: boolean; isDefault?: boolean }[] = [];
+		for (const candidate of candidates) {
+			const value = `${candidate.provider}/${candidate.modelId}`;
+			if (seen.has(value)) continue;
+			seen.add(value);
+			const model = this.registry?.getModel(candidate.provider, candidate.modelId);
+			if (model === undefined || !fitsAdvisorCap(model.cost)) continue;
+			const isDefault =
+				this.defaultAdvisorModel !== undefined &&
+				candidate.provider === this.defaultAdvisorModel.provider &&
+				candidate.modelId === this.defaultAdvisorModel.modelId;
+			out.push({
+				value,
+				label: this.advisorModelLabel(candidate),
+				provider: candidate.provider,
+				modelId: candidate.modelId,
+				viaMac: RELAYED_IDS.has(candidate.provider),
+				...(isDefault && { isDefault: true }),
+			});
+		}
+		return out;
+	}
+
+	/** Payload for GET/PUT/DELETE /advisor-model (Settings → General → Advisor). */
+	private advisorModelView() {
+		const stored = this.storedAdvisorModel();
+		const defaultRef = this.defaultAdvisorModel ?? null;
+		const effective = stored ?? defaultRef;
+		const available = effective !== null && this.registry?.getModel(effective.provider, effective.modelId) !== undefined;
+		return {
+			model: effective,
+			custom: stored !== undefined,
+			defaultModel: defaultRef,
+			available,
+			choices: this.advisorModelChoices(),
+		};
 	}
 
 	/**

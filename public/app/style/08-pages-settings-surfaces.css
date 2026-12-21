@@ -383,7 +383,8 @@
 	min-height: 0;
 	padding-block: var(--space-4);
 }
-.settings .theme-setting {
+.settings .theme-setting,
+.settings .setting-select {
 	gap: var(--space-2) var(--space-4);
 }
 /* Hover fills edge to edge without clipping focus rings on the card */

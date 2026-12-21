@@ -9,7 +9,22 @@ import { ADVISOR_CAP_USD, ADVISOR_INSTRUCTIONS, advisorMaxTokens, BRIEF_CHARS_PE
 
 const main = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 /** The advisor's child runs on this in tests: the cost knob is what the cap is measured with. */
-const advice = fauxProvider({ provider: "advice", models: [{ id: "opus" }, { id: "pricey", cost: { input: 1_000_000, output: 1_000_000, cacheRead: 0, cacheWrite: 0 } }] });
+const advice = fauxProvider({
+	provider: "advice",
+	models: [
+		{ id: "opus" },
+		{ id: "pricey", cost: { input: 1_000_000, output: 1_000_000, cacheRead: 0, cacheWrite: 0 } },
+	],
+});
+/** Curated chat/advisor models registered in tests for Settings override & fallback coverage. */
+const anthropicFaux = fauxProvider({
+	provider: "anthropic",
+	models: [
+		{ id: "claude-sonnet-5-5", cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 }, maxTokens: 128_000 },
+		{ id: "claude-fable-5", cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 }, maxTokens: 128_000 },
+		{ id: "claude-too-pricey", cost: { input: 30, output: 180, cacheRead: 0, cacheWrite: 0 }, maxTokens: 128_000 },
+	],
+});
 let advisorModel: string | undefined;
 let advisorCalls = 0;
 let advisorPrompts: string[] = [];
@@ -22,10 +37,12 @@ beforeEach(() => {
 	advisorPrompts = [];
 	main.setResponses([]);
 	advice.setResponses([]);
+	anthropicFaux.setResponses([]);
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(main.provider);
 		models.setProvider(advice.provider);
+		models.setProvider(anthropicFaux.provider);
 		return { models, model: { provider: "faux", modelId: "tools" }, jobModel: { provider: "advice", modelId: "opus" }, ...(advisorModel === undefined ? {} : { advisorModel: { provider: "advice", modelId: advisorModel } }) };
 	});
 });
@@ -305,5 +322,188 @@ describe("the advisor", () => {
 		expect(model.maxTokens).toBeGreaterThan(16_000);
 		expect(models.getModel("anthropic", "claude-sonnet-5-5")?.maxTokens).toBe(128_000);
 		expect(workerDeps({} as unknown as Parameters<typeof workerDeps>[0]).advisorModel).toBeUndefined();
+	});
+
+	it("lets Settings configure, persist, and reset the advisor model, defaulting to Opus", async () => {
+		const stub = agent("advisor-settings");
+
+		// Default state: uses the deployment's default advisor model.
+		const initial = await call(stub, "/advisor-model");
+		expect(initial.status).toBe(200);
+		expect(initial.body.model).toEqual({ provider: "advice", modelId: "opus" });
+		expect(initial.body.defaultModel).toEqual({ provider: "advice", modelId: "opus" });
+		expect(initial.body.custom).toBe(false);
+		expect(initial.body.available).toBe(true);
+		expect(initial.body.choices[0]).toMatchObject({ value: "advice/opus", isDefault: true });
+
+		// Validation rejects missing, malformed, unregistered, non-curated, and over-budget models.
+		expect((await call(stub, "/advisor-model", "PUT", {})).status).toBe(400);
+		expect((await call(stub, "/advisor-model", "PUT", { model: { provider: "advice", modelId: "" } })).status).toBe(400);
+		expect((await call(stub, "/advisor-model", "PUT", { model: { provider: "nope", modelId: "missing" } })).status).toBe(400);
+		// Registered but outside the curated advisor choices: rejected.
+		const uncurated = await call(stub, "/advisor-model", "PUT", { model: { provider: "anthropic", modelId: "claude-fable-5" } });
+		expect(uncurated.status).toBe(400);
+		expect(uncurated.body.error).toContain("not a supported advisor model");
+		// Registered but too expensive to stay within ADVISOR_CAP_USD: rejected.
+		const overCap = await call(stub, "/advisor-model", "PUT", { model: { provider: "anthropic", modelId: "claude-too-pricey" } });
+		expect(overCap.status).toBe(400);
+		expect(overCap.body.error).toContain("exceeds");
+		expect(initial.body.choices.some((c: { value: string }) => c.value === "anthropic/claude-fable-5")).toBe(false);
+		expect(initial.body.choices.some((c: { value: string }) => c.value === "anthropic/claude-too-pricey")).toBe(false);
+
+		// Change the advisor model to anthropic/claude-sonnet-5-5 and verify the next advisor call uses it.
+		const changed = await call(stub, "/advisor-model", "PUT", { model: { provider: "anthropic", modelId: "claude-sonnet-5-5" } });
+		expect(changed.status).toBe(200);
+		expect(changed.body.model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-5-5" });
+		expect(changed.body.custom).toBe(true);
+		expect(changed.body.available).toBe(true);
+
+		main.setResponses([fauxAssistantMessage([fauxToolCall("advisor", { question: "Use sonnet?" })], { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
+		anthropicFaux.setResponses([advising("Sonnet says yes.")]);
+		await ask(stub, "ask custom advisor");
+
+		const child = await inside(stub, async (instance) => {
+			const found = await advisorChildOf(instance);
+			return {
+				model: found?.agent.model,
+				// The shared registry model keeps its full maxTokens for regular chats.
+				registryMaxTokens: instance.registry.getModel("anthropic", "claude-sonnet-5-5")?.maxTokens,
+			};
+		});
+		expect(child.model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-5-5" });
+		expect(child.registryMaxTokens).toBe(128_000);
+
+		// Persists across Durable Object restarts.
+		await abortAllDurableObjects();
+		const reloaded = agent("advisor-settings");
+		const afterRestart = await call(reloaded, "/advisor-model");
+		expect(afterRestart.body.model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-5-5" });
+		expect(afterRestart.body.custom).toBe(true);
+
+		// Selecting the default model clears the override cleanly.
+		const backToDefault = await call(reloaded, "/advisor-model", "PUT", { model: { provider: "advice", modelId: "opus" } });
+		expect(backToDefault.status).toBe(200);
+		expect(backToDefault.body.custom).toBe(false);
+		expect(backToDefault.body.model).toEqual({ provider: "advice", modelId: "opus" });
+
+		// Setting custom again and resetting via DELETE /advisor-model works too.
+		await call(reloaded, "/advisor-model", "PUT", { model: { provider: "anthropic", modelId: "claude-sonnet-5-5" } });
+		const reset = await call(reloaded, "/advisor-model", "DELETE");
+		expect(reset.status).toBe(200);
+		expect(reset.body.custom).toBe(false);
+		expect(reset.body.model).toEqual({ provider: "advice", modelId: "opus" });
+	});
+
+	it("allows enabling the advisor with another model when the default Opus key is absent, and caps its output tokens per call", async () => {
+		advisorModel = undefined;
+		let capturedMaxTokens: number | undefined;
+		setAgentDepsFactory(() => {
+			const models = createModels();
+			models.setProvider(main.provider);
+			models.setProvider(advice.provider);
+			models.setProvider(anthropicFaux.provider);
+			const origStreamSimple = models.streamSimple.bind(models);
+			models.streamSimple = ((model, context, options) => {
+				if (model.provider === "anthropic" && model.id === "claude-sonnet-5-5") capturedMaxTokens = options?.maxTokens;
+				return origStreamSimple(model, context, options);
+			}) as typeof models.streamSimple;
+			return { models, model: { provider: "faux", modelId: "tools" }, jobModel: { provider: "faux", modelId: "tools" } };
+		});
+
+		const stub = agent("advisor-no-default-override");
+		const before = await call(stub, "/advisor-model");
+		expect(before.body.model).toBeNull();
+		expect(before.body.defaultModel).toBeNull();
+		expect(before.body.available).toBe(false);
+
+		const saved = await call(stub, "/advisor-model", "PUT", { model: { provider: "anthropic", modelId: "claude-sonnet-5-5" } });
+		expect(saved.status).toBe(200);
+		expect(saved.body.available).toBe(true);
+		expect(saved.body.custom).toBe(true);
+
+		let result: Message | undefined;
+		main.setResponses([
+			fauxAssistantMessage([fauxToolCall("advisor", { question: "Does this work?" })], { stopReason: "toolUse" }),
+			(context) => {
+				result = (context.messages as unknown as Message[]).findLast((m) => m.role === "toolResult");
+				return fauxAssistantMessage("great");
+			},
+		]);
+		anthropicFaux.setResponses([advising("Yes, works.")]);
+		await ask(stub, "check with custom advisor");
+
+		expect(result?.isError).toBeFalsy();
+		expect(textOf(result)).toContain("Yes, works.");
+		const expectedCap = advisorMaxTokens({ input: 2, output: 10, cacheWrite: 2.5 });
+		expect(capturedMaxTokens).toBe(expectedCap);
+		// Resetting to null returns to unavailable default.
+		const cleared = await call(stub, "/advisor-model", "PUT", { model: null });
+		expect(cleared.body.model).toBeNull();
+		expect(cleared.body.custom).toBe(false);
+		expect(cleared.body.available).toBe(false);
+	});
+
+	it("recomputes the advisor output cap against the actual fallback model when a relayed advisor's Mac is offline", async () => {
+		let fallbackCap: { modelMaxTokens?: number; optionMaxTokens?: number } = {};
+		setAgentDepsFactory(() => {
+			const models = createModels();
+			models.setProvider(main.provider);
+			models.setProvider(advice.provider);
+			models.setProvider(anthropicFaux.provider);
+			const origStreamSimple = models.streamSimple.bind(models);
+			models.streamSimple = ((model, context, options) => {
+				if (model.provider === "anthropic" && model.id === "claude-sonnet-5-5") {
+					fallbackCap = { modelMaxTokens: model.maxTokens, optionMaxTokens: options?.maxTokens };
+				}
+				return origStreamSimple(model, context, options);
+			}) as typeof models.streamSimple;
+			return {
+				models,
+				model: { provider: "faux", modelId: "tools" },
+				fallbacks: [{ provider: "anthropic", modelId: "claude-sonnet-5-5" }],
+				jobModel: { provider: "faux", modelId: "tools" },
+				advisorModel: { provider: "advice", modelId: "opus" },
+			};
+		});
+
+		const stub = agent("advisor-relay-fallback-cap");
+		// GPT-6 Luna ($0.1/$0.5, 128k output) allows 128,000 tokens under ADVISOR_CAP_USD; with no Mac connected,
+		// relayProvider falls back to Claude Sonnet 5.5 ($2/$10, cacheWrite $2.5), which MUST be capped to Sonnet's limit.
+		const saved = await call(stub, "/advisor-model", "PUT", { model: { provider: "openai", modelId: "gpt-6-luna" } });
+		expect(saved.status).toBe(200);
+
+		main.setResponses([fauxAssistantMessage([fauxToolCall("advisor", { question: "Check via relay?" })], { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
+		anthropicFaux.setResponses([advising("Fallback sonnet answered.")]);
+		await ask(stub, "ask relayed advisor while Mac is offline");
+
+		const sonnetCap = advisorMaxTokens({ input: 2, output: 10, cacheWrite: 2.5 });
+		expect(sonnetCap).toBeLessThan(128_000);
+		expect(fallbackCap.optionMaxTokens).toBe(sonnetCap);
+		expect(fallbackCap.modelMaxTokens).toBe(sonnetCap);
+	});
+
+	it("reports when a previously configured custom advisor model is no longer in the registry", async () => {
+		const stub = agent("advisor-stale-custom");
+		await inside(stub, (instance) => {
+			instance.ctx.storage.kv.put("advisor-model", { provider: "google", modelId: "gemini-4-neon" });
+		});
+		const view = await call(stub, "/advisor-model");
+		expect(view.body.custom).toBe(true);
+		expect(view.body.available).toBe(false);
+		expect(view.body.model).toEqual({ provider: "google", modelId: "gemini-4-neon" });
+
+		let result: Message | undefined;
+		main.setResponses([
+			fauxAssistantMessage([fauxToolCall("advisor", { question: "Check?" })], { stopReason: "toolUse" }),
+			(context) => {
+				result = (context.messages as unknown as Message[]).findLast((m) => m.role === "toolResult");
+				return fauxAssistantMessage("ok");
+			},
+		]);
+		await ask(stub, "ask advisor");
+		expect(result?.isError).toBe(true);
+		expect(textOf(result)).toContain("The advisor isn't available here");
+		expect(textOf(result)).toContain("Gemini 4 Neon");
+		expect(advisorCalls).toBe(0);
 	});
 });
