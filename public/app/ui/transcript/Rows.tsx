@@ -39,12 +39,13 @@ import {
 	LINK_ICON,
 	NOTE_ICON,
 	PLUG_ICON,
+	PR_MERGED_ICON,
 	PULSE_ICON,
 	REPEAT_ICON as REPEAT,
 	toolIcon,
 	workIcon,
 } from "../common/icons.ts";
-import { cardWhen, ciCardStatus, runDigest, validTimestamp } from "./cards.ts";
+import { cardWhen, type GitHubCardStatus, githubCardStatus, runDigest, validTimestamp } from "./cards.ts";
 import { editAsNew, type MenuItem, openMessageMenu, pressHandlers, react } from "./MessageMenu.tsx";
 import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
@@ -768,18 +769,24 @@ function BriefSection({ section }: { section: ReturnType<typeof briefRequestView
  * `own`: a row of the chat, not one inside a run; it carries its row id, so a report open or in focus there holds off a
  * run forming around it (ChatView.tsx useCardRuns).
  */
+const CARD_STATUS_ICON: Record<GitHubCardStatus["tone"], string> = {
+	failed: CLOSE_ICON,
+	passed: CHECK_ICON,
+	merged: PR_MERGED_ICON,
+};
+
 function Card({ item, own = false }: { item: CardItem | LinkCardItem; own?: boolean }) {
-	const ci = item.kind === "github" ? ciCardStatus(item) : undefined;
-	const title = ci ? ci.subject : item.kind === "capture" ? "Note" : item.title;
+	const status = item.kind === "github" ? githubCardStatus(item) : undefined;
+	const title = status ? status.subject : item.kind === "capture" ? "Note" : item.title;
 	return (
 		<li className={`item ${item.kind}`} data-row-id={own ? String(item.id) : undefined}>
 			<details className="card">
 				<summary>
 					<Icon path={cardIcon(item)} size={14} className="icon card-icon" />
-					{ci && (
-						<span className="tag card-status" data-tone={ci.tone}>
-							<Icon path={ci.tone === "failed" ? CLOSE_ICON : CHECK_ICON} size={12} className="icon" />
-							{ci.label}
+					{status && (
+						<span className="tag card-status" data-tone={status.tone}>
+							<Icon path={CARD_STATUS_ICON[status.tone]} size={12} className="icon" />
+							{status.label}
 						</span>
 					)}
 					{title && <span className="item-label">{title}</span>}
