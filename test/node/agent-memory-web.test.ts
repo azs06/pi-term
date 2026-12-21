@@ -3,6 +3,7 @@ import {
 	agentNotesNearLine,
 	agentNotesTidyLine,
 	agentNotesVersionLine,
+	agentHealthView,
 	agentTextFolds,
 	eventDeliveryLine,
 	eventTitle,
@@ -310,5 +311,31 @@ describe("events that wake agents", () => {
 		expect(eventDeliveryLine({ agentName: "Growth", status: "expired", reason: "it expired before it could start" })).toBe("Growth: Expired. It expired before it could start.");
 		expect(eventTitle({ type: "customer.paid", sourceName: "Factory", subject: "Acme", text: "Acme paid.", deliveries: [] })).toBe("customer.paid · Factory · Acme");
 		expect(eventTitle({ type: "failed", sourceName: "GitHub", text: `CI failed\n${"x".repeat(100)}`, deliveries: [] })).toHaveLength("failed · GitHub · ".length + 80);
+	});
+});
+
+describe("an agent's week", () => {
+	const week = { days: 7, spendUsd: 1.5, runs: { completed: 4, failed: 1 }, results: { useful: 1, nothingNew: 2, blocked: 0, unsaid: 1 }, dependencies: [], approvalsWaiting: 2, state: "partial", text: "Ricky said it could only partly check its sources: the archive was stale" };
+
+	it("keeps what ran apart from what came of it", () => {
+		const now = new Date(2026, 11, 22, 12, 0).getTime();
+		const view = agentHealthView({ ...week, lastUseful: { at: new Date(2026, 11, 22, 9, 5).getTime(), note: "two leads" }, observation: { at: now, kind: "partial" } }, now);
+		expect(view).toMatchObject({ label: "Partial coverage", tone: "warn", text: week.text });
+		expect(Object.fromEntries(view.rows.map((row: { label: string; value: string }) => [row.label, row.value]))).toEqual({
+			"Spend, 7 days": "$1.50",
+			Ran: "4 runs finished, 1 failed",
+			"Came of it": "1 useful, 2 nothing new, 1 it said nothing of",
+			"Last useful result": "9:05: two leads",
+			"Sources last checked": "Not said in 7 days",
+			"Waiting on you": "2 approvals",
+		});
+		expect(view.observed).toContain("Its next run's word replaces this");
+	});
+
+	it("says so when nothing ran or was reported, and lists what is in the way", () => {
+		const view = agentHealthView({ ...week, runs: { completed: 0, failed: 0 }, results: { useful: 0, nothingNew: 0, blocked: 0, unsaid: 0 }, approvalsWaiting: 0, state: "blocked", dependencies: [{ kind: "connector", text: "its connector factory-read is no longer connected" }] });
+		expect(view).toMatchObject({ label: "Blocked", tone: "danger", blocked: ["Its connector factory-read is no longer connected."] });
+		expect(view.rows.map((row: { value: string }) => row.value)).toEqual(["$1.50", "No runs on its own", "Nothing reported", "None in 7 days", "Not said in 7 days"]);
+		expect(view.observed).toBeUndefined();
 	});
 });

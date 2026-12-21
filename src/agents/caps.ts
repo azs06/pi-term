@@ -168,6 +168,8 @@ type SpendCapped = AgentRecord & { readonly dailyUsd: number };
 const spentOver = (record: AgentRecord, spent: number): record is SpendCapped => record.dailyUsd !== null && spent >= record.dailyUsd;
 
 export type CapsDeps = {
+	/** An unattended run ended, well or not (one stopped by a person, or waiting for the Mac, is neither): for its health (src/agents/health.ts). */
+	readonly ran?: (agentId: string, ok: boolean, what?: string) => void;
 	readonly kv: SyncKvStorage;
 	readonly agents: Agents;
 	readonly spent: (agentId: string, since: number) => number;
@@ -561,9 +563,11 @@ export class AgentCaps {
 		if (status === undefined) return;
 		if (status.status === "done") {
 			kv.delete(failuresKey(agentId));
+			this.deps.ran?.(agentId, true, reservation.what);
 			return;
 		}
 		if (status.status !== "unanswered" || status.reason === "aborted" || JSON.stringify(status.detail ?? "").includes(WAITS_FOR_MAC)) return;
+		this.deps.ran?.(agentId, false, reservation.what);
 		const failures = (kv.get<number>(failuresKey(agentId)) ?? 0) + 1;
 		kv.put(failuresKey(agentId), failures);
 		const record = this.deps.agents.live(agentId);

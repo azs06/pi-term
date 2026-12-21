@@ -1227,6 +1227,44 @@ export function eventTitle(event) {
 /** How a source signs a delivery, for the page that shows its secret once. */
 export const EVENT_SIGNING_NOTE = 'POST JSON {"id", "type", "text", "subject"?, "url"?, "expiresInMinutes"?} with two headers: X-PiTerm-Timestamp (Unix seconds) and X-PiTerm-Signature: sha256= then the hex HMAC-SHA256, keyed with the secret, of the timestamp, a dot, and the body exactly as sent. The same id again is the same event.';
 
+const HEALTH_LABELS = { paused: "Paused", on_demand: "On demand", blocked: "Blocked", partial: "Partial coverage", failing: "Failing", quiet: "Quiet", healthy: "Healthy" };
+const HEALTH_TONES = { blocked: "danger", failing: "danger", partial: "warn", quiet: "warn", healthy: "ok" };
+
+/**
+ * An agent's week (GET /agents/<id>/health, src/agents/health.ts) as its settings show it: a label and tone for its
+ * state, and the figures in words. Execution ("4 runs finished") is a line apart from coverage ("1 useful, 2 nothing
+ * new, 1 said nothing"), so a week of runs that saw nothing doesn't read as a good one.
+ * @param {any} health
+ * @param {number} [now]
+ * @returns {{ label: string, tone: string, text: string, rows: { label: string, value: string }[], blocked: string[], observed: string | undefined }}
+ */
+export function agentHealthView(health, now = Date.now()) {
+	const { runs, results } = health;
+	const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+	const ran = runs.completed + runs.failed === 0 ? "No runs on its own" : `${plural(runs.completed, "run", "runs")} finished${runs.failed > 0 ? `, ${runs.failed} failed` : ""}`;
+	const said = [
+		results.useful > 0 ? `${results.useful} useful` : "",
+		results.nothingNew > 0 ? `${results.nothingNew} nothing new` : "",
+		results.blocked > 0 ? `${results.blocked} blocked` : "",
+		results.unsaid > 0 ? `${results.unsaid} it said nothing of` : "",
+	].filter(Boolean);
+	return {
+		label: HEALTH_LABELS[health.state] ?? health.state,
+		tone: HEALTH_TONES[health.state] ?? "muted",
+		text: health.text,
+		rows: [
+			{ label: `Spend, ${health.days} days`, value: dollars(health.spendUsd) },
+			{ label: "Ran", value: ran },
+			{ label: "Came of it", value: said.length > 0 ? said.join(", ") : "Nothing reported" },
+			{ label: "Last useful result", value: health.lastUseful ? `${nearTime(health.lastUseful.at, now)}${health.lastUseful.note ? `: ${health.lastUseful.note}` : ""}` : `None in ${health.days} days` },
+			{ label: "Sources last checked", value: health.lastSourcesChecked ? nearTime(health.lastSourcesChecked, now) : `Not said in ${health.days} days` },
+			...(health.approvalsWaiting > 0 ? [{ label: "Waiting on you", value: plural(health.approvalsWaiting, "approval", "approvals") }] : []),
+		],
+		blocked: health.dependencies.map((each) => `${each.text[0].toUpperCase()}${each.text.slice(1)}.`),
+		observed: health.observation ? `Said ${nearTime(health.observation.at, now)}. Its next run's word replaces this, and it lapses after ${health.days} days.` : undefined,
+	};
+}
+
 /** @param {string | undefined} brief */
 export function agentTextFolds(brief) {
 	const text = String(brief ?? "");

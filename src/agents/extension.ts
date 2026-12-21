@@ -81,7 +81,8 @@ export type AgentsExtensionDeps = {
 	readonly offered?: () => readonly { readonly name: string; readonly tools: readonly string[] }[];
 };
 
-export type ListedAgent = AgentRecord & { readonly today: Today; readonly scheduleText: string; readonly fixedBrief?: string };
+/** `health`: how its week went, in a line, when something is off (src/agents/health.ts). */
+export type ListedAgent = AgentRecord & { readonly today: Today; readonly scheduleText: string; readonly fixedBrief?: string; readonly health?: string };
 
 /** An integration as Main's prompt and `list` name it; `scout`, when it goes to a scout rather than Main (src/agents/scouts.ts). */
 export type Integration = { readonly id: string; readonly label: string; readonly ready: boolean; readonly scout?: true };
@@ -265,6 +266,7 @@ function agentLine(agent: ListedAgent, integrations: readonly Integration[] = []
 	return [
 		`- ${agent.name} (id ${agent.id}): ${purpose.length > 160 ? `${purpose.slice(0, 159)}…` : purpose}`,
 		`  ${state}; ${agent.model.provider}/${agent.model.modelId}; tools ${tools.join(", ") || "none"}${its.length === 0 ? "" : `; integrations ${its.join(", ")}`}; ${skillsSummary}; runs: ${agent.scheduleText.toLowerCase()}; ${spend}, ${runs}; ${agent.fixedBrief !== undefined ? "PiTerm's agent for its integrations, with PiTerm's brief" : agent.brief.trim() === "" ? (main ? "no brief from you" : "no brief from Main") : agent.briefBy === "user" ? "has the user's brief" : main ? "has your brief" : "has Main's brief"}`,
+		...(agent.health === undefined ? [] : [`  health: ${agent.health}`]),
 	].join("\n");
 }
 

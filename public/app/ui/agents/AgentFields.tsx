@@ -38,6 +38,7 @@ import type { SkillSummaryItem } from "../settings/types.ts";
 import { Icon } from "../common/Icon.tsx";
 import { AgentNotesUpkeep } from "./AgentNotes.tsx";
 import { AgentTriggers } from "./AgentTriggers.tsx";
+import { AgentHealthSection } from "./AgentHealth.tsx";
 import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
 import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
 import { SavePill } from "../common/SavePill.tsx";
@@ -971,6 +972,7 @@ export function ProfileTab({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenCon
 		<>
 			<HeroIdentitySection sheet={sheet} />
 			<TodaySection sheet={sheet} onEditSchedule={onOpenConfigure ? () => onOpenConfigure("agent-sec-schedule") : undefined} />
+			{sheet.mode === "settings" && sheet.id !== undefined && sheet.record && <AgentHealthSection id={sheet.id} stamp={sheet.record.updatedAt} />}
 			<GlanceSection sheet={sheet} onOpenConfigure={onOpenConfigure} />
 			<FormError sheet={sheet} />
 			<DeleteSection sheet={sheet} />

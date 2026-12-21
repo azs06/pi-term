@@ -137,6 +137,7 @@ import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTa
 import { draftKey } from "./drafts.ts";
 import { finishTidy, forgetInNotes, NotesHistory, notesNear, type NotesBy, TIDY_PROMPT, TidyError, tidyRequest } from "./agents/notes.ts";
 import { AgentEvents, checkTriggers, eventContent, EventError, type EventInput, EVENT_DEFAULT_MINUTES, EVENT_RETRY_MS, EVENT_TEXT_CHARS, EVENT_TRIES, eventRequestId, forgetInEvents, GITHUB_SOURCE, parseEvent } from "./agents/events.ts";
+import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEALTH_MS } from "./agents/health.ts";
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
@@ -1215,6 +1216,7 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly drafts: AgentDrafts;
 	private readonly notesHistory: NotesHistory;
 	private readonly events: AgentEvents;
+	private readonly health: AgentHealth;
 	/** Their daily limits, pauses and waits for the Mac (src/agents/caps.ts), once the harness's deps are known. */
 	private agentCaps!: AgentCaps;
 	private messages!: AgentMessages;
@@ -1372,6 +1374,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.drafts = new AgentDrafts(ctx.storage.kv);
 		this.notesHistory = new NotesHistory(ctx.storage.kv);
 		this.events = new AgentEvents(ctx.storage.kv);
+		this.health = new AgentHealth(ctx.storage.kv);
 		this.conversations = new Conversations({
 			storage: ctx.storage,
 			harness: () => this.harness,
@@ -1651,6 +1654,7 @@ export class AgentDO extends DurableObject<Env> {
 				kv: ctx.storage.kv,
 				agents: this.agents,
 				spent: (agentId, since) => this.usage.agentSpent(agentId, since),
+				ran: (agentId, ok, what) => this.health.ran(agentId, ok, what),
 				harness: () => this.harness,
 				agentOf: (conversationId) => this.conversations.agentOf(conversationId),
 				timeZone,
@@ -1829,6 +1833,7 @@ export class AgentDO extends DurableObject<Env> {
 					return agentId === undefined ? undefined : this.agents.live(agentId);
 				},
 				setNotes: (agentId, notes) => void this.replaceNotes(agentId, notes, "agent"),
+				said: (agentId, outcome) => this.health.said(agentId, outcome),
 				scout: (agent) => this.agentScout(agent),
 				fixedBrief: (agent) => this.fixedBrief(agent),
 				readerAgent,
@@ -1892,7 +1897,12 @@ export class AgentDO extends DurableObject<Env> {
 			// What reading the user's agents needs, for Main's `agents` tool and a job run's (list and read only).
 			const agentReads: AgentsReadDeps = {
 				live: (agentId) => this.agents.live(agentId),
-				list: () => this.agents.list().map((record) => this.withToday(record)),
+				// With how its week went, when something is off: Main hears of a blocked or failing agent without asking.
+				list: () =>
+					this.agents.list().map((record) => {
+						const health = this.agentHealth(record);
+						return { ...this.withToday(record), ...(health.state === "healthy" || health.state === "on_demand" ? {} : { health: health.text }) };
+					}),
 				entries: async (agent, query, limit, cursor) => {
 					const conversation = await this.harness.conversation(agent.conversationId as unknown as ConversationId, context);
 					if (conversation === undefined) throw new Error(`${agent.name}'s chat isn't there`);
@@ -3053,6 +3063,11 @@ export class AgentDO extends DurableObject<Env> {
 				} else if (request.method !== "GET") return fail("not found", 404);
 				return Response.json({ triggers: this.events.triggers(agentId), sources: this.eventSources() });
 			}
+			if (rest.endsWith("/health")) {
+				const record = this.agents.live(decodeURIComponent(rest.slice(1, -"/health".length)));
+				if (record === undefined || request.method !== "GET") return fail(record === undefined ? "unknown agent" : "not found", 404);
+				return Response.json(this.agentHealth(record));
+			}
 			const brief = rest.endsWith("/brief");
 			const grants = rest.endsWith("/grants");
 			const id = decodeURIComponent(rest.slice(1, brief ? -"/brief".length : grants ? -"/grants".length : undefined));
@@ -3291,6 +3306,43 @@ export class AgentDO extends DurableObject<Env> {
 		for (const { record, delivery } of this.events.waiting()) await this.deliverEvent(record.key, delivery.agentId);
 		const due = this.events.nextDue();
 		if (due !== undefined) await this.alarmBy(due);
+	}
+
+	/**
+	 * What stands in an agent's way now (src/agents/health.ts), read from what its settings depend on: a connector it is
+	 * assigned that is gone or signed out, an integration that isn't set up, a machine its model needs that is off, a
+	 * pause its failed runs caused, today's limit.
+	 */
+	private agentDependencies(record: AgentRecord): Dependency[] {
+		const found: Dependency[] = [];
+		if (record.status === "paused" && record.pausedReason === "failures") found.push({ kind: "paused", text: "it was paused after its runs kept failing, and stays so until you resume it" });
+		if (record.pausedReason === "cap" || this.agentCaps.today(record).overLimit) found.push({ kind: "limit", text: "it is over today's limit, until midnight or a higher limit" });
+		const servers = new Map(this.mcpServers().map((server) => [server.name, server]));
+		const stored = new Map(this.connectors.list().map((connector) => [connector.name, connector]));
+		for (const name of this.agentConnectors(record)) {
+			if (!servers.has(name)) found.push({ kind: "connector", text: `its connector ${name} is no longer connected` });
+			else if (stored.get(name)?.signInNeeded === true) found.push({ kind: "connector", text: `its connector ${name} needs you to sign in again` });
+		}
+		for (const id of this.plugins?.ids() ?? []) {
+			if (record.extensions.includes(id) && !this.plugins!.ready(id)) found.push({ kind: "integration", text: `its integration ${id} isn't set up` });
+		}
+		if (record.whenMacSleeps === "wait" && viaMac(record.model.provider) && !this.relayServes(record.model)) found.push({ kind: "machine", text: "its model runs on your machine, which is offline, and it is set to wait for it" });
+		return found;
+	}
+
+	/** How an agent's last week went (`GET /agents/<id>/health`, and a line of it in Main's `agents` list). */
+	private agentHealth(record: AgentRecord): AgentHealthView {
+		const current = this.agentCaps.current(record);
+		const manual = current.status === "paused" && current.pausedReason !== "cap" && current.pausedReason !== "failures";
+		const chat = String(current.conversationId);
+		return this.health.view(current.id, {
+			name: current.name,
+			spendUsd: this.usage.agentSpent(current.id, Date.now() - HEALTH_MS),
+			dependencies: manual ? [] : this.agentDependencies(current),
+			approvalsWaiting: this.approvals.pending().filter((approval) => approval.conversationId === chat && approval.decision === undefined).length,
+			...(manual ? { pausedBy: current.pausedReason === "main" ? ("main" as const) : ("user" as const) } : {}),
+			unattended: this.jobs.ofAgent(current.id) !== undefined || this.events.triggers(current.id).length > 0,
+		});
 	}
 
 	/**
@@ -4857,6 +4909,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.agentCaps.forget(id);
 		this.notesHistory.forget(id);
 		this.events.forgetAgent(id);
+		this.health.forget(id);
 		this.messages.forget(id);
 		this.handoffs.forget(id);
 		// Its standing grants go with it, so a new agent never finds them (§18.8).
@@ -8281,6 +8334,8 @@ export class AgentDO extends DurableObject<Env> {
 				forgetInNotes(kv, erase);
 				// And the evidence events brought, kept to show what woke an agent (src/agents/events.ts).
 				forgetInEvents(kv, erase);
+				// And what agents said of their runs (src/agents/health.ts).
+				forgetInHealth(kv, erase);
 				// And what jobs keep to show a later run: the gate's last excerpt, runs' inputs, reports (src/jobs/jobs.ts).
 				forgetInJobs(kv, erase);
 				// And what integrations keep (src/plugins/host.ts): caches, the record of writes sent and inboxes go whole, and
