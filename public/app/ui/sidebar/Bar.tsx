@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { chatHash, MAIN_CONVERSATION, newChatInBar, settingsHash, threadHeader } from "../../state.js";
@@ -316,14 +316,44 @@ export function PageBack() {
 	);
 }
 
+/** How long the green connected check-in-ring stays visible before fading out (matches --duration-blink). */
+const CONNECTED_HOLD_MS = 1100;
+
 export function ConnectionChip() {
 	const connected = useApp((s) => s.session.connected);
 	const unsent = useApp((s) => s.session.unsent);
 	const removed = useApp((s) => s.session.removed);
+	const prevConnected = useRef(connected);
+	const [justConnected, setJustConnected] = useState(false);
+
+	useEffect(() => {
+		if (!connected) setJustConnected(false);
+		else if (!prevConnected.current) setJustConnected(true);
+		prevConnected.current = connected;
+	}, [connected]);
+
+	useEffect(() => {
+		if (!justConnected) return;
+		const timer = setTimeout(() => setJustConnected(false), CONNECTED_HOLD_MS);
+		return () => clearTimeout(timer);
+	}, [justConnected]);
+
+	const state = connected ? (justConnected ? "connected" : "idle") : removed ? "removed" : "connecting";
+	const label = state === "connected" ? "Connected" : removed ? "Removed" : unsent ? `Connecting · ${unsent} unsent` : "Connecting";
+	const title = state === "removed" ? "Removed from your devices in Settings on another device; connects again when you use this one" : label;
 	return (
-		<span id="connection" className="chip" role="status" hidden={connected} title={removed ? "Removed from your devices in Settings on another device; connects again when you use this one" : undefined}>
-			<span className="dot" aria-hidden="true"></span>
-			<span id="connection-label">{removed ? "Removed" : unsent ? `Connecting · ${unsent} unsent` : "Connecting"}</span>
+		<span id="connection" className="chip" role="status" hidden={state === "idle"} data-state={state === "idle" ? undefined : state} title={title}>
+			<svg className="connection-ring" viewBox="0 0 20 20" aria-hidden="true">
+				<circle className="connection-ring-track" cx="10" cy="10" r="6.5" />
+				<circle className="connection-ring-arc" cx="10" cy="10" r="6.5" />
+				<path className="connection-ring-check" d="M7.2 10.2l2 2 3.8-4.2" />
+			</svg>
+			{state === "connecting" && unsent > 0 && (
+				<span className="connection-unsent" aria-hidden="true">
+					{unsent}
+				</span>
+			)}
+			<span id="connection-label">{label}</span>
 		</span>
 	);
 }

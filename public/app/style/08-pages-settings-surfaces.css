@@ -1141,6 +1141,44 @@
 	.bar .project-chip {
 		border-color: var(--color-border-strong);
 	}
+	/* Phone bar has no room for the connection words: show the ring icon alone, keeping the label for screen readers. */
+	#connection {
+		position: relative;
+		display: inline-grid;
+		place-items: center;
+		width: var(--size-32);
+		height: var(--size-32);
+		gap: 0;
+	}
+	#connection .connection-ring {
+		width: var(--icon-size-lg);
+		height: var(--icon-size-lg);
+	}
+	#connection #connection-label {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	#connection .connection-unsent {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		position: absolute;
+		top: 0;
+		right: 0;
+		min-width: var(--size-16);
+		height: var(--size-16);
+		padding: 0 var(--space-1);
+		border-radius: var(--radius-full);
+		background: var(--color-fill);
+		color: var(--color-text);
+		box-shadow: 0 0 0 1.5px var(--color-bg);
+		font: var(--type-badge);
+		font-variant-numeric: tabular-nums;
+	}
 	.bar-new-chat {
 		display: inline-grid;
 	}

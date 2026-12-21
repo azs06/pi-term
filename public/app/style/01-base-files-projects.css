@@ -314,6 +314,68 @@ body[data-tab="agent-page"] {
 .chip[data-state="offline"] {
 	color: var(--color-danger);
 }
+.connection-ring {
+	flex: none;
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+	fill: none;
+	stroke-width: 1.75;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.connection-ring-track {
+	stroke: var(--color-border-subtle);
+}
+.connection-ring-arc {
+	stroke: currentColor;
+	transition: stroke var(--duration-fast) var(--ease-standard);
+}
+.connection-ring-check {
+	display: none;
+	stroke: var(--color-success-mark);
+	stroke-dasharray: 14;
+	stroke-dashoffset: 0;
+}
+#connection[data-state="connecting"] .connection-ring-arc {
+	stroke-dasharray: 26 16;
+	transform-origin: 10px 10px;
+	animation: check-turn var(--duration-spin) linear infinite;
+}
+#connection[data-state="removed"] .connection-ring-track,
+#connection[data-state="connected"] .connection-ring-track {
+	stroke: none;
+}
+#connection[data-state="connected"] {
+	color: var(--color-success);
+	animation: connection-connected var(--duration-blink) var(--ease-standard) forwards;
+}
+#connection[data-state="connected"] .connection-ring-arc {
+	stroke: var(--color-success-mark);
+}
+#connection[data-state="connected"] .connection-ring-check {
+	display: block;
+	animation: connection-check-draw var(--duration-moderate) var(--ease-decelerate) forwards;
+}
+.connection-unsent {
+	display: none;
+}
+@keyframes connection-check-draw {
+	from {
+		stroke-dashoffset: 14;
+	}
+	to {
+		stroke-dashoffset: 0;
+	}
+}
+@keyframes connection-connected {
+	0%,
+	65% {
+		opacity: 1;
+	}
+	100% {
+		opacity: 0;
+	}
+}
 .project-chip {
 	color: var(--color-text);
 	background: transparent;
@@ -339,10 +401,6 @@ body[data-tab="agent-page"] {
 		grid-template-columns: auto;
 	}
 	.project-chip span {
-		display: none;
-	}
-	/* While the connection is lost its chip takes this side; the project is still a tap away in the sidebar. */
-	.bar-end:has(> #connection:not([hidden])) .project-chip {
 		display: none;
 	}
 }
