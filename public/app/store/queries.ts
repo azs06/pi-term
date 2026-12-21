@@ -81,6 +81,8 @@ export const qk = {
 	advisorModel: ["advisor-model"] as const,
 	/** GET /github-ci (Settings' Git). */
 	githubCi: ["github-ci"] as const,
+	/** GET /cloud-usage: the cloud machine's awake time and estimated cost this month (Settings' Cloud machine). */
+	cloudUsage: ["cloud-usage"] as const,
 	/** GET /deploys: pi-term's live build and its last few Workers Builds (Settings' Deployment). */
 	deploys: ["deploys"] as const,
 	approvalGrants: ["approval-grants"] as const,

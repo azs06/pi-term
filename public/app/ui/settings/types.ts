@@ -203,6 +203,15 @@ export const pluginsQuery = (open: boolean) => queryOptions({ queryKey: qk.plugi
 export const grantsQuery = (open: boolean) =>
 	queryOptions({ queryKey: qk.approvalGrants, queryFn: () => api<{ grants?: Grant[] }>("/approval-grants").catch(() => ({}) as { grants?: Grant[] }), enabled: open });
 export const branchRulesQuery = (open: boolean) => queryOptions({ queryKey: qk.branchRules, queryFn: () => api<BranchRules>("/branch-rules"), enabled: open });
+/** GET /cloud-usage: no cloud machine, or this month's awake time and estimated cost (src/cloud/awake.ts CloudUsage). */
+export type CloudUsageAnswer =
+	| { configured: false }
+	| { configured: true; month: string; timeZone: string; since: number; partial: boolean; awake: boolean; awakeMs: number; floorUsd: number; atMostUsd: number };
+
+// Asked again each minute while the machine is awake, as its time runs on.
+export const cloudUsageQuery = (open: boolean) =>
+	queryOptions({ queryKey: qk.cloudUsage, queryFn: () => api<CloudUsageAnswer>("/cloud-usage"), enabled: open, refetchInterval: (query) => (query.state.data?.configured && query.state.data.awake ? 60_000 : false) });
+
 export type AdvisorModelRef = { provider: string; modelId: string };
 export type AdvisorModelOption = {
 	value: string;
