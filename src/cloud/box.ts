@@ -3,10 +3,14 @@ import type { Env } from "../index.ts";
 
 export const CLOUD_RUNNER = "cloud";
 
-/** The cloud machine's size. `lite` (256 MiB) ran out of memory installing a TypeScript project's packages. */
-const CLOUD_INSTANCE = "standard-1";
+/**
+ * The cloud machine's size, a custom instance type (the durable_object scheduling policy allows one; wrangler.jsonc):
+ * `standard-1`'s memory and disk (diskMb 8000 is its 8 GB) with 2 vCPUs for its half. `lite` (256 MiB) ran out of memory
+ * installing a TypeScript project's packages.
+ */
+export const CLOUD_INSTANCE = { vcpu: 2, memoryMib: 4096, diskMb: 8000 } as const satisfies ContainerStartResources;
 /** The same size, as the agent is told it. */
-export const CLOUD_SIZE = "half a CPU, 4 GiB memory, 8 GB disk";
+export const CLOUD_SIZE = `${CLOUD_INSTANCE.vcpu} CPUs, ${CLOUD_INSTANCE.memoryMib / 1024} GiB memory, ${CLOUD_INSTANCE.diskMb / 1000} GB disk`;
 /** What cloud/Dockerfile installs, and where the agent can add more (cloud/entrypoint.sh), as the agent is told it. */
 export const CLOUD_TOOLS =
 	"Node (npm), Python 3 (uv, venv), Go, gcc/make, git, curl, jq, ripgrep, fd, headless Chromium at /usr/bin/chromium (the screenshot tool uses it; for scripted clicks, npm install playwright-core in the project and launch it with executablePath /usr/bin/chromium); no root, so install more with npm -g, go install, or uv tool (they land in ~/cloud/.local/bin, on PATH)";
@@ -220,7 +224,7 @@ export class Box extends DurableObject<Env> {
 					GIT_COMMITTER_EMAIL: options.author.email,
 				}),
 			},
-		} as ContainerStartupOptions);
+		});
 		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
 		await this.touch();
 	}

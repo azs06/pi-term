@@ -85,7 +85,7 @@ const report = (notify: boolean, message: string) => fauxAssistantMessage([fauxT
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** How long a helper waits for a job; a half-CPU cloud machine running the whole suite needs more than 5s. */
+/** How long a helper waits for a job; a small cloud machine running the whole suite needs more than 5s. */
 const PATIENCE_MS = 15_000;
 
 async function settle(stub: DurableObjectStub, id: string, since: number) {
