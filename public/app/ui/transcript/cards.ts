@@ -2,17 +2,19 @@ import { peek } from "./text.ts";
 
 export const RUN_MIN = 3;
 
-export type CiCardStatus = { tone: "failed" | "passed"; label: string; subject: string };
+export type GitHubCardStatus = { tone: "failed" | "passed" | "merged"; label: string; subject: string };
 
 const CI_FAILED_PREFIX = /^CI failed(?::\s*|$)/i;
 const CI_PASSED_PREFIX = /^CI (?:passes again|passed)(?::\s*|$)/i;
+const PR_MERGED_TITLE = /^PR #\d+\s+merged$/i;
+const PR_MERGED_SUFFIX = /(?:^|\s+)merged$/i;
 
 /**
- * A GitHub CI card's status pill and check name. Uses the server's `event` outcome ("failed" / "passed") when present
- * and falls back to the webhook title format for older entries written before `event` was stored. Non-CI GitHub cards
- * return undefined and keep their title unchanged.
+ * A GitHub card's status pill and subject (CI failed/passed or PR merged). Uses the server's `event` outcome when
+ * present and falls back to the webhook title format for older entries written before `event` was stored. Other GitHub
+ * cards return undefined and keep their title unchanged.
  */
-export function ciCardStatus(item: { readonly kind: string; readonly title?: string; readonly event?: string }): CiCardStatus | undefined {
+export function githubCardStatus(item: { readonly kind: string; readonly title?: string; readonly event?: string }): GitHubCardStatus | undefined {
 	if (item.kind !== "github") return undefined;
 	const title = item.title ?? "";
 	if (item.event === "failed" || (item.event === undefined && CI_FAILED_PREFIX.test(title))) {
@@ -20,6 +22,9 @@ export function ciCardStatus(item: { readonly kind: string; readonly title?: str
 	}
 	if (item.event === "passed" || (item.event === undefined && CI_PASSED_PREFIX.test(title))) {
 		return { tone: "passed", label: "CI passed", subject: title.replace(CI_PASSED_PREFIX, "").trim() };
+	}
+	if (item.event === "merged" || (item.event === undefined && PR_MERGED_TITLE.test(title))) {
+		return { tone: "merged", label: "Merged", subject: title.replace(PR_MERGED_SUFFIX, "").trim() };
 	}
 	return undefined;
 }

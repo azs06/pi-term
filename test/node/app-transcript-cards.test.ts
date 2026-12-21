@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { emptyState, reduce, transcript } from "../../public/app/state.js";
-import { cardRuns as foldRuns, cardWhen, ciCardStatus, reportMask, RUN_MIN, runDigest, runRange as range, validTimestamp } from "../../public/app/ui/transcript/cards.ts";
+import { cardRuns as foldRuns, cardWhen, githubCardStatus, reportMask, RUN_MIN, runDigest, runRange as range, validTimestamp } from "../../public/app/ui/transcript/cards.ts";
 
 type Row = { id: string; kind: string; title?: string };
 const cardRuns = (rows: Row[], pinned?: Set<string>) => {
@@ -148,18 +148,23 @@ it("carries timestamps on brief, project-notes, and agent report cards so their 
 	]);
 });
 
-it("extracts CI status pills from GitHub cards using event or legacy title fallback, leaving non-CI cards unchanged", () => {
-	expect(ciCardStatus({ kind: "github", title: "CI failed: Checks", event: "failed" })).toEqual({ tone: "failed", label: "CI failed", subject: "Checks" });
-	expect(ciCardStatus({ kind: "github", title: "CI passes again: Checks", event: "passed" })).toEqual({ tone: "passed", label: "CI passed", subject: "Checks" });
-	expect(ciCardStatus({ kind: "github", title: "CI failed", event: "failed" })).toEqual({ tone: "failed", label: "CI failed", subject: "" });
+it("extracts CI and merged status pills from GitHub cards using event or legacy title fallback, leaving other cards unchanged", () => {
+	expect(githubCardStatus({ kind: "github", title: "CI failed: Checks", event: "failed" })).toEqual({ tone: "failed", label: "CI failed", subject: "Checks" });
+	expect(githubCardStatus({ kind: "github", title: "CI passes again: Checks", event: "passed" })).toEqual({ tone: "passed", label: "CI passed", subject: "Checks" });
+	expect(githubCardStatus({ kind: "github", title: "CI failed", event: "failed" })).toEqual({ tone: "failed", label: "CI failed", subject: "" });
+	expect(githubCardStatus({ kind: "github", title: "PR #400 merged", event: "merged" })).toEqual({ tone: "merged", label: "Merged", subject: "PR #400" });
+	expect(githubCardStatus({ kind: "github", title: "Merged", event: "merged" })).toEqual({ tone: "merged", label: "Merged", subject: "" });
 	// Older entries written before `event` was stored fall back to the webhook title format.
-	expect(ciCardStatus({ kind: "github", title: "CI failed: Vercel: build" })).toEqual({ tone: "failed", label: "CI failed", subject: "Vercel: build" });
-	expect(ciCardStatus({ kind: "github", title: "CI passes again: Tests" })).toEqual({ tone: "passed", label: "CI passed", subject: "Tests" });
-	// Non-CI GitHub events and non-GitHub cards keep their original title.
-	expect(ciCardStatus({ kind: "github", title: "PR #7 merged", event: "merged" })).toBeUndefined();
-	expect(ciCardStatus({ kind: "github", title: "Review on PR #4: alice requested changes", event: "changes_requested" })).toBeUndefined();
-	expect(ciCardStatus({ kind: "github", title: "CI failed: Checks", event: "commented" })).toBeUndefined();
-	expect(ciCardStatus({ kind: "job", title: "CI failed: Checks", event: "failed" })).toBeUndefined();
+	expect(githubCardStatus({ kind: "github", title: "CI failed: Vercel: build" })).toEqual({ tone: "failed", label: "CI failed", subject: "Vercel: build" });
+	expect(githubCardStatus({ kind: "github", title: "CI passes again: Tests" })).toEqual({ tone: "passed", label: "CI passed", subject: "Tests" });
+	expect(githubCardStatus({ kind: "github", title: "PR #400 merged" })).toEqual({ tone: "merged", label: "Merged", subject: "PR #400" });
+	// Other GitHub events and non-GitHub cards keep their original title.
+	expect(githubCardStatus({ kind: "github", title: "PR #7 closed", event: "closed" })).toBeUndefined();
+	expect(githubCardStatus({ kind: "github", title: "Review on PR #4: alice requested changes", event: "changes_requested" })).toBeUndefined();
+	expect(githubCardStatus({ kind: "github", title: "CI failed: Checks", event: "commented" })).toBeUndefined();
+	expect(githubCardStatus({ kind: "github", title: "PR #7 merged", event: "commented" })).toBeUndefined();
+	expect(githubCardStatus({ kind: "job", title: "CI failed: Checks", event: "failed" })).toBeUndefined();
+	expect(githubCardStatus({ kind: "job", title: "PR #400 merged", event: "merged" })).toBeUndefined();
 
 	const opened = reduce(emptyState(), { type: "opened", conversationId: 2, kind: "session", title: "Work" });
 	const state = reduce(opened, {

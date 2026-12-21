@@ -149,7 +149,7 @@ describe("Transcript card dates in the DOM", () => {
 		expect(childTimes.every((text) => text.includes(expectedYear))).toBe(true);
 	});
 
-	it("renders tinted CI status pills on GitHub CI cards while leaving other GitHub cards unchanged", () => {
+	it("renders tinted CI and merged status pills on GitHub cards while leaving other GitHub cards unchanged", () => {
 		const at = new Date(2026, 10, 23, 17, 26).getTime();
 		receive({ type: "opened", conversationId: 2, kind: "session", title: "Work" }, { sync: true });
 		receive(
@@ -160,7 +160,8 @@ describe("Transcript card dates in the DOM", () => {
 					entries: [
 						{ id: 30, kind: "pt.github-event", data: { repo: "azs06/pi-term", title: "CI failed: Checks", text: "Checks failed on pi/x.", url: "https://github.com/azs06/pi-term/runs/1", at, event: "failed" } },
 						{ id: 31, kind: "pt.github-event", data: { repo: "azs06/pi-term", title: "CI passes again: Checks", text: "Checks passes again on pi/x.", url: "https://github.com/azs06/pi-term/runs/2", at: at + 60_000, event: "passed" } },
-						{ id: 32, kind: "pt.github-event", data: { repo: "azs06/pi-term", title: "PR #7 merged", text: '#7 "Fix" was merged.', url: "https://github.com/azs06/pi-term/pull/7", at: at + 120_000, event: "merged" } },
+						{ id: 32, kind: "pt.github-event", data: { repo: "azs06/pi-term", title: "PR #400 merged", text: '#400 "Fix" was merged.', url: "https://github.com/azs06/pi-term/pull/400", at: at + 120_000, event: "merged" } },
+						{ id: 33, kind: "pt.github-event", data: { repo: "azs06/pi-term", title: "PR #7 closed", text: '#7 "Old" was closed without merging.', url: "https://github.com/azs06/pi-term/pull/7", at: at + 180_000, event: "closed" } },
 					],
 				},
 			},
@@ -168,11 +169,11 @@ describe("Transcript card dates in the DOM", () => {
 		);
 
 		act(() => {
-			root.render(createElement("ol", null, createElement(Row, { id: "30" }), createElement(Row, { id: "31" }), createElement(Row, { id: "32" })));
+			root.render(createElement("ol", null, createElement(Row, { id: "30" }), createElement(Row, { id: "31" }), createElement(Row, { id: "32" }), createElement(Row, { id: "33" })));
 		});
 
 		const rows = [...host.querySelectorAll(".item.github")];
-		expect(rows).toHaveLength(3);
+		expect(rows).toHaveLength(4);
 
 		const failPill = rows[0]?.querySelector(".card-status");
 		expect(failPill?.getAttribute("data-tone")).toBe("failed");
@@ -184,8 +185,13 @@ describe("Transcript card dates in the DOM", () => {
 		expect(passPill?.textContent?.trim()).toBe("CI passed");
 		expect(rows[1]?.querySelector(".item-label")?.textContent).toBe("Checks");
 
-		expect(rows[2]?.querySelector(".card-status")).toBeNull();
-		expect(rows[2]?.querySelector(".item-label")?.textContent).toBe("PR #7 merged");
+		const mergedPill = rows[2]?.querySelector(".card-status");
+		expect(mergedPill?.getAttribute("data-tone")).toBe("merged");
+		expect(mergedPill?.textContent?.trim()).toBe("Merged");
+		expect(rows[2]?.querySelector(".item-label")?.textContent).toBe("PR #400");
+
+		expect(rows[3]?.querySelector(".card-status")).toBeNull();
+		expect(rows[3]?.querySelector(".item-label")?.textContent).toBe("PR #7 closed");
 
 		// Restore main conversation focus for any subsequent tests.
 		act(() => {

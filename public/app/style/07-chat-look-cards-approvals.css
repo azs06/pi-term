@@ -926,6 +926,11 @@ body[data-thread] .bar-agent-next,
 	border-color: var(--color-success-border);
 	color: var(--color-success);
 }
+.card-status[data-tone="merged"] {
+	background: var(--color-merged-bg);
+	border-color: var(--color-merged-border);
+	color: var(--color-merged);
+}
 .card-when {
 	flex: none;
 	margin-left: auto;
