@@ -674,6 +674,20 @@ Main → agent messages are the same tool, and they count as hop 1 of a new chai
 - **Background helpers** an agent starts report back into its conversation with `whenBusy:"followUp"`, as a thread's do (§16.3), and the report is framed like a message from an agent.
 - **Purge records** (agent-do.ts:1914-1920) gain the `job-run:` and `job-conversation:` records of an agent's jobs, and deleting an agent deletes its jobs (§18.8).
 
+### 18.6a Events that wake an agent
+
+A scheduled check polls. An event says that something happened (`src/agents/events.ts`).
+
+- **Sources.** Settings → Connectors → Events lists who may send events. The user adds a source by name; pi-term makes its id (`src_<12 hex>`, random, so a later source is never taken for it) and its secret, shown once. pi-term's own source is `github`: the App's webhook deliveries about the agent's branches and pull requests (`githubNotice`), with the types `failed`, `passed`, `merged`, `closed`, `approved`, `changes_requested`, `commented`.
+- **Deliveries in.** `POST /runner/events/<source id>`, public under the `/runner` Access bypass as pairing is. The body is JSON `{id, type, text, subject?, url?, expiresInMinutes?}` (at most 32 KB; `text` at most 4,000 characters; `url` https). Headers: `X-PiTerm-Timestamp` (Unix seconds, within 5 minutes of now) and `X-PiTerm-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<body>")>`. A wrong signature and an unknown source get the same 401. A source may send 60 new events an hour (429 after).
+- **Once.** `<source>:<id>` is the event. The same id again answers 200 with what became of it and starts nothing, whatever else the delivery says; the id is remembered for 14 days, after its record is pruned too. Each agent's run has one request id (`agent-event:<source>:<id>:<agent>`), so a retry or a restart starts it once.
+- **Triggers.** An agent's settings → Wake on events: a source, a type, and what the user wants done when one arrives (their words, at most 10 per agent). `PUT /agents/<id>/triggers`. Removing a source removes the triggers on it.
+- **What an event may do.** Start one unattended run of an agent with a trigger, counted toward its daily runs as a message is. The agent's state is read at each try, not when the event came: a paused agent is not resumed and one over its limit is not started. Such a delivery waits (looked at again when the agent is resumed or its limits change, and every 15 minutes) until the event expires: a day by default, at most 7. A trigger removed meanwhile skips it. A start that throws is tried again after 1 and 5 minutes, 3 tries in all.
+- **Evidence only.** The agent gets the event framed as its source's words, never the user's or their approval, above the user's own instruction from the trigger. The run is marked as started by other people's words (`scoutToldInputKey`, as a scout's message is), so everything outward in it asks the user and no standing grant applies: an event can't approve a plan, publish or spend.
+- **What became of it.** `GET /events` lists the last events with each agent's delivery: waiting (with why), started, held for the Mac, skipped, expired or failed.
+
+Not built: events for Main or for a coding session (a session's GitHub news is still a card in its chat, §5 of docs/coding-sessions.md), and a per-source choice of which agents it may wake beyond their triggers.
+
 ### 18.7 Approvals for outward actions
 
 - **Parking.** Agent conversations park like threads: `parks()` uses `userConversation` (§18.1). An approval left unanswered stays answerable, and a late approval resumes in the agent's conversation (`resumeApproved`, agent-do.ts:1957-1987, already submits to `approval.conversationId`).

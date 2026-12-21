@@ -1859,3 +1859,32 @@ a.setup-chip:hover {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* Events that wake agents: Settings' Events (ui/settings/Events.tsx) and an agent's triggers (ui/agents/AgentTriggers.tsx). */
+.event-secret {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-3);
+}
+.event-row small {
+	white-space: pre-line;
+}
+.agent-triggers {
+	display: grid;
+	gap: var(--space-2);
+}
+.agent-trigger {
+	display: grid;
+	gap: var(--space-1-5);
+}
+.agent-trigger-when {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+	align-items: center;
+	gap: var(--space-2);
+}
+.agent-trigger-save {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-2);
+}

@@ -21,6 +21,7 @@ import { AdvisorSection } from "./AdvisorSection.tsx";
 import { ApprovalsSection } from "./Approvals.tsx";
 import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
+import { EventsSection } from "./Events.tsx";
 import { DeploySection } from "./Deploys.tsx";
 import { MachinesSection } from "./Machines.tsx";
 import { DevicesSection } from "./Devices.tsx";
@@ -133,6 +134,7 @@ export function SettingsPage() {
 			if (document.visibilityState !== "visible") return;
 			if (section === "skills") void queryClient.invalidateQueries({ queryKey: qk.skills });
 			if (section === "connectors") void queryClient.invalidateQueries({ queryKey: qk.connectors });
+			if (section === "connectors") void queryClient.invalidateQueries({ queryKey: qk.events });
 			if (section === "connectors" || section === "integration") void reloadIntegrations();
 		};
 		document.addEventListener("visibilitychange", back);
@@ -291,6 +293,7 @@ export function SettingsPage() {
 					<SkillsSection open={ready} />
 					<IntegrationsGroup />
 					<ConnectorsSection open={ready} />
+					<EventsSection open={ready} />
 					<section id="integration-page" className="integration-page" data-page="integration">
 						{section === "integration" && shownPlugin !== undefined && <IntegrationPage key={shownPlugin} />}
 					</section>

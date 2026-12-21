@@ -182,6 +182,14 @@ export function deploysSettling(answer: DeploysAnswer | undefined, now = Date.no
 // Asked again every 15s while they settle (deploysSettling), wherever they show (Settings, a project's page).
 export const deploysQuery = (open: boolean) =>
 	queryOptions({ queryKey: qk.deploys, queryFn: () => api<DeploysAnswer>("/deploys"), enabled: open, refetchInterval: (query) => (deploysSettling(query.state.data) ? 15_000 : false) });
+/** Events that wake agents (src/agents/events.ts). */
+export type EventSourceView = { id: string; name: string; createdAt: number; lastAt?: number; builtIn?: boolean };
+export type EventDelivery = { agentId: string; agentName: string; status: string; reason?: string; tries: number; updatedAt: number };
+export type EventRecord = { key: string; source: string; sourceName: string; id: string; type: string; subject?: string; text: string; url?: string; at: number; expiresAt: number; deliveries: EventDelivery[] };
+export type EventsAnswer = { sources: EventSourceView[]; events: EventRecord[]; path: string; added?: { id: string; name: string; secret: string } };
+export type AgentTrigger = { source: string; type: string; note: string };
+export type TriggersAnswer = { triggers: AgentTrigger[]; sources: EventSourceView[] };
+export const eventsQuery = (open: boolean) => queryOptions({ queryKey: qk.events, queryFn: () => api<EventsAnswer>("/events"), enabled: open });
 export const connectorsQuery = (open: boolean) => queryOptions({ queryKey: qk.connectors, queryFn: () => api<ConnectorsAnswer>("/connectors"), enabled: open });
 export const pluginsQuery = (open: boolean) => queryOptions({ queryKey: qk.plugins, queryFn: () => api<PluginsAnswer>("/plugins"), enabled: open });
 // A failure lists none: the card says what pushes do.

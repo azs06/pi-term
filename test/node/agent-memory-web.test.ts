@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
 	agentTextFolds,
+	eventDeliveryLine,
+	eventTitle,
 	agentBriefHead,
 	agentTextConflict,
 	agentToday,
@@ -279,5 +281,15 @@ describe("the composer's meter", () => {
 		const agentChat = meter({ ...emptyState(), usage: { models: {}, tools: {} }, memorySpend: 0.02, focusId: 9 });
 		expect(agentChat.total).toBe(0);
 		expect(agentChat.memory).toBe(0);
+	});
+});
+
+describe("events that wake agents", () => {
+	it("says what became of an event for each agent, and titles it", () => {
+		expect(eventDeliveryLine({ agentName: "Manager", status: "started" })).toBe("Manager: Started a run");
+		expect(eventDeliveryLine({ agentName: "Growth", status: "waiting", reason: "Growth is paused, and an event can't resume it" })).toBe("Growth: Waiting. Growth is paused, and an event can't resume it.");
+		expect(eventDeliveryLine({ agentName: "Growth", status: "expired", reason: "it expired before it could start" })).toBe("Growth: Expired. It expired before it could start.");
+		expect(eventTitle({ type: "customer.paid", sourceName: "Factory", subject: "Acme", text: "Acme paid.", deliveries: [] })).toBe("customer.paid · Factory · Acme");
+		expect(eventTitle({ type: "failed", sourceName: "GitHub", text: `CI failed\n${"x".repeat(100)}`, deliveries: [] })).toHaveLength("failed · GitHub · ".length + 80);
 	});
 });
