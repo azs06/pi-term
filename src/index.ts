@@ -165,7 +165,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/advisor-model"]);
+const AGENT_PATHS = new Set(["/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/advisor-model", "/cloud-usage"]);
 
 /**
  * The AgentDO a request names with `?agent=` (default "root"). Before any credential check (`checked` false: the paths

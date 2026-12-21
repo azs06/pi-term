@@ -18,6 +18,7 @@ import { AlertsRow } from "../pages/AlertsSection.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { ExperimentalRow } from "../sidebar/Experimental.tsx";
 import { AdvisorSection } from "./AdvisorSection.tsx";
+import { CloudUsageSection } from "./CloudUsage.tsx";
 import { ApprovalsSection } from "./Approvals.tsx";
 import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
@@ -198,6 +199,7 @@ export function SettingsPage() {
 						</section>
 						<AdvisorSection open={ready} />
 						<MachinesSection />
+						<CloudUsageSection open={ready} />
 						<DevicesSection open={ready} />
 						{!twoPanes && (
 							<section className="settings-agent" data-page="general" aria-labelledby="agent-title">

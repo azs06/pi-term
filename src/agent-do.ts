@@ -71,6 +71,7 @@ import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { mistralWithV5 } from "./mistral-models.ts";
 import { opencodeGoClientProvider } from "./opencode-go-models.ts";
 import { type ChatMachine, CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
+import type { CloudUsage } from "./cloud/awake.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cloud/box.ts";
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
 import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "./cloud/workspace.ts";
@@ -923,6 +924,8 @@ function artifactsNotes(artifacts: Artifacts): NotesHub {
 export type CloudMachine = {
 	start(options: { token: string; home: string; author?: GitIdentity }): Promise<void>;
 	touch(): Promise<void>;
+	/** This month's awake time and its estimated cost (src/cloud/awake.ts). */
+	usage?(timeZone: string): Promise<CloudUsage>;
 };
 
 /** A sign-in the user started (src/mcp/oauth.ts), kept sealed until their browser comes back. */
@@ -2653,6 +2656,11 @@ export class AgentDO extends DurableObject<Env> {
 			if (request.method === "GET" && url.pathname === "/activity") {
 				const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 7));
 				return Response.json({ events: this.activity.list({ since: Date.now() - days * 86_400_000 }), attention: this.attention(), timeZone: this.reminders.timeZone });
+			}
+			// The cloud machine's awake time this month and its estimated cost (Settings); `configured: false` without one.
+			if (request.method === "GET" && url.pathname === "/cloud-usage") {
+				if (this.cloud?.usage === undefined) return Response.json({ configured: false });
+				return Response.json({ configured: true, ...(await this.cloud.usage(this.reminders.timeZone)) });
 			}
 			// Where pi-term's deploys stand (Settings' Deployment section); `configured: false` without the App or DEPLOY_REPO.
 			if (request.method === "GET" && url.pathname === "/deploys") {
@@ -10731,6 +10739,7 @@ export class AgentDO extends DurableObject<Env> {
 		return {
 			start: ({ token, home, author }) => box().start({ agent, token, url: PUBLIC_URL, home, author }),
 			touch: () => box().touch(),
+			usage: (timeZone) => box().usage(timeZone),
 		};
 	}
 
