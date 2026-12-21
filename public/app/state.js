@@ -2758,6 +2758,59 @@ export function agentRunsBreakdown(agent, now = Date.now()) {
 }
 
 /**
+ * The connectors an agent's settings list, one row each: those connected (ticked when on its list), then names its
+ * record still keeps whose connector is gone, which are marked `gone`, never shown as a healthy tick, and dropped when
+ * the form is saved. Before the list of connectors has loaded (`available` undefined) nothing is called gone.
+ * @param {string[] | undefined} available
+ * @param {string[] | undefined} chosen
+ * @returns {{ name: string, checked: boolean, gone: boolean }[]}
+ */
+export function agentConnectorRows(available, chosen) {
+	const picked = chosen ?? [];
+	const names = [...new Set([...(available ?? []), ...picked])];
+	return names.map((name) => ({ name, checked: picked.includes(name), gone: available !== undefined && !available.includes(name) }));
+}
+
+/**
+ * Removed connectors an agent's own words still name, as one line for its settings ("Its brief and notes mention
+ * factory-read, which was removed. Review them."); "" for none.
+ * @param {{ name: string, in: string[] }[] | undefined} mentions
+ */
+export function connectorMentionsNote(mentions) {
+	if (!mentions?.length) return "";
+	const list = (items) => items.join(", ").replace(/, ([^,]*)$/, " and $1");
+	const where = list([...new Set(mentions.flatMap((each) => each.in))]);
+	const several = mentions.length > 1;
+	return `Its ${where} ${where.includes(" and ") || where === "notes" ? "mention" : "mentions"} ${list(mentions.map((each) => each.name))}, ${several ? "connectors that are" : "a connector that is"} no longer connected. Review ${where.includes(" and ") || where === "notes" ? "them" : "it"}.`;
+}
+
+/**
+ * What agents moved from one connector to another would gain, lose and stop being asked about, as the lines the
+ * removal dialog shows before it applies anything. Tools that run without asking are said so, since that is the access
+ * that widens unseen.
+ * @param {{ unknown?: boolean, lost?: { name: string }[], gained?: { name: string, ask: boolean }[], approval?: { name: string, askBefore: boolean, askAfter: boolean }[] } | undefined} access
+ * @returns {{ text: string, warn?: boolean }[]}
+ */
+export function connectorAccessLines(access) {
+	if (!access) return [];
+	if (access.unknown) return [{ text: "The tools of one of them aren't listed yet, so they can't be compared. Refresh both first.", warn: true }];
+	const names = (tools) => tools.map((tool) => tool.name).join(", ");
+	const lines = [];
+	const lost = access.lost ?? [];
+	const gained = access.gained ?? [];
+	const asks = gained.filter((tool) => tool.ask);
+	const free = gained.filter((tool) => !tool.ask);
+	const looser = (access.approval ?? []).filter((tool) => tool.askBefore && !tool.askAfter);
+	const stricter = (access.approval ?? []).filter((tool) => !tool.askBefore && tool.askAfter);
+	if (lost.length) lines.push({ text: `Loses: ${names(lost)}` });
+	if (asks.length) lines.push({ text: `Gains, asking first: ${names(asks)}` });
+	if (free.length) lines.push({ text: `Gains, without asking: ${names(free)}`, warn: true });
+	if (looser.length) lines.push({ text: `No longer asks first: ${names(looser)}`, warn: true });
+	if (stricter.length) lines.push({ text: `Now asks first: ${names(stricter)}` });
+	return lines.length ? lines : [{ text: "Same tools, same approvals." }];
+}
+
+/**
  * What an agent's composer says while nothing is typed: over today's limit, its unattended work waits and only the
  * user's own messages start a run (docs/threads.md §18.3); paused, the same; else whom the message goes to.
  * @param {SummaryAgent | undefined} agent

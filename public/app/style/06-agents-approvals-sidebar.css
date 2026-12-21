@@ -220,6 +220,23 @@
 	min-height: var(--control-h-sm);
 	cursor: pointer;
 }
+.agent-connector-gone {
+	color: var(--color-text-muted);
+	justify-content: space-between;
+}
+.connector-remove-choice {
+	border: 0;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: var(--space-2);
+}
+.connector-remove-access {
+	margin: 0;
+	padding-left: var(--space-4);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
 .agent-check input {
 	flex: none;
 	width: var(--size-18);

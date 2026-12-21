@@ -14,6 +14,13 @@ export type Connector = {
 	tools: ConnectorTool[] | null;
 };
 
+/** GET /connectors/<name>/agents: who a removal changes, whose words name it, and (with `?with=`) what a replacement changes. */
+export type ConnectorDependents = {
+	agents: { id: string; name: string; paused: boolean; uses: boolean; mentions: string[] }[];
+	references: { id: string; name: string; in: string[] }[];
+	access?: { unknown?: boolean; lost: { name: string }[]; gained: { name: string; ask: boolean }[]; approval: { name: string; askBefore: boolean; askAfter: boolean }[] };
+};
+
 export type ConnectorsAnswer = { enabled: boolean; canStoreTokens: boolean; servers: Connector[] };
 
 /** A line over the connectors' list: a sign-in's return (`ok` when it went well), a failure, or why they are off. */
