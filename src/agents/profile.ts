@@ -7,6 +7,7 @@ import { localDay } from "../jobs/schedule.ts";
 import type { Project } from "../projects/projects.ts";
 import { AGENT_NOTES_CHARS, type AgentRecord } from "./agents.ts";
 import { stopBeforeRequest } from "./caps.ts";
+import { notesNear } from "./notes.ts";
 import { shortenOldResults } from "./old-results.ts";
 
 /**
@@ -120,6 +121,9 @@ export function agentProfileExtension(deps: AgentProfileDeps) {
 			const notes = args.notes.trim();
 			if (notes.length > AGENT_NOTES_CHARS) return out(`Notes can be at most ${AGENT_NOTES_CHARS.toLocaleString("en-US")} characters; these are ${notes.length.toLocaleString("en-US")}. Shorten them and send them again.`, true);
 			deps.setNotes(agent.id, notes);
+			if (notesNear(notes)) {
+				return out(`Saved your notes (${notes.length.toLocaleString("en-US")} of ${AGENT_NOTES_CHARS.toLocaleString("en-US")} characters). They are nearly full: next time, merge what repeats and cut finished work down to a line each before adding more. Keep the user's decisions with their dates, and what was ruled out.`);
+			}
 			return out(`Saved your notes (${notes.length} characters).`);
 		},
 	});

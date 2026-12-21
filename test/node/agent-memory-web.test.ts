@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+	agentNotesNearLine,
+	agentNotesTidyLine,
+	agentNotesVersionLine,
 	agentTextFolds,
 	agentBriefHead,
 	agentTextConflict,
@@ -279,5 +282,21 @@ describe("the composer's meter", () => {
 		const agentChat = meter({ ...emptyState(), usage: { models: {}, tools: {} }, memorySpend: 0.02, focusId: 9 });
 		expect(agentChat.total).toBe(0);
 		expect(agentChat.memory).toBe(0);
+	});
+});
+
+describe("upkeep of an agent's notes", () => {
+	it("says when they are nearly full, and not before", () => {
+		expect(agentNotesNearLine("x".repeat(6799))).toBeUndefined();
+		expect(agentNotesNearLine(undefined)).toBeUndefined();
+		expect(agentNotesNearLine("x".repeat(6800))).toBe("Nearly full: 6,800 of 8,000 characters. Tidy them to make room before the agent has to drop something.");
+	});
+
+	it("lists a kept version by who replaced it, and sums up a tidy", () => {
+		const now = new Date(2026, 11, 22, 12, 0).getTime();
+		expect(agentNotesVersionLine({ at: new Date(2026, 11, 22, 9, 5).getTime(), by: "agent", notes: "x".repeat(1200) }, now)).toBe("Replaced by the agent · 9:05 · 1,200 characters");
+		expect(agentNotesVersionLine({ at: now, by: "tidy", notes: "x" }, now)).toContain("Replaced by a tidy");
+		expect(agentNotesTidyLine({ before: "x".repeat(7400), notes: "x".repeat(3100), restoredLinks: [] })).toBe("7,400 → 3,100 characters. Every link is kept.");
+		expect(agentNotesTidyLine({ before: "x".repeat(7400), notes: "x".repeat(3100), restoredLinks: ["https://a.example"] })).toBe("7,400 → 3,100 characters. 1 link the rewrite dropped was put back under Sources.");
 	});
 });

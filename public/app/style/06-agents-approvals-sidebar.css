@@ -1859,3 +1859,49 @@ a.setup-chip:hover {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* Upkeep of an agent's notes: nearly-full line, Tidy and History (ui/agents/AgentNotes.tsx). */
+.agent-notes-upkeep {
+	display: grid;
+	gap: var(--space-1-5);
+	margin-top: calc(-1 * var(--space-1));
+}
+.agent-notes-near {
+	color: var(--color-warning);
+}
+.agent-notes-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-1) var(--space-3);
+}
+.agent-notes-dialog {
+	width: min(var(--size-640), calc(100vw - var(--size-32)));
+}
+.agent-notes-preview {
+	max-height: min(46vh, var(--size-420));
+	overflow: auto;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	font-size: 0.92em;
+}
+.agent-notes-conflicts ul,
+.agent-notes-versions {
+	margin: var(--space-1) 0 0;
+	padding-left: var(--size-18);
+}
+.agent-notes-versions {
+	display: grid;
+	gap: var(--space-2);
+	max-height: 56vh;
+	overflow: auto;
+	padding-left: 0;
+	list-style: none;
+}
+.agent-notes-version-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: var(--space-3);
+}

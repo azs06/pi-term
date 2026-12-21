@@ -134,6 +134,7 @@ import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS } fro
 import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { draftKey } from "./drafts.ts";
+import { finishTidy, forgetInNotes, NotesHistory, notesNear, type NotesBy, TIDY_PROMPT, TidyError, tidyRequest } from "./agents/notes.ts";
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
@@ -280,6 +281,8 @@ const BRANCH_PROMPT =
 	"You name git branches. Reply with a name for the coding task below: 2 to 5 lowercase English words joined by hyphens, saying what the work is (add-pricing-page, fix-login-redirect). Translate a task that isn't in English. No prefix, no quotes, nothing else.";
 /** The longest a session's start or first message waits for that name before the task's own first words are used. */
 const BRANCH_NAMING_MS = 6_000;
+/** A tidy of an agent's notes (src/agents/notes.ts) gives up after this long. */
+const NOTES_TIDY_MS = 90_000;
 
 /**
  * The advisor's default model (src/advisor/): Claude Opus 5.5, a stronger reviewer than a helper's small one, asked for
@@ -1208,6 +1211,7 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly agents: Agents;
 	/** What Main proposed for them (`propose_agent`, `propose_edit`), waiting for the user's card (src/agents/drafts.ts). */
 	private readonly drafts: AgentDrafts;
+	private readonly notesHistory: NotesHistory;
 	/** Their daily limits, pauses and waits for the Mac (src/agents/caps.ts), once the harness's deps are known. */
 	private agentCaps!: AgentCaps;
 	private messages!: AgentMessages;
@@ -1362,6 +1366,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.agents = new Agents(ctx.storage);
 		this.skillsStore = new SkillsStore(ctx.storage);
 		this.drafts = new AgentDrafts(ctx.storage.kv);
+		this.notesHistory = new NotesHistory(ctx.storage.kv);
 		this.conversations = new Conversations({
 			storage: ctx.storage,
 			harness: () => this.harness,
@@ -1814,7 +1819,7 @@ export class AgentDO extends DurableObject<Env> {
 					const agentId = this.conversations.agentOf(conversationId);
 					return agentId === undefined ? undefined : this.agents.live(agentId);
 				},
-				setNotes: (agentId, notes) => void this.agents.setNotes(agentId, notes),
+				setNotes: (agentId, notes) => void this.replaceNotes(agentId, notes, "agent"),
 				scout: (agent) => this.agentScout(agent),
 				fixedBrief: (agent) => this.fixedBrief(agent),
 				readerAgent,
@@ -3016,6 +3021,10 @@ export class AgentDO extends DurableObject<Env> {
 				if (request.method !== "POST" || code === "" || code.includes("/")) return fail("not found", 404);
 				return await this.decideDraft(code, (await request.json().catch(() => ({}))) as { decision?: unknown; agent?: unknown });
 			}
+			const notesAt = rest.indexOf("/notes");
+			if (notesAt > 0 && (rest.length === notesAt + "/notes".length || rest[notesAt + "/notes".length] === "/")) {
+				return await this.agentNotesRoute(request, decodeURIComponent(rest.slice(1, notesAt)), rest.slice(notesAt + "/notes".length));
+			}
 			const brief = rest.endsWith("/brief");
 			const grants = rest.endsWith("/grants");
 			const id = decodeURIComponent(rest.slice(1, brief ? -"/brief".length : grants ? -"/grants".length : undefined));
@@ -3053,6 +3062,92 @@ export class AgentDO extends DurableObject<Env> {
 			return fail("not found", 404);
 		} catch (error) {
 			return fail(error);
+		}
+	}
+
+	/** Replace an agent's notes, keeping the ones replaced (src/agents/notes.ts). A tidy made from the old ones goes. */
+	private replaceNotes(agentId: string, notes: string, by: NotesBy): AgentRecord | undefined {
+		const current = this.agents.live(agentId);
+		if (current === undefined) return undefined;
+		if (notes.trim() !== current.notes.trim()) {
+			this.notesHistory.keep(agentId, current.notes, notes, by);
+			this.notesHistory.setTidy(agentId, undefined);
+		}
+		return this.agents.setNotes(agentId, notes);
+	}
+
+	/**
+	 * Upkeep of an agent's notes (docs/threads.md §18.4, src/agents/notes.ts): `GET /agents/<id>/notes` is the versions
+	 * that were replaced (newest first), whether the notes are nearly full, and a tidy waiting for an answer;
+	 * `POST …/notes/tidy` has the job model rewrite them into sections as a preview (nothing is replaced);
+	 * `POST …/notes/tidy/apply` replaces the notes with it, unless they changed since (409); `DELETE …/notes/tidy`
+	 * discards it; `POST …/notes/restore {at}` puts a kept version back. Each replacement keeps what it replaced.
+	 */
+	private async agentNotesRoute(request: Request, id: string, rest: string): Promise<Response> {
+		const fail = (error: string, status: number) => Response.json({ error }, { status });
+		const record = this.agents.live(id);
+		if (record === undefined) return fail("unknown agent", 404);
+		const view = (agent: AgentRecord = this.agents.live(id)!) => ({
+			agent: this.withToday(agent),
+			near: notesNear(agent.notes),
+			history: this.notesHistory.list(id),
+			tidy: this.notesHistory.tidy(id) ?? null,
+		});
+		if (rest === "" && request.method === "GET") return Response.json(view());
+		if (rest === "/tidy" && request.method === "DELETE") {
+			this.notesHistory.setTidy(id, undefined);
+			return Response.json(view());
+		}
+		if (rest === "/tidy" && request.method === "POST") {
+			if (record.notes.trim() === "") return fail(`${record.name} has no notes to tidy`, 400);
+			try {
+				this.notesHistory.setTidy(id, await this.tidyNotes(record));
+			} catch (error) {
+				if (error instanceof TidyError) return fail(`Not tidied: ${error.message}. The notes are as they were.`, 502);
+				throw error;
+			}
+			return Response.json(view());
+		}
+		if (rest === "/tidy/apply" && request.method === "POST") {
+			const tidy = this.notesHistory.tidy(id);
+			if (tidy === undefined) return fail("there is no tidy to apply", 404);
+			if (tidy.before !== record.notes.trim()) {
+				this.notesHistory.setTidy(id, undefined);
+				return fail(`${record.name} changed its notes since this tidy was made, so it wasn't applied. Tidy them again.`, 409);
+			}
+			return Response.json(view(this.replaceNotes(id, tidy.notes, "tidy")));
+		}
+		if (rest === "/restore" && request.method === "POST") {
+			const body = (await request.json().catch(() => ({}))) as { at?: unknown };
+			const version = typeof body.at === "number" ? this.notesHistory.get(id, body.at) : undefined;
+			if (version === undefined) return fail("that version of the notes is no longer kept", 404);
+			return Response.json(view(this.replaceNotes(id, version.notes, "restore")));
+		}
+		return fail("not found", 404);
+	}
+
+	/** A tidy of an agent's notes by the job model, checked (`finishTidy`). Its cost is recorded as the naming model's is. */
+	private async tidyNotes(record: AgentRecord): Promise<ReturnType<typeof finishTidy>> {
+		const models = this.registry;
+		const ref = this.namingModel;
+		const model = ref === undefined ? undefined : models?.getModel(ref.provider, ref.modelId);
+		if (models === undefined || model === undefined) throw new TidyError("no model is set up to tidy notes");
+		const content = tidyRequest(record, localDay(Date.now(), this.reminders.timeZone));
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const reply = await Promise.race([
+				models.completeSimple(model, { systemPrompt: TIDY_PROMPT, messages: [{ role: "user", content, timestamp: Date.now() }] }, { maxTokens: 4000 }),
+				new Promise<undefined>((resolve) => {
+					timer = setTimeout(() => resolve(undefined), NOTES_TIDY_MS);
+				}),
+			]);
+			if (reply === undefined) throw new TidyError("the model took too long");
+			this.recordNaming(reply);
+			if (reply.stopReason === "error") throw new TidyError("the model failed");
+			if (reply.stopReason === "length") throw new TidyError("the model's rewrite was cut short");
+			return finishTidy(record.notes, reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n"), Date.now());
+		} finally {
+			clearTimeout(timer);
 		}
 	}
 
@@ -4265,6 +4360,11 @@ export class AgentDO extends DurableObject<Env> {
 		await this.scoutTurnCheck(current, fields.extensions);
 		// Marked first (`agentScoutKey`), so an edit cut short leaves it held.
 		if (this.scout(fields.extensions)) this.ctx.storage.kv.put(agentScoutKey(current.conversationId), true);
+		// The notes the user's edit replaces stay readable (src/agents/notes.ts), and a tidy made from them no longer applies.
+		if (fields.notes !== undefined && fields.notes !== current.notes.trim()) {
+			this.notesHistory.keep(id, current.notes, fields.notes, "user");
+			this.notesHistory.setTidy(id, undefined);
+		}
 		const updated = this.agents.update(id, fields);
 		// Raising a limit (or setting it to none) lifts a cap pause at once, before schedules resume and summaries broadcast.
 		const record = this.agentCaps.current(updated);
@@ -4345,6 +4445,7 @@ export class AgentDO extends DurableObject<Env> {
 		// Its schedule goes with it; a check in flight ends with its chat (its record goes with the purge).
 		this.jobs.unscheduleAgent(id);
 		this.agentCaps.forget(id);
+		this.notesHistory.forget(id);
 		this.messages.forget(id);
 		// Its standing grants go with it, so a new agent never finds them (§18.8).
 		this.approvals.revokeScope(id);
@@ -7758,6 +7859,8 @@ export class AgentDO extends DurableObject<Env> {
 				// The words a message or report to an agent carries while it waits to run, too (src/agents/caps.ts).
 				const erase = (text: string) => plan.strings.reduce((out, each) => out.split(each).join(FORGOTTEN), text);
 				forgetInWork(kv, erase);
+				// The versions of agents' notes kept after a replacement, and tidies waiting for an answer (src/agents/notes.ts).
+				forgetInNotes(kv, erase);
 				// And what jobs keep to show a later run: the gate's last excerpt, runs' inputs, reports (src/jobs/jobs.ts).
 				forgetInJobs(kv, erase);
 				// And what integrations keep (src/plugins/host.ts): caches, the record of writes sent and inboxes go whole, and

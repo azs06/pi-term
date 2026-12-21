@@ -1100,6 +1100,40 @@ export function textCount(text, limit) {
 	return { text: `${length.toLocaleString("en-US")} of ${limit.toLocaleString("en-US")} characters`, over: length > limit };
 }
 
+/** Notes this full of their limit are nearly full (src/agents/notes.ts NOTES_NEAR). */
+export const AGENT_NOTES_NEAR = 0.85;
+
+/**
+ * What settings says of an agent's notes that are nearly full, or undefined while they aren't.
+ * @param {string | undefined} notes
+ */
+export function agentNotesNearLine(notes) {
+	const length = String(notes ?? "").trim().length;
+	if (length < AGENT_LIMITS.notes * AGENT_NOTES_NEAR) return undefined;
+	return `Nearly full: ${length.toLocaleString("en-US")} of ${AGENT_LIMITS.notes.toLocaleString("en-US")} characters. Tidy them to make room before the agent has to drop something.`;
+}
+
+const NOTES_BY = { agent: "Replaced by the agent", user: "Replaced by your edit", tidy: "Replaced by a tidy", restore: "Replaced by a restore" };
+
+/**
+ * A kept version of an agent's notes, as its history lists it: who replaced it and when, and its size.
+ * @param {{ at: number, by: string, notes: string }} version
+ * @param {number} [now]
+ */
+export function agentNotesVersionLine(version, now = Date.now()) {
+	return `${NOTES_BY[version.by] ?? "Replaced"} · ${nearTime(version.at, now)} · ${version.notes.length.toLocaleString("en-US")} characters`;
+}
+
+/**
+ * A tidy's preview in a line: how much shorter, and the links it put back.
+ * @param {{ before: string, notes: string, restoredLinks?: readonly string[] }} tidy
+ */
+export function agentNotesTidyLine(tidy) {
+	const links = tidy.restoredLinks?.length ?? 0;
+	const size = `${tidy.before.length.toLocaleString("en-US")} → ${tidy.notes.length.toLocaleString("en-US")} characters`;
+	return links === 0 ? `${size}. Every link is kept.` : `${size}. ${links === 1 ? "1 link the rewrite dropped was" : `${links} links the rewrite dropped were`} put back under Sources.`;
+}
+
 /** @param {string | undefined} brief */
 export function agentTextFolds(brief) {
 	const text = String(brief ?? "");

@@ -221,6 +221,104 @@ describe("agent_notes", () => {
 	});
 });
 
+describe("upkeep of an agent's notes", () => {
+	it("keeps each version that was replaced, by whom, and puts one back", async () => {
+		const stub = agent("memory-notes-history");
+		const made = await make(stub);
+		expect((await call(stub, `/agents/${made.id}/notes`)).body).toMatchObject({ near: false, history: [], tidy: null });
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes: "First." });
+		// The first notes replaced nothing, and the same text again replaces nothing.
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes: " First. " });
+		expect((await call(stub, `/agents/${made.id}/notes`)).body.history).toEqual([]);
+
+		faux.setResponses([fauxAssistantMessage([fauxToolCall("agent_notes", { notes: "Second, by the agent." })], { stopReason: "toolUse" }), fauxAssistantMessage("Noted.")]);
+		await ask(stub, made.conversationId, "remember this");
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes: "Third, mine." });
+		const { history } = (await call(stub, `/agents/${made.id}/notes`)).body;
+		expect(history.map((version: any) => [version.by, version.notes])).toEqual([
+			["user", "Second, by the agent."],
+			["agent", "First."],
+		]);
+
+		const restored = await call(stub, `/agents/${made.id}/notes/restore`, "POST", { at: history[1].at });
+		expect(restored.body.agent.notes).toBe("First.");
+		expect(restored.body.history.map((version: any) => [version.by, version.notes])[0]).toEqual(["restore", "Third, mine."]);
+		expect((await call(stub, `/agents/${made.id}/notes/restore`, "POST", { at: 1 })).status).toBe(404);
+		expect((await call(stub, "/agents/nobody/notes")).status).toBe(404);
+
+		// Deleted with the agent.
+		await call(stub, `/agents/${made.id}`, "DELETE");
+		expect(await inside(stub, (instance) => instance.notesHistory.list(made.id))).toEqual([]);
+	});
+
+	it("tells the agent when its notes are nearly full, and settings says so", async () => {
+		const stub = agent("memory-notes-near");
+		const made = await make(stub);
+		const results: string[] = [];
+		const toolResult = (context: any) => {
+			results.push(JSON.stringify((context.messages as any[]).findLast((m) => m.role === "toolResult")?.content));
+			return fauxAssistantMessage("Noted.");
+		};
+		faux.setResponses([fauxAssistantMessage([fauxToolCall("agent_notes", { notes: "n".repeat(7000) })], { stopReason: "toolUse" }), toolResult]);
+		await ask(stub, made.conversationId, "remember a lot");
+		expect(results[0]).toContain("7,000 of 8,000 characters");
+		expect(results[0]).toContain("nearly full");
+		expect((await call(stub, `/agents/${made.id}/notes`)).body.near).toBe(true);
+	});
+
+	it("tidies as a preview: nothing is replaced until it is applied, links are kept, and a tidy of older notes isn't applied", async () => {
+		const stub = agent("memory-notes-tidy");
+		const made = await make(stub);
+		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "POST")).status).toBe(400);
+		const notes = ["2026-11-02 founder chose the invoicing idea. Source https://example.com/a.", "2026-11-02 founder chose the invoicing idea, again noted.", "Earlier (2026-10-20) the founder wanted the CRM idea; replaced.", "Evidence: https://example.com/b"].join("\n");
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes });
+		let asked = "";
+		const rewrite = "## Decisions\n- 2026-11-02 invoicing idea chosen (https://example.com/a)\n\n## History\n- 2026-10-20 CRM idea, replaced by invoicing";
+		cheap.setResponses([
+			(context: any) => {
+				asked = `${context.systemPrompt}\n${JSON.stringify(context.messages)}`;
+				return fauxAssistantMessage(`${rewrite}\n===CONFLICTS===\n- Notes say invoicing was chosen; the brief says "CRM first".`);
+			},
+		]);
+		const made2 = await call(stub, `/agents/${made.id}/notes/tidy`, "POST");
+		expect(made2.status).toBe(200);
+		expect(asked).toContain("## Rejected ideas");
+		expect(asked).toContain("founder chose the invoicing idea");
+		expect(made2.body.tidy).toMatchObject({ before: notes, conflicts: ['Notes say invoicing was chosen; the brief says "CRM first".'], restoredLinks: ["https://example.com/b"] });
+		expect(made2.body.tidy.notes).toBe(`${rewrite}\n\n## Sources\n- https://example.com/b`);
+		// Only a preview: the notes stand, and the preview is still there on the next read.
+		expect(made2.body.agent.notes).toBe(notes);
+		expect((await call(stub, `/agents/${made.id}/notes`)).body.tidy.notes).toBe(made2.body.tidy.notes);
+
+		const applied = await call(stub, `/agents/${made.id}/notes/tidy/apply`, "POST");
+		expect(applied.body.agent.notes).toBe(made2.body.tidy.notes);
+		expect(applied.body.tidy).toBeNull();
+		expect(applied.body.history[0]).toMatchObject({ by: "tidy", notes });
+		expect((await call(stub, `/agents/${made.id}/notes/tidy/apply`, "POST")).status).toBe(404);
+
+		// A rewrite that is no shorter is refused, and the notes stand.
+		cheap.setResponses([() => fauxAssistantMessage(`${applied.body.agent.notes} and more words than before`)]);
+		const longer = await call(stub, `/agents/${made.id}/notes/tidy`, "POST");
+		expect(longer.status).toBe(502);
+		expect(longer.body.error).toContain("no shorter");
+		expect((await record(stub, made.id)).notes).toBe(applied.body.agent.notes);
+
+		// The agent writes new notes while a tidy waits: the tidy goes, rather than replace what it never saw.
+		cheap.setResponses([() => fauxAssistantMessage("## Decisions\n- 2026-11-02 invoicing (https://example.com/a, https://example.com/b)")]);
+		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "POST")).body.tidy).not.toBeNull();
+		await inside(stub, (instance) => instance.replaceNotes(made.id, "New notes by the agent.", "agent"));
+		expect((await call(stub, `/agents/${made.id}/notes`)).body.tidy).toBeNull();
+		expect((await call(stub, `/agents/${made.id}/notes/tidy/apply`, "POST")).status).toBe(404);
+		expect((await record(stub, made.id)).notes).toBe("New notes by the agent.");
+
+		// Discarded by the user.
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes: `${"A long line of notes that repeats. ".repeat(5)}` });
+		cheap.setResponses([() => fauxAssistantMessage("## Objectives\n- A line of notes.")]);
+		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "POST")).body.tidy).not.toBeNull();
+		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "DELETE")).body.tidy).toBeNull();
+	});
+});
+
 describe("the brief from Main", () => {
 	it("is asked of Main once the agent is made, set with agents set_brief, dated, and shown to the agent framed as information", async () => {
 		const stub = agent("memory-brief");
@@ -701,7 +799,10 @@ describe("forget reaching agents", () => {
 		await until(async () => (await inside(stub, (_i, state) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM optchat_messages").one().n)) >= 2);
 		await inside(stub, (instance) => {
 			instance.agents.setBrief(made.id, `Context: ${SECRET}. Also: likes tea.`);
-			instance.agents.setNotes(made.id, `Known: ${SECRET}. Sent ideas: digest.`);
+			// An older version of its notes, kept after a replacement, and a tidy waiting for an answer.
+			instance.replaceNotes(made.id, `Older: ${SECRET}.`, "agent");
+			instance.replaceNotes(made.id, `Known: ${SECRET}. Sent ideas: digest.`, "agent");
+			instance.notesHistory.setTidy(made.id, { at: 1, before: `Known: ${SECRET}. Sent ideas: digest.`, notes: `Known: ${SECRET}.`, conflicts: [], restoredLinks: [] });
 		});
 
 		faux.setResponses([
@@ -740,6 +841,9 @@ describe("forget reaching agents", () => {
 		const after = await record(stub, made.id);
 		expect(after.brief).toBe(`Context: ${FORGOTTEN}. Also: likes tea.`);
 		expect(after.notes).toBe(`Known: ${FORGOTTEN}. Sent ideas: digest.`);
+		const kept = (await call(stub, `/agents/${made.id}/notes`)).body;
+		expect(kept.history.map((version: any) => version.notes)).toEqual([`Older: ${FORGOTTEN}.`]);
+		expect(kept.tidy).toBeNull();
 		const searchText = await inside(stub, (_instance, state) => state.storage.sql.exec<{ text: string }>("SELECT text FROM pt_thread_text WHERE conversation_id = ?", made.conversationId).toArray().map((row) => row.text).join("\n"));
 		expect(searchText).not.toContain(SECRET);
 		expect(searchText).toContain("Also remember the blue door.");
