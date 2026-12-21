@@ -65,7 +65,7 @@ export function BarAgent({ compact = false }: { compact?: boolean }) {
 					{button && <Icon path={CHEVRON_DOWN_ICON} size={14} className="icon bar-agent-chevron" />}
 				</span>
 				{compact && agent && <BarAgentNext />}
-				<span id="bar-agent-status" className="bar-agent-status" hidden={!line} data-over={agent && usdOver && !details.paused ? "" : undefined}>
+				<span id="bar-agent-status" className="bar-agent-status" hidden={!line} data-over={agent && usdOver && !details?.paused ? "" : undefined}>
 					{pct !== undefined && (
 						<span className="bar-agent-meter" aria-hidden="true">
 							<span className="bar-agent-meter-fill" style={{ width: `${pct}%` }} />
