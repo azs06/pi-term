@@ -1,0 +1,42 @@
+import { mistralProvider } from "@earendil-works/pi-ai/providers/mistral";
+
+const MISTRAL_5_FLASH_ID = "mistral-5-flash";
+const MISTRAL_5_NANO_ID = "mistral-5-nano";
+
+/**
+ * Mistral's provider with Mistral 5 Flash and Mistral 5 Nano. If the bundled pi-ai catalog already includes them,
+ * they are kept as-is; otherwise they are added alongside the catalog's own models with Mistral's documented pricing
+ * and limits ($0.21/$0.60 and $0.105/$0.30 per million tokens, 1M context, 256K output).
+ */
+export function mistralWithV5(): ReturnType<typeof mistralProvider> {
+	const provider = mistralProvider();
+	const models = provider.getModels();
+	const base = models.find((each) => each.id === "mistral-large-latest") ?? models[0];
+	const extra = [];
+	if (!models.some((each) => each.id === MISTRAL_5_FLASH_ID) && base) {
+		extra.push({
+			...base,
+			id: MISTRAL_5_FLASH_ID,
+			name: "Mistral 5 Flash",
+			contextWindow: 1_000_000,
+			maxTokens: 256_000,
+			cost: { input: 0.21, output: 0.6, cacheRead: 0, cacheWrite: 0 },
+		});
+	}
+	if (!models.some((each) => each.id === MISTRAL_5_NANO_ID) && base) {
+		extra.push({
+			...base,
+			id: MISTRAL_5_NANO_ID,
+			name: "Mistral 5 Nano",
+			contextWindow: 1_000_000,
+			maxTokens: 256_000,
+			cost: { input: 0.105, output: 0.3, cacheRead: 0, cacheWrite: 0 },
+		});
+	}
+	if (extra.length === 0) return provider;
+	return {
+		...provider,
+		getModels: () => [...provider.getModels(), ...extra],
+		getAllModels: () => [...(provider.getAllModels?.() ?? provider.getModels()), ...extra],
+	};
+}

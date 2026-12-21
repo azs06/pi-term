@@ -76,6 +76,8 @@ export interface Env {
 	OPENAI_API_KEY?: string;
 	/** The user's Gemini API key: Gemini models on `google`, billed to their Google AI credit. */
 	GEMINI_API_KEY?: string;
+	/** The user's Mistral API key: Mistral models on `mistral`, billed to their Mistral API credit. */
+	MISTRAL_API_KEY?: string;
 	/** The user's OpenCode Go key: models (DeepSeek, GLM, Gemini 4 Argon) on `opencode-go`, out of the subscription's allowance. */
 	OPENCODE_API_KEY?: string;
 	/** Cloudflare Access: once both are set, clients must present an Access JWT and the bearer token stops working. */
@@ -124,9 +126,10 @@ export interface Env {
 	JOBS_DAILY_CAP_USD?: string;
 	/**
 	 * The model that writes memory's summary lines, `provider/modelId` (deepseek once DEEPSEEK_API_KEY is set, anthropic
-	 * once ANTHROPIC_API_KEY is, openai-api once OPENAI_API_KEY is, google once GEMINI_API_KEY is, or opencode-go once
-	 * OPENCODE_API_KEY is). Default deepseek/deepseek-flash, or opencode-go/deepseek-v4.1-flash without DEEPSEEK_API_KEY
-	 * when OPENCODE_API_KEY is set. One the Worker can't serve is ignored, with a logged line.
+	 * once ANTHROPIC_API_KEY is, openai-api once OPENAI_API_KEY is, google once GEMINI_API_KEY is, mistral once
+	 * MISTRAL_API_KEY is, or opencode-go once OPENCODE_API_KEY is). Default deepseek/deepseek-flash, or
+	 * opencode-go/deepseek-v4.1-flash without DEEPSEEK_API_KEY when OPENCODE_API_KEY is set. One the Worker can't serve is
+	 * ignored, with a logged line.
 	 */
 	COMPACTOR_MODEL?: string;
 	/**

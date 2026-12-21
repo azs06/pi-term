@@ -67,6 +67,9 @@ import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
+import { mistralWithV5 } from "./mistral-models.ts";
+import { mistralWithV5 } from "./mistral-models.ts";
+import { mistralWithV5 } from "./mistral-models.ts";
 import { opencodeGoClientProvider } from "./opencode-go-models.ts";
 import { type ChatMachine, CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cloud/box.ts";
@@ -1086,6 +1089,12 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	if (env.OPENAI_API_KEY) models.setProvider(openaiApiProvider());
 	// Gemini with the user's API key (Worker secret), billed to their Google AI credit; offered only once the key is set.
 	if (env.GEMINI_API_KEY?.trim()) models.setProvider(googleWithHelium());
+	// Mistral with the user's API key (Worker secret), billed to their Mistral API credit; offered only once the key is set.
+	if (env.MISTRAL_API_KEY?.trim()) models.setProvider(mistralWithV5());
+	// Mistral with the user's API key (Worker secret), billed to their Mistral API credit; offered only once the key is set.
+	if (env.MISTRAL_API_KEY?.trim()) models.setProvider(mistralWithV5());
+	// Mistral with the user's API key (Worker secret), billed to their Mistral API credit; offered only once the key is set.
+	if (env.MISTRAL_API_KEY?.trim()) models.setProvider(mistralWithV5());
 	// Open models through the user's OpenCode Go subscription (Worker secret), out of its allowance; pi-ai sends each
 	// conversation's session id in the header Go asks for, and PiTerm names itself as the client beside it.
 	// A blank secret is no key: Go would be tried with an empty bearer token.
@@ -1139,7 +1148,7 @@ function workInFlight(storage: DurableObjectStorage): boolean {
 /**
  * The models the app offers, in order: a short list rather than every model a provider lists. One that needs a key
  * the deployment lacks (Claude without ANTHROPIC_API_KEY, OpenAI's API without OPENAI_API_KEY, Gemini without
- * GEMINI_API_KEY, OpenCode Go's without OPENCODE_API_KEY) is left out.
+ * GEMINI_API_KEY, Mistral without MISTRAL_API_KEY, OpenCode Go's without OPENCODE_API_KEY) is left out.
  */
 export const MODEL_CHOICES: readonly (ModelRef & { readonly label: string })[] = [
 	{ provider: "openai", modelId: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
@@ -1151,6 +1160,12 @@ export const MODEL_CHOICES: readonly (ModelRef & { readonly label: string })[] =
 	{ provider: "google", modelId: "gemini-4-neon", label: "Gemini 4 Neon" },
 	{ provider: "google", modelId: "gemini-helium", label: "Gemini Helium" },
 	{ provider: "google", modelId: "gemini-3.8-flash", label: "Gemini 3.8 Flash" },
+	{ provider: "mistral", modelId: "mistral-5-flash", label: "Mistral 5 Flash" },
+	{ provider: "mistral", modelId: "mistral-5-nano", label: "Mistral 5 Nano" },
+	{ provider: "mistral", modelId: "mistral-5-flash", label: "Mistral 5 Flash" },
+	{ provider: "mistral", modelId: "mistral-5-nano", label: "Mistral 5 Nano" },
+	{ provider: "mistral", modelId: "mistral-5-flash", label: "Mistral 5 Flash" },
+	{ provider: "mistral", modelId: "mistral-5-nano", label: "Mistral 5 Nano" },
 	{ provider: "deepseek", modelId: "deepseek-v4-pro", label: "DeepSeek V4 Pro" },
 	{ provider: "deepseek", modelId: "deepseek-flash", label: "DeepSeek V4.1 Flash" },
 	{ provider: "opencode-go", modelId: "deepseek-v4-pro", label: "DeepSeek V4 Pro (Go)" },
