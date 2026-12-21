@@ -18,6 +18,8 @@ export type SessionRecord = {
 	/** The pull request opened from its branch, once `github_pr` opened one in it. */
 	readonly pr?: number;
 	readonly createdAt: number;
+	/** How its PR ended, kept here too: the tracked list (src/github/prs.ts) drops old PRs. */
+	readonly ended?: "merged" | "closed";
 };
 
 /** A session's row with its conversation's, for lists: newest activity first. */
@@ -31,13 +33,14 @@ CREATE TABLE IF NOT EXISTS pt_sessions (
 	branch TEXT NOT NULL,
 	base TEXT NOT NULL,
 	pr INTEGER,
-	created_at INTEGER NOT NULL
+	created_at INTEGER NOT NULL,
+	pr_state TEXT
 );
 CREATE INDEX IF NOT EXISTS pt_sessions_branch ON pt_sessions (repo, branch);
 CREATE INDEX IF NOT EXISTS pt_sessions_project ON pt_sessions (project_id);
 `;
 
-type Row = { conversation_id: number; project_id: string; repo: string; branch: string; base: string; pr: number | null; created_at: number };
+type Row = { conversation_id: number; project_id: string; repo: string; branch: string; base: string; pr: number | null; created_at: number; pr_state: "merged" | "closed" | null };
 
 const fromRow = (row: Row): SessionRecord => ({
 	conversationId: row.conversation_id,
@@ -47,6 +50,7 @@ const fromRow = (row: Row): SessionRecord => ({
 	base: row.base,
 	...(row.pr === null ? {} : { pr: row.pr }),
 	createdAt: row.created_at,
+	...(row.pr_state === null ? {} : { ended: row.pr_state }),
 });
 
 /** Live sessions only: a deleted one's row waits for the purge, and its branch is free again. */
@@ -78,6 +82,8 @@ export class Sessions {
 		private readonly now: () => number = Date.now,
 	) {
 		storage.sql.exec(SCHEMA);
+		const columns = storage.sql.exec<{ name: string }>("PRAGMA table_info(pt_sessions)").toArray();
+		if (!columns.some((column) => column.name === "pr_state")) storage.sql.exec("ALTER TABLE pt_sessions ADD COLUMN pr_state TEXT");
 	}
 
 	private sql<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]) {
@@ -125,8 +131,14 @@ export class Sessions {
 		this.sql("UPDATE pt_sessions SET branch = ? WHERE conversation_id = ?", branch, conversationId);
 	}
 
+	/** A different PR than before starts over: the old one's end says nothing about it. */
 	setPr(conversationId: number, pr: number): void {
-		this.sql("UPDATE pt_sessions SET pr = ? WHERE conversation_id = ?", pr, conversationId);
+		this.sql("UPDATE pt_sessions SET pr_state = CASE WHEN pr IS ? THEN pr_state END, pr = ? WHERE conversation_id = ?", pr, pr, conversationId);
+	}
+
+	/** A PR was merged or closed (or, with none, is open again): its sessions keep that. */
+	setPrState(repo: string, pr: number, state: "merged" | "closed" | undefined): void {
+		this.sql("UPDATE pt_sessions SET pr_state = ? WHERE lower(repo) = lower(?) AND pr = ? AND pr_state IS NOT ?", state ?? null, repo, pr, state ?? null);
 	}
 
 	/**

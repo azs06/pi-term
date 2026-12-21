@@ -622,6 +622,27 @@ describe("session helpers", () => {
 			expect(sessions.newBranch("me/app", "!!!")).toBe("pi/session");
 		});
 	});
+
+	it("keeps how its PR ended, until it has another one or that one is reopened", async () => {
+		const stub = agent("sessions-pr-state");
+		await inside(stub, (_instance, state) => {
+			// A table from before pr_state gets the column.
+			state.storage.sql.exec("DROP TABLE IF EXISTS pt_sessions");
+			state.storage.sql.exec("CREATE TABLE pt_sessions (conversation_id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, repo TEXT NOT NULL, branch TEXT NOT NULL, base TEXT NOT NULL, pr INTEGER, created_at INTEGER NOT NULL)");
+			const sessions = new Sessions(state.storage);
+			sessions.add({ conversationId: 90, projectId: "p", repo: "Me/App", branch: "pi/x", base: "main", pr: 5 });
+			sessions.setPrState("me/app", 5, "merged");
+			expect(sessions.get(90)?.ended).toBe("merged");
+			sessions.setPr(90, 5);
+			expect(sessions.get(90)?.ended).toBe("merged");
+			sessions.setPrState("me/app", 5, undefined);
+			expect(sessions.get(90)?.ended).toBeUndefined();
+			sessions.setPrState("me/app", 5, "closed");
+			sessions.setPr(90, 6);
+			expect(sessions.get(90)).toMatchObject({ pr: 6 });
+			expect(sessions.get(90)?.ended).toBeUndefined();
+		});
+	});
 });
 
 /** Every conversation's next answer: a session's says it works, Main's come from `main` in order. */
