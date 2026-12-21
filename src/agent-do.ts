@@ -4265,7 +4265,9 @@ export class AgentDO extends DurableObject<Env> {
 		await this.scoutTurnCheck(current, fields.extensions);
 		// Marked first (`agentScoutKey`), so an edit cut short leaves it held.
 		if (this.scout(fields.extensions)) this.ctx.storage.kv.put(agentScoutKey(current.conversationId), true);
-		const record = this.agents.update(id, fields);
+		const updated = this.agents.update(id, fields);
+		// Raising a limit (or setting it to none) lifts a cap pause at once, before schedules resume and summaries broadcast.
+		const record = this.agentCaps.current(updated);
 		// The user's brief with it, stored as Main's set_brief stores one (dated now, its request to Main done); text the
 		// client says is Main's, or that Main wrote for a proposal still kept, stays Main's.
 		if (brief !== undefined) this.setBrief(id, brief, fields.briefByMain === true || this.drafts.mainWrote(brief) ? "main" : "user");

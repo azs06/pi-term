@@ -168,12 +168,13 @@ describe("one Save for both tabs", () => {
 	});
 
 	it("handles $0 / 0-run caps vs null limits, over-limit independence, >12 runs bar, and pending/failed grants", async () => {
-		saved = record({ dailyUsd: 0, runsPerDay: 0, today: { usd: 0, runs: 0, overLimit: false }, extensions: [] });
+		saved = record({ dailyUsd: 0, runsPerDay: 0, today: { usd: 0, runs: 0, overLimit: true }, extensions: [] });
 		queryClient.setQueryData(agentsQuery.queryKey, { agents: [saved], offered: ["web"], plugins: [], connectors: [] } as never);
 		await openAgentSheet({ mode: "settings", agentId: "x" });
 		const zeroHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: queryClient }, createElement(ProfileTab, { sheet: sheetStore.getState().sheet!, onOpenConfigure: () => {} })));
 		expect(zeroHtml).toContain("/ $0.00");
-		expect(zeroHtml).toContain("0 of 0");
+		expect(zeroHtml).toContain("0 of 0 · Over limit");
+		expect(zeroHtml).toContain('data-tone="danger"');
 		expect(zeroHtml).not.toContain("No limit");
 		expect(zeroHtml).not.toContain("agent-pips");
 		expect(zeroHtml).toContain(">None<");

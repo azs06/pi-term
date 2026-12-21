@@ -2634,6 +2634,28 @@ export function holdsChat(approval, chat) {
 }
 
 /**
+ * Which daily limit an agent has reached today, if any: "budget" (spend only), "runs" (autonomous runs only),
+ * "both" (both limits), or undefined (neither). Recomputed from the agent's limits and today's totals so raising a
+ * limit clears the state immediately; falls back to `today.overLimit` when a caller omits the limits.
+ * @param {{ dailyUsd?: number | null, runsPerDay?: number | null, today?: { usd?: number, runs?: number, overLimit?: boolean } } | undefined} agent
+ * @returns {"budget" | "runs" | "both" | undefined}
+ */
+export function agentOverLimit(agent) {
+	if (!agent?.today) return undefined;
+	const hasUsd = typeof agent.dailyUsd === "number";
+	const hasRuns = typeof agent.runsPerDay === "number";
+	if (hasUsd || hasRuns || agent.dailyUsd === null || agent.runsPerDay === null) {
+		const usdOver = hasUsd && (agent.today.usd ?? 0) >= agent.dailyUsd;
+		const runsOver = hasRuns && (agent.today.runs ?? 0) >= agent.runsPerDay;
+		if (usdOver && runsOver) return "both";
+		if (usdOver) return "budget";
+		if (runsOver) return "runs";
+		return undefined;
+	}
+	return agent.today.overLimit ? "both" : undefined;
+}
+
+/**
  * What a row's small glyph says, the one that matters most first: an approval waiting for the user (the only one they
  * can act on), paused, or over today's limit. None for an agent running as usual.
  * @param {Summary} row
@@ -2643,7 +2665,7 @@ export function holdsChat(approval, chat) {
 export function agentState(row, approvals = []) {
 	if (approvals.some((a) => holdsChat(a, { id: row.id, agentId: row.agent?.id }))) return "approval";
 	if (row.agent?.paused) return "paused";
-	if (row.agent?.today?.overLimit) return "over";
+	if (agentOverLimit(row.agent)) return "over";
 	return undefined;
 }
 
@@ -2713,7 +2735,13 @@ export function agentToday(agent) {
  * @param {string} name
  */
 export function agentComposerHint(agent, name) {
-	if (agent?.today?.overLimit) return "Over today's limit · runs only when you send";
+	const over = agentOverLimit(agent);
+	if (over === "runs") {
+		const runs = typeof agent?.runsPerDay === "number" ? ` (${agent.today?.runs ?? 0} of ${agent.runsPerDay})` : "";
+		return `Daily run limit reached${runs} · runs only when you send`;
+	}
+	if (over === "budget") return "Over today's budget · runs only when you send";
+	if (over) return "Over today's limit · runs only when you send";
 	if (agent?.paused) return "Paused · runs only when you send";
 	return `Message ${name}`;
 }

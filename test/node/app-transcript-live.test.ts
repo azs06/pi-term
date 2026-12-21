@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentState, holdsChat } from "../../public/app/state.js";
 import type { Approval } from "../../public/app/store/types.ts";
-import { agentRunState, emptyTitle, faceExpression, failureReason, groupLabel, mainRun, mainWaiting, notesToggle, openCard, outputParts, ranOnLabel, RUN_FACE, RUN_TONE, RUN_WORDS, runState, shellCursor, shortTime, shownParts, summaryParts, thinkingFolds, toolState, traceSummary, turnTraces, waitingOnYou, withoutRanOn } from "../../public/app/ui/transcript/live.ts";
+import { agentRunState, emptyTitle, faceExpression, failureReason, groupLabel, mainRun, mainWaiting, notesToggle, openCard, outputParts, ranOnLabel, RUN_FACE, RUN_TONE, RUN_WORDS, runState, runWords, shellCursor, shortTime, shownParts, summaryParts, thinkingFolds, toolState, traceSummary, turnTraces, waitingOnYou, withoutRanOn } from "../../public/app/ui/transcript/live.ts";
 
 it("tells a call's states apart: starting, running, waiting on the user, done, failed", () => {
 	expect(toolState("pending", false, false)).toBe("starting");
@@ -325,8 +325,14 @@ describe("an agent's face follows its state, as its dot and words do", () => {
 		expect(agentRunState({ ...scout, paused: true }, true, true)).toBe("waiting");
 		expect(agentRunState({ ...scout, paused: true }, false, false)).toBe("paused");
 		expect(agentRunState({ ...scout, today: { overLimit: true } }, false, false)).toBe("over");
+		expect(agentRunState({ ...scout, dailyUsd: 0.5, runsPerDay: 24, today: { usd: 0.09, runs: 1, overLimit: true } }, false, false)).toBeUndefined();
+		expect(agentRunState({ ...scout, dailyUsd: 0.5, runsPerDay: 24, today: { usd: 0.09, runs: 24, overLimit: true } }, false, false)).toBe("over");
 		expect(agentRunState({ ...scout, lastRun: { outcome: "failed" } }, false, false)).toBe("failed");
 		expect(agentRunState(undefined, false, false)).toBeUndefined();
+		expect(runWords("over", undefined, "budget")).toBe("Over today's budget");
+		expect(runWords("over", undefined, "runs")).toBe("Daily run limit reached");
+		expect(runWords("over", undefined, "both")).toBe("Over today's limit");
+		expect(runWords("over")).toBe("Over today's limit");
 	});
 });
 

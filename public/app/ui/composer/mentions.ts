@@ -2,18 +2,21 @@
  * Agents get the message in their own chats (src/agents/mentions.ts); chats, projects, artifacts and files are
  * named to the model by a line under the message (state.js `tagLine`), as attached files are.
  */
-import { mainLabel, type SummaryAgent } from "../../state.js";
+import { agentOverLimit, mainLabel, type SummaryAgent } from "../../state.js";
 import type { Mention, Tile } from "../../store/types.ts";
 import type { DotTone } from "../common/dots.ts";
 import type { FaceExpression } from "../common/faces.ts";
 import { RUN_FACE, RUN_TONE, type RunState, runWords } from "../transcript/live.ts";
 
-export function agentCandidate(agent: Pick<SummaryAgent, "id" | "name" | "avatar" | "color" | "face" | "paused" | "pausedReason">, run: RunState | undefined): Candidate {
+export function agentCandidate(
+	agent: Pick<SummaryAgent, "id" | "name" | "avatar" | "color" | "face" | "paused" | "pausedReason"> & Partial<Pick<SummaryAgent, "dailyUsd" | "runsPerDay" | "today">>,
+	run: RunState | undefined,
+): Candidate {
 	return {
 		key: `agent:${agent.id}`,
 		section: "Agents",
 		label: agent.name,
-		...(run && { detail: runWords(run, agent.pausedReason), tone: RUN_TONE[run], expression: RUN_FACE[run] }),
+		...(run && { detail: runWords(run, agent.pausedReason, agentOverLimit(agent)), tone: RUN_TONE[run], expression: RUN_FACE[run] }),
 		tile: { name: agent.name, avatar: agent.avatar, ...(agent.color && { color: agent.color }), ...(agent.face && { face: agent.face }) },
 		mention: { kind: "agent", id: agent.id, label: agent.name },
 	};

@@ -16,8 +16,7 @@ import { useMainName, useMainRun, useMainTile } from "./main.ts";
 export function budgetOver(details: SummaryAgent | undefined): boolean {
 	if (!details || details.paused) return false;
 	const usd = details.today?.usd ?? 0;
-	if (typeof details.dailyUsd === "number" && details.dailyUsd > 0) return usd >= details.dailyUsd;
-	return details.dailyUsd === 0 && usd > 0;
+	return typeof details.dailyUsd === "number" && usd >= details.dailyUsd;
 }
 
 export function BarAgent({ compact = false }: { compact?: boolean }) {

@@ -24,8 +24,8 @@ describe("budgetOver", () => {
 		expect(budgetOver(agent({ today: { usd: 0.75, runs: 1, overLimit: true } }))).toBe(true);
 	});
 
-	it("handles dailyUsd === 0", () => {
-		expect(budgetOver(agent({ dailyUsd: 0, today: { usd: 0, runs: 0, overLimit: true } }))).toBe(false);
+	it("handles dailyUsd === 0 matching server enforcement", () => {
+		expect(budgetOver(agent({ dailyUsd: 0, today: { usd: 0, runs: 0, overLimit: true } }))).toBe(true);
 		expect(budgetOver(agent({ dailyUsd: 0, today: { usd: 0.01, runs: 1, overLimit: true } }))).toBe(true);
 	});
 

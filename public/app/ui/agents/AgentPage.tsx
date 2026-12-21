@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
-import { agentPageHash, agentRows, chatHash, MAIN_CONVERSATION, pageIdentity, type SummaryAgent } from "../../state.js";
+import { agentOverLimit, agentPageHash, agentRows, chatHash, MAIN_CONVERSATION, pageIdentity, type SummaryAgent } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { toast } from "../../lib/toast.ts";
 import { goToChat } from "../../store/chat.ts";
@@ -244,7 +244,7 @@ function AgentHead({ sheet }: { sheet: Sheet }) {
 	const state = useMemo(() => agentRows(summaries, approvals).find((r) => r.agent?.id === sheet.id)?.state, [summaries, approvals, sheet.id]);
 	const agent = row?.agent as SummaryAgent | undefined;
 	const run = row ? rowRun({ busy: row.busy, state, agent }) : undefined;
-	const words = runWords(run, agent?.pausedReason);
+	const words = runWords(run, agent?.pausedReason, agentOverLimit(agent));
 	const paused = record?.status === "paused";
 	const scheduled = Boolean(record?.schedule && !paused && !run);
 	const id = sheet.id ?? "";
