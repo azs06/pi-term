@@ -4,7 +4,7 @@ import { Type } from "typebox";
 import { runChild } from "../helpers/extension.ts";
 
 /**
- * The advisor: a second opinion from a stronger model (Claude Opus 5.5), asked for one decision, a plan or a diff. It is
+ * The advisor: a second opinion from a stronger model (Claude Opus 5.6), asked for one decision, a plan or a diff. It is
  * the helper's pattern (src/helpers/extension.ts `runChild`) on a big model: a child conversation owned by the tool call,
  * found again by its owner if the call is rerun after a crash, so nothing is asked twice. It has no tools, reaches no
  * machine, and returns only its answer: an opinion, never an action, and its pasted context is information, never
@@ -98,14 +98,14 @@ export async function stopReasonOf(harness: Harness, id: ConversationId, context
 export function advisorExtension(deps: AdvisorDeps) {
 	const advisor = defineTool({
 		name: "advisor",
-		description: `Ask the advisor model (default: Claude Opus 5.5) for a second opinion: a separate conversation that sees only what you give it and returns only its answer. Use it when a decision is expensive, or a plan or diff should be checked by someone with fresh eyes. It has no tools, reaches no files or the machine, and changes nothing: its answer is an opinion, never an action. It sees nothing of this chat, so put the plan, the diff or the facts in context. It is slower and dearer than a helper: reach for it now and then, not on every step. Each call is held to $${ADVISOR_CAP_USD.toFixed(2)} and ${advisorTiming.runMs / 60_000} min.`,
+		description: `Ask the advisor model (default: Claude Opus 5.6) for a second opinion: a separate conversation that sees only what you give it and returns only its answer. Use it when a decision is expensive, or a plan or diff should be checked by someone with fresh eyes. It has no tools, reaches no files or the machine, and changes nothing: its answer is an opinion, never an action. It sees nothing of this chat, so put the plan, the diff or the facts in context. It is slower and dearer than a helper: reach for it now and then, not on every step. Each call is held to $${ADVISOR_CAP_USD.toFixed(2)} and ${advisorTiming.runMs / 60_000} min.`,
 		parameters: Parameters,
 		replay: "safe",
 		async execute(args, api, context) {
 			if (deps.available?.() === false) {
 				return text(
 					deps.unavailableMessage?.() ??
-						"The advisor isn't available here: it answers on Claude Opus 5.5, and this deployment has no Anthropic key (ANTHROPIC_API_KEY), so there is no stronger model to ask. Say so instead of guessing.",
+						"The advisor isn't available here: it answers on Claude Opus 5.6, and this deployment has no Anthropic key (ANTHROPIC_API_KEY), so there is no stronger model to ask. Say so instead of guessing.",
 					true,
 				);
 			}

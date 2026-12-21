@@ -20,7 +20,7 @@ const advice = fauxProvider({
 const anthropicFaux = fauxProvider({
 	provider: "anthropic",
 	models: [
-		{ id: "claude-sonnet-5-5", cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 }, maxTokens: 128_000 },
+		{ id: "claude-sonnet-5-6", cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 }, maxTokens: 128_000 },
 		{ id: "claude-fable-5", cost: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 }, maxTokens: 128_000 },
 		{ id: "claude-too-pricey", cost: { input: 30, output: 180, cacheRead: 0, cacheWrite: 0 }, maxTokens: 128_000 },
 	],
@@ -309,18 +309,18 @@ describe("the advisor", () => {
 	});
 
 	it("resolves the advisor model in the registry the Worker builds, its output held to what the cap buys", () => {
-		expect(ADVISOR_MODEL).toEqual({ provider: "anthropic", modelId: "claude-opus-5-5" });
+		expect(ADVISOR_MODEL).toEqual({ provider: "anthropic", modelId: "claude-opus-5-6" });
 		const { models, advisorModel: wanted } = workerDeps({ ANTHROPIC_API_KEY: "sk-test" } as unknown as Parameters<typeof workerDeps>[0]);
 		expect(wanted).toEqual(ADVISOR_MODEL);
 		const model = models.getModel(ADVISOR_MODEL.provider, ADVISOR_MODEL.modelId)!;
-		expect(model.name).toBe("Claude Opus 5.5");
+		expect(model.name).toBe("Claude Opus 5.6");
 		expect(model.maxTokens).toBe(advisorMaxTokens(model.cost));
 		// The longest brief (BRIEF_CHARS_PER_TOKEN, written to the cache) and a reply of that length together stay within the cap.
 		const briefTokens = Math.ceil((ADVISOR_INSTRUCTIONS.length + 8000 + 60_000) / BRIEF_CHARS_PER_TOKEN) + 200;
 		expect(model.cost.cacheWrite).toBeGreaterThan(model.cost.input);
 		expect((briefTokens * model.cost.cacheWrite + model.maxTokens * model.cost.output) / 1e6).toBeLessThanOrEqual(ADVISOR_CAP_USD);
 		expect(model.maxTokens).toBeGreaterThan(16_000);
-		expect(models.getModel("anthropic", "claude-sonnet-5-5")?.maxTokens).toBe(128_000);
+		expect(models.getModel("anthropic", "claude-sonnet-5-6")?.maxTokens).toBe(128_000);
 		expect(workerDeps({} as unknown as Parameters<typeof workerDeps>[0]).advisorModel).toBeUndefined();
 	});
 
@@ -351,10 +351,10 @@ describe("the advisor", () => {
 		expect(initial.body.choices.some((c: { value: string }) => c.value === "anthropic/claude-fable-5")).toBe(false);
 		expect(initial.body.choices.some((c: { value: string }) => c.value === "anthropic/claude-too-pricey")).toBe(false);
 
-		// Change the advisor model to anthropic/claude-sonnet-5-5 and verify the next advisor call uses it.
-		const changed = await call(stub, "/advisor-model", "PUT", { model: { provider: "anthropic", modelId: "claude-sonnet-5-5" } });
+		// Change the advisor model to anthropic/claude-sonnet-5-6 and verify the next advisor call uses it.
+		const changed = await call(stub, "/advisor-model", "PUT", { model: { provider: "anthropic", modelId: "claude-sonnet-5-6" } });
 		expect(changed.status).toBe(200);
-		expect(changed.body.model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-5-5" });
+		expect(changed.body.model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-5-6" });
 		expect(changed.body.custom).toBe(true);
 		expect(changed.body.available).toBe(true);
 
@@ -367,17 +367,17 @@ describe("the advisor", () => {
 			return {
 				model: found?.agent.model,
 				// The shared registry model keeps its full maxTokens for regular chats.
-				registryMaxTokens: instance.registry.getModel("anthropic", "claude-sonnet-5-5")?.maxTokens,
+				registryMaxTokens: instance.registry.getModel("anthropic", "claude-sonnet-5-6")?.maxTokens,
 			};
 		});
-		expect(child.model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-5-5" });
+		expect(child.model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-5-6" });
 		expect(child.registryMaxTokens).toBe(128_000);
 
 		// Persists across Durable Object restarts.
 		await abortAllDurableObjects();
 		const reloaded = agent("advisor-settings");
 		const afterRestart = await call(reloaded, "/advisor-model");
-		expect(afterRestart.body.model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-5-5" });
+		expect(afterRestart.body.model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-5-6" });
 		expect(afterRestart.body.custom).toBe(true);
 
 		// Selecting the default model clears the override cleanly.
@@ -387,7 +387,7 @@ describe("the advisor", () => {
 		expect(backToDefault.body.model).toEqual({ provider: "advice", modelId: "opus" });
 
 		// Setting custom again and resetting via DELETE /advisor-model works too.
-		await call(reloaded, "/advisor-model", "PUT", { model: { provider: "anthropic", modelId: "claude-sonnet-5-5" } });
+		await call(reloaded, "/advisor-model", "PUT", { model: { provider: "anthropic", modelId: "claude-sonnet-5-6" } });
 		const reset = await call(reloaded, "/advisor-model", "DELETE");
 		expect(reset.status).toBe(200);
 		expect(reset.body.custom).toBe(false);
@@ -404,7 +404,7 @@ describe("the advisor", () => {
 			models.setProvider(anthropicFaux.provider);
 			const origStreamSimple = models.streamSimple.bind(models);
 			models.streamSimple = ((model, context, options) => {
-				if (model.provider === "anthropic" && model.id === "claude-sonnet-5-5") capturedMaxTokens = options?.maxTokens;
+				if (model.provider === "anthropic" && model.id === "claude-sonnet-5-6") capturedMaxTokens = options?.maxTokens;
 				return origStreamSimple(model, context, options);
 			}) as typeof models.streamSimple;
 			return { models, model: { provider: "faux", modelId: "tools" }, jobModel: { provider: "faux", modelId: "tools" } };
@@ -416,7 +416,7 @@ describe("the advisor", () => {
 		expect(before.body.defaultModel).toBeNull();
 		expect(before.body.available).toBe(false);
 
-		const saved = await call(stub, "/advisor-model", "PUT", { model: { provider: "anthropic", modelId: "claude-sonnet-5-5" } });
+		const saved = await call(stub, "/advisor-model", "PUT", { model: { provider: "anthropic", modelId: "claude-sonnet-5-6" } });
 		expect(saved.status).toBe(200);
 		expect(saved.body.available).toBe(true);
 		expect(saved.body.custom).toBe(true);
@@ -452,7 +452,7 @@ describe("the advisor", () => {
 			models.setProvider(anthropicFaux.provider);
 			const origStreamSimple = models.streamSimple.bind(models);
 			models.streamSimple = ((model, context, options) => {
-				if (model.provider === "anthropic" && model.id === "claude-sonnet-5-5") {
+				if (model.provider === "anthropic" && model.id === "claude-sonnet-5-6") {
 					fallbackCap = { modelMaxTokens: model.maxTokens, optionMaxTokens: options?.maxTokens };
 				}
 				return origStreamSimple(model, context, options);
@@ -460,7 +460,7 @@ describe("the advisor", () => {
 			return {
 				models,
 				model: { provider: "faux", modelId: "tools" },
-				fallbacks: [{ provider: "anthropic", modelId: "claude-sonnet-5-5" }],
+				fallbacks: [{ provider: "anthropic", modelId: "claude-sonnet-5-6" }],
 				jobModel: { provider: "faux", modelId: "tools" },
 				advisorModel: { provider: "advice", modelId: "opus" },
 			};
@@ -468,7 +468,7 @@ describe("the advisor", () => {
 
 		const stub = agent("advisor-relay-fallback-cap");
 		// GPT-6 Luna ($0.1/$0.5, 128k output) allows 128,000 tokens under ADVISOR_CAP_USD; with no Mac connected,
-		// relayProvider falls back to Claude Sonnet 5.5 ($2/$10, cacheWrite $2.5), which MUST be capped to Sonnet's limit.
+		// relayProvider falls back to Claude Sonnet 5.6 ($2/$10, cacheWrite $2.5), which MUST be capped to Sonnet's limit.
 		const saved = await call(stub, "/advisor-model", "PUT", { model: { provider: "openai", modelId: "gpt-6-luna" } });
 		expect(saved.status).toBe(200);
 

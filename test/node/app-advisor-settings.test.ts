@@ -41,7 +41,7 @@ describe("advisorModelOptions and parseAdvisorSelection", () => {
 			{ model: null, custom: false, defaultModel: null, available: false, choices: [baseChoices[3]] },
 			() => "via Mac",
 		);
-		expect(options[0]).toMatchObject({ value: "", label: "Claude Opus 5.5 (Default · unavailable)" });
+		expect(options[0]).toMatchObject({ value: "", label: "Claude Opus 5.6 (Default · unavailable)" });
 		expect(options[1]).toMatchObject({ value: "google/gemini-4-neon", label: "Gemini 4 Neon" });
 	});
 

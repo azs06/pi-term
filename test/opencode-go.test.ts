@@ -34,14 +34,14 @@ it("answers a relayed model that can't with Go's Flash before DeepSeek's own, on
 	expect(workerDeps({}).fallbacks).toEqual([FALLBACK_MODEL]);
 	expect(workerDeps({ OPENCODE_API_KEY: "go-test" })).toMatchObject({ fallbacks: [GO_FALLBACK_MODEL, FALLBACK_MODEL], jobModel: GO_FALLBACK_MODEL });
 	const both = workerDeps({ OPENCODE_API_KEY: "go-test", ANTHROPIC_API_KEY: "sk-ant-test" });
-	expect(both.fallbacks).toEqual([{ provider: "anthropic", modelId: "claude-sonnet-5-5" }, GO_FALLBACK_MODEL, FALLBACK_MODEL]);
+	expect(both.fallbacks).toEqual([{ provider: "anthropic", modelId: "claude-sonnet-5-6" }, GO_FALLBACK_MODEL, FALLBACK_MODEL]);
 	expect(both.jobModel).toEqual(JOB_MODEL);
 });
 
 it("starts a new chat or agent on a model the Worker's own keys answer, never a relayed one", () => {
 	expect(workerDeps({}).model).toEqual(FALLBACK_MODEL);
 	expect(workerDeps({ OPENCODE_API_KEY: "go-test" }).model).toEqual(GO_FALLBACK_MODEL);
-	expect(workerDeps({ OPENCODE_API_KEY: "go-test", ANTHROPIC_API_KEY: "sk-ant-test" }).model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-5-5" });
+	expect(workerDeps({ OPENCODE_API_KEY: "go-test", ANTHROPIC_API_KEY: "sk-ant-test" }).model).toEqual({ provider: "anthropic", modelId: "claude-sonnet-5-6" });
 });
 
 it("keeps memory's compactor on DeepSeek's own key while it is set, and on Go's Flash with a session id without it", () => {

@@ -23,7 +23,7 @@ it("leaves a view that has not folded yet, other first messages, and requests wi
 
 it("puts it where Anthropic gets it: the request pi-ai builds for a folded view", async () => {
 	const provider = claudeProvider();
-	const model = provider.getModels().find((m) => m.id === "claude-sonnet-5-5")!;
+	const model = provider.getModels().find((m) => m.id === "claude-sonnet-5-6")!;
 	let body: { system: unknown[]; tools: unknown[]; messages: { content: { text?: string; cache_control?: object }[] }[] } | undefined;
 	const fetch = (async (_url: string, init: RequestInit) => {
 		body = JSON.parse(String(init.body));
@@ -73,4 +73,24 @@ it("keeps pi-term's own Haiku 5.5 in place of pi-ai's: thinking as before, and o
 	expect(await sent(undefined)).toEqual({ thinking: undefined, effort: undefined });
 	expect(await sent("xhigh")).toMatchObject({ thinking: { type: "adaptive" }, effort: "high" });
 	expect(await sent("low")).toMatchObject({ thinking: { type: "adaptive" }, effort: "low" });
+});
+
+it("exposes Claude Sonnet 5.6 and Opus 5.6 with their pricing, limits, and outputLimits", () => {
+	const provider = claudeProvider({ "claude-opus-5-6": () => 16_000 });
+	const sonnet = provider.getModels().find((m) => m.id === "claude-sonnet-5-6");
+	const opus = provider.getModels().find((m) => m.id === "claude-opus-5-6");
+	expect(sonnet).toMatchObject({
+		id: "claude-sonnet-5-6",
+		name: "Claude Sonnet 5.6",
+		contextWindow: 1_000_000,
+		maxTokens: 128_000,
+		cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+	});
+	expect(opus).toMatchObject({
+		id: "claude-opus-5-6",
+		name: "Claude Opus 5.6",
+		contextWindow: 1_000_000,
+		maxTokens: 16_000,
+		cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+	});
 });
