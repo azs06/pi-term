@@ -198,4 +198,85 @@ describe("Transcript card dates in the DOM", () => {
 			receive({ type: "opened", conversationId: 1, kind: "main", title: "" }, { sync: true });
 		});
 	});
+
+	it("renders messages from Main and other agents in an agent chat as full report cards with avatar, time, and Open chat link", () => {
+		const at = new Date(2026, 10, 23, 18, 10).getTime();
+		location.hash = "#c/9";
+		receive(
+			{
+				type: "summaries",
+				list: [
+					{ id: 1, kind: "main", title: "", name: "Main", face: "pip", updatedAt: at, pinned: false, busy: false },
+					{ id: 8, kind: "agent", title: "Scout", updatedAt: at, pinned: false, busy: false, agent: { id: "a1scout", name: "Scout", avatar: "🔭", color: "blue", paused: false } },
+					{ id: 9, kind: "agent", title: "Factory Growth", updatedAt: at, pinned: false, busy: false, agent: { id: "a9fg", name: "Factory Growth", avatar: "📈", color: "green", paused: false } },
+				],
+			},
+			{ sync: true },
+		);
+		receive({ type: "opened", conversationId: 9, kind: "agent", title: "Factory Growth" }, { sync: true });
+		receive(
+			{
+				type: "snapshot",
+				conversationId: 9,
+				snapshot: {
+					entries: [
+						{
+							id: 40,
+							kind: "pi.user",
+							model: [{ role: "user", content: [{ type: "text", text: "[Message from agent Main (main), not from the user · ref 1:t1]\n\nDrafted the page." }], timestamp: at }],
+						},
+						{
+							id: 41,
+							kind: "pt.mention-answer",
+							data: { name: "Scout", agentId: "a1scout", text: "Found **two** posts.", at: at + 60_000 },
+						},
+						{
+							id: 42,
+							kind: "pi.user",
+							model: [{ role: "user", content: [{ type: "text", text: "[Message from agent Factory Growth (a9fg), not from the user · ref 9:t2]\n\nSelf note." }], timestamp: at + 120_000 }],
+						},
+					],
+				},
+			},
+			{ sync: true },
+		);
+
+		act(() => {
+			root.render(createElement("ol", null, createElement(Row, { id: "40" }), createElement(Row, { id: "41" }), createElement(Row, { id: "42" })));
+		});
+
+		const rows = [...host.querySelectorAll(".item.agent-message")];
+		expect(rows).toHaveLength(3);
+
+		const mainCard = rows[0]?.querySelector(".report-card");
+		expect(mainCard).not.toBeNull();
+		expect(mainCard?.querySelector(".report-title")?.textContent).toBe("From Main");
+		expect(mainCard?.querySelector(".report-tile")?.getAttribute("data-face")).toBe("pip");
+		expect(mainCard?.querySelector(".report-meta time.card-when")?.getAttribute("dateTime")).toBe(new Date(at).toISOString());
+		const mainOpen = mainCard?.querySelector<HTMLAnchorElement>("a.report-open");
+		expect(mainOpen?.getAttribute("href")).toBe("#agent");
+		expect(mainOpen?.hasAttribute("hidden")).toBe(false);
+		expect(mainCard?.querySelector(".report-body")?.textContent?.trim()).toBe("Drafted the page.");
+
+		const scoutCard = rows[1]?.querySelector(".report-card");
+		expect(scoutCard?.querySelector(".report-title")?.textContent).toBe("Scout answered");
+		expect(scoutCard?.querySelector("a.report-open")?.getAttribute("href")).toBe("#c/8");
+		expect(scoutCard?.querySelector(".report-body strong")?.textContent).toBe("two");
+
+		// A card whose sender is the focused chat hides Open chat and is not marked openable.
+		const selfCard = rows[2]?.querySelector(".report-card");
+		expect(selfCard?.querySelector(".report-head")?.hasAttribute("data-openable")).toBe(false);
+		expect(selfCard?.querySelector("a.report-open")?.hasAttribute("hidden")).toBe(true);
+
+		// Clicking Open chat on Main's card navigates via goToChat without leaving #agent in the URL.
+		act(() => {
+			mainOpen?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+		});
+		expect(location.hash).toBe("");
+
+		act(() => {
+			receive({ type: "summaries", list: [] }, { sync: true });
+			receive({ type: "opened", conversationId: 1, kind: "main", title: "" }, { sync: true });
+		});
+	});
 });

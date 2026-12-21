@@ -500,8 +500,8 @@ export function transcript(state) {
 			// An agent's message to Main, its answer as often as not: a card with its tile, its words and its chips.
 			items.push({ kind: "report", id: entry.id, ...reportOf(sent, reports.get(sent.ref)), ...(typeof message?.timestamp === "number" && { at: message.timestamp }) });
 		} else if (sent !== undefined) {
-			// A message from another agent or Main (src/agents/messages.ts): theirs, not the user's, so "from <name>".
-			items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text });
+			// A message from another agent or Main (src/agents/messages.ts): theirs, not the user's, as a card.
+			items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text, ...(typeof message?.timestamp === "number" && { at: message.timestamp }) });
 		} else if (entry.kind === "pi.user" && briefRequestFor(userText(message)) !== undefined) {
 			// pi-term asking Main for an agent's brief (src/agent-do.ts requestBrief): not the user's words, so a folded card.
 			const text = userText(message);
@@ -524,7 +524,7 @@ export function transcript(state) {
 			const sent = { name: String(entry.data.name ?? "Agent"), id: String(entry.data.agentId ?? ""), text: entry.data.text };
 			const at = typeof entry.data.at === "number" ? entry.data.at : typeof message?.timestamp === "number" ? message.timestamp : undefined;
 			if (main) items.push({ kind: "report", id: entry.id, ...reportOf(sent, { answers: true }), ...(at !== undefined && { at }) });
-			else items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text });
+			else items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text, answers: true, ...(at !== undefined && { at }) });
 		}
 		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false, answering, state);
 		else if (entry.kind === "pi.tool-result" && message) {
@@ -601,7 +601,12 @@ function reportOf(sent, report) {
  */
 function followAgents(items, summaries) {
 	items.forEach((item, index) => {
-		if ((item.kind !== "agent-ask" && item.kind !== "report") || item.agentId === undefined) return;
+		if ((item.kind !== "agent-ask" && item.kind !== "report" && item.kind !== "agent-message") || item.agentId === undefined) return;
+		if (item.kind === "agent-message" && item.agentId === "main") {
+			const row = summaries.find((each) => each.kind === "main");
+			if (row) Object.assign(item, { name: mainName(summaries), chat: MAIN_CONVERSATION, tile: mainTile(summaries) });
+			return;
+		}
 		const row = summaries.find((each) => each.agent?.id === item.agentId);
 		if (row?.agent) Object.assign(item, { name: row.agent.name, chat: row.id, tile: { name: row.agent.name, avatar: row.agent.avatar, ...(row.agent.color && { color: row.agent.color }), ...(row.agent.face && { face: row.agent.face }) } });
 		if (item.kind !== "agent-ask") return;
