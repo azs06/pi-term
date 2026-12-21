@@ -1327,14 +1327,16 @@
 	white-space: nowrap;
 }
 /* Not beside a pill: there the branch may wrap, and would start its line with the dot. */
-.session-meta .ask-state:first-child + .session-detail::before {
+.item.session:not([data-error="true"]) .session-meta .ask-state:first-child + .session-detail::before {
 	content: "· ";
 }
 /* Why a start failed can be long: all of it shows. */
 .item.session[data-error="true"] .session-meta {
-	align-items: baseline;
+	flex-direction: column;
+	align-items: stretch;
 }
 .item.session[data-error="true"] .session-detail {
+	flex: none;
 	white-space: normal;
 	overflow-wrap: anywhere;
 }
