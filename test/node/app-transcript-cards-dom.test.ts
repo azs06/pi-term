@@ -290,4 +290,24 @@ describe("Transcript card dates in the DOM", () => {
 			receive({ type: "opened", conversationId: 1, kind: "main", title: "" }, { sync: true });
 		});
 	});
+
+	it("redraws a card already on screen when only its handoff's state changes", () => {
+		const frame = (status: string) => ({ type: "handoffs", list: [{ id: "1:t1", from: { id: "main", name: "Main" }, to: { id: "a9fg", name: "Growth" }, status, reached: true, createdAt: 1, updatedAt: 1, deadline: 1 }] });
+		receive({ type: "opened", conversationId: 9, kind: "agent", title: "Growth" }, { sync: true });
+		receive(
+			{ type: "snapshot", conversationId: 9, snapshot: { entries: [{ id: 50, kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text: "[Message from agent Main (main), not from the user · ref 1:t1]\n\nDraft it." }] }] }] } },
+			{ sync: true },
+		);
+		act(() => root.render(createElement("ol", null, createElement(Row, { id: "50" }))));
+		const state = () => host.querySelector(".handoff-state")?.textContent ?? "";
+		expect(state()).toBe("");
+		act(() => void receive(frame("working"), { sync: true }));
+		expect(state()).toContain("working");
+		act(() => void receive(frame("completed"), { sync: true }));
+		expect(state()).toContain("completed");
+		act(() => {
+			receive({ type: "handoffs", list: [] }, { sync: true });
+			receive({ type: "opened", conversationId: 1, kind: "main", title: "" }, { sync: true });
+		});
+	});
 });
