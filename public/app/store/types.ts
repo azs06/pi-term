@@ -74,7 +74,7 @@ export type ReportItem = Base & {
 	tile?: Tile;
 	at?: number;
 };
-export type AgentMessageItem = Base & { kind: "agent-message"; name: string; agentId: string; text: string; ref?: string; handoff?: Handoff; chat?: number; tile?: Tile };
+export type AgentMessageItem = Base & { kind: "agent-message"; name: string; agentId: string; text: string; ref?: string; handoff?: Handoff; answers?: boolean; chat?: number; tile?: Tile; at?: number };
 export type CardItem = Base & { kind: "job" | "ticker" | "capture" | "brief"; title?: string; text: string; at?: number };
 export type LinkCardItem = Base & { kind: "github" | "plugin"; title: string; text: string; url: string; at?: number; event?: string };
 export type LineItem = Base & { kind: "divider" | "notice"; text: string; fallback?: boolean };

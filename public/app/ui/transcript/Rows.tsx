@@ -3,10 +3,11 @@
  * React keeps each row's element, so a <details> the user opened stays open while its row changes.
  */
 import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { agentAskParts, handoffState, askBody, askNotSent, askNotSentBody, askState, briefRequestView, chatHash, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
+import { agentAskParts, askBody, askNotSent, askNotSentBody, askState, briefRequestView, chatHash, handoffState, MAIN_CONVERSATION, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
 import { liveBlocks, type LivePrefix, markdown, markdownGeneration, subscribeMarkdown, syncArtifactLinks } from "../../lib/markdown.ts";
 import { useDayNow } from "../../lib/time.ts";
 import { app } from "../../store/app.ts";
+import { goToChat } from "../../store/chat.ts";
 import { api } from "../../store/queries.ts";
 import { useConv, useLiveConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
 import type {
@@ -21,6 +22,7 @@ import type {
 	ReportItem,
 	SessionItem,
 	ThinkingItem,
+	Tile,
 	ToolItem,
 	ToolsItem,
 	TranscriptItem,
@@ -283,25 +285,6 @@ function tagPieces(text: string, tags: UserItem["tags"]): (string | { kind: stri
 	return out;
 }
 
-/** Quoted: it is another agent's words, which may quote what it read, so its formatting shows and nothing in it is a link */
-function AgentMessage({ item }: { item: AgentMessageItem }) {
-	// Where its handoff stands, here in the chat it was delivered to: working on it, completed, or how it failed.
-	const handed = handoffState(item.handoff);
-	return (
-		<li className="item agent-message" data-handoff={item.handoff?.status}>
-			<span className="from-label">
-				{`from ${item.name}`}
-				{handed && item.handoff?.status !== "accepted" && (
-					<span className="handoff-state" data-tone={handed.tone}>
-						{` · ${handed.label}`}
-					</span>
-				)}
-			</span>
-			<Quoted text={item.text} />
-		</li>
-	);
-}
-
 /** The user's answer to a handoff's card (POST /handoffs/<id>/cancel or /retry); the `handoffs` frame redraws it. */
 function HandoffActions({ item, showDetail }: { item: AgentAskItem; showDetail: boolean }) {
 	const handed = handoffState(item.handoff);
@@ -347,39 +330,84 @@ function HandoffActions({ item, showDetail }: { item: AgentAskItem; showDetail: 
 }
 
 /**
- * Its words are quoted Markdown (common/Quoted.tsx): their formatting shows, and since they quote what it read, only a
- * link to one of its integrations' own hosts is a link.
+ * Card for another agent's or Main's message in a chat: its tile, sender title, time, Open chat link, quoted Markdown
+ * body, and optional source chips. `hosts` is the security boundary for `Quoted`: only links to those hosts stay live,
+ * so omitting `hosts` disables all links in the body.
  */
-function Report({ item }: { item: ReportItem }) {
+function AgentCard({
+	className,
+	name,
+	tile,
+	answers = false,
+	at,
+	chat,
+	text,
+	hosts,
+	sources = [],
+	handoff,
+}: {
+	className: string;
+	name: string;
+	tile?: Tile;
+	answers?: boolean;
+	at?: number;
+	chat?: number;
+	text: string;
+	hosts?: readonly string[];
+	sources?: ReportItem["sources"];
+	/** Where the message's handoff stands (src/agents/handoffs.ts), in the chat it was delivered to. */
+	handoff?: AgentMessageItem["handoff"];
+}) {
+	const handed = handoffState(handoff);
+	const href = chat === undefined ? undefined : chat === MAIN_CONVERSATION ? "#agent" : chatHash(chat);
 	return (
-		<li className="item report">
+		<li className={className} data-handoff={handoff?.status}>
 			<article className="report-card">
 				{/* Its head opens its chat while the agent is there, not only the Open chat link in it. */}
-				<header className="report-head" data-openable={item.chat !== undefined ? "" : undefined} onClick={(event) => openOnTap(event, "report-open")}>
-					<Avatar agent={item.tile ?? { name: item.name }} className="agent-avatar agent-tile report-tile" />
+				<header className="report-head" data-openable={href !== undefined ? "" : undefined} onClick={(event) => openOnTap(event, "report-open")}>
+					<Avatar agent={tile ?? { name }} className="agent-avatar agent-tile report-tile" />
 					<span className="report-title">
-						{item.answers ? (
+						{answers ? (
 							<>
-								<span className="report-name">{item.name}</span> <span className="report-verb">answered</span>
+								<span className="report-name">{name}</span> <span className="report-verb">answered</span>
 							</>
 						) : (
 							<>
-								<span className="report-verb">From</span> <span className="report-name">{item.name}</span>
+								<span className="report-verb">From</span> <span className="report-name">{name}</span>
 							</>
 						)}
 					</span>
 					<span className="report-meta">
-						<CardTime at={item.at} />
-						<a className="report-open" href={item.chat !== undefined ? chatHash(item.chat) : undefined} hidden={item.chat === undefined} aria-label={`Open ${item.name}'s chat`}>
+						{handed && handoff?.status !== "accepted" && (
+							<span className="handoff-state" data-tone={handed.tone}>
+								{handed.label}
+							</span>
+						)}
+						<CardTime at={at} />
+						<a
+							className="report-open"
+							href={href}
+							hidden={href === undefined}
+							aria-label={`Open ${name}'s chat`}
+							onClick={
+								chat === MAIN_CONVERSATION
+									? (event) => {
+											if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+											event.preventDefault();
+											goToChat(MAIN_CONVERSATION);
+										}
+									: undefined
+							}
+						>
 							Open chat
 							<Icon path={CHEVRON_RIGHT_ICON} size={14} />
 						</a>
 					</span>
 				</header>
-				<Quoted className="body report-body" text={item.text} hosts={item.hosts} />
-				{item.sources.length > 0 && (
+				<Quoted className="body report-body" text={text} hosts={hosts} />
+				{sources.length > 0 && (
 					<div className="report-sources">
-						{item.sources.map((source, i) => (
+						{sources.map((source, i) => (
 							<a key={i} className="report-source" href={source.url} target="_blank" rel="noopener noreferrer" title={source.url}>
 								<Icon path={LINK_ICON} size={12} />
 								<span>{[source.source, source.title, source.figure].filter(Boolean).join(" · ")}</span>
@@ -390,6 +418,22 @@ function Report({ item }: { item: ReportItem }) {
 			</article>
 		</li>
 	);
+}
+
+/** Quoted: it is another agent's words, which may quote what it read, so its formatting shows and nothing in it is a link */
+function AgentMessage({ item }: { item: AgentMessageItem }) {
+	const focusId = useConv((c) => c.focusId);
+	const targetChat = item.chat ?? (item.agentId === "main" ? MAIN_CONVERSATION : undefined);
+	const chat = targetChat !== undefined && targetChat !== focusId ? targetChat : undefined;
+	return <AgentCard className="item agent-message" name={item.name} tile={item.tile} answers={item.answers} at={item.at} chat={chat} text={item.text} handoff={item.handoff} />;
+}
+
+/**
+ * Its words are quoted Markdown (common/Quoted.tsx): their formatting shows, and since they quote what it read, only a
+ * link to one of its integrations' own hosts is a link.
+ */
+function Report({ item }: { item: ReportItem }) {
+	return <AgentCard className="item report" name={item.name} tile={item.tile} answers={item.answers} at={item.at} chat={item.chat} text={item.text} hosts={item.hosts} sources={item.sources} />;
 }
 
 /**
