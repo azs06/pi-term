@@ -130,7 +130,7 @@ import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
 import { askOverrides, cachedTools, cacheTools, forgetServer, mcpDestructive, mcpExtension, mcpReadOnly, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
 import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported } from "./mcp/oauth.ts";
-import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS } from "./mcp/store.ts";
+import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS, type ConnectorMention, connectorMentionedIn, REMOVED_CONNECTOR_KEEP_MS, REMOVED_CONNECTORS_KEY, type RemovedConnectors } from "./mcp/store.ts";
 import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { draftKey } from "./drafts.ts";
@@ -3078,7 +3078,89 @@ export class AgentDO extends DurableObject<Env> {
 		const pending = asked !== undefined && asked > (record.briefAt ?? 0) && Date.now() - asked < BRIEF_ASK_MS;
 		// One of pi-term's scouts shows pi-term's brief, which settings can't ask Main to refresh.
 		const fixed = this.fixedBrief(current);
-		return { ...current, ...this.agentRuns(record.id), today: this.agentCaps.today(current), ...(pending ? { briefAskedAt: asked } : {}), ...(fixed === undefined ? {} : { fixedBrief: fixed }) };
+		return { ...current, ...this.agentRuns(record.id), today: this.agentCaps.today(current), ...(pending ? { briefAskedAt: asked } : {}), ...(fixed === undefined ? {} : { fixedBrief: fixed }), ...this.connectorGaps(current) };
+	}
+
+	/**
+	 * What an agent's record still says of connectors that are gone, for its settings: `unavailableConnectors`, names on
+	 * its list with no server now (off MCP_SERVERS, since removing one in Settings takes it off), which it can't use and
+	 * which are shown as such rather than as a healthy tick; and `connectorMentions`, removed connectors its purpose,
+	 * brief or notes still name, for the user to review (those are words, which nothing rewrites).
+	 */
+	private connectorGaps(record: AgentRecord): { readonly unavailableConnectors?: readonly string[]; readonly connectorMentions?: readonly ConnectorMention[] } {
+		const servers = new Set(this.mcpServers().map((server) => server.name));
+		const unavailable = (record.connectors ?? []).filter((name) => !servers.has(name));
+		const removed = Object.keys(this.ctx.storage.kv.get<RemovedConnectors>(REMOVED_CONNECTORS_KEY) ?? {}).filter((name) => !servers.has(name));
+		const mentions = [...new Set([...removed, ...unavailable])].flatMap((name) => {
+			const where = connectorMentionedIn(record, name);
+			return where.length === 0 ? [] : [{ name, in: where }];
+		});
+		return { ...(unavailable.length === 0 ? {} : { unavailableConnectors: unavailable }), ...(mentions.length === 0 ? {} : { connectorMentions: mentions }) };
+	}
+
+	/** The agents a connector's removal would change, and every agent whose words name it. */
+	private connectorDependents(name: string) {
+		const agents = this.agents.list();
+		return {
+			agents: agents
+				.filter((agent) => (agent.connectors ?? []).includes(name))
+				.map((agent) => ({ id: agent.id, name: agent.name, paused: agent.status === "paused", uses: this.agentConnectors(agent).includes(name), mentions: connectorMentionedIn(agent, name) })),
+			references: agents.flatMap((agent) => {
+				const where = connectorMentionedIn(agent, name);
+				return where.length === 0 ? [] : [{ id: agent.id, name: agent.name, in: where }];
+			}),
+		};
+	}
+
+	/**
+	 * What an agent moved from connector `from` to `to` would gain, lose and no longer be asked about, by each one's last
+	 * tool listing: shown before a replacement is applied, so it never widens what an agent may do unseen. `unknown`: one
+	 * of them has no listing yet (Refresh it), so nothing can be said.
+	 */
+	private connectorAccessChange(from: string, to: string) {
+		const kv = this.ctx.storage.kv;
+		const before = cachedTools(kv, from);
+		const after = cachedTools(kv, to);
+		if (before === undefined || after === undefined) return { unknown: true as const, lost: [], gained: [], approval: [] };
+		const view = (server: string, tool: { readonly name: string; readonly readOnly: boolean }) => ({ name: tool.name, readOnly: tool.readOnly, ask: !mcpSkipsApproval(kv, server, tool.name) });
+		const had = new Map(before.map((tool) => [tool.name, view(from, tool)]));
+		const has = new Map(after.map((tool) => [tool.name, view(to, tool)]));
+		return {
+			lost: [...had.values()].filter((tool) => !has.has(tool.name)),
+			gained: [...has.values()].filter((tool) => !had.has(tool.name)),
+			// The same tool by name, asked about before and not after, or the reverse.
+			approval: [...has.values()].flatMap((tool) => {
+				const was = had.get(tool.name);
+				return was === undefined || was.ask === tool.ask ? [] : [{ name: tool.name, askBefore: was.ask, askAfter: tool.ask }];
+			}),
+		};
+	}
+
+	/**
+	 * A connector is gone under `name` (removed, or its name going to a new server): the cards waiting on its tools are
+	 * cancelled for the agents taken off it, and every "always allow" for its tools is revoked, Main's and each agent's,
+	 * so a later server of that name starts with nothing allowed.
+	 */
+	private connectorLeft(name: string, agents: readonly AgentRecord[]): void {
+		if (this.approvals === undefined) return;
+		const its = (key: string | undefined) => key !== undefined && key.startsWith(`mcp:${name}:`);
+		for (const agent of agents) this.approvals.cancelFor(agent.id, (approval) => its(approval.grant?.key));
+		for (const scope of [undefined, ...this.agents.list().map((agent) => agent.id)]) for (const grant of this.approvals.grants(scope)) if (its(grant.kind)) this.approvals.revokeGrant(grant.kind, scope);
+	}
+
+	/**
+	 * A connector's name is taken by a new server: no agent may be on it already. A record that still lists the name (its
+	 * server went from MCP_SERVERS, say) loses it, so the new server reaches only agents the user ticks it for, and the
+	 * name is no longer one that was removed.
+	 */
+	private connectorNameTaken(name: string): void {
+		this.connectorLeft(name, this.agents.replaceConnector(name));
+		const kv = this.ctx.storage.kv;
+		const removed = { ...kv.get<RemovedConnectors>(REMOVED_CONNECTORS_KEY) };
+		if (name in removed) {
+			delete removed[name];
+			kv.put(REMOVED_CONNECTORS_KEY, removed);
+		}
 	}
 
 	/**
@@ -7963,6 +8045,7 @@ export class AgentDO extends DurableObject<Env> {
 			} else {
 				if (this.connectors.get(pending.name) !== undefined || this.configServers.some((s) => s.name === pending.name)) throw new Error(`a connector named ${pending.name} was added meanwhile`);
 				await this.connectors.add(pending.name, pending.url, secret);
+				this.connectorNameTaken(pending.name);
 				forgetServer(this.ctx.storage.kv, pending.name);
 			}
 			cacheTools(this.ctx.storage.kv, pending.name, tools);
@@ -8048,6 +8131,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Choices left from an earlier server of this name don't carry over; its tools are known at once, so a read-only
 			// one runs unasked from the first call.
 			forgetServer(kv, name);
+			this.connectorNameTaken(name);
 			cacheTools(kv, name, tools);
 			return Response.json({ server: this.connectorView(this.mcpServers().find((s) => s.name === name)!) }, { status: 201 });
 		}
@@ -8056,9 +8140,31 @@ export class AgentDO extends DurableObject<Env> {
 		if (server === undefined) return fail(`no connector named ${name}`, 404);
 		if (part === undefined && request.method === "DELETE") {
 			if (!server.fromSettings) return fail(`${name} is listed in MCP_SERVERS: remove it there`, 409);
+			// Agents on it are named first, and what becomes of them is the user's choice: never left pointing at nothing.
+			const affected = this.connectorDependents(name).agents;
+			const mode = url.searchParams.get("agents");
+			const replacement = url.searchParams.get("with") ?? undefined;
+			if (mode !== null && mode !== "detach" && mode !== "replace") return fail("agents is detach or replace");
+			if (affected.length > 0 && mode === null) {
+				return Response.json({ error: `${name} is used by ${affected.map((agent) => agent.name).join(", ")}: detach ${affected.length === 1 ? "it" : "them"}, or choose a replacement`, agents: affected }, { status: 409 });
+			}
+			if (mode === "replace" && (replacement === undefined || replacement === name || !this.mcpServers().some((s) => s.name === replacement))) return fail("with names the connector that replaces it, another one that is connected");
+			// The agents first: stopped between the two, an agent is off a connector that is still there, never the reverse.
+			const changed = this.agents.replaceConnector(name, mode === "replace" ? replacement : undefined);
+			this.connectorLeft(name, changed);
 			this.connectors.remove(name);
 			forgetServer(kv, name);
-			return Response.json({ removed: true });
+			// Its name, for a month: an agent's brief or notes that still name it are flagged for review (`connectorGaps`).
+			const now = Date.now();
+			const removed = Object.fromEntries(Object.entries<number>({ ...kv.get<RemovedConnectors>(REMOVED_CONNECTORS_KEY), [name]: now }).filter(([, at]) => at > now - REMOVED_CONNECTOR_KEEP_MS).slice(-MAX_CONNECTORS));
+			kv.put(REMOVED_CONNECTORS_KEY, removed satisfies RemovedConnectors);
+			if (changed.length > 0) this.conversations.changed();
+			return Response.json({ removed: true, ...(changed.length === 0 ? {} : { agents: changed.map((agent) => ({ id: agent.id, name: agent.name })), ...(mode === "replace" ? { replacedWith: replacement } : {}) }) });
+		}
+		if (part === "agents" && rawTool === undefined && request.method === "GET") {
+			const replacement = url.searchParams.get("with");
+			if (replacement !== null && (replacement === name || !this.mcpServers().some((s) => s.name === replacement))) return fail(`no other connector named ${replacement}`, 404);
+			return Response.json({ ...this.connectorDependents(name), ...(replacement === null ? {} : { access: this.connectorAccessChange(name, replacement) }) });
 		}
 		if (part === "refresh" && rawTool === undefined && request.method === "POST") {
 			try {
