@@ -1012,29 +1012,31 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	color: var(--color-text-muted);
 }
 
-/* Git change highlights, inline filter toggle, and inline diff container in FilesPanel */
-.files-search.has-changes input {
-	padding-right: var(--size-56);
-}
+/* Git change highlights, changed-only filter toggle, and inline diff container in FilesPanel */
 .files-changed-toggle {
-	position: absolute;
-	right: var(--space-1);
+	flex: none;
 	display: inline-flex;
 	align-items: center;
-	gap: var(--space-1);
-	height: var(--size-22);
-	padding: 0 var(--space-1-5);
-	border-radius: var(--radius-sm);
+	justify-content: center;
+	gap: var(--space-1-5);
+	height: var(--control-h-sm);
+	min-width: var(--control-h-sm);
+	min-height: var(--control-h-sm);
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-lg);
 	border: 1px solid var(--color-border-subtle);
-	background: var(--color-fill);
+	background: var(--color-surface);
 	color: var(--color-text-muted);
 	font: var(--type-code-sm);
 	font-weight: 500;
 	font-variant-numeric: tabular-nums;
 	cursor: pointer;
-	transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+	transition:
+		background-color var(--duration-fast) var(--ease-standard),
+		border-color var(--duration-fast) var(--ease-standard),
+		color var(--duration-fast) var(--ease-standard);
 }
-.files-changed-toggle:hover {
+.files-changed-toggle:hover:not(.is-on) {
 	background: var(--color-fill-hover);
 	border-color: var(--color-border-hover);
 	color: var(--color-text);
@@ -1046,7 +1048,7 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 }
 .files-changed-toggle:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
-	outline-offset: 1px;
+	outline-offset: -1px;
 }
 .files-changed-dot {
 	width: var(--size-6);

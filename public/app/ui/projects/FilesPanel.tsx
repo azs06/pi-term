@@ -211,26 +211,33 @@ export function FilesPanel() {
 						<aside className="files-rail" aria-label="File explorer">
 							<div className="files-rail-top">
 								{!wideBar && badge && <div className="files-mobile-machine">{badge}</div>}
-								<div className={gitIndex.total > 0 ? "files-search has-changes" : "files-search"}>
-									<Icon path={SEARCH_ICON} className="icon files-search-icon" />
-									<label className="visually-hidden" htmlFor="files-filter">
-										Filter files
-									</label>
-									<input
-										id="files-filter"
-										ref={filterRef}
-										type="search"
-										placeholder="Filter files…"
-										value={filter}
-										onChange={(event) => setFilter(event.target.value)}
-										onKeyDown={(event) => {
-											if (event.key === "Escape" && filter) {
-												event.preventDefault();
-												setFilter("");
-											}
-										}}
-									/>
-									{gitIndex.total > 0 ? (
+								<div className="files-rail-controls">
+									<div className="files-search">
+										<Icon path={SEARCH_ICON} className="icon files-search-icon" />
+										<label className="visually-hidden" htmlFor="files-filter">
+											Filter files
+										</label>
+										<input
+											id="files-filter"
+											ref={filterRef}
+											type="search"
+											placeholder="Filter files…"
+											value={filter}
+											onChange={(event) => setFilter(event.target.value)}
+											onKeyDown={(event) => {
+												if (event.key === "Escape" && filter) {
+													event.preventDefault();
+													setFilter("");
+												}
+											}}
+										/>
+										{!filter && (
+											<span className="files-kbd" aria-hidden="true">
+												/
+											</span>
+										)}
+									</div>
+									{gitIndex.total > 0 && (
 										<button
 											type="button"
 											className={changedOnly ? "files-changed-toggle is-on" : "files-changed-toggle"}
@@ -244,12 +251,6 @@ export function FilesPanel() {
 												{gitIndex.more ? "+" : ""}
 											</span>
 										</button>
-									) : (
-										!filter && (
-											<span className="files-kbd" aria-hidden="true">
-												/
-											</span>
-										)
 									)}
 								</div>
 							</div>
@@ -303,13 +304,10 @@ export function FilesPanel() {
 
 							{activeRoot && (
 								<div className="files-rail-foot">
-									<div className="files-rail-foot-top">
-										<span className="files-rail-foot-path" title={activeRoot.path}>
-											{activeRoot.path}
-										</span>
-										<span className="tag tag-fill tag-quiet files-access-pill">{accessLabel(activeRoot.access)}</span>
-									</div>
-									{activeRoot.note && <p className="files-rail-foot-note">{activeRoot.note}</p>}
+									<span className="files-rail-foot-path" title={activeRoot.path}>
+										{activeRoot.path}
+									</span>
+									<span className="tag tag-surface tag-quiet files-access-pill">{accessLabel(activeRoot.access)}</span>
 								</div>
 							)}
 						</aside>

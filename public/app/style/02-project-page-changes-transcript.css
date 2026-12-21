@@ -38,14 +38,14 @@
 	box-shadow: none;
 }
 @media (hover: hover) {
-	.action-pill:hover:not(:disabled),
-	.text-button.action-pill:hover:not(:disabled) {
+	.action-pill:hover:not(:disabled, [aria-pressed="true"]),
+	.text-button.action-pill:hover:not(:disabled, [aria-pressed="true"]) {
 		background: var(--color-fill);
 		border-color: var(--color-border-hover);
 		color: var(--color-text);
 		box-shadow: var(--shadow-2);
 	}
-	.action-pill:hover:not(:disabled) > .icon {
+	.action-pill:hover:not(:disabled, [aria-pressed="true"]) > .icon {
 		color: var(--color-text);
 	}
 }
