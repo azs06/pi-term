@@ -1029,6 +1029,8 @@ describe("no limit", () => {
 		expect(await deliver(stub, id, 1)).toBe("refused");
 		expect(await record(stub, id)).toMatchObject({ status: "paused", pausedReason: "cap" });
 		expect((await call(stub, `/agents/${id}`, "PATCH", { dailyUsd: null })).status).toBe(200);
+		// Lifted immediately inside writeEdit, even before a subsequent GET/summary read.
+		expect(await inside(stub, (instance) => instance.agents.get(id))).toMatchObject({ status: "active", dailyUsd: null });
 		expect(await record(stub, id)).toMatchObject({ status: "active", dailyUsd: null, today: { overLimit: false } });
 		faux.setResponses([fauxAssistantMessage("Again.")]);
 		expect(await deliver(stub, id, 2)).toBe("submitted");

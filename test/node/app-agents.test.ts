@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { app, patch } from "../../public/app/store/app.ts";
 import { commit, flush, receive } from "../../public/app/store/conversation.ts";
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
-import { dropRecord, markAgentUnread, putRecord } from "../../public/app/ui/agents/agents.ts";
+import { dropRecord, markAgentUnread, putRecord, syncAgentSummary } from "../../public/app/ui/agents/agents.ts";
 import { heldUnread } from "../../public/app/store/unread.ts";
 import { answerDelete, change, closeSheet, confirmAgentDelete, discardSheetEdits, openAgentSheet, pauseAgent, sheetStore, sheetUnsaved, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 
@@ -40,6 +40,68 @@ it("keeps a record the server gave in the list, and none before the list loaded"
 	expect(queryClient.getQueryData(agentsQuery.queryKey)?.agents.map((a) => a.name)).toEqual(["New", "Y"]);
 	dropRecord("x");
 	expect(queryClient.getQueryData(agentsQuery.queryKey)?.agents.map((a) => a.id)).toEqual(["y"]);
+});
+
+it("syncs live summaries on mutations (including cleared optional fields and gate), while delayed GET reads never clobber newer summaries", async () => {
+	receive({
+		type: "summaries",
+		list: [
+			{
+				id: 7,
+				kind: "agent",
+				title: "Factory Growth",
+				updatedAt: 1,
+				pinned: false,
+				busy: false,
+				agent: {
+					id: "fg",
+					name: "Factory Growth",
+					avatar: "",
+					color: "",
+					face: "fox",
+					paused: true,
+					pausedReason: "cap",
+					dailyUsd: 0.05,
+					runsPerDay: 24,
+					schedule: { daily: "10:00" },
+					gate: { url: "https://old.example" },
+					today: { usd: 0.09, runs: 1, overLimit: true },
+				},
+			},
+		],
+	});
+	flush();
+
+	// Mutation sync updates limits, clears lifted cap pause, clears omitted face, and updates gate.
+	syncAgentSummary(
+		record("fg", {
+			name: "Factory Growth",
+			status: "active",
+			dailyUsd: 0.5,
+			runsPerDay: 24,
+			schedule: { daily: "10:00" },
+			gate: null,
+			today: { usd: 0.09, runs: 1, overLimit: false },
+		}) as never,
+	);
+	flush();
+	const updated = app.getState().conv.summaries.find((r) => r.agent?.id === "fg")?.agent;
+	expect(updated).toMatchObject({ paused: false, dailyUsd: 0.5, runsPerDay: 24, gate: null, today: { usd: 0.09, runs: 1, overLimit: false } });
+	expect(updated?.pausedReason).toBeUndefined();
+	expect(updated?.face).toBeUndefined();
+
+	// Delayed GET while opening settings must not overwrite the newer summary row.
+	queryClient.setQueryData(agentsQuery.queryKey, list([record("fg", { dailyUsd: 0.5 })]) as never);
+	let release!: () => void;
+	hold["GET /agents/fg"] = new Promise<void>((resolve) => (release = resolve));
+	answers["GET /agents/fg"] = () => ({ body: record("fg", { status: "paused", pausedReason: "cap", dailyUsd: 0.05, runsPerDay: 24, today: { usd: 0.09, runs: 1, overLimit: true } }) });
+	answers["GET /agents/fg/grants"] = () => ({ body: { grants: [] } });
+	const opening = openAgentSheet({ mode: "settings", agentId: "fg" });
+	release();
+	await opening;
+	flush();
+	const afterDelayedGet = app.getState().conv.summaries.find((r) => r.agent?.id === "fg")?.agent;
+	expect(afterDelayedGet).toMatchObject({ paused: false, dailyUsd: 0.5, today: { usd: 0.09, runs: 1, overLimit: false } });
 });
 
 it("opens New agent with its defaults, loading what is offered first, and checks before sending", async () => {

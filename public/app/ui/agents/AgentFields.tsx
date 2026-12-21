@@ -392,18 +392,18 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 	const usd = agent.today?.usd ?? 0;
 	const dailyUsd = agent.dailyUsd;
 	const hasUsdLimit = dailyUsd !== null && dailyUsd !== undefined;
-	const usdOver = hasUsdLimit && (dailyUsd === 0 ? usd > 0 : usd >= dailyUsd);
-	const usdPct = hasUsdLimit ? (dailyUsd > 0 ? Math.min(100, Math.round((usd / dailyUsd) * 100)) : usd > 0 ? 100 : 0) : 0;
+	const usdOver = hasUsdLimit && usd >= dailyUsd;
+	const usdPct = hasUsdLimit ? (dailyUsd > 0 ? Math.min(100, Math.round((usd / dailyUsd) * 100)) : 100) : 0;
 	const usdBarWidth = hasUsdLimit ? (usdOver ? 100 : usd > 0 ? Math.max(4, usdPct) : 0) : 0;
 	const usdTone = usdOver ? "danger" : usdPct >= 80 ? "warn" : "ok";
 
 	const ranCount = agent.today?.runs ?? 0;
 	const maxRuns = agent.runsPerDay;
 	const hasRunLimit = maxRuns !== null && maxRuns !== undefined;
-	const runOver = hasRunLimit && (maxRuns === 0 ? ranCount > 0 : ranCount >= maxRuns);
-	const runPct = hasRunLimit ? (maxRuns > 0 ? Math.min(100, Math.round((ranCount / maxRuns) * 100)) : ranCount > 0 ? 100 : 0) : 0;
+	const runOver = hasRunLimit && ranCount >= maxRuns;
+	const runPct = hasRunLimit ? (maxRuns > 0 ? Math.min(100, Math.round((ranCount / maxRuns) * 100)) : 100) : 0;
 	const usePips = hasRunLimit && maxRuns > 0 && maxRuns <= 12;
-	const showRunBar = hasRunLimit && (maxRuns > 12 || (maxRuns === 0 && ranCount > 0));
+	const showRunBar = hasRunLimit && (maxRuns > 12 || maxRuns === 0);
 
 	return (
 		<div className="agent-group">
@@ -446,7 +446,7 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 						</div>
 					) : showRunBar ? (
 						<div className="agent-meter" aria-hidden="true">
-							<div className="agent-meter-fill" data-tone={runOver ? "danger" : undefined} style={{ width: `${ranCount > 0 ? Math.max(4, runPct) : 0}%` }}></div>
+							<div className="agent-meter-fill" data-tone={runOver ? "danger" : undefined} style={{ width: `${runOver ? 100 : ranCount > 0 ? Math.max(4, runPct) : 0}%` }}></div>
 						</div>
 					) : null}
 				</div>

@@ -1,7 +1,7 @@
 import type { SummaryAgent } from "../../state.js";
 import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
-import { current } from "../../store/conversation.ts";
+import { commit, current } from "../../store/conversation.ts";
 import { protocol } from "../../store/protocol.ts";
 import { agentsQuery, api, type AgentRecord, queryClient, qk } from "../../store/queries.ts";
 import type { Summary } from "../../store/types.ts";
@@ -64,6 +64,44 @@ export function putRecord(record: AgentRecord): void {
 		if (!data) return data;
 		const others = data.agents.filter((each) => each.id !== record.id);
 		return { ...data, agents: [...others, record] };
+	});
+}
+
+/**
+ * Sync the live sidebar/bar/composer summary row from a completed PATCH response without waiting for the next WebSocket
+ * `summaries` frame. Only called for mutations (never GET reads, so a delayed read can't clobber a newer summary).
+ */
+export function syncAgentSummary(record: AgentRecord): void {
+	if (!current().summaries.some((row) => row.agent?.id === record.id)) return;
+	const fresh = record as Agent & { pausedReason?: string; scheduleText?: string; nextAt?: number | null; checking?: boolean; lastRun?: SummaryAgent["lastRun"] };
+	commit((s) => {
+		s.summaries = s.summaries.map((row) => {
+			if (row.agent?.id !== record.id) return row;
+			const paused = fresh.status !== undefined ? fresh.status === "paused" : fresh.paused !== undefined ? fresh.paused : row.agent.paused;
+			const nextAgent: SummaryAgent = {
+				...row.agent,
+				name: fresh.name ?? row.agent.name,
+				...(fresh.avatar !== undefined ? { avatar: fresh.avatar } : {}),
+				...(fresh.color !== undefined ? { color: fresh.color } : {}),
+				paused,
+				...("dailyUsd" in fresh ? { dailyUsd: fresh.dailyUsd ?? null } : {}),
+				...("runsPerDay" in fresh ? { runsPerDay: fresh.runsPerDay ?? null } : {}),
+				...(fresh.today !== undefined ? { today: fresh.today } : {}),
+				...("schedule" in fresh ? { schedule: fresh.schedule } : {}),
+				...("gate" in fresh ? { gate: fresh.gate } : {}),
+				...(fresh.scheduleText !== undefined ? { scheduleText: fresh.scheduleText } : {}),
+				...("nextAt" in fresh ? { nextAt: fresh.nextAt } : {}),
+				...(fresh.checking !== undefined ? { checking: fresh.checking } : {}),
+				...("lastRun" in fresh ? { lastRun: fresh.lastRun } : {}),
+				...("briefAt" in fresh ? { briefAt: fresh.briefAt } : {}),
+			};
+			// Server omits cleared optional fields (`face`, `pausedReason`) rather than sending null/undefined.
+			if (fresh.face !== undefined) nextAgent.face = fresh.face;
+			else delete nextAgent.face;
+			if (paused && fresh.pausedReason !== undefined) nextAgent.pausedReason = fresh.pausedReason;
+			else delete nextAgent.pausedReason;
+			return { ...row, title: nextAgent.name, agent: nextAgent };
+		});
 	});
 }
 

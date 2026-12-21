@@ -10,6 +10,7 @@ import {
 	thinkingLevelOptions,
 	thinkingLevelSummary,
 	agentNextLine,
+	agentOverLimit,
 	agentPreview,
 	agentRows,
 	agentRunsLine,
@@ -79,6 +80,8 @@ describe("agent rows", () => {
 		expect(agentState(row(6, 1), approvals)).toBeUndefined();
 		expect(agentState(row(7, 1, { agent: agent("a7", { paused: true, today: day(0.6, 2, true) }) }), [])).toBe("paused");
 		expect(agentState(row(8, 1, { agent: agent("a8", { today: day(0.6, 2, true) }) }), [])).toBe("over");
+		expect(agentState(row(9, 1, { agent: agent("a9", { dailyUsd: 0.5, runsPerDay: 24, today: day(0.09, 2, true) }) }), [])).toBeUndefined();
+		expect(agentState(row(10, 1, { agent: agent("a10", { dailyUsd: 0.5, runsPerDay: 24, today: day(0.09, 24, true) }) }), [])).toBe("over");
 		expect(agentRows([row(5, 1)], approvals)[0].state).toBe("approval");
 	});
 
@@ -119,8 +122,21 @@ describe("an agent's bar and composer", () => {
 		expect(agentToday(agent("a", { dailyUsd: null, runsPerDay: null, today: day(1.2, 1) }))).toEqual({ spent: "$1.20, no limit", runs: "1 run, no limit" });
 	});
 
-	it("tells the user an agent over its limit, or paused, runs only when they send", () => {
-		expect(agentComposerHint(agent("a", { today: day(0.6, 0, true) }), "Scout")).toBe("Over today's limit · runs only when you send");
+	it("tells the user which daily limit an agent reached, or paused, and clears once raised", () => {
+		expect(agentOverLimit(agent("a", { today: day(0.6, 0, true) }))).toBe("budget");
+		expect(agentOverLimit(agent("a", { today: day(0.09, 24, true) }))).toBe("runs");
+		expect(agentOverLimit(agent("a", { today: day(0.6, 24, true) }))).toBe("both");
+		expect(agentOverLimit(agent("a", { today: day(0.09, 1, true) }))).toBeUndefined();
+		expect(agentOverLimit(agent("a", { dailyUsd: 0, runsPerDay: 24, today: day(0, 0, true) }))).toBe("budget");
+		expect(agentOverLimit(agent("a", { dailyUsd: 0.5, runsPerDay: 0, today: day(0.09, 0, true) }))).toBe("runs");
+		expect(agentOverLimit(agent("a", { dailyUsd: null, runsPerDay: null, today: day(10, 100, false) }))).toBeUndefined();
+		expect(agentOverLimit({ today: { overLimit: true } })).toBe("both");
+
+		expect(agentComposerHint(agent("a", { today: day(0.6, 0, true) }), "Scout")).toBe("Over today's budget · runs only when you send");
+		expect(agentComposerHint(agent("a", { today: day(0.09, 24, true) }), "Scout")).toBe("Daily run limit reached (24 of 24) · runs only when you send");
+		expect(agentComposerHint(agent("a", { dailyUsd: 0.5, runsPerDay: 0, today: day(0.09, 0, true) }), "Scout")).toBe("Daily run limit reached (0 of 0) · runs only when you send");
+		expect(agentComposerHint(agent("a", { today: day(0.6, 24, true) }), "Scout")).toBe("Over today's limit · runs only when you send");
+		expect(agentComposerHint(agent("a", { today: day(0.09, 1, true) }), "Scout")).toBe("Message Scout");
 		expect(agentComposerHint(agent("a", { paused: true }), "Scout")).toBe("Paused · runs only when you send");
 		expect(agentComposerHint(agent("a"), "Scout")).toBe("Message Scout");
 	});

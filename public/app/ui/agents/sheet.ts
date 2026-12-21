@@ -33,7 +33,7 @@ import { current } from "../../store/conversation.ts";
 import { agentsQuery, api, type ApiError, queryClient } from "../../store/queries.ts";
 import { goTo } from "../../store/route.ts";
 import type { Approval, State } from "../../store/types.ts";
-import { type Agent, agentsChanged, dropRecord, grantsKey, putRecord, recordOf, words } from "./agents.ts";
+import { type Agent, agentsChanged, dropRecord, grantsKey, putRecord, recordOf, syncAgentSummary, words } from "./agents.ts";
 
 export type Fields = ReturnType<typeof agentFormFields>;
 /** Main's proposal (an `agent` approval card): what it proposes, and the code its card is answered by. */
@@ -312,6 +312,7 @@ export async function pauseAgent(id: string, paused: boolean): Promise<void> {
 	try {
 		const record = await api<Agent>(`/agents/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ paused }) });
 		putRecord(record);
+		syncAgentSummary(record);
 		agentsChanged();
 		toast("info", paused ? `Paused ${record.name}. It still answers when you write to it.` : `Resumed ${record.name}.`);
 		const sheet = shown();
@@ -457,6 +458,7 @@ export async function submitSheet(): Promise<void> {
 				? (await api<{ agent: Agent }>(`/agents/drafts/${encodeURIComponent(sheet.proposal.code)}`, { method: "POST", body: JSON.stringify({ decision: "approve", agent: { ...body, connectors: sheet.proposal.agent?.connectors ?? [] } }) })).agent
 				: await api<Agent>("/agents", { method: "POST", body: JSON.stringify({ ...body, requestId: sheet.requestId }) });
 		putRecord(record);
+		if (settings) syncAgentSummary(record);
 		agentsChanged();
 		if (!isOpen(key)) return;
 		if (settings) {

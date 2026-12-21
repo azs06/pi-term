@@ -1,4 +1,4 @@
-import { holdsChat, MAIN_CONVERSATION, mainLabel, toolGroupSummary } from "../../state.js";
+import { agentOverLimit, holdsChat, MAIN_CONVERSATION, mainLabel, toolGroupSummary } from "../../state.js";
 import type { Approval } from "../../store/types.ts";
 import type { FaceExpression } from "../common/faces.ts";
 
@@ -74,9 +74,16 @@ export function mainRun(summaries: readonly { id: number; busy?: boolean }[], ap
 	return runState({ waiting: mainWaiting(approvals), busy: busy ?? summaries.find((row) => row.id === MAIN_CONVERSATION)?.busy === true });
 }
 
-/** A run's words on an agent's row: RUN_WORDS, and "Paused by Main" for one Main paused. */
-export function runWords(run: RunState | undefined, pausedReason?: string): string | undefined {
-	return run === "paused" && pausedReason === "main" ? `Paused by ${mainLabel()}` : run && RUN_WORDS[run];
+export type OverLimitKind = ReturnType<typeof agentOverLimit>;
+
+/** A run's words on an agent's row: RUN_WORDS, "Paused by Main", and which daily limit was reached. */
+export function runWords(run: RunState | undefined, pausedReason?: string, overLimit?: OverLimitKind): string | undefined {
+	if (run === "paused" && pausedReason === "main") return `Paused by ${mainLabel()}`;
+	if (run === "over") {
+		if (overLimit === "runs") return "Daily run limit reached";
+		if (overLimit === "budget") return "Over today's budget";
+	}
+	return run && RUN_WORDS[run];
 }
 
 export const RUN_WORDS: Record<RunState, string> = { waiting: "Waiting for your approval", working: "Working", paused: "Paused", over: "Over today's limit", failed: "Last run failed" };
@@ -89,8 +96,12 @@ export function faceExpression(run: RunState | undefined): FaceExpression {
 	return run === undefined ? "ready" : RUN_FACE[run];
 }
 
-export function agentRunState(agent: { paused?: boolean; today?: { overLimit?: boolean }; lastRun?: { outcome?: string } | null } | undefined, waiting: boolean, busy: boolean): RunState | undefined {
-	return runState({ waiting, busy, paused: agent?.paused === true, over: agent?.today?.overLimit === true, failed: agent?.lastRun?.outcome === "failed" });
+export function agentRunState(
+	agent: { paused?: boolean; dailyUsd?: number | null; runsPerDay?: number | null; today?: { usd?: number; runs?: number; overLimit?: boolean }; lastRun?: { outcome?: string } | null } | undefined,
+	waiting: boolean,
+	busy: boolean,
+): RunState | undefined {
+	return runState({ waiting, busy, paused: agent?.paused === true, over: agentOverLimit(agent) !== undefined, failed: agent?.lastRun?.outcome === "failed" });
 }
 
 export type ToolState = "starting" | "running" | "waiting" | "done" | "failed";

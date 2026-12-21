@@ -1,5 +1,5 @@
 import { memo, type MouseEvent, useEffect, useMemo, useRef } from "react";
-import { agentPreview, agentRows, relativeTime } from "../../state.js";
+import { agentOverLimit, agentPreview, agentRows, relativeTime } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
 import { goToChat } from "../../store/chat.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
@@ -64,7 +64,7 @@ const AgentRow = memo(function AgentRow({ row: summary, rowState, current }: { r
 		wasWorking.current = run === "working";
 	}, [current, run]);
 	if (!agent) return null;
-	const words = runWords(run, agent.pausedReason);
+	const words = runWords(run, agent.pausedReason, agentOverLimit(agent));
 	const tone = run && RUN_TONE[run];
 	const menu = { id: row.id, pinned: row.pinned, unread: row.unread, agent };
 	// Through the URL (pushed, so Back returns), as a chat's row; a click to open another tab is the browser's.
