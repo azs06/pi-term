@@ -154,6 +154,14 @@ describe("an agent's health, live", () => {
 		expect(await inside(stub, (instance) => instance.health.outcomes(ricky.id))).toEqual([]);
 	});
 
+	it("doesn't call an agent on demand when only an event trigger starts it", async () => {
+		const stub = agent("health-trigger");
+		const { id } = await make(stub, "Builder");
+		expect((await call(stub, `/agents/${id}/health`)).body.state).toBe("on_demand");
+		await inside(stub, (instance) => instance.events.setTriggers(id, [{ source: "github", type: "failed", note: "Fix it." }]));
+		expect((await call(stub, `/agents/${id}/health`)).body.state).toBe("healthy");
+	});
+
 	it("counts an unattended run that ended, names a manual pause as meant, and a limit as in the way", async () => {
 		const stub = agent("health-runs");
 		const main = { id: "main", name: "Main", conversationId: 1 };
