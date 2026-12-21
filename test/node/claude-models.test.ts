@@ -1,3 +1,4 @@
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { expect, it } from "vitest";
 import { cacheSettledView, claudeProvider } from "../../src/claude-models.ts";
 
@@ -93,4 +94,35 @@ it("exposes Claude Sonnet 5.6 and Opus 5.6 with their pricing, limits, and outpu
 		maxTokens: 16_000,
 		cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
 	});
+});
+
+it("sends adaptive thinking and effort levels for Claude Sonnet 5.6 and Opus 5.6, matching 5.5", async () => {
+	const provider = claudeProvider();
+	const models = provider.getModels();
+	for (const [id56, id55] of [
+		["claude-sonnet-5-6", "claude-sonnet-5-5"],
+		["claude-opus-5-6", "claude-opus-5-5"],
+	] as const) {
+		const model = models.find((m) => m.id === id56)!;
+		const prev = models.find((m) => m.id === id55)!;
+		expect(getSupportedThinkingLevels(model)).toEqual(getSupportedThinkingLevels(prev));
+		const sent = async (target: typeof model, reasoning: string | undefined) => {
+			let body: { thinking?: unknown; messages?: { role?: string; output_config?: { effort?: string } }[] } | undefined;
+			const fetch = (async (_url: string, init: RequestInit) => {
+				body = JSON.parse(String(init.body));
+				return new Response(JSON.stringify({ type: "error", error: { type: "api_error", message: "stop" } }), { status: 400 });
+			}) as unknown as typeof globalThis.fetch;
+			const context = { messages: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 1 }] };
+			const stream = provider.streamSimple(target, context as never, { apiKey: "test-key", fetch, maxRetries: 0, ...(reasoning === undefined ? {} : { reasoning }) } as never);
+			for await (const _event of stream as AsyncIterable<unknown>) {
+				// Runs until the refused request ends the stream.
+			}
+			const effort = body!.messages?.findLast((m) => m.role === "system")?.output_config?.effort;
+			return { thinking: body!.thinking, effort };
+		};
+		expect(await sent(model, undefined)).toEqual(await sent(prev, undefined));
+		expect(await sent(model, "low")).toMatchObject({ thinking: { type: "adaptive" }, effort: "low" });
+		expect(await sent(model, "xhigh")).toMatchObject({ thinking: { type: "adaptive" }, effort: "xhigh" });
+		expect(await sent(model, "max")).toMatchObject({ thinking: { type: "adaptive" }, effort: "max" });
+	}
 });
