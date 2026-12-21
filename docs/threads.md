@@ -610,6 +610,18 @@ Enforcement, in `AgentCaps` (src/agents/caps.ts), called from three places:
 
 Hitting a cap sets `paused_reason='cap'` for the rest of the day and clears it at midnight. Three failed ticks in a row set `paused_reason='failures'`, which the user clears.
 
+### 18.3a Health: the last seven days
+
+`GET /agents/<id>/health` (`src/agents/health.ts`), shown on an agent's profile under Today, keeps two things apart.
+
+- **Execution.** Each unattended run that ends is kept as finished or failed (`AgentCaps.settle` → `ran`); one a person stopped, or one waiting for the Mac, is neither. Seven-day spend is the ledger's (`usage.agentSpent`).
+- **Coverage.** `run_outcome {result: useful | nothing_new | blocked, sources: checked | partial | unavailable, note?}` is the agent's own word on a run, given at its end. Anything but useful and checked needs a note naming what was missing. A run can finish and still have seen nothing: "4 runs finished" and "1 useful, 2 nothing new, 1 it said nothing of" are separate lines.
+- **Dependencies** are read from what the settings depend on, not from what the agent said: an assigned connector that is gone or needs a sign-in, an integration that isn't set up, a machine its model waits for, a pause its failed runs caused, today's limit. Approval cards waiting on the user are counted.
+- **State**, the first that holds: paused by a person (meant, not a fault); blocked (a dependency, or its newest word was blocked or unavailable); failing (its last 3 runs failed); partial coverage; on demand (no schedule, nothing ran); quiet (it ran, and nothing useful came of it all week); healthy.
+- **Observations expire.** Only the agent's newest word is an observation: a later run that could check its sources clears "the archive was stale". Everything is dropped after 7 days.
+
+Main's `agents` list carries the state's line for an agent that is blocked, failing, partial, quiet or paused.
+
 ### 18.4 Memory: brief, notes, scoped search, ask_main
 
 Agents never write into Main's OptChat memory. Main's log reads only Main's own transcript (memory.ts:194-220), and that stays so.
