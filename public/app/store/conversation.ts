@@ -75,7 +75,7 @@ export function notify(level: Notice["level"], text: string): void {
 	});
 }
 
-type Inputs = { entries: State["entries"]; length: number; summaries: State["summaries"]; reactions: State["pendingReactions"]; sending: State["sending"]; choices: State["choices"]; focusId: number; calls: Set<string> };
+type Inputs = { entries: State["entries"]; length: number; summaries: State["summaries"]; reactions: State["pendingReactions"]; sending: State["sending"]; handoffs: State["handoffs"]; choices: State["choices"]; focusId: number; calls: Set<string> };
 /** What the last flush built its rows from. */
 let inputs: Inputs | undefined;
 let rows = new Map<string, TranscriptItem>();
@@ -103,7 +103,7 @@ function isLive(item: TranscriptItem): boolean {
 /** The first words can create a row. Once it exists, subsequent deltas need neither a history
  * walk nor tool regrouping. Read the reduced block so ignored frames never append anything. */
 function publishWords(index: number): boolean {
-	if (inputs?.sending !== state.sending) return false;
+	if (inputs?.sending !== state.sending || inputs?.handoffs !== state.handoffs) return false;
 	const key = `live:${index}`;
 	const before = app.getState().conv;
 	// Copy only edits since the last full frame (usually one block), never the settled
@@ -128,7 +128,7 @@ function publishWords(index: number): boolean {
 
 /**
  * Publish the view. A row keeps its previous object when it is equal to it. While the settled inputs are the same
- * objects as last time (no entry appended, no new summaries, reactions or choices: a streamed delta, a tool's output),
+ * objects as last time (no entry appended, no new summaries, reactions, handoffs or choices: a streamed delta, a tool's output),
  * only the rows that take something from the live reply or a running tool are compared at all; the rest are kept as
  * they were. Entries are never changed once appended (a snapshot or a reset replaces the array), which is what makes
  * that safe.
@@ -147,6 +147,7 @@ export function flush(): void {
 		inputs.summaries === state.summaries &&
 		inputs.reactions === state.pendingReactions &&
 		inputs.sending === state.sending &&
+		inputs.handoffs === state.handoffs &&
 		inputs.choices === state.choices &&
 		inputs.focusId === state.focusId;
 	// A tool that stopped running since last time changes its row too.
@@ -171,7 +172,7 @@ export function flush(): void {
 	rows = next;
 	edits = new Map();
 	if (order.length !== ids.length || order.some((id, i) => id !== ids[i])) ids = order;
-	inputs = { entries: state.entries, length: state.entries.length, summaries: state.summaries, reactions: state.pendingReactions, sending: state.sending, choices: state.choices, focusId: state.focusId, calls };
+	inputs = { entries: state.entries, length: state.entries.length, summaries: state.summaries, reactions: state.pendingReactions, sending: state.sending, handoffs: state.handoffs, choices: state.choices, focusId: state.focusId, calls };
 
 	const view: ConvView = {
 		version,

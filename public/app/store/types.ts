@@ -12,7 +12,7 @@ export type Approval = { id: string; kind?: string; parkedAt?: number; expiresAt
 export type Ticker = { id: string; updatedAt?: number; ended?: boolean; [field: string]: unknown };
 
 /** state.js's State with the fields reduce adds beyond its typedef. */
-export type State = StateDoc & { approvals?: Approval[]; tickers?: Ticker[]; tickerSkew?: number; plugins?: unknown[] };
+export type State = StateDoc & { approvals?: Approval[]; handoffs?: Handoff[]; tickers?: Ticker[]; tickerSkew?: number; plugins?: unknown[] };
 
 /** A server frame. Only the fields the app routes on are typed; state.js reads the rest. */
 export type Frame = {
@@ -46,7 +46,21 @@ export type ToolItem = Base & Call & { kind: "tool"; name: string; args?: unknow
 export type ToolsItem = Base & { kind: "tools"; tools: ToolItem[]; summary: string; active: boolean; failed: boolean };
 export type AskItem = Base & Call & { kind: "ask"; question: string };
 export type AgentAskItem = Base &
-	Call & { kind: "agent-ask"; args: Record<string, unknown>; agentId?: string; name?: string; chat?: number; tile?: Tile; answered?: boolean; working?: boolean };
+	Call & { kind: "agent-ask"; args: Record<string, unknown>; agentId?: string; name?: string; chat?: number; tile?: Tile; answered?: boolean; working?: boolean; handoff?: Handoff };
+/** What became of a message between agents (src/agents/handoffs.ts `HandoffView`), as the `handoffs` frame lists it. */
+export type Handoff = {
+	id: string;
+	from: { id: string; name: string };
+	to: { id: string; name: string };
+	status: "pending" | "accepted" | "working" | "completed" | "failed" | "declined" | "cancelled" | "expired";
+	reached: boolean;
+	wait?: "limit" | "paused" | "mac";
+	reason?: string;
+	result?: string;
+	createdAt: number;
+	updatedAt: number;
+	deadline: number;
+};
 export type SessionItem = Base & Call & { kind: "session"; args: Record<string, unknown> };
 export type ReportItem = Base & {
 	kind: "report";
@@ -60,7 +74,7 @@ export type ReportItem = Base & {
 	tile?: Tile;
 	at?: number;
 };
-export type AgentMessageItem = Base & { kind: "agent-message"; name: string; agentId: string; text: string; chat?: number; tile?: Tile };
+export type AgentMessageItem = Base & { kind: "agent-message"; name: string; agentId: string; text: string; ref?: string; handoff?: Handoff; chat?: number; tile?: Tile };
 export type CardItem = Base & { kind: "job" | "ticker" | "capture" | "brief"; title?: string; text: string; at?: number };
 export type LinkCardItem = Base & { kind: "github" | "plugin"; title: string; text: string; url: string; at?: number; event?: string };
 export type LineItem = Base & { kind: "divider" | "notice"; text: string; fallback?: boolean };

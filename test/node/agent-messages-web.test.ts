@@ -3,8 +3,10 @@ import { stylesheet } from "../../scripts/css-guard.ts";
 import {
 	agentMessageFor,
 	emptyState,
+	handoffState,
 	lastMessage,
 	previewText,
+	reduce,
 	toolSummary,
 	transcript,
 	// @ts-expect-error plain JS module shared with the browser
@@ -26,7 +28,7 @@ describe("a message from another agent", () => {
 		const entries = [user(1, "check the inbox"), user(2, `${header("Inbox manager", "a7k2q")}\n\nTwo founders emailed about revenue digests.`), user(3, `${header("Main", "main")}\n\nAnything new?`)];
 		const items = transcript({ ...emptyState(), focusId: 9, focus: { kind: "agent", title: "Writer" }, entries });
 		expect(items.map((item: any) => item.kind)).toEqual(["user", "agent-message", "agent-message"]);
-		expect(items[1]).toEqual({ kind: "agent-message", id: 2, name: "Inbox manager", agentId: "a7k2q", text: "Two founders emailed about revenue digests." });
+		expect(items[1]).toEqual({ kind: "agent-message", id: 2, name: "Inbox manager", agentId: "a7k2q", text: "Two founders emailed about revenue digests.", ref: "12:toolu_1" });
 		expect(items[2].name).toBe("Main");
 		expect(items[1].reactions).toBeUndefined();
 		// In Main's chat an agent's message is a card (test/node/report-card.test.ts); Main's own never comes in there.
@@ -34,6 +36,34 @@ describe("a message from another agent", () => {
 		expect(main.map((item: any) => item.kind)).toEqual(["user", "report", "agent-message"]);
 		expect(main[1]).toMatchObject({ name: "Inbox manager", agentId: "a7k2q", text: "Two founders emailed about revenue digests.", answers: false, sources: [] });
 		expect(main[1].reactions).toBeUndefined();
+	});
+
+	it("carries what became of it (the handoffs frame) by its ref, and says each state in the card's words", () => {
+		const entries = [user(2, `${header("Main", "main")}\n\nDraft the launch post.`)];
+		const handoff = { id: "12:toolu_1", from: { id: "main", name: "Main" }, to: { id: "a1", name: "Growth" }, status: "working", reached: true, createdAt: 1, updatedAt: 2, deadline: 3 };
+		let state = reduce({ ...emptyState(), focusId: 9, focus: { kind: "agent", title: "Growth" }, entries }, { type: "handoffs", list: [handoff] });
+		expect(transcript(state)[0].handoff).toEqual(handoff);
+		state = reduce(state, { type: "handoffs", list: [] });
+		expect(transcript(state)[0].handoff).toBeUndefined();
+		expect(reduce(state, { type: "handoffs" }).handoffs).toEqual([]);
+
+		const now = new Date(2026, 11, 22, 9, 0).getTime();
+		const deadline = new Date(2026, 11, 23, 9, 0).getTime();
+		expect(handoffState(undefined)).toBeUndefined();
+		expect(handoffState({ status: "pending", wait: "limit", reached: false, deadline }, now)).toEqual({ label: "waiting for its limit to reset", tone: "waiting", detail: "Not delivered yet: nothing is in its chat. Kept until tomorrow 9:00, then it expires.", canCancel: true, canRetry: false });
+		expect(handoffState({ status: "pending", wait: "paused", reached: false, deadline }, now)).toMatchObject({ label: "waiting for it to be resumed", canCancel: true });
+		expect(handoffState({ status: "pending", wait: "mac", reached: false, deadline }, now)).toMatchObject({ label: "waiting for the Mac", detail: "Not delivered yet: nothing is in its chat.", canCancel: true });
+		expect(handoffState({ status: "pending", reached: false }, now)).toMatchObject({ label: "sending…", canCancel: false });
+		// Delivered is not completed.
+		expect(handoffState({ status: "accepted", reached: true })).toMatchObject({ label: "delivered", canCancel: false, canRetry: false });
+		expect(handoffState({ status: "working", reached: true })).toMatchObject({ label: "working…" });
+		expect(handoffState({ status: "completed", reached: true })).toMatchObject({ label: "completed", tone: "done" });
+		expect(handoffState({ status: "failed", reached: true, reason: "Its run was stopped before it answered." })).toMatchObject({ label: "failed", tone: "danger", detail: "Its run was stopped before it answered." });
+		// Declined: whether it reached the recipient, and only one that didn't can be tried again.
+		expect(handoffState({ status: "declined", reached: false, reason: "Growth is paused." })).toEqual({ label: "not delivered", tone: "danger", detail: "Growth is paused.", canCancel: false, canRetry: true });
+		expect(handoffState({ status: "declined", reached: true, reason: "Near its limit." })).toMatchObject({ label: "declined · left in its chat", canRetry: false });
+		expect(handoffState({ status: "cancelled", reached: false })).toMatchObject({ label: "cancelled", detail: "It was never delivered.", canRetry: false, canCancel: false });
+		expect(handoffState({ status: "expired", reached: false })).toMatchObject({ label: "expired", canRetry: false, canCancel: false });
 	});
 
 	it("previews as '<name>: …' on the row, from the server's summary, one from before it parsed the header, or the transcript on screen", () => {

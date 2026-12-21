@@ -12,6 +12,9 @@ import {
 	agentState,
 	approvalLead,
 	approvalView,
+	agentConnectorRows,
+	connectorAccessLines,
+	connectorMentionsNote,
 	// @ts-expect-error plain JS module shared with the browser
 } from "../../public/app/state.js";
 
@@ -132,6 +135,39 @@ describe("the connectors an agent may use", () => {
 		expect(agentFormFields({ connectors: ["gmail"], extensions: ["connectors"] }).connectors).toEqual(["gmail"]);
 		expect(agentPayload(filled({ extensions: ["connectors"], connectors: ["gmail", "gmail"] })).body.connectors).toEqual(["gmail"]);
 		expect(agentPayload(filled({ extensions: ["web"], connectors: ["gmail"] })).body).not.toHaveProperty("connectors");
+	});
+
+	it("marks a connector that is gone as such instead of a tick, and says which words still name one", () => {
+		expect(agentConnectorRows(["factory", "mail"], ["factory", "factory-read"])).toEqual([
+			{ name: "factory", checked: true, gone: false },
+			{ name: "mail", checked: false, gone: false },
+			{ name: "factory-read", checked: true, gone: true },
+		]);
+		// Before the connectors have loaded, nothing is called gone.
+		expect(agentConnectorRows(undefined, ["factory-read"])).toEqual([{ name: "factory-read", checked: true, gone: false }]);
+		expect(agentConnectorRows(["mail"], undefined)).toEqual([{ name: "mail", checked: false, gone: false }]);
+		expect(connectorMentionsNote(undefined)).toBe("");
+		expect(connectorMentionsNote([{ name: "factory-read", in: ["brief"] }])).toBe("Its brief mentions factory-read, a connector that is no longer connected. Review it.");
+		expect(connectorMentionsNote([{ name: "factory-read", in: ["brief", "notes"] }, { name: "old", in: ["notes"] }])).toBe("Its brief and notes mention factory-read and old, connectors that are no longer connected. Review them.");
+	});
+
+	it("says what a replacement connector changes before it is applied, calling out what would run without asking", () => {
+		expect(connectorAccessLines(undefined)).toEqual([]);
+		expect(connectorAccessLines({ unknown: true, lost: [], gained: [], approval: [] })).toEqual([{ text: "The tools of one of them aren't listed yet, so they can't be compared. Refresh both first.", warn: true }]);
+		expect(connectorAccessLines({ lost: [], gained: [], approval: [] })).toEqual([{ text: "Same tools, same approvals." }]);
+		expect(
+			connectorAccessLines({
+				lost: [{ name: "list_ideas" }],
+				gained: [{ name: "publish", ask: true }, { name: "delete_all", ask: false }],
+				approval: [{ name: "add_event", askBefore: true, askAfter: false }, { name: "read", askBefore: false, askAfter: true }],
+			}),
+		).toEqual([
+			{ text: "Loses: list_ideas" },
+			{ text: "Gains, asking first: publish" },
+			{ text: "Gains, without asking: delete_all", warn: true },
+			{ text: "No longer asks first: add_event", warn: true },
+			{ text: "Now asks first: read" },
+		]);
 	});
 
 	it("saves a change of connectors, and nothing when they are the same in any order or none either way", () => {

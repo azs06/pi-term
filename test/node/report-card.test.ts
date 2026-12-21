@@ -22,6 +22,28 @@ describe("Main's message to an agent", () => {
 		expect(agentAskView(items[1])).toEqual({ line: "Asked Scout: Find posts about Durable Objects from this week, with their…", state: "" });
 	});
 
+	it("says what became of the message when the server knows (its handoff, by the call), over what the result's words suggest", () => {
+		const handoff = (more: object) => ({ id: "1:call2", from: { id: "main", name: "Main" }, to: { id: "a1scout", name: "Scout" }, reached: false, createdAt: 1, updatedAt: 2, deadline: Date.now() + 3_600_000, ...more });
+		const at = (more: object, entries = [...asked, sent]) => transcript({ ...emptyState(), entries, summaries: [scoutRow(false)], handoffs: [handoff(more)] })[1];
+		const call = at({ status: "pending", wait: "limit" });
+		// The handoff of this call, in this chat (Main's is conversation 1).
+		expect(call.handoff?.id).toBe(`1:${call.callId}`);
+		expect(agentAskView(call).state).toBe("waiting for its limit to reset");
+		expect(agentAskView(at({ status: "pending", wait: "paused" })).state).toBe("waiting for it to be resumed");
+		expect(agentAskView(at({ status: "working", reached: true }))).toEqual({ line: "Scout is working…", state: "" });
+		expect(agentAskView(at({ status: "completed", reached: true })).state).toBe("completed");
+		expect(agentAskView(at({ status: "expired" })).state).toBe("expired");
+		expect(agentAskView(at({ status: "cancelled" })).state).toBe("cancelled");
+		expect(agentAskView(at({ status: "declined", reached: true })).state).toBe("declined · left in its chat");
+		// Delivered and nothing more known: as before, by the chat's run and the result.
+		expect(agentAskView(at({ status: "accepted", reached: true })).state).toBe("");
+		// Its answer came back: that is what the step says.
+		const answer = user(5, `${header("Scout", "a1scout", "40:call9")}\n\nThree posts.`);
+		expect(agentAskView(at({ status: "completed", reached: true }, [...asked, sent, answer])).state).toBe("answered");
+		// Another call's handoff is not this one's.
+		expect(transcript({ ...emptyState(), entries: [...asked, sent], summaries: [scoutRow(false)], handoffs: [{ ...handoff({ status: "expired" }), id: "1:other" }] })[1].handoff).toBeUndefined();
+	});
+
 	it("says the agent is working while its chat has a run going, and answered once its message comes in", () => {
 		const working = transcript({ ...emptyState(), entries: [...asked, sent], summaries: [scoutRow(true)] });
 		expect(agentAskView(working[1])).toEqual({ line: "Scout is working…", state: "" });

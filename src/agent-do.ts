@@ -38,7 +38,8 @@ import { Type } from "typebox";
 import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
 import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, avatarOf, faceInput, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
-import { AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
+import { type Handoff as AgentHandoff, HANDOFF_WAIT_MS, Handoffs, forgetInHandoffs, handoffSettled, handoffWords } from "./agents/handoffs.ts";
+import { type DeliveryOutcome, AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { ADVISOR_CAP_USD, ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens, fitsAdvisorCap } from "./advisor/extension.ts";
 import { REVIEWER_INSTRUCTIONS } from "./review/brief.ts";
@@ -130,10 +131,13 @@ import { pushProbe } from "./approvals/shell.ts";
 import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
 import { askOverrides, cachedTools, cacheTools, forgetServer, mcpDestructive, mcpExtension, mcpReadOnly, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
 import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported } from "./mcp/oauth.ts";
-import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS } from "./mcp/store.ts";
+import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS, type ConnectorMention, connectorMentionedIn, REMOVED_CONNECTOR_KEEP_MS, REMOVED_CONNECTORS_KEY, type RemovedConnectors } from "./mcp/store.ts";
 import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { draftKey } from "./drafts.ts";
+import { finishTidy, forgetInNotes, NotesHistory, notesNear, type NotesBy, TIDY_PROMPT, TidyError, tidyRequest } from "./agents/notes.ts";
+import { AgentEvents, checkTriggers, eventContent, EventError, type EventInput, EVENT_DEFAULT_MINUTES, EVENT_RETRY_MS, EVENT_TEXT_CHARS, EVENT_TRIES, eventRequestId, forgetInEvents, GITHUB_SOURCE, parseEvent } from "./agents/events.ts";
+import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEALTH_MS } from "./agents/health.ts";
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
@@ -280,6 +284,8 @@ const BRANCH_PROMPT =
 	"You name git branches. Reply with a name for the coding task below: 2 to 5 lowercase English words joined by hyphens, saying what the work is (add-pricing-page, fix-login-redirect). Translate a task that isn't in English. No prefix, no quotes, nothing else.";
 /** The longest a session's start or first message waits for that name before the task's own first words are used. */
 const BRANCH_NAMING_MS = 6_000;
+/** A tidy of an agent's notes (src/agents/notes.ts) gives up after this long. */
+const NOTES_TIDY_MS = 90_000;
 
 /**
  * The advisor's default model (src/advisor/): Claude Opus 5.6, a stronger reviewer than a helper's small one, asked for
@@ -1208,9 +1214,13 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly agents: Agents;
 	/** What Main proposed for them (`propose_agent`, `propose_edit`), waiting for the user's card (src/agents/drafts.ts). */
 	private readonly drafts: AgentDrafts;
+	private readonly notesHistory: NotesHistory;
+	private readonly events: AgentEvents;
+	private readonly health: AgentHealth;
 	/** Their daily limits, pauses and waits for the Mac (src/agents/caps.ts), once the harness's deps are known. */
 	private agentCaps!: AgentCaps;
 	private messages!: AgentMessages;
+	private handoffs!: Handoffs;
 	/** What a chat's conversation gets (`agentFor`), once the extensions are built: a thread's, a temporary chat's, or an agent's. */
 	private agentSpec: ((spec: AgentSpec) => AgentChange) | undefined;
 	/** What this deployment offers an agent (the installed `AGENT_EXTENSIONS` and their tools), once the extensions are built. */
@@ -1362,6 +1372,9 @@ export class AgentDO extends DurableObject<Env> {
 		this.agents = new Agents(ctx.storage);
 		this.skillsStore = new SkillsStore(ctx.storage);
 		this.drafts = new AgentDrafts(ctx.storage.kv);
+		this.notesHistory = new NotesHistory(ctx.storage.kv);
+		this.events = new AgentEvents(ctx.storage.kv);
+		this.health = new AgentHealth(ctx.storage.kv);
 		this.conversations = new Conversations({
 			storage: ctx.storage,
 			harness: () => this.harness,
@@ -1641,6 +1654,7 @@ export class AgentDO extends DurableObject<Env> {
 				kv: ctx.storage.kv,
 				agents: this.agents,
 				spent: (agentId, since) => this.usage.agentSpent(agentId, since),
+				ran: (agentId, ok, what) => this.health.ran(agentId, ok, what),
 				harness: () => this.harness,
 				agentOf: (conversationId) => this.conversations.agentOf(conversationId),
 				timeZone,
@@ -1649,7 +1663,11 @@ export class AgentDO extends DurableObject<Env> {
 				started: (conversationId) => this.submitted(conversationId),
 				changed: () => this.clients.broadcastSummaries(),
 				alarmBy: (at) => this.alarmBy(at),
+				outcome: (requestId, outcome) => this.handoffOutcome(requestId, outcome),
 			});
+			// What became of each message between agents, for its sender and the cards (src/agents/handoffs.ts).
+			this.handoffs = new Handoffs({ kv: ctx.storage.kv, changed: () => this.clients.broadcastHandoffs(this.handoffs.views()) });
+			this.clients.handoffs = () => this.handoffs.views();
 			this.messages = new AgentMessages({
 				kv: ctx.storage.kv,
 				harness: () => this.harness,
@@ -1814,7 +1832,8 @@ export class AgentDO extends DurableObject<Env> {
 					const agentId = this.conversations.agentOf(conversationId);
 					return agentId === undefined ? undefined : this.agents.live(agentId);
 				},
-				setNotes: (agentId, notes) => void this.agents.setNotes(agentId, notes),
+				setNotes: (agentId, notes) => void this.replaceNotes(agentId, notes, "agent"),
+				said: (agentId, outcome) => this.health.said(agentId, outcome),
 				scout: (agent) => this.agentScout(agent),
 				fixedBrief: (agent) => this.fixedBrief(agent),
 				readerAgent,
@@ -1830,7 +1849,7 @@ export class AgentDO extends DurableObject<Env> {
 				},
 				list: () => this.agents.list().map((record) => this.agentCaps.current(record)),
 				scout: (agent) => this.agentScout(agent),
-				send: (from, conversationId, to, text, ref) => this.sendMessage({ id: from.id, name: from.name, conversationId }, to, text, ref),
+				send: (from, conversationId, to, text, ref, options) => this.sendMessage({ id: from.id, name: from.name, conversationId }, to, text, ref, undefined, options),
 				push: (_from, conversationId) => this.pushWanted(conversationId),
 			});
 			// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
@@ -1878,7 +1897,12 @@ export class AgentDO extends DurableObject<Env> {
 			// What reading the user's agents needs, for Main's `agents` tool and a job run's (list and read only).
 			const agentReads: AgentsReadDeps = {
 				live: (agentId) => this.agents.live(agentId),
-				list: () => this.agents.list().map((record) => this.withToday(record)),
+				// With how its week went, when something is off: Main hears of a blocked or failing agent without asking.
+				list: () =>
+					this.agents.list().map((record) => {
+						const health = this.agentHealth(record);
+						return { ...this.withToday(record), ...(health.state === "healthy" || health.state === "on_demand" ? {} : { health: health.text }) };
+					}),
 				entries: async (agent, query, limit, cursor) => {
 					const conversation = await this.harness.conversation(agent.conversationId as unknown as ConversationId, context);
 					if (conversation === undefined) throw new Error(`${agent.name}'s chat isn't there`);
@@ -1931,7 +1955,8 @@ export class AgentDO extends DurableObject<Env> {
 					isRoot: (conversationId) => conversationId === this.root.id,
 					drafts: () => this.drafts.list(),
 					setBrief: (agentId, brief) => this.setBrief(agentId, brief),
-					message: (agent, text, ref) => this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, agent.id, text, ref),
+					message: (agent, text, ref, options) => this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, agent.id, text, ref, undefined, options),
+					handoffs: () => this.handoffs.list().filter((handoff) => handoff.from.id === "main" && (!handoffSettled(handoff.status) || (handoff.status !== "completed" && handoff.updatedAt > Date.now() - HANDOFF_WAIT_MS))),
 					setPaused: (agent, paused) => this.pauseByMain(agent, paused),
 					propose: (input, brief, requestId) => this.proposeAgent(input, brief, requestId),
 					proposeEdit: (agent, changes, requestId) => this.proposeEdit(agent, changes, requestId),
@@ -2272,7 +2297,7 @@ export class AgentDO extends DurableObject<Env> {
 						return true;
 					}
 					// The caps follow a run they start (`started`), now or once the Mac is back.
-					await this.agentCaps.deliver(record, report);
+					await this.agentCaps.deliver(record, { ...report, source: "helper" });
 					return false;
 				},
 				// Its report is as far along a chain of messages between agents as the run that started it (src/agents/messages.ts).
@@ -2326,7 +2351,7 @@ export class AgentDO extends DurableObject<Env> {
 					},
 					deliver: async (agentId, work) => {
 						const record = this.agents.live(agentId);
-						return record === undefined ? "refused" : await this.agentCaps.deliver(record, work);
+						return record === undefined ? "refused" : await this.agentCaps.deliver(record, { ...work, source: "scheduled" });
 					},
 					pending: (agentId, requestId) => this.agentCaps.pending(agentId, requestId),
 					failed: (agentId, why) => this.agentCaps.checksFailed(agentId, why),
@@ -2456,6 +2481,8 @@ export class AgentDO extends DurableObject<Env> {
 			await this.jobs.reattach();
 			// Agents' pauses for a limit from a day gone by lift, and their runs that ended while no instance watched settle.
 			await this.agentCaps.sweep().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
+			await this.sweepHandoffs().catch((error: unknown) => console.error(`handoffs: ${String(error)}`));
+			await this.sweepEvents().catch((error: unknown) => console.error(`agent events: ${String(error)}`));
 			const due = this.nextDue();
 			if (due !== undefined) await this.alarmBy(due);
 			const bootMs = Date.now() - bootStart;
@@ -2733,6 +2760,8 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/devices" || url.pathname.startsWith("/devices/")) return await this.devicesRoute(request, url);
 			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
 			if (url.pathname === "/connectors" || url.pathname.startsWith("/connectors/")) return await this.connectorsRoute(request, url);
+			if (url.pathname === "/handoffs" || url.pathname.startsWith("/handoffs/")) return await this.handoffsRoute(request, url);
+			if (url.pathname === "/events" || url.pathname.startsWith("/events/")) return await this.eventsRoute(request, url);
 			if (url.pathname === "/projects" || url.pathname.startsWith("/projects/")) return await this.projectsRoute(request, url);
 			if (url.pathname === "/connector-callback" && request.method === "GET") return await this.connectorCallback(url);
 			// Before /plugins/: the Worker lets this one through without the app's token (its one-time state is its credential).
@@ -3016,6 +3045,29 @@ export class AgentDO extends DurableObject<Env> {
 				if (request.method !== "POST" || code === "" || code.includes("/")) return fail("not found", 404);
 				return await this.decideDraft(code, (await request.json().catch(() => ({}))) as { decision?: unknown; agent?: unknown });
 			}
+			const notesAt = rest.indexOf("/notes");
+			if (notesAt > 0 && (rest.length === notesAt + "/notes".length || rest[notesAt + "/notes".length] === "/")) {
+				return await this.agentNotesRoute(request, decodeURIComponent(rest.slice(1, notesAt)), rest.slice(notesAt + "/notes".length));
+			}
+			if (rest.endsWith("/triggers")) {
+				const agentId = decodeURIComponent(rest.slice(1, -"/triggers".length));
+				if (this.agents.live(agentId) === undefined) return fail("unknown agent", 404);
+				if (request.method === "PUT") {
+					const body = (await request.json().catch(() => ({}))) as { triggers?: unknown };
+					try {
+						this.events.setTriggers(agentId, checkTriggers(body.triggers, new Set(this.eventSources().map((source) => source.id))));
+					} catch (error) {
+						if (error instanceof EventError) return fail(error.message, error.status);
+						throw error;
+					}
+				} else if (request.method !== "GET") return fail("not found", 404);
+				return Response.json({ triggers: this.events.triggers(agentId), sources: this.eventSources() });
+			}
+			if (rest.endsWith("/health")) {
+				const record = this.agents.live(decodeURIComponent(rest.slice(1, -"/health".length)));
+				if (record === undefined || request.method !== "GET") return fail(record === undefined ? "unknown agent" : "not found", 404);
+				return Response.json(this.agentHealth(record));
+			}
 			const brief = rest.endsWith("/brief");
 			const grants = rest.endsWith("/grants");
 			const id = decodeURIComponent(rest.slice(1, brief ? -"/brief".length : grants ? -"/grants".length : undefined));
@@ -3056,6 +3108,243 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
+	/** Replace an agent's notes, keeping the ones replaced (src/agents/notes.ts). A tidy made from the old ones goes. */
+	private replaceNotes(agentId: string, notes: string, by: NotesBy): AgentRecord | undefined {
+		const current = this.agents.live(agentId);
+		if (current === undefined) return undefined;
+		if (notes.trim() !== current.notes.trim()) {
+			this.notesHistory.keep(agentId, current.notes, notes, by);
+			this.notesHistory.setTidy(agentId, undefined);
+		}
+		return this.agents.setNotes(agentId, notes);
+	}
+
+	/**
+	 * Upkeep of an agent's notes (docs/threads.md §18.4, src/agents/notes.ts): `GET /agents/<id>/notes` is the versions
+	 * that were replaced (newest first), whether the notes are nearly full, and a tidy waiting for an answer;
+	 * `POST …/notes/tidy` has the job model rewrite them into sections as a preview (nothing is replaced);
+	 * `POST …/notes/tidy/apply` replaces the notes with it, unless they changed since (409); `DELETE …/notes/tidy`
+	 * discards it; `POST …/notes/restore {at}` puts a kept version back. Each replacement keeps what it replaced.
+	 */
+	private async agentNotesRoute(request: Request, id: string, rest: string): Promise<Response> {
+		const fail = (error: string, status: number) => Response.json({ error }, { status });
+		const record = this.agents.live(id);
+		if (record === undefined) return fail("unknown agent", 404);
+		const view = (agent: AgentRecord = this.agents.live(id)!) => ({
+			agent: this.withToday(agent),
+			near: notesNear(agent.notes),
+			history: this.notesHistory.list(id),
+			tidy: this.notesHistory.tidy(id) ?? null,
+		});
+		if (rest === "" && request.method === "GET") return Response.json(view());
+		if (rest === "/tidy" && request.method === "DELETE") {
+			this.notesHistory.setTidy(id, undefined);
+			return Response.json(view());
+		}
+		if (rest === "/tidy" && request.method === "POST") {
+			if (record.notes.trim() === "") return fail(`${record.name} has no notes to tidy`, 400);
+			try {
+				this.notesHistory.setTidy(id, await this.tidyNotes(record));
+			} catch (error) {
+				if (error instanceof TidyError) return fail(`Not tidied: ${error.message}. The notes are as they were.`, 502);
+				throw error;
+			}
+			return Response.json(view());
+		}
+		if (rest === "/tidy/apply" && request.method === "POST") {
+			const tidy = this.notesHistory.tidy(id);
+			if (tidy === undefined) return fail("there is no tidy to apply", 404);
+			if (tidy.before !== record.notes.trim()) {
+				this.notesHistory.setTidy(id, undefined);
+				return fail(`${record.name} changed its notes since this tidy was made, so it wasn't applied. Tidy them again.`, 409);
+			}
+			return Response.json(view(this.replaceNotes(id, tidy.notes, "tidy")));
+		}
+		if (rest === "/restore" && request.method === "POST") {
+			const body = (await request.json().catch(() => ({}))) as { at?: unknown };
+			const version = typeof body.at === "number" ? this.notesHistory.get(id, body.at) : undefined;
+			if (version === undefined) return fail("that version of the notes is no longer kept", 404);
+			return Response.json(view(this.replaceNotes(id, version.notes, "restore")));
+		}
+		return fail("not found", 404);
+	}
+
+	/** A tidy of an agent's notes by the job model, checked (`finishTidy`). Its cost is recorded as the naming model's is. */
+	private async tidyNotes(record: AgentRecord): Promise<ReturnType<typeof finishTidy>> {
+		const models = this.registry;
+		const ref = this.namingModel;
+		const model = ref === undefined ? undefined : models?.getModel(ref.provider, ref.modelId);
+		if (models === undefined || model === undefined) throw new TidyError("no model is set up to tidy notes");
+		const content = tidyRequest(record, localDay(Date.now(), this.reminders.timeZone));
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const reply = await Promise.race([
+				models.completeSimple(model, { systemPrompt: TIDY_PROMPT, messages: [{ role: "user", content, timestamp: Date.now() }] }, { maxTokens: 4000 }),
+				new Promise<undefined>((resolve) => {
+					timer = setTimeout(() => resolve(undefined), NOTES_TIDY_MS);
+				}),
+			]);
+			if (reply === undefined) throw new TidyError("the model took too long");
+			this.recordNaming(reply);
+			if (reply.stopReason === "error") throw new TidyError("the model failed");
+			if (reply.stopReason === "length") throw new TidyError("the model's rewrite was cut short");
+			return finishTidy(record.notes, reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n"), Date.now());
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
+	/** The event sources an agent's trigger may name: the user's, and pi-term's own `github` when the App is set up. */
+	private eventSources() {
+		return this.events.sourceViews(this.github !== undefined);
+	}
+
+	/**
+	 * Events that wake agents (docs/threads.md §18.6a, src/agents/events.ts): `GET /events` lists the sources (never
+	 * their secrets) and the events of the last two weeks with what became of each; `POST /events/sources {name}` adds a
+	 * source and answers, this once, with the secret it signs with; `DELETE /events/sources/<id>` removes one, with the
+	 * triggers on it. Its deliveries come in at `/runner/events/<id>` (`eventIn`), not here.
+	 */
+	private async eventsRoute(request: Request, url: URL): Promise<Response> {
+		const rest = url.pathname.slice("/events".length);
+		const view = () => ({ sources: this.eventSources(), events: this.events.list().slice(0, 50), path: "/runner/events/" });
+		try {
+			if (rest === "" && request.method === "GET") return Response.json(view());
+			if (rest === "/sources" && request.method === "POST") {
+				const body = (await request.json().catch(() => ({}))) as { name?: unknown };
+				const source = this.events.addSource(body.name);
+				return Response.json({ ...view(), added: { id: source.id, name: source.name, secret: source.secret } }, { status: 201 });
+			}
+			if (rest.startsWith("/sources/") && request.method === "DELETE") {
+				const id = decodeURIComponent(rest.slice("/sources/".length));
+				if (this.events.source(id) === undefined) return Response.json({ error: "unknown event source" }, { status: 404 });
+				this.events.removeSource(id);
+				return Response.json(view());
+			}
+			return Response.json({ error: "not found" }, { status: 404 });
+		} catch (error) {
+			if (error instanceof EventError) return Response.json({ error: error.message }, { status: error.status });
+			throw error;
+		}
+	}
+
+	/**
+	 * A delivery from an event source, as the Worker got it (its route is public, so the signature is its credential):
+	 * 202 with what became of it for each agent with a trigger, 200 for an event already taken (nothing starts twice).
+	 */
+	async eventIn(sourceId: string, timestamp: string | null, signature: string | null, raw: string): Promise<{ status: number; body: unknown }> {
+		try {
+			const source = await this.events.verify(sourceId, timestamp, signature, raw);
+			const taken = await this.takeEvent(source, parseEvent(raw, Date.now()));
+			return { status: taken.duplicate ? 200 : 202, body: taken };
+		} catch (error) {
+			if (error instanceof EventError) return { status: error.status, body: { error: error.message } };
+			throw error;
+		}
+	}
+
+	/** An event from a source that was checked (a signature, or pi-term's own): kept once, then tried for each agent with a trigger. */
+	private async takeEvent(source: { readonly id: string; readonly name: string }, input: EventInput): Promise<{ event: string; duplicate: boolean; deliveries: { agent: string; status: string; reason?: string }[] }> {
+		const agents = this.events.subscribers(source.id, input.type).flatMap((id) => {
+			const record = this.agents.live(id);
+			return record === undefined ? [] : [{ id: record.id, name: record.name }];
+		});
+		const { record, fresh } = this.events.take(source, input, agents);
+		const shown = (key: string) => (this.events.get(key)?.deliveries ?? []).map((each) => ({ agent: each.agentName, status: each.status, ...(each.reason === undefined ? {} : { reason: each.reason }) }));
+		if (!fresh || record === undefined) return { event: `${source.id}:${input.id}`, duplicate: true, deliveries: record === undefined ? [] : shown(record.key) };
+		for (const delivery of record.deliveries) await this.deliverEvent(record.key, delivery.agentId);
+		const due = this.events.nextDue();
+		if (due !== undefined) await this.alarmBy(due);
+		return { event: record.key, duplicate: false, deliveries: shown(record.key) };
+	}
+
+	/**
+	 * One try of one event for one agent. What the agent may do is read now, not when the event came: one that is paused
+	 * or over its limit is neither started nor resumed (the delivery waits, to its expiry), and one whose trigger is gone
+	 * is skipped. The run it starts is marked as started by other people's words (`scoutToldInputKey`), so everything
+	 * outward in it asks the user and no standing grant applies. Its request id is the same on every try: it runs once.
+	 */
+	private async deliverEvent(key: string, agentId: string): Promise<void> {
+		const record = this.events.get(key);
+		const delivery = record?.deliveries.find((each) => each.agentId === agentId);
+		if (record === undefined || delivery === undefined || delivery.status !== "waiting") return;
+		const now = Date.now();
+		// Moved even when the reason is the same: when it was last looked at is what the next look is timed from.
+		const wait = (reason: string) => void this.events.move(key, agentId, { reason });
+		if (now >= record.expiresAt) return void this.events.move(key, agentId, { status: "expired", reason: delivery.reason === undefined ? "it expired before it could start" : `it expired while it waited: ${delivery.reason}` });
+		const agent = this.agents.live(agentId);
+		if (agent === undefined) return void this.events.move(key, agentId, { status: "skipped", reason: "the agent was deleted" });
+		const trigger = this.events.trigger(agentId, record.source, record.type);
+		if (trigger === undefined) return void this.events.move(key, agentId, { status: "skipped", reason: `${agent.name} no longer has a trigger for it` });
+		if (delivery.retryAt !== undefined && now < delivery.retryAt) return;
+		const current = this.agentCaps.current(agent);
+		if (current.status === "paused" && current.pausedReason !== "cap") return wait(`${current.name} is paused, and an event can't resume it`);
+		if (current.status === "paused" || this.agentCaps.today(current).overLimit) return wait(`${current.name} is over today's limit`);
+		const requestId = eventRequestId(key, agentId);
+		const kv = this.ctx.storage.kv;
+		kv.put(scoutToldInputKey(requestId), current.conversationId as unknown as number);
+		try {
+			const when = `${localDay(record.at, this.reminders.timeZone)} ${localTime(record.at, this.reminders.timeZone)}`;
+			const delivered = await this.agentCaps.deliver(current, { content: eventContent(record, trigger.note, when), requestId, what: `the event "${record.type}" from ${record.sourceName}` });
+			if (delivered === "submitted") this.events.move(key, agentId, { status: "started" });
+			else if (delivered === "held") this.events.move(key, agentId, { status: "held", reason: `${current.name} waits for the Mac to run it` });
+			else {
+				kv.delete(scoutToldInputKey(requestId));
+				this.events.move(key, agentId, { status: "skipped", reason: `${current.name} couldn't take it (paused or over its limit); it is noted in its chat without a run` });
+			}
+		} catch (error) {
+			kv.delete(scoutToldInputKey(requestId));
+			const tries = delivery.tries + 1;
+			console.error(`agent event ${key} for ${agentId}: ${String(error)}`);
+			if (tries >= EVENT_TRIES) this.events.move(key, agentId, { status: "failed", tries, reason: `it couldn't be started after ${tries} tries` });
+			else this.events.move(key, agentId, { tries, retryAt: now + EVENT_RETRY_MS[Math.min(tries, EVENT_RETRY_MS.length) - 1]!, reason: "a try failed; it is tried again shortly" });
+		}
+	}
+
+	/** Every delivery that waits, tried again: at the alarm, at startup, and when an agent is resumed or its limits change. */
+	private async sweepEvents(): Promise<void> {
+		for (const { record, delivery } of this.events.waiting()) await this.deliverEvent(record.key, delivery.agentId);
+		const due = this.events.nextDue();
+		if (due !== undefined) await this.alarmBy(due);
+	}
+
+	/**
+	 * What stands in an agent's way now (src/agents/health.ts), read from what its settings depend on: a connector it is
+	 * assigned that is gone or signed out, an integration that isn't set up, a machine its model needs that is off, a
+	 * pause its failed runs caused, today's limit.
+	 */
+	private agentDependencies(record: AgentRecord): Dependency[] {
+		const found: Dependency[] = [];
+		if (record.status === "paused" && record.pausedReason === "failures") found.push({ kind: "paused", text: "it was paused after its runs kept failing, and stays so until you resume it" });
+		if (record.pausedReason === "cap" || this.agentCaps.today(record).overLimit) found.push({ kind: "limit", text: "it is over today's limit, until midnight or a higher limit" });
+		const servers = new Map(this.mcpServers().map((server) => [server.name, server]));
+		const stored = new Map(this.connectors.list().map((connector) => [connector.name, connector]));
+		for (const name of this.agentConnectors(record)) {
+			if (!servers.has(name)) found.push({ kind: "connector", text: `its connector ${name} is no longer connected` });
+			else if (stored.get(name)?.signInNeeded === true) found.push({ kind: "connector", text: `its connector ${name} needs you to sign in again` });
+		}
+		for (const id of this.plugins?.ids() ?? []) {
+			if (record.extensions.includes(id) && !this.plugins!.ready(id)) found.push({ kind: "integration", text: `its integration ${id} isn't set up` });
+		}
+		if (record.whenMacSleeps === "wait" && viaMac(record.model.provider) && !this.relayServes(record.model)) found.push({ kind: "machine", text: "its model runs on your machine, which is offline, and it is set to wait for it" });
+		return found;
+	}
+
+	/** How an agent's last week went (`GET /agents/<id>/health`, and a line of it in Main's `agents` list). */
+	private agentHealth(record: AgentRecord): AgentHealthView {
+		const current = this.agentCaps.current(record);
+		const manual = current.status === "paused" && current.pausedReason !== "cap" && current.pausedReason !== "failures";
+		const chat = String(current.conversationId);
+		return this.health.view(current.id, {
+			name: current.name,
+			spendUsd: this.usage.agentSpent(current.id, Date.now() - HEALTH_MS),
+			dependencies: manual ? [] : this.agentDependencies(current),
+			approvalsWaiting: this.approvals.pending().filter((approval) => approval.conversationId === chat && approval.decision === undefined).length,
+			...(manual ? { pausedBy: current.pausedReason === "main" ? ("main" as const) : ("user" as const) } : {}),
+			unattended: this.jobs.ofAgent(current.id) !== undefined || this.events.triggers(current.id).length > 0,
+		});
+	}
+
 	/**
 	 * The extensions an agent may be given here, for the New agent form's tools: AGENT_EXTENSIONS, then plugins, this
 	 * deployment installed; a plugin only once the user has added it and it is set up (signed in, or needing nothing).
@@ -3078,7 +3367,89 @@ export class AgentDO extends DurableObject<Env> {
 		const pending = asked !== undefined && asked > (record.briefAt ?? 0) && Date.now() - asked < BRIEF_ASK_MS;
 		// One of pi-term's scouts shows pi-term's brief, which settings can't ask Main to refresh.
 		const fixed = this.fixedBrief(current);
-		return { ...current, ...this.agentRuns(record.id), today: this.agentCaps.today(current), ...(pending ? { briefAskedAt: asked } : {}), ...(fixed === undefined ? {} : { fixedBrief: fixed }) };
+		return { ...current, ...this.agentRuns(record.id), today: this.agentCaps.today(current), ...(pending ? { briefAskedAt: asked } : {}), ...(fixed === undefined ? {} : { fixedBrief: fixed }), ...this.connectorGaps(current) };
+	}
+
+	/**
+	 * What an agent's record still says of connectors that are gone, for its settings: `unavailableConnectors`, names on
+	 * its list with no server now (off MCP_SERVERS, since removing one in Settings takes it off), which it can't use and
+	 * which are shown as such rather than as a healthy tick; and `connectorMentions`, removed connectors its purpose,
+	 * brief or notes still name, for the user to review (those are words, which nothing rewrites).
+	 */
+	private connectorGaps(record: AgentRecord): { readonly unavailableConnectors?: readonly string[]; readonly connectorMentions?: readonly ConnectorMention[] } {
+		const servers = new Set(this.mcpServers().map((server) => server.name));
+		const unavailable = (record.connectors ?? []).filter((name) => !servers.has(name));
+		const removed = Object.keys(this.ctx.storage.kv.get<RemovedConnectors>(REMOVED_CONNECTORS_KEY) ?? {}).filter((name) => !servers.has(name));
+		const mentions = [...new Set([...removed, ...unavailable])].flatMap((name) => {
+			const where = connectorMentionedIn(record, name);
+			return where.length === 0 ? [] : [{ name, in: where }];
+		});
+		return { ...(unavailable.length === 0 ? {} : { unavailableConnectors: unavailable }), ...(mentions.length === 0 ? {} : { connectorMentions: mentions }) };
+	}
+
+	/** The agents a connector's removal would change, and every agent whose words name it. */
+	private connectorDependents(name: string) {
+		const agents = this.agents.list();
+		return {
+			agents: agents
+				.filter((agent) => (agent.connectors ?? []).includes(name))
+				.map((agent) => ({ id: agent.id, name: agent.name, paused: agent.status === "paused", uses: this.agentConnectors(agent).includes(name), mentions: connectorMentionedIn(agent, name) })),
+			references: agents.flatMap((agent) => {
+				const where = connectorMentionedIn(agent, name);
+				return where.length === 0 ? [] : [{ id: agent.id, name: agent.name, in: where }];
+			}),
+		};
+	}
+
+	/**
+	 * What an agent moved from connector `from` to `to` would gain, lose and no longer be asked about, by each one's last
+	 * tool listing: shown before a replacement is applied, so it never widens what an agent may do unseen. `unknown`: one
+	 * of them has no listing yet (Refresh it), so nothing can be said.
+	 */
+	private connectorAccessChange(from: string, to: string) {
+		const kv = this.ctx.storage.kv;
+		const before = cachedTools(kv, from);
+		const after = cachedTools(kv, to);
+		if (before === undefined || after === undefined) return { unknown: true as const, lost: [], gained: [], approval: [] };
+		const view = (server: string, tool: { readonly name: string; readonly readOnly: boolean }) => ({ name: tool.name, readOnly: tool.readOnly, ask: !mcpSkipsApproval(kv, server, tool.name) });
+		const had = new Map(before.map((tool) => [tool.name, view(from, tool)]));
+		const has = new Map(after.map((tool) => [tool.name, view(to, tool)]));
+		return {
+			lost: [...had.values()].filter((tool) => !has.has(tool.name)),
+			gained: [...has.values()].filter((tool) => !had.has(tool.name)),
+			// The same tool by name, asked about before and not after, or the reverse.
+			approval: [...has.values()].flatMap((tool) => {
+				const was = had.get(tool.name);
+				return was === undefined || was.ask === tool.ask ? [] : [{ name: tool.name, askBefore: was.ask, askAfter: tool.ask }];
+			}),
+		};
+	}
+
+	/**
+	 * A connector is gone under `name` (removed, or its name going to a new server): the cards waiting on its tools are
+	 * cancelled for the agents taken off it, and every "always allow" for its tools is revoked, Main's and each agent's,
+	 * so a later server of that name starts with nothing allowed.
+	 */
+	private connectorLeft(name: string, agents: readonly AgentRecord[]): void {
+		if (this.approvals === undefined) return;
+		const its = (key: string | undefined) => key !== undefined && key.startsWith(`mcp:${name}:`);
+		for (const agent of agents) this.approvals.cancelFor(agent.id, (approval) => its(approval.grant?.key));
+		for (const scope of [undefined, ...this.agents.list().map((agent) => agent.id)]) for (const grant of this.approvals.grants(scope)) if (its(grant.kind)) this.approvals.revokeGrant(grant.kind, scope);
+	}
+
+	/**
+	 * A connector's name is taken by a new server: no agent may be on it already. A record that still lists the name (its
+	 * server went from MCP_SERVERS, say) loses it, so the new server reaches only agents the user ticks it for, and the
+	 * name is no longer one that was removed.
+	 */
+	private connectorNameTaken(name: string): void {
+		this.connectorLeft(name, this.agents.replaceConnector(name));
+		const kv = this.ctx.storage.kv;
+		const removed = { ...kv.get<RemovedConnectors>(REMOVED_CONNECTORS_KEY) };
+		if (name in removed) {
+			delete removed[name];
+			kv.put(REMOVED_CONNECTORS_KEY, removed);
+		}
 	}
 
 	/**
@@ -3593,8 +3964,21 @@ export class AgentDO extends DurableObject<Env> {
 	 * to the receiver the first run admitted it for (by id, from its record), never to whoever has that name now.
 	 * `asked`: Main asked one of pi-term's scouts by integration (`askIntegration`), whose answer comes back as a message.
 	 */
-	private async sendMessage(from: { readonly id: string; readonly name: string; readonly conversationId: ConversationId }, to: string, text: string, ref: string, asked?: { readonly text: string }): Promise<string> {
+	private async sendMessage(
+		from: { readonly id: string; readonly name: string; readonly conversationId: ConversationId },
+		to: string,
+		text: string,
+		ref: string,
+		asked?: { readonly text: string },
+		options: { readonly defer?: boolean } = {},
+	): Promise<string> {
 		const requestId = `${MESSAGE_PREFIX}${ref}`;
+		// A rerun of a call whose handoff waits, or ended before it reached anyone: told the same again, and nothing sent.
+		const before = this.handoffs.get(ref);
+		if (before !== undefined && before.status === "pending" && (before.wait === "limit" || before.wait === "paused")) return this.deferredText(before);
+		if (before !== undefined && !before.reached && (before.status === "declined" || before.status === "cancelled" || before.status === "expired")) {
+			throw new AgentInputError(before.status === "declined" ? (before.reason ?? "Not sent.") : `Not sent again: this message was ${before.status} before it reached ${before.to.name}.`);
+		}
 		const admittedTo = this.messages.admitted(requestId)?.to;
 		if (admittedTo !== undefined && admittedTo !== "main" && this.agents.live(admittedTo) === undefined) throw new AgentInputError("Not sent again: the agent this message went to is no longer there.");
 		const named = (admittedTo ?? to).toLowerCase();
@@ -3604,28 +3988,41 @@ export class AgentDO extends DurableObject<Env> {
 		if (named !== "main" && agent === undefined) throw new AgentInputError(`There is no agent ${to}${from.id === "main" ? "" : " (list_agents names them)"}.`);
 		if ((agent?.id ?? "main") === from.id) throw new AgentInputError(from.id === "main" ? "Main is you: that is this chat." : "That is you: answer in this chat.");
 		const current = agent === undefined ? undefined : this.agentCaps.current(agent);
+		// A scout's words, or a message from a run they started: the run it starts asks for everything outward (`untrusted`).
+		// Kept on the handoff: a delivery made later, when the sender's run is long over, is marked the same.
+		const untrusted = before?.untrusted === true || (from.id !== "main" && this.agentScout(this.agents.live(from.id))) || (await this.untrusted(String(from.conversationId)));
+		// Its handoff from here on: whatever becomes of it is on record, for the sender and the cards.
+		this.handoffs.open({ id: ref, from: { id: from.id, name: from.name }, to: { id: current?.id ?? "main", name: current?.name ?? "Main" }, text, origin: from.conversationId as unknown as number, defer: options.defer, untrusted });
+		const declined = (why: string): never => {
+			this.handoffs.move(ref, "declined", { reached: false, reason: why });
+			throw new AgentInputError(why);
+		};
 		// A rerun's message was admitted, so it may be in the receiver's chat already: its deliver dedupes, and a pause
 		// since would only say it wasn't sent.
-		if (current !== undefined && admittedTo === undefined) {
-			if (current.status === "paused") throw new AgentInputError(`${current.name} is paused${current.pausedReason === "cap" ? " for today's limit" : ""}, so it takes no messages.${from.id === "main" ? ` Resume it first${current.pausedReason === "failures" || current.pausedReason === "cap" ? " (only the user can, in its settings)" : ""}.` : " Don't send it again; say so in this chat if it matters."}`);
-			if (this.agentCaps.today(current).overLimit) throw new AgentInputError(`${current.name} is over today's limit, so it takes no messages until midnight.${from.id === "main" ? " The user can raise its limit in its settings." : " Don't send it again today."}`);
-		}
+		const blocked = current !== undefined && admittedTo === undefined ? this.messageBlocked(current, from.id === "main") : undefined;
+		// Refused at send time unless the sender asked for it to wait: nothing is written in the receiver's chat.
+		if (blocked !== undefined && options.defer !== true) declined(blocked.why);
 		const admitted = await this.messages.admit({ requestId, from: from.id, fromName: from.name, to: current?.id ?? "main", toName: current?.name ?? "Main", conversationId: from.conversationId });
-		if ("refused" in admitted) throw new AgentInputError(admitted.refused);
-		const content = `${messageHeader(from.name, from.id, ref)}\n\n${text}`;
-		// A scout's words, or a message from a run they started: the run it starts asks for everything outward (`untrusted`).
-		if ((from.id !== "main" && this.agentScout(this.agents.live(from.id))) || (await this.untrusted(String(from.conversationId)))) {
-			this.ctx.storage.kv.put(scoutToldInputKey(requestId), (current?.conversationId ?? ROOT_CONVERSATION_ID) as unknown as number);
+		if ("refused" in admitted) return declined(admitted.refused);
+		if (untrusted) this.ctx.storage.kv.put(scoutToldInputKey(requestId), (current?.conversationId ?? ROOT_CONVERSATION_ID) as unknown as number);
+		if (blocked !== undefined) {
+			// Deferred: its place in its chain is taken now, its run started only once the receiver can take it.
+			const waiting = this.handoffs.move(ref, "pending", { wait: blocked.wait, reason: blocked.why });
+			await this.alarmBy(Math.min(waiting?.deadline ?? Date.now() + HANDOFF_WAIT_MS, blocked.wait === "limit" ? this.agentCaps.nextMidnight() : Number.POSITIVE_INFINITY));
+			return this.deferredText(waiting ?? this.handoffs.get(ref)!);
 		}
+		const content = `${messageHeader(from.name, from.id, ref)}\n\n${text}`;
 		if (current === undefined) {
 			// Main has no limits of its own: the chain's limits are what bound it.
-			await this.root.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
+			const submission = await this.root.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
+			this.handoffs.move(ref, "accepted", { reached: true, submissionId: String(submission.id) });
 			await this.submitted(this.root.id);
 			const sender = from.id === "main" ? undefined : this.agents.live(from.id);
 			if (sender !== undefined) await this.writeReport(sender, from.conversationId, text, ref, admitted.record);
 			return "Sent to Main. It answers when it gets to it, in its own chat; if it messages you back, that comes in here.";
 		}
-		const delivered = await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${from.name}` });
+		// Its handoff follows what `deliver` decides (`handoffOutcome`), now and when held work goes on.
+		const delivered = await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${from.name}`, source: from.id === "main" ? "main" : "agent" });
 		if (asked !== undefined) {
 			const said = asked.text.length > 80 ? `${asked.text.slice(0, 79)}…` : asked.text;
 			const back = "Its answer comes in here as its message after your turn: end your turn now, saying in a line that you asked it, and don't answer for it.";
@@ -3640,6 +4037,160 @@ export class AgentDO extends DurableObject<Env> {
 		if (delivered === "held") return `Sent. ${current.name} waits for the Mac to answer (up to 6 hours). ${where}`;
 		if (delivered === "refused") return `${current.name} couldn't take it now (paused or over its limit); the message is in its chat for its next turn.`;
 		return `Sent to ${current.name}. ${where}`;
+	}
+
+	/**
+	 * Why an agent can't be handed a message now, in the sender's words, and what a deferred one would wait for: its
+	 * day's limit to start again (`limit`: by the limit that is reached, never as a pause someone could lift), or an
+	 * explicit resume (`paused`: a pause is never lifted for a message). Undefined when it can take one.
+	 */
+	private messageBlocked(current: AgentRecord, fromMain: boolean): { readonly wait: "limit" | "paused"; readonly why: string } | undefined {
+		const nothing = "Not sent, and nothing is in its chat:";
+		if (current.status === "paused" && current.pausedReason !== "cap") {
+			const onlyUser = current.pausedReason === "failures";
+			return { wait: "paused", why: `${nothing} ${current.name} is paused, so it takes no messages.${fromMain ? ` Resume it first${onlyUser ? " (only the user can, in its settings)" : ""}.` : " Don't send it again; say so in this chat if it matters."}` };
+		}
+		const over = this.agentCaps.overWhy(current) ?? (current.status === "paused" ? `${current.name} has all but spent today's limit, so it takes no more until midnight.` : undefined);
+		if (over === undefined) return undefined;
+		return { wait: "limit", why: `${nothing} ${over}${fromMain ? " The user changes limits in its settings." : " Don't send it again today."}` };
+	}
+
+	/** What the sender is told of a message kept for later: what it waits for, until when, and that nothing is delivered yet. */
+	private deferredText(handoff: AgentHandoff): string {
+		const by = new Intl.DateTimeFormat("en-GB", { timeZone: this.reminders.timeZone, weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(handoff.deadline);
+		const waits = handoff.wait === "paused" ? `${handoff.to.name} is paused. It gets this once someone resumes it: it is not resumed for a message` : `${handoff.to.name} is over today's limit. It gets this once its day starts again, or the user raises that limit`;
+		return `Not delivered yet, and nothing is in its chat: ${waits}. Kept until ${by} (${this.reminders.timeZone}); after that it expires undelivered. Don't send it again: tell the user it is waiting, and why.`;
+	}
+
+	/**
+	 * What `AgentCaps.deliver` decided for a message (its requestId), on its handoff: delivered into the receiver's chat,
+	 * held for the Mac, or written there without a run. A held one going on later, or skipped after its wait, comes
+	 * through here again.
+	 */
+	private handoffOutcome(requestId: string, outcome: DeliveryOutcome): void {
+		if (!requestId.startsWith(MESSAGE_PREFIX)) return;
+		const id = requestId.slice(MESSAGE_PREFIX.length);
+		if (outcome.delivered === "submitted") this.handoffs.move(id, "accepted", { reached: true, submissionId: outcome.submissionId });
+		else if (outcome.delivered === "held") this.handoffs.move(id, "pending", { wait: "mac", reason: "Waiting for the Mac to wake (up to 6 hours)." });
+		else this.handoffs.move(id, "declined", { reached: outcome.reached, reason: outcome.why });
+	}
+
+	/**
+	 * Deferred handoffs go on, oldest first: for one receiver (it was resumed, or its limits changed), or all (the alarm,
+	 * a start). Each is checked as things stand now: past its deadline it expires and never starts, its receiver gone it
+	 * fails, still paused or over its limit it keeps waiting, and otherwise it is delivered through the receiver's
+	 * limits, to the agent it was sent to (by id), under its original requestId, so it is delivered once.
+	 */
+	private async releaseHandoffs(agentId?: string): Promise<void> {
+		for (const expired of this.handoffs.overdue()) this.expireHandoff(expired);
+		for (const handoff of this.handoffs.deferred(agentId)) {
+			const live = this.agents.live(handoff.to.id);
+			if (live === undefined) {
+				this.handoffs.move(handoff.id, "failed", { reason: `${handoff.to.name} is no longer there.` });
+				continue;
+			}
+			const current = this.agentCaps.current(live);
+			const blocked = this.messageBlocked(current, handoff.from.id === "main");
+			if (blocked !== undefined) {
+				this.handoffs.move(handoff.id, "pending", { wait: blocked.wait, reason: blocked.why });
+				continue;
+			}
+			await this.deliverHandoff(handoff, current).catch((error: unknown) => console.warn(`handoff ${handoff.id}: ${String(error)}`));
+		}
+		const due = this.handoffs.nextDue();
+		if (due !== undefined) await this.alarmBy(due);
+	}
+
+	/**
+	 * `GET /handoffs`: what became of each message between agents, for the cards. `POST /handoffs/<id>/cancel` and
+	 * `/retry` are the user's answers to one (`answerHandoff`); the id is the message's ref, URL-encoded.
+	 */
+	private async handoffsRoute(request: Request, url: URL): Promise<Response> {
+		const [, , rawId, action, extra] = url.pathname.split("/");
+		if (rawId === undefined && request.method === "GET") return Response.json({ handoffs: this.handoffs.views() });
+		if (rawId === undefined || extra !== undefined || request.method !== "POST" || (action !== "cancel" && action !== "retry")) return Response.json({ error: "not found" }, { status: 404 });
+		try {
+			const { text: _text, untrusted: _untrusted, submissionId: _submission, origin: _origin, ...view } = await this.answerHandoff(decodeURIComponent(rawId), action);
+			return Response.json({ handoff: view });
+		} catch (error) {
+			if (error instanceof AgentInputError) return Response.json({ error: error.message }, { status: error.message === "unknown handoff" ? 404 : 409 });
+			throw error;
+		}
+	}
+
+	/** A handoff's message into its receiver's chat, as unattended work under its limits (`handoffOutcome` follows it). */
+	private async deliverHandoff(handoff: AgentHandoff, current: AgentRecord): Promise<void> {
+		const requestId = `${MESSAGE_PREFIX}${handoff.id}`;
+		// As it was when sent: the run it starts asks for everything outward if the sender's run held outside words.
+		if (handoff.untrusted === true) this.ctx.storage.kv.put(scoutToldInputKey(requestId), current.conversationId as unknown as number);
+		const content = `${messageHeader(handoff.from.name, handoff.from.id, handoff.id)}\n\n${handoff.text}`;
+		await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${handoff.from.name}`, source: handoff.from.id === "main" ? "main" : "agent" });
+	}
+
+	/** A pending handoff past its deadline: expired, and what waited for the Mac under it dropped, so it never starts. */
+	private expireHandoff(handoff: AgentHandoff): void {
+		if (handoff.wait === "mac" && !this.agentCaps.drop(handoff.to.id, `${MESSAGE_PREFIX}${handoff.id}`)) return;
+		this.handoffs.move(handoff.id, "expired", { reason: `Expired: ${handoff.to.name} couldn't take it within ${HANDOFF_WAIT_MS / 3_600_000} hours, so it was never delivered.` });
+	}
+
+	/**
+	 * A run started or ended in a conversation: the handoffs among its inputs are working, or settled by how each input
+	 * ended (answered: completed, with the start of the answer; not: failed, with why).
+	 */
+	private async handoffRun(inputs: readonly unknown[], phase: "start" | "end", answer?: string): Promise<void> {
+		for (const handoff of this.handoffs.ofInputs(inputs)) {
+			if (phase === "start") this.handoffs.move(handoff.id, "working");
+			else await this.settleHandoff(handoff, answer);
+		}
+	}
+
+	/** A delivered handoff, by its input's status: left as it is while that is queued or in a run. */
+	private async settleHandoff(handoff: AgentHandoff, answer?: string): Promise<void> {
+		if (handoff.submissionId === undefined) return;
+		const status = await (await this.harness.submission(handoff.submissionId as never, context))?.status(context);
+		if (status === undefined || status.status === "queued" || status.status === "placed") return;
+		if (status.status === "done") this.handoffs.move(handoff.id, "completed", { result: answer });
+		else this.handoffs.move(handoff.id, "failed", { reason: status.reason === "aborted" ? "Its run was stopped before it answered." : `Its run ended without an answer (${String(status.reason)}).` });
+	}
+
+	/** From the alarm and at startup: overdue handoffs expire, runs that ended unseen settle theirs, deferred ones go on. */
+	private async sweepHandoffs(): Promise<void> {
+		for (const handoff of this.handoffs.inFlight()) await this.settleHandoff(handoff).catch((error: unknown) => console.warn(`handoff ${handoff.id}: ${String(error)}`));
+		await this.releaseHandoffs();
+	}
+
+	/**
+	 * The user's answer to a handoff's card. `cancel`: a pending one never starts (one held for the Mac only if it hasn't
+	 * been admitted meanwhile). `retry`: one declined before it reached anyone is tried again, to the agent it was for
+	 * (by id), with its original words, ref and trust mark, through that agent's limits as they are now; still blocked,
+	 * it is declined again with today's reason.
+	 */
+	private async answerHandoff(id: string, action: "cancel" | "retry"): Promise<AgentHandoff> {
+		const handoff = this.handoffs.get(id);
+		if (handoff === undefined) throw new AgentInputError("unknown handoff");
+		if (action === "cancel") {
+			if (handoff.status !== "pending") throw new AgentInputError(`It is ${handoffWords(handoff)}: only a message that is still waiting can be cancelled.`);
+			if (handoff.wait === "mac" && !this.agentCaps.drop(handoff.to.id, `${MESSAGE_PREFIX}${id}`)) throw new AgentInputError("It was just delivered, so it can't be cancelled.");
+			return this.handoffs.move(id, "cancelled", { reason: "Cancelled by the user before it was delivered." }) ?? handoff;
+		}
+		if (handoff.status !== "declined" || handoff.reached) throw new AgentInputError(`It is ${handoffWords(handoff)}: only a message that was not delivered can be tried again.`);
+		const live = handoff.to.id === "main" ? undefined : this.agents.live(handoff.to.id);
+		if (handoff.to.id === "main" || live === undefined) throw new AgentInputError(`${handoff.to.name} is no longer there.`);
+		const current = this.agentCaps.current(live);
+		const blocked = this.messageBlocked(current, handoff.from.id === "main");
+		if (blocked !== undefined) {
+			this.handoffs.move(id, "pending");
+			return this.handoffs.move(id, "declined", { reached: false, reason: blocked.why }) ?? handoff;
+		}
+		const requestId = `${MESSAGE_PREFIX}${id}`;
+		const admitted = await this.messages.admit({ requestId, from: handoff.from.id, fromName: handoff.from.name, to: current.id, toName: current.name, conversationId: handoff.origin as unknown as ConversationId });
+		if ("refused" in admitted) {
+			this.handoffs.move(id, "pending");
+			return this.handoffs.move(id, "declined", { reached: false, reason: admitted.refused }) ?? handoff;
+		}
+		this.handoffs.move(id, "pending", { deadline: Date.now() + HANDOFF_WAIT_MS });
+		await this.deliverHandoff(this.handoffs.get(id)!, current);
+		return this.handoffs.get(id)!;
 	}
 
 	/**
@@ -3979,8 +4530,10 @@ export class AgentDO extends DurableObject<Env> {
 			return `Paused ${agent.name}: it starts nothing on its own until it is resumed. The user can still chat with it.`;
 		}
 		if (current.status === "active") return `${agent.name} isn't paused.`;
-		if (current.pausedReason === "cap") throw new AgentInputError(`${agent.name} is paused for today's limit: it resumes at midnight, or when the user raises the limit in its settings.`);
+		if (current.pausedReason === "cap") throw new AgentInputError(`${this.agentCaps.overWhy(current) ?? `${agent.name} has all but spent today's limit.`} Resuming it wouldn't change that: it starts again at midnight, or when the user raises that limit in its settings.`);
 		if (current.pausedReason === "failures") throw new AgentInputError(`${agent.name} was paused after its runs failed: only the user can resume it, in its settings.`);
+		// Messages kept for it while it was paused go on once it is active again (below), after this returns.
+		queueMicrotask(() => void this.releaseHandoffs(agent.id).catch((error: unknown) => console.warn(`handoffs: ${String(error)}`)));
 		this.agents.setPause(agent.id, "active", undefined);
 		this.clients.broadcastSummaries();
 		// From the next slot, with no catch-up for the checks its pause skipped.
@@ -4265,6 +4818,11 @@ export class AgentDO extends DurableObject<Env> {
 		await this.scoutTurnCheck(current, fields.extensions);
 		// Marked first (`agentScoutKey`), so an edit cut short leaves it held.
 		if (this.scout(fields.extensions)) this.ctx.storage.kv.put(agentScoutKey(current.conversationId), true);
+		// The notes the user's edit replaces stay readable (src/agents/notes.ts), and a tidy made from them no longer applies.
+		if (fields.notes !== undefined && fields.notes !== current.notes.trim()) {
+			this.notesHistory.keep(id, current.notes, fields.notes, "user");
+			this.notesHistory.setTidy(id, undefined);
+		}
 		const updated = this.agents.update(id, fields);
 		// Raising a limit (or setting it to none) lifts a cap pause at once, before schedules resume and summaries broadcast.
 		const record = this.agentCaps.current(updated);
@@ -4279,6 +4837,10 @@ export class AgentDO extends DurableObject<Env> {
 		// Resumed: its checks start again from the next slot, with none made up for the ones the pause skipped.
 		if (current.status === "paused" && record.status === "active") await this.jobs.agentResumed(id);
 		else if (due !== undefined) await this.alarmBy(due);
+		// Resumed, or its limits changed: messages kept for it go on, if it can take them now.
+		if (current.status !== record.status || current.dailyUsd !== record.dailyUsd || current.runsPerDay !== record.runsPerDay) await this.releaseHandoffs(id).catch((error: unknown) => console.warn(`handoffs: ${String(error)}`));
+		// Events that waited on its pause or limit are looked at again now (they start only if it is active and under them).
+		if (current.status !== record.status || current.dailyUsd !== record.dailyUsd || current.runsPerDay !== record.runsPerDay) void this.sweepEvents().catch((error: unknown) => console.error(`agent events: ${String(error)}`));
 		// Narrowed: its cards for connectors it may no longer use go now (§18.15, 6), rather than wait to be refused.
 		const connectors = new Set(this.agentConnectors(record));
 		this.approvals.cancelFor(id, (approval) => approval.grant?.key.startsWith("mcp:") === true && !connectors.has(approval.grant.key.split(":")[1]!));
@@ -4345,7 +4907,11 @@ export class AgentDO extends DurableObject<Env> {
 		// Its schedule goes with it; a check in flight ends with its chat (its record goes with the purge).
 		this.jobs.unscheduleAgent(id);
 		this.agentCaps.forget(id);
+		this.notesHistory.forget(id);
+		this.events.forgetAgent(id);
+		this.health.forget(id);
 		this.messages.forget(id);
+		this.handoffs.forget(id);
 		// Its standing grants go with it, so a new agent never finds them (§18.8).
 		this.approvals.revokeScope(id);
 		// Main's proposed edits of it go with it (their cards too).
@@ -4531,6 +5097,11 @@ export class AgentDO extends DurableObject<Env> {
 		if (event !== undefined) {
 			const added = this.activity.record({ id: `github:${deliveryId}`, ...event, title: notice.title, text: notice.text, url: notice.url, repo: notice.repo, branch: notice.branch, ...(notice.pr === undefined ? {} : { pr: notice.pr.number }), ...(record === undefined ? {} : { session: record.conversationId }) });
 			if (added) this.clients.broadcastActivity();
+		}
+		// An event for the agents with a trigger on it (src/agents/events.ts): the delivery id makes a redelivery the same one.
+		if (event !== undefined) {
+			const input: EventInput = { id: deliveryId, type: event.outcome, subject: `${notice.repo} ${notice.branch}`, text: `${notice.title}\n${notice.text}`.slice(0, EVENT_TEXT_CHARS), ...(notice.url.startsWith("https://") ? { url: notice.url } : {}), expiresAt: Date.now() + EVENT_DEFAULT_MINUTES * 60_000 };
+			await this.takeEvent({ id: GITHUB_SOURCE, name: "GitHub" }, input).catch((error: unknown) => console.error(`github event: ${String(error)}`));
 		}
 		const data: GitHubEventData = { repo: notice.repo, title: notice.title, text: notice.text, url: notice.url, at: Date.now(), ...(event === undefined ? {} : { event: event.outcome }) };
 		const entry = { type: "write" as const, entry: { kind: GITHUB_EVENT_KIND, data }, requestId: `github:${deliveryId}` };
@@ -7758,6 +8329,13 @@ export class AgentDO extends DurableObject<Env> {
 				// The words a message or report to an agent carries while it waits to run, too (src/agents/caps.ts).
 				const erase = (text: string) => plan.strings.reduce((out, each) => out.split(each).join(FORGOTTEN), text);
 				forgetInWork(kv, erase);
+				forgetInHandoffs(kv, erase);
+				// The versions of agents' notes kept after a replacement, and tidies waiting for an answer (src/agents/notes.ts).
+				forgetInNotes(kv, erase);
+				// And the evidence events brought, kept to show what woke an agent (src/agents/events.ts).
+				forgetInEvents(kv, erase);
+				// And what agents said of their runs (src/agents/health.ts).
+				forgetInHealth(kv, erase);
 				// And what jobs keep to show a later run: the gate's last excerpt, runs' inputs, reports (src/jobs/jobs.ts).
 				forgetInJobs(kv, erase);
 				// And what integrations keep (src/plugins/host.ts): caches, the record of writes sent and inboxes go whole, and
@@ -7963,6 +8541,7 @@ export class AgentDO extends DurableObject<Env> {
 			} else {
 				if (this.connectors.get(pending.name) !== undefined || this.configServers.some((s) => s.name === pending.name)) throw new Error(`a connector named ${pending.name} was added meanwhile`);
 				await this.connectors.add(pending.name, pending.url, secret);
+				this.connectorNameTaken(pending.name);
 				forgetServer(this.ctx.storage.kv, pending.name);
 			}
 			cacheTools(this.ctx.storage.kv, pending.name, tools);
@@ -8048,6 +8627,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Choices left from an earlier server of this name don't carry over; its tools are known at once, so a read-only
 			// one runs unasked from the first call.
 			forgetServer(kv, name);
+			this.connectorNameTaken(name);
 			cacheTools(kv, name, tools);
 			return Response.json({ server: this.connectorView(this.mcpServers().find((s) => s.name === name)!) }, { status: 201 });
 		}
@@ -8056,9 +8636,31 @@ export class AgentDO extends DurableObject<Env> {
 		if (server === undefined) return fail(`no connector named ${name}`, 404);
 		if (part === undefined && request.method === "DELETE") {
 			if (!server.fromSettings) return fail(`${name} is listed in MCP_SERVERS: remove it there`, 409);
+			// Agents on it are named first, and what becomes of them is the user's choice: never left pointing at nothing.
+			const affected = this.connectorDependents(name).agents;
+			const mode = url.searchParams.get("agents");
+			const replacement = url.searchParams.get("with") ?? undefined;
+			if (mode !== null && mode !== "detach" && mode !== "replace") return fail("agents is detach or replace");
+			if (affected.length > 0 && mode === null) {
+				return Response.json({ error: `${name} is used by ${affected.map((agent) => agent.name).join(", ")}: detach ${affected.length === 1 ? "it" : "them"}, or choose a replacement`, agents: affected }, { status: 409 });
+			}
+			if (mode === "replace" && (replacement === undefined || replacement === name || !this.mcpServers().some((s) => s.name === replacement))) return fail("with names the connector that replaces it, another one that is connected");
+			// The agents first: stopped between the two, an agent is off a connector that is still there, never the reverse.
+			const changed = this.agents.replaceConnector(name, mode === "replace" ? replacement : undefined);
+			this.connectorLeft(name, changed);
 			this.connectors.remove(name);
 			forgetServer(kv, name);
-			return Response.json({ removed: true });
+			// Its name, for a month: an agent's brief or notes that still name it are flagged for review (`connectorGaps`).
+			const now = Date.now();
+			const removed = Object.fromEntries(Object.entries<number>({ ...kv.get<RemovedConnectors>(REMOVED_CONNECTORS_KEY), [name]: now }).filter(([, at]) => at > now - REMOVED_CONNECTOR_KEEP_MS).slice(-MAX_CONNECTORS));
+			kv.put(REMOVED_CONNECTORS_KEY, removed satisfies RemovedConnectors);
+			if (changed.length > 0) this.conversations.changed();
+			return Response.json({ removed: true, ...(changed.length === 0 ? {} : { agents: changed.map((agent) => ({ id: agent.id, name: agent.name })), ...(mode === "replace" ? { replacedWith: replacement } : {}) }) });
+		}
+		if (part === "agents" && rawTool === undefined && request.method === "GET") {
+			const replacement = url.searchParams.get("with");
+			if (replacement !== null && (replacement === name || !this.mcpServers().some((s) => s.name === replacement))) return fail(`no other connector named ${replacement}`, 404);
+			return Response.json({ ...this.connectorDependents(name), ...(replacement === null ? {} : { access: this.connectorAccessChange(name, replacement) }) });
 		}
 		if (part === "refresh" && rawTool === undefined && request.method === "POST") {
 			try {
@@ -10184,6 +10786,8 @@ export class AgentDO extends DurableObject<Env> {
 		await this.jobs.fireDue().catch((error) => console.error(`scheduled jobs: ${String(error)}`));
 		await this.tickers.pollDue().catch((error) => console.error(`tickers: ${String(error)}`));
 		await this.agentCaps.sweep().catch((error) => console.error(`agent caps: ${String(error)}`));
+		await this.sweepHandoffs().catch((error) => console.error(`handoffs: ${String(error)}`));
+		await this.sweepEvents().catch((error) => console.error(`agent events: ${String(error)}`));
 		// Integrations' cached values past their expiry (Durable Object storage has none of its own).
 		try {
 			this.plugins?.sweep();
@@ -10254,7 +10858,7 @@ export class AgentDO extends DurableObject<Env> {
 	private nextDue(): number | undefined {
 		const expiry = this.conversations.nextExpiry();
 		const temps = expiry === undefined ? undefined : Math.max(expiry, this.tempsRetryAt);
-		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.background.nextDue(), this.plugins?.nextSweep(), this.pairings.nextExpiry()].filter((at): at is number => at !== undefined);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.handoffs.nextDue(), this.events.nextDue(), this.background.nextDue(), this.plugins?.nextSweep(), this.pairings.nextExpiry()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
@@ -10363,7 +10967,11 @@ export class AgentDO extends DurableObject<Env> {
 				if (event.entry.kind === GITHUB_EVENT_KIND && (data.event === "merged" || data.event === "closed" || data.event === "passed")) continue;
 				const fallback = event.entry.kind === GITHUB_EVENT_KIND ? "GitHub" : event.entry.kind === PLUGIN_EVENT_KIND ? (data.source ?? "Integration") : event.entry.kind === REMINDER_KIND ? "Reminder" : "Scheduled job";
 				messages.push({ title: data.title ?? fallback, body: data.text ?? "", tag: tag(`entry-${event.entry.id}`), url });
+			} else if (event.type === "run_start" || (event.type === "snapshot" && event.run !== undefined)) {
+				// A run going: seen as it starts, or in the snapshot of a watcher that opened after it did.
+				void this.handoffRun(event.type === "snapshot" ? event.run!.inputs : event.inputs, "start").catch((error: unknown) => console.warn(`handoffs: ${String(error)}`));
 			} else if (event.type === "run_end") {
+				void this.handoffRun(event.inputs, "end", this.lastAnswer.get(conversationId)).catch((error: unknown) => console.warn(`handoffs: ${String(error)}`));
 				void this.scoutToldAnswered(event.inputs).catch((error: unknown) => console.warn(`scout-told inputs: ${String(error)}`));
 				void this.untrustedRunEnded(conversationId).catch((error: unknown) => console.warn(`untrusted run: ${String(error)}`));
 				void this.saveAfterRun().catch((error: unknown) => console.warn(`~/cloud not saved after a run: ${String(error)}`));

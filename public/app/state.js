@@ -33,7 +33,7 @@
  * }} State
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ requestId: string, conversationId: number, text: string, images: string[], submission?: number, entry?: number }} Sending
- * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
+ * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean, limit?: "runs" | "budget" | "both", bySource?: Record<string, number>, runsLeft?: number | null, resetAt?: number, timeZone?: string } }} AgentLimits
  * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
  * @typedef {{ id: number, kind: "main" | "thread" | "agent" | "session", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, avatar?: string, model?: { provider: string, modelId: string }, thinkingLevel?: string, agent?: SummaryAgent, session?: { projectId: string, branch: string, pr?: number } }} Summary
  */
@@ -350,6 +350,11 @@ export function reduce(state, message) {
 		state.approvals = message.pending ?? [];
 		return state;
 	}
+	// What became of each message between agents (src/agents/handoffs.ts): the cards' states.
+	if (message.type === "handoffs") {
+		state.handoffs = Array.isArray(message.list) ? message.list : [];
+		return state;
+	}
 	// Live ticker cards (src/ticker/) of the chat shown; the skew turns the server's times into this device's clock.
 	// Another chat's (in flight from before a switch) would pin its cards here.
 	if (message.type === "tickers") {
@@ -501,7 +506,7 @@ export function transcript(state) {
 			items.push({ kind: "report", id: entry.id, ...reportOf(sent, reports.get(sent.ref)), ...(typeof message?.timestamp === "number" && { at: message.timestamp }) });
 		} else if (sent !== undefined) {
 			// A message from another agent or Main (src/agents/messages.ts): theirs, not the user's, so "from <name>".
-			items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text });
+			items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text, ref: sent.ref });
 		} else if (entry.kind === "pi.user" && briefRequestFor(userText(message)) !== undefined) {
 			// pi-term asking Main for an agent's brief (src/agent-do.ts requestBrief): not the user's words, so a folded card.
 			const text = userText(message);
@@ -573,6 +578,7 @@ export function transcript(state) {
 		if (item) Object.assign(item, { output: tool.output, status: tool.status });
 	}
 	followAgents(items, state.summaries ?? []);
+	followHandoffs(items, state.handoffs ?? [], state.focusId ?? MAIN_CONVERSATION);
 	attachReactions(items, reactions(state));
 	return items;
 }
@@ -608,6 +614,62 @@ function followAgents(items, summaries) {
 		item.answered = items.slice(index + 1).some((later) => (later.kind === "report" || later.kind === "agent-message") && later.agentId === item.agentId);
 		item.working = !item.answered && row?.busy === true;
 	});
+}
+
+/**
+ * Each message between agents with what became of it (the `handoffs` frame, src/agents/handoffs.ts): Main's or an
+ * agent's sending step by its tool call (a handoff's id is `<conversation>:<call>`), and a message that came in by the
+ * ref its header shows.
+ * @param {any[]} items
+ * @param {{ id: string }[]} handoffs
+ * @param {number} conversationId
+ */
+function followHandoffs(items, handoffs, conversationId) {
+	if (handoffs.length === 0) return;
+	const byId = new Map(handoffs.map((each) => [each.id, each]));
+	for (const item of items) {
+		const id = item.kind === "agent-ask" && item.callId ? `${conversationId}:${item.callId}` : item.kind === "agent-message" ? item.ref : undefined;
+		const handoff = id === undefined ? undefined : byId.get(id);
+		if (handoff) item.handoff = handoff;
+	}
+}
+
+/**
+ * A handoff as its card says it: its state in a word or two, whether that is a failure (`tone`), the reason under it
+ * when there is one, and what the user can do. Delivered is not completed: "delivered" says only that it is in the
+ * other chat. One that never reached the other chat says so.
+ * @param {{ status?: string, wait?: string, reached?: boolean, reason?: string, result?: string, deadline?: number } | undefined} handoff
+ * @param {number} [now]
+ * @returns {{ label: string, tone?: "danger" | "waiting" | "done", detail: string, canCancel: boolean, canRetry: boolean } | undefined}
+ */
+export function handoffState(handoff, now = Date.now()) {
+	if (!handoff?.status) return undefined;
+	const reason = String(handoff.reason ?? "");
+	const until = Number.isFinite(handoff.deadline) ? ` Kept until ${nearTime(handoff.deadline, now)}, then it expires.` : "";
+	switch (handoff.status) {
+		case "pending": {
+			const label = handoff.wait === "limit" ? "waiting for its limit to reset" : handoff.wait === "paused" ? "waiting for it to be resumed" : handoff.wait === "mac" ? "waiting for the Mac" : "sending…";
+			return { label, tone: "waiting", detail: handoff.wait ? `Not delivered yet: nothing is in its chat.${handoff.wait === "mac" ? "" : until}` : "", canCancel: Boolean(handoff.wait), canRetry: false };
+		}
+		case "accepted":
+			return { label: "delivered", detail: "", canCancel: false, canRetry: false };
+		case "working":
+			return { label: "working…", detail: "", canCancel: false, canRetry: false };
+		case "completed":
+			return { label: "completed", tone: "done", detail: "", canCancel: false, canRetry: false };
+		case "failed":
+			return { label: "failed", tone: "danger", detail: reason, canCancel: false, canRetry: false };
+		case "declined":
+			return handoff.reached
+				? { label: "declined · left in its chat", tone: "danger", detail: reason, canCancel: false, canRetry: false }
+				: { label: "not delivered", tone: "danger", detail: reason, canCancel: false, canRetry: true };
+		case "cancelled":
+			return { label: "cancelled", tone: "danger", detail: "It was never delivered.", canCancel: false, canRetry: false };
+		case "expired":
+			return { label: "expired", tone: "danger", detail: reason || "It was never delivered.", canCancel: false, canRetry: false };
+		default:
+			return undefined;
+	}
 }
 
 /**
@@ -688,6 +750,10 @@ export function agentAskView(item, names) {
 	const integration = typeof item.args?.integration === "string" ? item.args.integration : undefined;
 	const who = item.name || names?.get(item.args?.agentId) || (integration ? `the ${extensionLabel(integration)} agent` : String(item.args?.agentId ?? "an agent"));
 	if (item.status !== "done") return { line: `Asking ${who}: ${words}`, state: "" };
+	// What became of it, when the server says (the `handoffs` frame): the words of the result are a guess next to that.
+	const handed = handoffState(item.handoff);
+	// An answer that came back says more than "completed" does.
+	if (handed && item.handoff.status !== "accepted" && !item.answered) return { line: item.handoff.status === "working" ? `${who} is working…` : `Asked ${who}: ${words}`, state: item.handoff.status === "working" ? "" : handed.label };
 	if (askNotSent(item)) return { line: `Asked ${who}: ${words}`, state: "not sent" };
 	if (item.working) return { line: `${who} is working…`, state: "" };
 	if (item.answered) return { line: `Asked ${who}: ${words}`, state: "answered" };
@@ -710,6 +776,8 @@ export function agentAskParts(item, names) {
 	const integration = typeof item.args?.integration === "string" ? item.args.integration : undefined;
 	const who = item.name || names?.get(item.args?.agentId) || (integration ? `the ${extensionLabel(integration)} agent` : String(item.args?.agentId ?? "an agent"));
 	if (item.status !== "done") return { verb: "Asking", who, preview, state: "" };
+	const handed = handoffState(item.handoff);
+	if (handed && item.handoff.status !== "accepted" && !item.answered) return { verb: "Asked", who, preview, state: handed.label };
 	if (askNotSent(item)) return { verb: "Asked", who, preview, state: "not sent" };
 	if (item.working) return { verb: "Asked", who, preview, state: "working…" };
 	if (item.answered) return { verb: "Asked", who, preview, state: "answered" };
@@ -1098,6 +1166,103 @@ export function textCount(text, limit) {
 	const length = String(text ?? "").trim().length;
 	if (length < limit * 0.9) return undefined;
 	return { text: `${length.toLocaleString("en-US")} of ${limit.toLocaleString("en-US")} characters`, over: length > limit };
+}
+
+/** Notes this full of their limit are nearly full (src/agents/notes.ts NOTES_NEAR). */
+export const AGENT_NOTES_NEAR = 0.85;
+
+/**
+ * What settings says of an agent's notes that are nearly full, or undefined while they aren't.
+ * @param {string | undefined} notes
+ */
+export function agentNotesNearLine(notes) {
+	const length = String(notes ?? "").trim().length;
+	if (length < AGENT_LIMITS.notes * AGENT_NOTES_NEAR) return undefined;
+	return `Nearly full: ${length.toLocaleString("en-US")} of ${AGENT_LIMITS.notes.toLocaleString("en-US")} characters. Tidy them to make room before the agent has to drop something.`;
+}
+
+const NOTES_BY = { agent: "Replaced by the agent", user: "Replaced by your edit", tidy: "Replaced by a tidy", restore: "Replaced by a restore" };
+
+/**
+ * A kept version of an agent's notes, as its history lists it: who replaced it and when, and its size.
+ * @param {{ at: number, by: string, notes: string }} version
+ * @param {number} [now]
+ */
+export function agentNotesVersionLine(version, now = Date.now()) {
+	return `${NOTES_BY[version.by] ?? "Replaced"} · ${nearTime(version.at, now)} · ${version.notes.length.toLocaleString("en-US")} characters`;
+}
+
+/**
+ * A tidy's preview in a line: how much shorter, and the links it put back.
+ * @param {{ before: string, notes: string, restoredLinks?: readonly string[] }} tidy
+ */
+export function agentNotesTidyLine(tidy) {
+	const links = tidy.restoredLinks?.length ?? 0;
+	const size = `${tidy.before.length.toLocaleString("en-US")} → ${tidy.notes.length.toLocaleString("en-US")} characters`;
+	return links === 0 ? `${size}. Every link is kept.` : `${size}. ${links === 1 ? "1 link the rewrite dropped was" : `${links} links the rewrite dropped were`} put back under Sources.`;
+}
+
+const DELIVERY_WORDS = { waiting: "Waiting", started: "Started a run", held: "Waiting for the Mac", skipped: "Skipped", expired: "Expired", failed: "Failed" };
+
+/**
+ * What became of an event for one agent (src/agents/events.ts), in a line: "Manager: Started a run",
+ * "Growth: Waiting. Growth is paused, and an event can't resume it".
+ * @param {{ agentName: string, status: string, reason?: string }} delivery
+ */
+export function eventDeliveryLine(delivery) {
+	const words = DELIVERY_WORDS[delivery.status] ?? delivery.status;
+	const reason = delivery.reason && !delivery.reason.startsWith(delivery.agentName) ? `${delivery.reason[0].toUpperCase()}${delivery.reason.slice(1)}` : delivery.reason;
+	return reason ? `${delivery.agentName}: ${words}. ${reason}.` : `${delivery.agentName}: ${words}`;
+}
+
+/**
+ * An event as Settings lists it: its type and source, and what it was about.
+ * @param {{ type: string, sourceName: string, subject?: string, text: string, deliveries: readonly unknown[] }} event
+ */
+export function eventTitle(event) {
+	const about = (event.subject || event.text).replace(/\s+/g, " ").trim();
+	return `${event.type} · ${event.sourceName}${about ? ` · ${about.length > 80 ? `${about.slice(0, 79)}…` : about}` : ""}`;
+}
+
+/** How a source signs a delivery, for the page that shows its secret once. */
+export const EVENT_SIGNING_NOTE = 'POST JSON {"id", "type", "text", "subject"?, "url"?, "expiresInMinutes"?} with two headers: X-PiTerm-Timestamp (Unix seconds) and X-PiTerm-Signature: sha256= then the hex HMAC-SHA256, keyed with the secret, of the timestamp, a dot, and the body exactly as sent. The same id again is the same event.';
+
+const HEALTH_LABELS = { paused: "Paused", on_demand: "On demand", blocked: "Blocked", partial: "Partial coverage", failing: "Failing", quiet: "Quiet", healthy: "Healthy" };
+const HEALTH_TONES = { blocked: "danger", failing: "danger", partial: "warn", quiet: "warn", healthy: "ok" };
+
+/**
+ * An agent's week (GET /agents/<id>/health, src/agents/health.ts) as its settings show it: a label and tone for its
+ * state, and the figures in words. Execution ("4 runs finished") is a line apart from coverage ("1 useful, 2 nothing
+ * new, 1 said nothing"), so a week of runs that saw nothing doesn't read as a good one.
+ * @param {any} health
+ * @param {number} [now]
+ * @returns {{ label: string, tone: string, text: string, rows: { label: string, value: string }[], blocked: string[], observed: string | undefined }}
+ */
+export function agentHealthView(health, now = Date.now()) {
+	const { runs, results } = health;
+	const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+	const ran = runs.completed + runs.failed === 0 ? "No runs on its own" : `${plural(runs.completed, "run", "runs")} finished${runs.failed > 0 ? `, ${runs.failed} failed` : ""}`;
+	const said = [
+		results.useful > 0 ? `${results.useful} useful` : "",
+		results.nothingNew > 0 ? `${results.nothingNew} nothing new` : "",
+		results.blocked > 0 ? `${results.blocked} blocked` : "",
+		results.unsaid > 0 ? `${results.unsaid} it said nothing of` : "",
+	].filter(Boolean);
+	return {
+		label: HEALTH_LABELS[health.state] ?? health.state,
+		tone: HEALTH_TONES[health.state] ?? "muted",
+		text: health.text,
+		rows: [
+			{ label: `Spend, ${health.days} days`, value: dollars(health.spendUsd) },
+			{ label: "Ran", value: ran },
+			{ label: "Came of it", value: said.length > 0 ? said.join(", ") : "Nothing reported" },
+			{ label: "Last useful result", value: health.lastUseful ? `${nearTime(health.lastUseful.at, now)}${health.lastUseful.note ? `: ${health.lastUseful.note}` : ""}` : `None in ${health.days} days` },
+			{ label: "Sources last checked", value: health.lastSourcesChecked ? nearTime(health.lastSourcesChecked, now) : `Not said in ${health.days} days` },
+			...(health.approvalsWaiting > 0 ? [{ label: "Waiting on you", value: plural(health.approvalsWaiting, "approval", "approvals") }] : []),
+		],
+		blocked: health.dependencies.map((each) => `${each.text[0].toUpperCase()}${each.text.slice(1)}.`),
+		observed: health.observation ? `Said ${nearTime(health.observation.at, now)}. Its next run's word replaces this, and it lapses after ${health.days} days.` : undefined,
+	};
 }
 
 /** @param {string | undefined} brief */
@@ -2726,6 +2891,88 @@ export function agentToday(agent) {
 	const spent = agent?.dailyUsd === null || agent?.dailyUsd === undefined ? `${dollars(usd)}, no limit` : `${dollars(usd)} of ${dollars(agent.dailyUsd)}`;
 	const ran = agent?.runsPerDay === null || agent?.runsPerDay === undefined ? `${runs} run${runs === 1 ? "" : "s"}, no limit` : `${runs} of ${agent.runsPerDay}`;
 	return { spent, runs: ran };
+}
+
+/** What counts toward an agent's daily runs, under the limit's field and the day's count. */
+export const AGENT_RUNS_NOTE = "Scheduled checks and requests from Main or other agents count toward this limit. Your direct messages do not.";
+
+/**
+ * Where today's autonomous runs went, by who asked ("1 scheduled check · 1 request from Main · 1 from another agent"),
+ * what is left of the day's runs, and when the day starts again: the instant on this device's clock, with the time zone
+ * whose midnight it is. Empty parts are left out; nothing at all before the server sends a breakdown.
+ * @param {SummaryAgent | undefined} agent
+ * @param {number} [now]
+ * @returns {{ sources: string, left: string, reset: string }}
+ */
+export function agentRunsBreakdown(agent, now = Date.now()) {
+	const today = agent?.today;
+	const by = today?.bySource;
+	const count = (key) => Math.max(0, Math.floor(Number(by?.[key]) || 0));
+	const parts = [];
+	const add = (n, one, many) => n > 0 && parts.push(`${n} ${n === 1 ? one : many}`);
+	if (by) {
+		add(count("scheduled"), "scheduled check", "scheduled checks");
+		add(count("main"), `request from ${mainLabel()}`, `requests from ${mainLabel()}`);
+		add(count("agent"), "from another agent", "from other agents");
+		add(count("helper"), "helper report", "helper reports");
+		add(count("other"), "other", "other");
+	}
+	const left = typeof today?.runsLeft === "number" ? (today.runsLeft === 0 ? "None left today" : `${today.runsLeft} left today`) : "";
+	const reset = Number.isFinite(today?.resetAt) ? `Resets ${nearTime(today.resetAt, now)}${today.timeZone ? ` (midnight, ${today.timeZone})` : ""}` : "";
+	return { sources: parts.join(" · "), left, reset };
+}
+
+/**
+ * The connectors an agent's settings list, one row each: those connected (ticked when on its list), then names its
+ * record still keeps whose connector is gone, which are marked `gone`, never shown as a healthy tick, and dropped when
+ * the form is saved. Before the list of connectors has loaded (`available` undefined) nothing is called gone.
+ * @param {string[] | undefined} available
+ * @param {string[] | undefined} chosen
+ * @returns {{ name: string, checked: boolean, gone: boolean }[]}
+ */
+export function agentConnectorRows(available, chosen) {
+	const picked = chosen ?? [];
+	const names = [...new Set([...(available ?? []), ...picked])];
+	return names.map((name) => ({ name, checked: picked.includes(name), gone: available !== undefined && !available.includes(name) }));
+}
+
+/**
+ * Removed connectors an agent's own words still name, as one line for its settings ("Its brief and notes mention
+ * factory-read, which was removed. Review them."); "" for none.
+ * @param {{ name: string, in: string[] }[] | undefined} mentions
+ */
+export function connectorMentionsNote(mentions) {
+	if (!mentions?.length) return "";
+	const list = (items) => items.join(", ").replace(/, ([^,]*)$/, " and $1");
+	const where = list([...new Set(mentions.flatMap((each) => each.in))]);
+	const several = mentions.length > 1;
+	return `Its ${where} ${where.includes(" and ") || where === "notes" ? "mention" : "mentions"} ${list(mentions.map((each) => each.name))}, ${several ? "connectors that are" : "a connector that is"} no longer connected. Review ${where.includes(" and ") || where === "notes" ? "them" : "it"}.`;
+}
+
+/**
+ * What agents moved from one connector to another would gain, lose and stop being asked about, as the lines the
+ * removal dialog shows before it applies anything. Tools that run without asking are said so, since that is the access
+ * that widens unseen.
+ * @param {{ unknown?: boolean, lost?: { name: string }[], gained?: { name: string, ask: boolean }[], approval?: { name: string, askBefore: boolean, askAfter: boolean }[] } | undefined} access
+ * @returns {{ text: string, warn?: boolean }[]}
+ */
+export function connectorAccessLines(access) {
+	if (!access) return [];
+	if (access.unknown) return [{ text: "The tools of one of them aren't listed yet, so they can't be compared. Refresh both first.", warn: true }];
+	const names = (tools) => tools.map((tool) => tool.name).join(", ");
+	const lines = [];
+	const lost = access.lost ?? [];
+	const gained = access.gained ?? [];
+	const asks = gained.filter((tool) => tool.ask);
+	const free = gained.filter((tool) => !tool.ask);
+	const looser = (access.approval ?? []).filter((tool) => tool.askBefore && !tool.askAfter);
+	const stricter = (access.approval ?? []).filter((tool) => !tool.askBefore && tool.askAfter);
+	if (lost.length) lines.push({ text: `Loses: ${names(lost)}` });
+	if (asks.length) lines.push({ text: `Gains, asking first: ${names(asks)}` });
+	if (free.length) lines.push({ text: `Gains, without asking: ${names(free)}`, warn: true });
+	if (looser.length) lines.push({ text: `No longer asks first: ${names(looser)}`, warn: true });
+	if (stricter.length) lines.push({ text: `Now asks first: ${names(stricter)}` });
+	return lines.length ? lines : [{ text: "Same tools, same approvals." }];
 }
 
 /**

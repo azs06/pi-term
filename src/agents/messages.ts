@@ -258,12 +258,15 @@ export type AgentCommsDeps = {
 	 * Send `text` from the agent to `to` (an id, "main", or a name), as the run going in `conversationId`: what became of
 	 * it, for the sender. Throws `AgentInputError` with the reason when it isn't sent.
 	 */
-	readonly send: (from: AgentRecord, conversationId: ConversationId, to: string, text: string, ref: string) => Promise<string>;
+	readonly send: (from: AgentRecord, conversationId: ConversationId, to: string, text: string, ref: string, options?: { readonly defer?: boolean }) => Promise<string>;
 	/** The run going in the agent's chat asks for its answer to be pushed to the user, under its name, when it ends. */
 	readonly push: (from: AgentRecord, conversationId: ConversationId) => Promise<void>;
 };
 
 const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
+
+/** The `defer` argument of a message, as both sending tools describe it. */
+export const DEFER_ARG = "true: if it is paused or over today's limit, keep the message (up to 24 hours) and deliver it once it can take it, instead of refusing; a pause is not lifted for it";
 
 /** One agent as `list_agents` shows it: no brief, notes, spend or chat. */
 function listLine(agent: AgentRecord, self: string): string {
@@ -296,6 +299,7 @@ export function agentCommsExtension(deps: AgentCommsDeps) {
 		parameters: Type.Object({
 			to: Type.String({ description: 'The agent\'s id (from list_agents), or "main"' }),
 			text: Type.String({ minLength: 1, maxLength: AGENT_MESSAGE_CHARS, description: "What to tell or ask it, self-contained" }),
+			defer: Type.Optional(Type.Boolean({ description: DEFER_ARG })),
 		}),
 		// Keyed by the tool call: a rerun after a restart finds the message already sent.
 		replay: "safe",
@@ -305,7 +309,7 @@ export function agentCommsExtension(deps: AgentCommsDeps) {
 			const text = args.text.trim();
 			if (text === "") return out("message_agent needs text.", true);
 			try {
-				return out(await deps.send(self, api.conversationId, args.to.trim(), text, `${api.conversationId}:${api.callId}`));
+				return out(await deps.send(self, api.conversationId, args.to.trim(), text, `${api.conversationId}:${api.callId}`, { defer: args.defer === true }));
 			} catch (error) {
 				return out(error instanceof Error ? error.message : String(error), true);
 			}

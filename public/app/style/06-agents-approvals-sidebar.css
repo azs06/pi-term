@@ -220,6 +220,23 @@
 	min-height: var(--control-h-sm);
 	cursor: pointer;
 }
+.agent-connector-gone {
+	color: var(--color-text-muted);
+	justify-content: space-between;
+}
+.connector-remove-choice {
+	border: 0;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: var(--space-2);
+}
+.connector-remove-access {
+	margin: 0;
+	padding-left: var(--space-4);
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
 .agent-check input {
 	flex: none;
 	width: var(--size-18);
@@ -1858,4 +1875,133 @@ a.setup-chip:hover {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/* Upkeep of an agent's notes: nearly-full line, Tidy and History (ui/agents/AgentNotes.tsx). */
+.agent-notes-upkeep {
+	display: grid;
+	gap: var(--space-1-5);
+	margin-top: calc(-1 * var(--space-1));
+}
+.agent-notes-near {
+	color: var(--color-warning);
+}
+.agent-notes-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-1) var(--space-3);
+}
+.agent-notes-dialog {
+	width: min(var(--size-640), calc(100vw - var(--size-32)));
+}
+.agent-notes-preview {
+	max-height: min(46vh, var(--size-420));
+	overflow: auto;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	font-size: 0.92em;
+}
+.agent-notes-conflicts ul,
+.agent-notes-versions {
+	margin: var(--space-1) 0 0;
+	padding-left: var(--size-18);
+}
+.agent-notes-versions {
+	display: grid;
+	gap: var(--space-2);
+	max-height: 56vh;
+	overflow: auto;
+	padding-left: 0;
+	list-style: none;
+}
+.agent-notes-version-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: var(--space-3);
+}
+
+/* Events that wake agents: Settings' Events (ui/settings/Events.tsx) and an agent's triggers (ui/agents/AgentTriggers.tsx). */
+.event-secret {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-3);
+}
+.event-row small {
+	white-space: pre-line;
+}
+.agent-triggers {
+	display: grid;
+	gap: var(--space-2);
+}
+.agent-trigger {
+	display: grid;
+	gap: var(--space-1-5);
+}
+.agent-trigger-when {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+	align-items: center;
+	gap: var(--space-2);
+}
+.agent-trigger-save {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-2);
+}
+
+/* An agent's last week, on its profile (ui/agents/AgentHealth.tsx). */
+.agent-health-card {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-3);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+}
+.agent-health-state {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-1) var(--space-2);
+	margin: 0;
+}
+.agent-health-pill {
+	padding: 0 var(--space-1-5);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	color: var(--color-text-muted);
+	white-space: nowrap;
+}
+.agent-health-pill[data-tone="danger"] {
+	border-color: var(--color-danger-border);
+	color: var(--color-danger);
+}
+.agent-health-pill[data-tone="warn"] {
+	color: var(--color-warning);
+}
+.agent-health-pill[data-tone="ok"] {
+	color: var(--color-text);
+}
+.agent-health-blocked {
+	margin: 0;
+	padding-left: var(--size-18);
+}
+.agent-health-rows {
+	display: grid;
+	gap: var(--space-1);
+	margin: 0;
+}
+.agent-health-rows > div {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--space-3);
+}
+.agent-health-rows dt {
+	color: var(--color-text-muted);
+}
+.agent-health-rows dd {
+	margin: 0;
+	text-align: right;
 }
