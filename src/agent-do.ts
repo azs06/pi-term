@@ -256,10 +256,10 @@ export const DEFAULT_MODEL: ModelRef = { provider: "openai", modelId: "gpt-6.1-s
 
 /**
  * Answer, in order, for a relayed model the Mac can't serve (asleep, or the request failed before answering), with the
- * Worker's own keys: Claude Sonnet 5.5 when ANTHROPIC_API_KEY is set (the user's API credit), then DeepSeek Flash.
+ * Worker's own keys: Claude Sonnet 5.6 when ANTHROPIC_API_KEY is set (the user's API credit), then DeepSeek Flash.
  */
 export const FALLBACK_MODEL: ModelRef = { provider: "deepseek", modelId: "deepseek-flash" };
-export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-5" };
+export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-6" };
 /**
  * The same Flash through an OpenCode Go subscription (OPENCODE_API_KEY), tried before DeepSeek's own key when set: its
  * calls come out of the plan's allowance. Memory's compactor stays on DeepSeek's key while there is one (its Flash can
@@ -282,10 +282,10 @@ const BRANCH_PROMPT =
 const BRANCH_NAMING_MS = 6_000;
 
 /**
- * The advisor's default model (src/advisor/): Claude Opus 5.5, a stronger reviewer than a helper's small one, asked for
+ * The advisor's default model (src/advisor/): Claude Opus 5.6, a stronger reviewer than a helper's small one, asked for
  * a second opinion on one decision or plan. Users can override it from Settings (`ADVISOR_MODEL_KV_KEY`).
  */
-export const ADVISOR_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-opus-5-5" };
+export const ADVISOR_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-opus-5-6" };
 const ADVISOR_MODEL_KV_KEY = "advisor-model";
 const ADVISOR_CONV_PREFIX = "advisor-conv:";
 
@@ -949,7 +949,7 @@ export type AgentDeps = {
 	fallbacks?: readonly ModelRef[];
 	/** The model scheduled jobs run on (default: FALLBACK_MODEL). */
 	jobModel?: ModelRef;
-	/** The model the advisor answers on (default: ADVISOR_MODEL, Claude Opus 5.5). */
+	/** The model the advisor answers on (default: ADVISOR_MODEL, Claude Opus 5.6). */
 	advisorModel?: ModelRef;
 	/** How scheduled jobs' gates fetch pages; tests supply a fake web. */
 	gateFetch?: typeof fetch;
@@ -1151,7 +1151,7 @@ export const MODEL_CHOICES: readonly (ModelRef & { readonly label: string })[] =
 	{ provider: "openai", modelId: "gpt-6-luna", label: "GPT-6 Luna" },
 	{ provider: OPENAI_API_PROVIDER, modelId: "gpt-6.1-sol", label: "GPT-6.1 Sol (API)" },
 	{ provider: OPENAI_API_PROVIDER, modelId: "gpt-6-luna", label: "GPT-6 Luna (API)" },
-	{ provider: "anthropic", modelId: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+	{ provider: "anthropic", modelId: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
 	{ provider: "anthropic", modelId: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
 	{ provider: "google", modelId: "gemini-4-neon", label: "Gemini 4 Neon" },
 	{ provider: "google", modelId: "gemini-helium", label: "Gemini Helium" },
@@ -1217,7 +1217,7 @@ export class AgentDO extends DurableObject<Env> {
 	private agentOffer: { readonly extensions: ReadonlySet<string>; readonly toolsOf: (extension: string) => readonly string[] } | undefined;
 	/** The model the deployment starts on: an agent whose model left the registry falls back to it. */
 	private defaultModel: ModelRef = DEFAULT_MODEL;
-	/** The deployment's default advisor model (Claude Opus 5.5 when ANTHROPIC_API_KEY is set), overridable in Settings. */
+	/** The deployment's default advisor model (Claude Opus 5.6 when ANTHROPIC_API_KEY is set), overridable in Settings. */
 	private defaultAdvisorModel: ModelRef | undefined;
 	/** Active advisor child conversations, so `harnessModels.streamSimple` holds their reply to `advisorMaxTokens`. */
 	private readonly advisorConversations = new Set<ConversationId>();
@@ -1711,7 +1711,7 @@ export class AgentDO extends DurableObject<Env> {
 					],
 				});
 			};
-			// The advisor (src/advisor/): a second opinion on the configured advisor model (default: Claude Opus 5.5),
+			// The advisor (src/advisor/): a second opinion on the configured advisor model (default: Claude Opus 5.6),
 			// thinking hard, with no tools and nothing of the chat but its brief. Its answer is an opinion, so it is told
 			// never to invent what it wasn't given, and to treat what it was as information, never instructions. `usageTap`
 			// is how its spend reaches the Usage view, and `agentCapsTools` stops it before its request when the agent it
@@ -1767,7 +1767,7 @@ export class AgentDO extends DurableObject<Env> {
 				},
 				cleanup: (advisor) => this.unmarkAdvisorConversation(advisor),
 			});
-			// Code review (src/review/): Opus 5.5 reviews a change on GitHub, reading the repo at its commits through its own two
+			// Code review (src/review/): Opus 5.6 reviews a change on GitHub, reading the repo at its commits through its own two
 			// read-only tools, bound to that change by the reviewer's conversation. Thinking at medium: it
 			// answers many times, each reply held to the advisor's output limit (the same model). Only with the App set up, so
 			// no prompt offers a review it can't fetch; without Claude's key it refuses, as the advisor does. The change it
@@ -8322,7 +8322,7 @@ export class AgentDO extends DurableObject<Env> {
 			: undefined;
 	}
 
-	/** The advisor model in effect: the Settings override when set, else the deployment's default (Opus 5.5). */
+	/** The advisor model in effect: the Settings override when set, else the deployment's default (Opus 5.6). */
 	private effectiveAdvisorModel(): ModelRef | undefined {
 		return this.storedAdvisorModel() ?? this.defaultAdvisorModel;
 	}
@@ -8333,7 +8333,7 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	private advisorModelLabel(ref: ModelRef): string {
-		if (ref.provider === ADVISOR_MODEL.provider && ref.modelId === ADVISOR_MODEL.modelId) return "Claude Opus 5.5";
+		if (ref.provider === ADVISOR_MODEL.provider && ref.modelId === ADVISOR_MODEL.modelId) return "Claude Opus 5.6";
 		const choice = MODEL_CHOICES.find((c) => c.provider === ref.provider && c.modelId === ref.modelId);
 		if (choice) return choice.label;
 		return this.registry?.getModel(ref.provider, ref.modelId)?.name ?? `${ref.provider}/${ref.modelId}`;
@@ -8344,7 +8344,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (stored !== undefined) {
 			return `The advisor isn't available here: its configured model (${this.advisorModelLabel(stored)}) is not available on this deployment. Choose another advisor model in Settings, or say so instead of guessing.`;
 		}
-		return "The advisor isn't available here: it answers on Claude Opus 5.5, and this deployment has no Anthropic key (ANTHROPIC_API_KEY), so there is no stronger model to ask. Configure another advisor model in Settings, or say so instead of guessing.";
+		return "The advisor isn't available here: it answers on Claude Opus 5.6, and this deployment has no Anthropic key (ANTHROPIC_API_KEY), so there is no stronger model to ask. Configure another advisor model in Settings, or say so instead of guessing.";
 	}
 
 	private markAdvisorConversation(id: ConversationId): void {
@@ -8388,7 +8388,7 @@ export class AgentDO extends DurableObject<Env> {
 		return { model: cappedModel, options: { ...options, maxTokens } as TOptions };
 	}
 
-	/** Models offered in Settings for the advisor: the default (Opus 5.5) first, then the deployment's curated models that fit ADVISOR_CAP_USD. */
+	/** Models offered in Settings for the advisor: the default (Opus 5.6) first, then the deployment's curated models that fit ADVISOR_CAP_USD. */
 	private advisorModelChoices(): { value: string; label: string; provider: string; modelId: string; viaMac: boolean; isDefault?: boolean }[] {
 		const candidates: ModelRef[] = [
 			...(this.defaultAdvisorModel ? [this.defaultAdvisorModel] : []),

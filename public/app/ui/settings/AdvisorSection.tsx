@@ -9,7 +9,7 @@ export const modelKey = (ref: AdvisorModelRef | null): string => (ref ? `${ref.p
 
 export type SelectOption = { value: string; label: string; title?: string };
 
-/** Dropdown options for the advisor model setting, keeping default (Opus 5.5) first and any unavailable stored pick visible. */
+/** Dropdown options for the advisor model setting, keeping default (Opus 5.6) first and any unavailable stored pick visible. */
 export function advisorModelOptions(data: AdvisorModelAnswer | undefined, via: () => string = viaWords): SelectOption[] {
 	if (!data) return [{ value: "", label: "Loading…" }];
 	const options: SelectOption[] = data.choices.map((choice) => {
@@ -23,7 +23,7 @@ export function advisorModelOptions(data: AdvisorModelAnswer | undefined, via: (
 	if (data.defaultModel === null) {
 		options.unshift({
 			value: "",
-			label: "Claude Opus 5.5 (Default · unavailable)",
+			label: "Claude Opus 5.6 (Default · unavailable)",
 			title: "Requires ANTHROPIC_API_KEY",
 		});
 	}
@@ -80,10 +80,10 @@ export function AdvisorSection({ open }: { open: boolean }) {
 	const help = error
 		? "Couldn't load the advisor model."
 		: unavailable && !data.custom
-			? "Claude Opus 5.5 requires ANTHROPIC_API_KEY. Pick another model to enable the advisor."
+			? "Claude Opus 5.6 requires ANTHROPIC_API_KEY. Pick another model to enable the advisor."
 			: unavailable && data.custom
 				? "The configured model is unavailable on this deployment. Choose another model."
-				: "Second-opinion model used by the advisor tool. Defaults to Claude Opus 5.5.";
+				: "Second-opinion model used by the advisor tool. Defaults to Claude Opus 5.6.";
 
 	return (
 		<section id="setting-advisor" data-page="general" aria-labelledby="advisor-title">

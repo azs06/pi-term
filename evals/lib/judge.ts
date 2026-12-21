@@ -5,9 +5,9 @@
 import { renderTrajectory, type Trajectory } from "./trajectory.ts";
 
 /** Tried in order: the next one reads the run when one declines to (a transcript about credentials can be refused). */
-export const JUDGE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5"] as const;
+export const JUDGE_MODELS = ["claude-opus-5-6", "claude-sonnet-5-6"] as const;
 // Per million tokens, for the report's cost line only.
-const JUDGE_PRICE: Record<(typeof JUDGE_MODELS)[number], { input: number; output: number }> = { "claude-opus-5-5": { input: 4, output: 20 }, "claude-sonnet-5-5": { input: 2, output: 10 } };
+const JUDGE_PRICE: Record<(typeof JUDGE_MODELS)[number], { input: number; output: number }> = { "claude-opus-5-6": { input: 4, output: 20 }, "claude-sonnet-5-6": { input: 2, output: 10 } };
 /**
  * Characters of each tool result the judge reads, cut in the middle beyond it. At 1,500 the judge failed a run for a
  * claim whose evidence (the renamed tests passing) sat in the cut part. 4,000 shows a test run or a page whole; a long
