@@ -33,7 +33,7 @@
  * }} State
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ requestId: string, conversationId: number, text: string, images: string[], submission?: number, entry?: number }} Sending
- * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean } }} AgentLimits
+ * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean, limit?: "runs" | "budget" | "both", bySource?: Record<string, number>, runsLeft?: number | null, resetAt?: number, timeZone?: string } }} AgentLimits
  * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
  * @typedef {{ id: number, kind: "main" | "thread" | "agent" | "session", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, avatar?: string, model?: { provider: string, modelId: string }, thinkingLevel?: string, agent?: SummaryAgent, session?: { projectId: string, branch: string, pr?: number } }} Summary
  */
@@ -2726,6 +2726,35 @@ export function agentToday(agent) {
 	const spent = agent?.dailyUsd === null || agent?.dailyUsd === undefined ? `${dollars(usd)}, no limit` : `${dollars(usd)} of ${dollars(agent.dailyUsd)}`;
 	const ran = agent?.runsPerDay === null || agent?.runsPerDay === undefined ? `${runs} run${runs === 1 ? "" : "s"}, no limit` : `${runs} of ${agent.runsPerDay}`;
 	return { spent, runs: ran };
+}
+
+/** What counts toward an agent's daily runs, under the limit's field and the day's count. */
+export const AGENT_RUNS_NOTE = "Scheduled checks and requests from Main or other agents count toward this limit. Your direct messages do not.";
+
+/**
+ * Where today's autonomous runs went, by who asked ("1 scheduled check · 1 request from Main · 1 from another agent"),
+ * what is left of the day's runs, and when the day starts again: the instant on this device's clock, with the time zone
+ * whose midnight it is. Empty parts are left out; nothing at all before the server sends a breakdown.
+ * @param {SummaryAgent | undefined} agent
+ * @param {number} [now]
+ * @returns {{ sources: string, left: string, reset: string }}
+ */
+export function agentRunsBreakdown(agent, now = Date.now()) {
+	const today = agent?.today;
+	const by = today?.bySource;
+	const count = (key) => Math.max(0, Math.floor(Number(by?.[key]) || 0));
+	const parts = [];
+	const add = (n, one, many) => n > 0 && parts.push(`${n} ${n === 1 ? one : many}`);
+	if (by) {
+		add(count("scheduled"), "scheduled check", "scheduled checks");
+		add(count("main"), `request from ${mainLabel()}`, `requests from ${mainLabel()}`);
+		add(count("agent"), "from another agent", "from other agents");
+		add(count("helper"), "helper report", "helper reports");
+		add(count("other"), "other", "other");
+	}
+	const left = typeof today?.runsLeft === "number" ? (today.runsLeft === 0 ? "None left today" : `${today.runsLeft} left today`) : "";
+	const reset = Number.isFinite(today?.resetAt) ? `Resets ${nearTime(today.resetAt, now)}${today.timeZone ? ` (midnight, ${today.timeZone})` : ""}` : "";
+	return { sources: parts.join(" · "), left, reset };
 }
 
 /**

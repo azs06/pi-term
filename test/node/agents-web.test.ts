@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	AGENT_RUNS_NOTE,
 	agentChanges,
 	agentComposerHint,
 	agentErrorField,
@@ -13,6 +14,7 @@ import {
 	agentOverLimit,
 	agentPreview,
 	agentRows,
+	agentRunsBreakdown,
 	agentRunsLine,
 	agentState,
 	agentStatusLine,
@@ -120,6 +122,26 @@ describe("an agent's bar and composer", () => {
 	it("puts runs beside spend in settings, each with or without a limit", () => {
 		expect(agentToday(agent("a", { today: day(0.12, 4) }))).toEqual({ spent: "$0.12 of $0.50", runs: "4 of 24" });
 		expect(agentToday(agent("a", { dailyUsd: null, runsPerDay: null, today: day(1.2, 1) }))).toEqual({ spent: "$1.20, no limit", runs: "1 run, no limit" });
+	});
+
+	it("says where today's runs went, what is left and when the day starts again", () => {
+		const now = new Date(2026, 11, 21, 15, 0).getTime();
+		const resetAt = new Date(2026, 11, 22, 0, 0).getTime();
+		const today = { usd: 0.1, runs: 3, overLimit: true, bySource: { scheduled: 1, main: 1, agent: 1, helper: 0, other: 0 }, runsLeft: 0, resetAt, timeZone: "Asia/Dhaka" };
+		expect(agentRunsBreakdown(agent("a", { runsPerDay: 3, today }), now)).toEqual({
+			sources: "1 scheduled check · 1 request from Main · 1 from another agent",
+			left: "None left today",
+			reset: "Resets tomorrow 0:00 (midnight, Asia/Dhaka)",
+		});
+		expect(agentRunsBreakdown(agent("a", { runsPerDay: null, today: { ...today, bySource: { scheduled: 2, main: 0, agent: 2, helper: 1, other: 3 }, runsLeft: null } }), now)).toMatchObject({
+			sources: "2 scheduled checks · 2 from other agents · 1 helper report · 3 other",
+			left: "",
+		});
+		expect(agentRunsBreakdown(agent("a", { today: { ...today, runsLeft: 2 } }), now).left).toBe("2 left today");
+		// A server that sends no breakdown yet: nothing is said.
+		expect(agentRunsBreakdown(agent("a", { today: day(0.1, 1, false) }), now)).toEqual({ sources: "", left: "", reset: "" });
+		expect(agentRunsBreakdown(undefined, now)).toEqual({ sources: "", left: "", reset: "" });
+		expect(AGENT_RUNS_NOTE).toBe("Scheduled checks and requests from Main or other agents count toward this limit. Your direct messages do not.");
 	});
 
 	it("tells the user which daily limit an agent reached, or paused, and clears once raised", () => {
