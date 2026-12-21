@@ -20,7 +20,9 @@ export function BarAgent({ compact = false }: { compact?: boolean }) {
 	const details = agent?.agent as SummaryAgent | undefined;
 	const line = agent ? agentStatusLine(details) : "";
 	const limit = details && !details.paused && typeof details.dailyUsd === "number" && details.dailyUsd > 0 ? details.dailyUsd : undefined;
-	const pct = limit !== undefined ? Math.min(100, Math.max(0, Math.round(((details?.today?.usd ?? 0) / limit) * 100))) : undefined;
+	const usd = details?.today?.usd ?? 0;
+	const usdOver = limit !== undefined ? usd >= limit : details?.dailyUsd === 0 && usd > 0;
+	const pct = limit !== undefined ? Math.min(100, Math.max(0, Math.round((usd / limit) * 100))) : undefined;
 	const expression = useChatFace(details);
 	// Main's own chat shows its face (agents/main.ts), in its run's state; any other chat with no agent keeps the M.
 	const mainShown = useConv((c) => c.focusId === MAIN_CONVERSATION);
@@ -63,7 +65,7 @@ export function BarAgent({ compact = false }: { compact?: boolean }) {
 					{button && <Icon path={CHEVRON_DOWN_ICON} size={14} className="icon bar-agent-chevron" />}
 				</span>
 				{compact && agent && <BarAgentNext />}
-				<span id="bar-agent-status" className="bar-agent-status" hidden={!line} data-over={agent && details?.today?.overLimit && !details.paused ? "" : undefined}>
+				<span id="bar-agent-status" className="bar-agent-status" hidden={!line} data-over={agent && usdOver && !details.paused ? "" : undefined}>
 					{pct !== undefined && (
 						<span className="bar-agent-meter" aria-hidden="true">
 							<span className="bar-agent-meter-fill" style={{ width: `${pct}%` }} />
