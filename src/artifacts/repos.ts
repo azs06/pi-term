@@ -37,7 +37,7 @@ function parameters(writes: boolean) {
 		name: Type.Optional(Type.String({ description: "the repo's name: letters, digits, dots, hyphens, underscores (at most 64)", pattern: REPO_NAME.source })),
 		description: Type.Optional(Type.String({ description: "create: what the repo is for" })),
 		path: Type.Optional(Type.String({ description: "tree/read: a path inside the repo; tree defaults to the root. read needs a file path" })),
-		ref: Type.Optional(Type.String({ description: "tree/read/log: a branch, tag, or commit id; defaults to the repo's default branch" })),
+		ref: Type.Optional(Type.String({ description: "tree/read/log: a branch, tag, or full 40-character commit id (as log and info list them); defaults to the repo's default branch" })),
 		limit: Type.Optional(Type.Number({ description: "list/log: how many to return (list defaults to 50, at most 200; log defaults to 20, at most 100)" })),
 		cursor: Type.Optional(Type.String({ description: "list: the cursor a previous list gave, for its next page" })),
 	});
@@ -61,8 +61,10 @@ function clamp(value: number | undefined, fallback: number, max: number): number
 	return Number.isFinite(value) ? Math.min(Math.max(1, Math.floor(value!)), max) : fallback;
 }
 
+// Commit ids are given whole, here and in `info` and `log`: the binding resolves a ref that is a branch, a tag or a full
+// id, never a shortened one, so a 7-character id could not be passed back.
 /** The commit an answer is about, so contents are tied to the revision they were read at. */
-const at = (ref: string, commit: Commit) => `at ${ref} (${commit.hash.slice(0, 7)}, ${commit.message.split("\n")[0]})`;
+const at = (ref: string, commit: Commit) => `at ${ref === commit.hash ? "commit" : ref} (${commit.hash}, ${commit.message.split("\n")[0]})`;
 
 const cloneUrl = (name: string) => `${ARTIFACTS_GIT_BASE}${name}.git`;
 
@@ -133,18 +135,19 @@ export function artifactsExtension(artifacts: ArtifactsBinding, { writes, approv
 				const branch = ref ?? info.defaultBranch;
 				if (action === "info") {
 					const commits = await repo.log({ ref: info.defaultBranch, limit: 5 });
-					const log = commits.map((commit) => `  ${commit.hash.slice(0, 7)} ${commit.message.split("\n")[0]} — ${commit.author.name}, ${new Date(commit.committedAt * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`);
+					const log = commits.map((commit) => `  ${commit.hash} ${commit.message.split("\n")[0]} — ${commit.author.name}, ${new Date(commit.committedAt * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`);
 					return text(
 						`${info.name}: ${info.description ?? "no description"}\nDefault branch ${info.defaultBranch}, created ${info.createdAt.slice(0, 10)}, last push ${info.lastPushAt ?? "never"}.\nClone: git clone ${cloneUrl(info.name)}\nRecent commits:\n${log.join("\n") || "  (none)"}`,
 					);
 				}
 				// No commits at a ref the model named is a typo, not an empty branch.
-				const unknownRef = () => text(`No branch, tag, or commit ${ref} in ${info.name}.`, true);
+				const hint = /^[0-9a-f]{4,39}$|[~^]/i.test(ref ?? "") ? " A commit is named by its full 40-character id, as log lists it: not a shortened one, nor with ~ or ^." : "";
+				const unknownRef = () => text(`No branch, tag, or commit ${ref} in ${info.name}.${hint}`, true);
 				const named = ref !== undefined && ref !== info.defaultBranch;
 				if (action === "log") {
 					const commits = await repo.log({ ref: branch, limit: clamp(args.limit, 20, 100) });
 					if (commits.length === 0) return named ? unknownRef() : text(`No commits on ${branch} yet.`);
-					const lines = commits.map((commit) => `${commit.hash.slice(0, 7)} ${new Date(commit.committedAt * 1000).toISOString().slice(0, 16).replace("T", " ")} ${commit.author.name} <${commit.author.email}> — ${commit.message.split("\n")[0]}`);
+					const lines = commits.map((commit) => `${commit.hash} ${new Date(commit.committedAt * 1000).toISOString().slice(0, 16).replace("T", " ")} ${commit.author.name} <${commit.author.email}> — ${commit.message.split("\n")[0]}`);
 					return text(`${commits.length} ${commits.length === 1 ? "commit" : "commits"} on ${branch}, newest first:\n${lines.join("\n")}`);
 				}
 				// tree and read: resolve the ref to one commit first, so what is shown and what it is labelled agree.
