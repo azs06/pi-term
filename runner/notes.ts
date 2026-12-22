@@ -980,8 +980,8 @@ export class NotesSync {
 		const base = from || (await git(["hash-object", "-t", "tree", "/dev/null"])).trim(); // nothing yet: the empty tree
 		// Raw, for the modes: ":<old mode> <new mode> <old id> <new id> <status>", then the path.
 		const fields = (await git(["diff-tree", "-r", "-z", "--no-renames", base, to])).split("\0");
-		const writes: { path: string; gitlink: boolean; added: boolean }[] = [];
-		const removed: string[] = [];
+		const writes: { path: string; gitlink: boolean; added: boolean; sha: string }[] = [];
+		const removed: { path: string; added: false; sha: string }[] = [];
 		// A video the repo stops tracking because it moved to R2 stays: its pointer is in the new commit.
 		const pointed = new Set((await git(["ls-tree", "-r", "-z", "--name-only", to, "--", POINTERS])).split("\0").filter(Boolean));
 		// Gitlinks are never synced (dropGitlinks): one is never written (git would put a folder over whatever is here),
@@ -992,22 +992,22 @@ export class NotesSync {
 		for (let i = 0; i + 1 < fields.length; i += 2) {
 			const [meta, path] = [fields[i], fields[i + 1]];
 			const [, mode, , oldSha, status] = meta.split(" ");
-			// Nothing is written or deleted in a repository of its own here (as the disk says now, whatever the scan found);
-			// such a path is never held either.
-			if (this.access.check(join(this.dir, path), "write") !== undefined || repoAt(this.dir, join(this.dir, path)) !== undefined) continue;
+			// A path left as it is here is never held either.
+			if (await this.leftHere(git, path, status === "A", oldSha)) continue;
 			if (status === "D" && isVideo(path) && pointed.has(`${POINTERS}/${path}.json`)) continue;
 			if (linked(path)) continue;
-			// A note grown too large for the repo here is left out of every commit: the other machine's edit or deletion
-			// would replace this machine's only copy. The repo keeps the other's version; the scan reports the file.
-			if (status !== "A" && (await this.tooLargeHere(git, path, oldSha))) continue;
-			if (status === "D") removed.push(path);
-			else writes.push({ path, gitlink: mode === "160000", added: status === "A" });
+			if (status === "D") removed.push({ path, added: false, sha: oldSha });
+			else writes.push({ path, gitlink: mode === "160000", added: status === "A", sha: oldSha });
 		}
 		const held = new Map(this.saved().map((entry) => [entry.path, entry]));
 		// Last before anything is written. Not video pointers: the runner's own, and an unusable one is never committed.
-		const changed = await this.changedSinceCommit(git, [...removed, ...writes.map((write) => write.path)].filter((path) => !path.startsWith(`${POINTERS}/`)));
+		const touched = [...removed, ...writes];
+		const changed = await this.changedSinceCommit(git, touched.map((each) => each.path).filter((path) => !path.startsWith(`${POINTERS}/`)));
+		// Asked again, after the scan that check made: what became a repository or protected since the paths were chosen is
+		// left out of the scan's status too. The next attempt leaves it out of the paths.
+		for (const each of touched) if (await this.leftHere(git, each.path, each.added, each.sha)) changed.push(each.path);
 		if (changed.length > 0) throw new ChangedDuringPull(changed);
-		for (const path of removed) {
+		for (const { path } of removed) {
 			// What is at a held path is this machine's own, never the repo's: the deletion leaves it, and ends the hold.
 			if (held.delete(path)) continue;
 			// Under a file here, nothing of the repo's can be there.
@@ -1065,12 +1065,26 @@ export class NotesSync {
 			.map((entry) => entry.slice(3));
 	}
 
-	/** Whether `path` here is a plain file too large for the repo, and not the blob `sha` (so changed here). */
-	private async tooLargeHere(git: Git, path: string, sha: string): Promise<boolean> {
+	/**
+	 * Whether a pull leaves `path` as it is here, whatever the other machine did to it: where the agent may not write, in
+	 * a repository of its own (as the disk says now, whatever the scan found), or holding this machine's only copy.
+	 */
+	private async leftHere(git: Git, path: string, added: boolean, sha: string): Promise<boolean> {
+		if (this.access.check(join(this.dir, path), "write") !== undefined || repoAt(this.dir, join(this.dir, path)) !== undefined) return true;
+		// Changed here and taken by no commit: the repo keeps the other's version. (A path added there is clash's.)
+		return !added && (await this.onlyCopyHere(git, path, sha));
+	}
+
+	/**
+	 * Whether `path` here is a plain file no commit takes (too large for the repo, a video, in a skipped folder) and not
+	 * the blob `sha`: changed here, and in no history.
+	 */
+	private async onlyCopyHere(git: Git, path: string, sha: string): Promise<boolean> {
 		// Under a file here, nothing is at the path (and lstat would throw, failing this and every later sync).
 		if (this.blocker(path) !== undefined) return false;
 		const stat = lstatSync(join(this.dir, path), { throwIfNoEntry: false });
-		if (!stat?.isFile() || stat.size <= MAX_NOTE_BYTES) return false;
+		if (!stat?.isFile()) return false;
+		if (stat.size <= MAX_NOTE_BYTES && !isVideo(path) && !path.split("/").slice(0, -1).some((folder) => SKIPPED_DIRS.has(folder))) return false;
 		return (await git(["hash-object", "--no-filters", "--", join(this.dir, path)])).trim() !== sha;
 	}
 

@@ -1966,6 +1966,8 @@ it("keeps pulling when a file in a skipped folder, which no commit takes, differ
 	});
 	expect(await mac.sync()).toMatchObject({ ok: true });
 	expect(mac.read("other.md")).toBe("other\n");
+	// Changed here and in no history: the deletion leaves it.
+	expect(mac.read("node_modules/x.js")).toBe("rebuilt here\n");
 });
 
 it("says what a first attempt merged back even when the pull is run again", async () => {
@@ -2063,6 +2065,38 @@ it("keeps syncing when a file it holds back ends up inside a repository of its o
 	pushedElsewhere((dir) => file(dir, "c.md", "edited elsewhere\n"));
 	expect(await mac.sync()).toMatchObject({ ok: true });
 	expect(mac.read("c.md")).toBe("edited elsewhere\n");
+});
+
+it("never writes over a folder that becomes a repository just before the pull writes", async () => {
+	const marker = join(root, "fetched");
+	let made = false;
+	const mac: ReturnType<typeof machine> = machine("mac", [], false, true, undefined, "notes", () => {
+		// The first look at the rules after the fetch is the check before the writes: the pull has chosen its paths.
+		if (made || !existsSync(marker)) return;
+		made = true;
+		execFileSync("git", ["init", "--quiet", join(mac.dir, "work")]);
+	});
+	mac.write("work/plan.md", "shared\n");
+	await mac.sync();
+	pushedElsewhere((dir) => file(dir, "work/plan.md", "theirs\n"));
+	const report = await duringPull(once(`echo 'edited during the pull' > '${join(mac.dir, "work/plan.md")}'; touch '${marker}'`), () => mac.sync());
+	expect(made).toBe(true);
+	expect(report).toMatchObject({ ok: true });
+	expect(mac.read("work/plan.md")).toBe("edited during the pull\n");
+});
+
+it.each(["node_modules/x.js", "clip.mp4"])("never writes over %s, which no commit takes, once it was changed here", async (path) => {
+	// Without R2 a video the repo tracks stays in git, and an edit of it here is in no commit.
+	const mac = machine("mac", [], false, false);
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	pushedElsewhere((dir) => file(dir, path, "v1\n"));
+	await mac.sync();
+	expect(mac.read(path)).toBe("v1\n");
+	mac.write(path, "changed here\n");
+	pushedElsewhere((dir) => file(dir, path, "v2\n"));
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read(path)).toBe("changed here\n");
 });
 
 it("writes plain commit messages", () => {
