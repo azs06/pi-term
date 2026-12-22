@@ -19,7 +19,7 @@ import { MENU_ID, MentionMenu, rowId, useCandidates } from "./MentionMenu.tsx";
 import { useComposerViewport } from "./useComposerViewport.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { type Candidate, insert, keptMentions, tokenAt } from "./mentions.ts";
-import { addButton, addFiles, clock, composerPlaceholder, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
+import { addButton, addFiles, cancelAdding, clock, composerPlaceholder, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
 import { useMainName } from "../agents/main.ts";
 
 /**
@@ -150,7 +150,14 @@ const Tray = memo(function Tray() {
 	const dropPhoto = (index: number) => replaceDraft({ photos: app.getState().composer.draft.photos.filter((_, i) => i !== index) });
 	return (
 		<div id="tray" className="tray" hidden={!pending && !photos.length && !attachments.length}>
-			{pending > 0 && <span className="file-chip" role="status">{pending === 1 ? "Adding file…" : `Adding files · ${pending} left`}</span>}
+			{pending > 0 && (
+				<figure className="file-chip adding-chip">
+					<span role="status">{pending === 1 ? "Adding file…" : `Adding files · ${pending} left`}</span>
+					<button type="button" title="Stop adding" aria-label="Stop adding" onClick={() => cancelAdding(app.getState().composer.draft.key)}>
+						<Icon path={CLOSE_ICON} size={12} />
+					</button>
+				</figure>
+			)}
 			{attachments.map((file, index) => (
 				<figure key={`f${file.id}`} className="file-chip">
 					<span>{`${file.name} · ${sizeLabel(file.size)}`}</span>

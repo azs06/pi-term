@@ -1814,12 +1814,12 @@
 	border-radius: var(--radius-md);
 	background: var(--color-surface);
 }
-.tray .file-chip[role="status"] {
+.tray .adding-chip {
 	flex: none;
 	color: var(--color-text-muted);
 	font: var(--type-small);
 	font-variant-numeric: tabular-nums;
-	padding-inline: var(--space-3);
+	padding-inline: var(--space-3) var(--space-4);
 }
 .tray .file-chip span {
 	overflow: hidden;

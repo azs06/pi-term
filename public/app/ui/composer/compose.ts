@@ -87,9 +87,9 @@ export function submit(steer: boolean): void {
 	pinToBottom();
 }
 
-export async function uploadAttachment(file: File): Promise<Attachment> {
+export async function uploadAttachment(file: File, signal?: AbortSignal): Promise<Attachment> {
 	if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(`${file.name} is over 95 MB`);
-	const response = await fetch(`/files/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: authHeaders({ "content-type": "application/octet-stream" }), body: file });
+	const response = await fetch(`/files/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: authHeaders({ "content-type": "application/octet-stream" }), body: file, signal });
 	const result = (await response.json().catch(() => ({}))) as Attachment & { error?: string };
 	if (!response.ok) throw new Error(result.error ?? `upload failed (${response.status})`);
 	return result;
@@ -107,6 +107,13 @@ export async function shrink(file: File): Promise<Photo> {
 	return { url, mimeType: "image/jpeg", data: url.slice(url.indexOf(",") + 1) };
 }
 
+/** The batches still being added to each draft (by key), so a stalled upload, which holds Send back, can be given up. */
+const adding = new Map<number, Set<AbortController>>();
+
+export function cancelAdding(key: number): void {
+	for (const batch of adding.get(key) ?? []) batch.abort();
+}
+
 /** Whatever was picked: pictures shrink to photos sent with the message, anything else uploads at once. */
 export async function addFiles(chosen: File[]): Promise<void> {
 	const draft = app.getState().composer.draft;
@@ -117,12 +124,16 @@ export async function addFiles(chosen: File[]): Promise<void> {
 	let remaining = files.length;
 	if (!remaining) return;
 	addToDraft(key, { busy: remaining });
+	const stop = new AbortController();
+	const batches = adding.get(key) ?? new Set();
+	adding.set(key, batches.add(stop));
 	try {
 		for (const file of files) {
 			const image = file.type.startsWith("image/");
 			try {
 				if (image) {
 					const photo = await shrink(file);
+					if (stop.signal.aborted) break;
 					const photos = draftByKey(key)?.photos ?? [];
 					// Asked as each is ready: another pick or paste may have landed since.
 					if (photos.length >= MAX_PHOTOS) {
@@ -135,17 +146,22 @@ export async function addFiles(chosen: File[]): Promise<void> {
 					}
 					addToDraft(key, { photos: [photo], busy: -1 });
 				} else {
-					const uploaded = await uploadAttachment(file);
+					const uploaded = await uploadAttachment(file, stop.signal);
+					if (stop.signal.aborted) break;
 					addToDraft(key, { attachments: [uploaded], busy: -1 });
 				}
 			} catch (error) {
+				// Given up by the user, not a failure: `finally` takes off what is left.
+				if (stop.signal.aborted) break;
 				addToDraft(key, { busy: -1 });
 				notify("error", image ? `Could not read ${file.name} as a photo.` : `Could not attach ${file.name}: ${why(error)}`);
 			}
 			remaining--;
 		}
 	} finally {
-		// The photo budget can end this batch early. Leave other batches on the same draft alone.
+		batches.delete(stop);
+		if (!batches.size) adding.delete(key);
+		// The photo budget or a cancel can end this batch early. Leave other batches on the same draft alone.
 		if (remaining) addToDraft(key, { busy: -remaining });
 	}
 }

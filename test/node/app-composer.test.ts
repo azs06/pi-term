@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { app, newDraft, patch } from "../../public/app/store/app.ts";
 import { current, flush, resetBridge } from "../../public/app/store/conversation.ts";
 import { protocol } from "../../public/app/store/protocol.ts";
-import { addFiles, clock, composerPlaceholder, hasSomething, submit, submitText } from "../../public/app/ui/composer/compose.ts";
+import { addFiles, cancelAdding, clock, composerPlaceholder, hasSomething, submit, submitText } from "../../public/app/ui/composer/compose.ts";
 
 beforeEach(() => {
 	resetBridge({ schedule: () => {} });
@@ -120,6 +120,21 @@ it("keeps to four photos across two batches added at once, and ends with nothing
 		await Promise.all([batch(), batch()]);
 		expect(app.getState().composer.draft.photos).toHaveLength(4);
 		expect(app.getState().composer.draft.busy).toBe(0);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
+it("gives up a stalled upload when asked, quietly, so the message can be sent", async () => {
+	vi.stubGlobal("fetch", (_url: string, init: RequestInit) => new Promise((_ok, fail) => init.signal?.addEventListener("abort", () => fail(new DOMException("aborted", "AbortError")))));
+	try {
+		patch("composer", { draft: { ...app.getState().composer.draft, text: "without it, then" } });
+		const batch = addFiles([new File(["a"], "a.pdf"), new File(["b"], "b.pdf")]);
+		cancelAdding(app.getState().composer.draft.key);
+		await batch;
+		expect(app.getState().composer.draft).toMatchObject({ busy: 0, attachments: [] });
+		submit(false);
+		expect(protocol.outbox.size).toBe(1);
 	} finally {
 		vi.unstubAllGlobals();
 	}
