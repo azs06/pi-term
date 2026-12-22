@@ -2202,6 +2202,20 @@ it.each(["work/plan.md", "work"])("writes back a returning repository's file whe
 	expect(show("work/plan.md")).toBe("theirs\n");
 });
 
+it("lets go of a held file in a skipped folder once the other machine deletes it", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	mac.write("node_modules/x.js", "the Mac's own\n");
+	pushedElsewhere((dir) => file(dir, "node_modules/x.js", "theirs\n"));
+	expect((await mac.sync())?.skipped).toEqual([expect.stringContaining("node_modules/x.js")]);
+	pushedElsewhere((dir) => rmSync(join(dir, "node_modules"), { recursive: true }));
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true });
+	expect(report?.skipped).toBeUndefined();
+	expect(mac.read("node_modules/x.js")).toBe("the Mac's own\n");
+});
+
 it("writes plain commit messages", () => {
 	expect(commitMessage("A\tgroceries.md")).toBe("Add groceries.md");
 	expect(commitMessage("M\twork/plan.md")).toBe("Update plan.md");

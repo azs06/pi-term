@@ -1046,9 +1046,12 @@ export class NotesSync {
 		// repository there, not gone): it stays, and is committed again.
 		const links = (await git(["ls-tree", "-r", "-z", to])).split("\0").filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1));
 		const linked = (path: string) => links.some((link) => path === link || path.startsWith(`${link}/`));
+		const held = new Map(this.saved().map((entry) => [entry.path, entry]));
 		for (let i = 0; i + 1 < fields.length; i += 2) {
 			const [meta, path] = [fields[i], fields[i + 1]];
 			const [, mode, , oldSha, status] = meta.split(" ");
+			// What is at a held path is this machine's own, never the repo's: the repo's deletion ends the hold and leaves it.
+			if (status === "D" && held.delete(path)) continue;
 			// A path left as it is here is never held either.
 			if (await this.leftHere(git, path, status === "A", oldSha)) continue;
 			if (status === "D" && isVideo(path) && pointed.has(`${POINTERS}/${path}.json`)) continue;
@@ -1056,7 +1059,6 @@ export class NotesSync {
 			if (status === "D") removed.push({ path, added: false, sha: oldSha });
 			else writes.push({ path, gitlink: mode === "160000", added: status === "A", sha: oldSha });
 		}
-		const held = new Map(this.saved().map((entry) => [entry.path, entry]));
 		// Last before anything is written. Not video pointers: the runner's own, and an unusable one is never committed.
 		const touched = [...removed, ...writes];
 		const changed = await this.changedSinceCommit(git, touched.map((each) => each.path).filter((path) => !path.startsWith(`${POINTERS}/`)));
@@ -1065,8 +1067,6 @@ export class NotesSync {
 		for (const each of touched) if (await this.leftHere(git, each.path, each.added, each.sha)) changed.push(each.path);
 		if (changed.length > 0) throw new ChangedDuringPull(changed);
 		for (const { path } of removed) {
-			// What is at a held path is this machine's own, never the repo's: the deletion leaves it, and ends the hold.
-			if (held.delete(path)) continue;
 			// Under a file here, nothing of the repo's can be there.
 			if (this.blocker(path) !== undefined) continue;
 			// A gitlink's deletion (its repository removed on the other machine) leaves the folder here alone.
