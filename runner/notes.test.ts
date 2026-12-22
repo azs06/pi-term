@@ -2163,6 +2163,16 @@ it("keeps an edit made while a returning repository's files are written back", a
 	expect(mac.read(`work/${beside}`)).toBe("theirs\n");
 });
 
+it("keeps syncing when the notices it kept can't be read", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	// As a power loss might leave it.
+	writeFileSync(join(root, "mac/state/notes.git/pi-term-untold.json"), "");
+	mac.write("a.md", "a, edited\n");
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+});
+
 it("writes plain commit messages", () => {
 	expect(commitMessage("A\tgroceries.md")).toBe("Add groceries.md");
 	expect(commitMessage("M\twork/plan.md")).toBe("Update plan.md");

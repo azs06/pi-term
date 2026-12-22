@@ -719,9 +719,14 @@ export class NotesSync {
 		}
 	}
 
+	/** Only messages: a file that can't be read (cut short by a power loss) is passed over, never a failed sync. */
 	private untold(): string[] {
-		const file = join(this.gitDir, UNTOLD_FILE);
-		return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as string[]) : [];
+		try {
+			const saved: unknown = JSON.parse(readFileSync(join(this.gitDir, UNTOLD_FILE), "utf8"));
+			return Array.isArray(saved) ? (saved as string[]) : [];
+		} catch {
+			return [];
+		}
 	}
 
 	/** Keep `messages` for the next report that gets through: this sync may be run again, or fail. */
