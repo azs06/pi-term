@@ -7,7 +7,7 @@ import { patch } from "../../public/app/store/app.ts";
 import { commit } from "../../public/app/store/conversation.ts";
 import { gitQuery, projectsQuery } from "../../public/app/store/projects.ts";
 import { queryClient } from "../../public/app/store/queries.ts";
-import { ChatStatus } from "../../public/app/ui/projects/Bar.tsx";
+import { ChatStatus, PrChip } from "../../public/app/ui/projects/Bar.tsx";
 import { ProjectsSection } from "../../public/app/ui/projects/ProjectsSection.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -144,7 +144,7 @@ it("hides the sessions list when folded and no sessions are active", () => {
 	expect(host.querySelector(".projects-live-peek")).toBeNull();
 });
 
-it("renders a clickable GitHub PR link in the session header while open and marks it settled when merged", () => {
+it("links the branch name to GitHub in the session header and renders the PR pill via PrChip", () => {
 	patch("ui", { tab: "agent" });
 	queryClient.setQueryData(projectsQuery.queryKey, {
 		available: true,
@@ -158,6 +158,8 @@ it("renders a clickable GitHub PR link in the session header while open and mark
 				sessions: [
 					{ conversationId: 40, branch: "pi/replace-gemini", title: "replace gemini hydrogen", pr: 391, prState: "open", updatedAt: Date.now() },
 					{ conversationId: 41, branch: "pi/done-task", title: "already merged", pr: 392, prState: "merged", updatedAt: Date.now() },
+					{ conversationId: 42, branch: "pi/closed-task", title: "closed pr", pr: 393, prState: "closed", updatedAt: Date.now() },
+					{ conversationId: 43, branch: "pi/no-pr-yet", title: "in progress", updatedAt: Date.now() },
 				],
 			},
 		],
@@ -167,12 +169,24 @@ it("renders a clickable GitHub PR link in the session header while open and mark
 		s.focus = { kind: "session", title: "replace gemini hydrogen" };
 	}, { sync: true });
 
-	act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(ChatStatus))));
+	act(() =>
+		root.render(
+			createElement(
+				QueryClientProvider,
+				{ client: queryClient },
+				createElement("div", null, createElement(ChatStatus), createElement(PrChip)),
+			),
+		),
+	);
 	const openStatus = host.querySelector("#chat-status");
 	expect(openStatus?.getAttribute("data-settled")).toBeNull();
-	const openLink = host.querySelector("a.chat-status-pr.pr-open") as HTMLAnchorElement | null;
-	expect(openLink?.getAttribute("href")).toBe("https://github.com/azs06/pi-term/pull/391");
-	expect(openLink?.textContent).toContain("PR #391");
+	expect(openStatus?.querySelector(".chat-status-pr")).toBeNull();
+	const openBranchLink = openStatus?.querySelector("a.chat-status-branch-link") as HTMLAnchorElement | null;
+	expect(openBranchLink?.getAttribute("href")).toBe("https://github.com/azs06/pi-term/pull/391");
+	expect(openBranchLink?.textContent).toBe("pi/replace-gemini");
+	const openPrChip = host.querySelector("a.changes-chip.pr-chip.pr-open") as HTMLAnchorElement | null;
+	expect(openPrChip?.getAttribute("href")).toBe("https://github.com/azs06/pi-term/pull/391");
+	expect(openPrChip?.textContent).toContain("PR #391");
 
 	act(() => {
 		commit((s) => {
@@ -182,9 +196,35 @@ it("renders a clickable GitHub PR link in the session header while open and mark
 	});
 	const mergedStatus = host.querySelector("#chat-status");
 	expect(mergedStatus?.getAttribute("data-settled")).toBe("merged");
-	const mergedLink = host.querySelector("a.chat-status-pr.pr-merged") as HTMLAnchorElement | null;
-	expect(mergedLink?.getAttribute("href")).toBe("https://github.com/azs06/pi-term/pull/392");
-	expect(mergedLink?.textContent).toContain("PR #392 merged");
+	const mergedBranchLink = mergedStatus?.querySelector("a.chat-status-branch-link") as HTMLAnchorElement | null;
+	expect(mergedBranchLink?.getAttribute("href")).toBe("https://github.com/azs06/pi-term/pull/392");
+	expect(mergedBranchLink?.textContent).toBe("pi/done-task");
+	const mergedPrChip = host.querySelector("a.changes-chip.pr-chip.pr-merged") as HTMLAnchorElement | null;
+	expect(mergedPrChip?.getAttribute("href")).toBe("https://github.com/azs06/pi-term/pull/392");
+	expect(mergedPrChip?.textContent).toContain("PR #392 merged");
+
+	act(() => {
+		commit((s) => {
+			s.focusId = 42;
+			s.focus = { kind: "session", title: "closed pr" };
+		}, { sync: true });
+	});
+	const closedStatus = host.querySelector("#chat-status");
+	expect(closedStatus?.getAttribute("data-settled")).toBe("closed");
+	const closedPrChip = host.querySelector("a.changes-chip.pr-chip.pr-done") as HTMLAnchorElement | null;
+	expect(closedPrChip?.getAttribute("href")).toBe("https://github.com/azs06/pi-term/pull/393");
+	expect(closedPrChip?.textContent).toContain("PR #393 closed");
+
+	act(() => {
+		commit((s) => {
+			s.focusId = 43;
+			s.focus = { kind: "session", title: "in progress" };
+		}, { sync: true });
+	});
+	const noPrStatus = host.querySelector("#chat-status");
+	expect(noPrStatus?.querySelector("a.chat-status-branch-link")).toBeNull();
+	expect(noPrStatus?.querySelector("span.chat-status-branch")?.textContent).toBe("pi/no-pr-yet");
+	expect(host.querySelector(".pr-chip")).toBeNull();
 });
 
 it("marks merged sessions in the sidebar with data-pr=merged and compact violet #pr badge", () => {

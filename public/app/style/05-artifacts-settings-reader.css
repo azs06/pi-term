@@ -1765,60 +1765,46 @@ body[data-thread] .chat-status {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.chat-status[data-settled] .chat-status-branch {
-	color: var(--color-text-faint);
-}
-.chat-status-pr {
+.chat-status-branch-link {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-1);
-	flex: none;
-	padding: 1px var(--space-2);
-	border-radius: var(--radius-full);
-	border: 1px solid var(--color-border);
-	background: var(--color-surface);
-	color: var(--color-text);
-	font: var(--type-label-xs);
-	line-height: 1.3;
+	max-width: 100%;
+	color: inherit;
 	text-decoration: none;
-	white-space: nowrap;
-	transition:
-		background-color var(--duration-fast) var(--ease-standard),
-		border-color var(--duration-fast) var(--ease-standard),
-		color var(--duration-fast) var(--ease-standard);
+	border-radius: var(--radius-xs);
+	transition: color var(--duration-fast) var(--ease-standard);
 }
-.chat-status-pr .pr-icon,
-.chat-status-pr-out {
+.chat-status-branch-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	text-decoration: underline;
+	text-decoration-color: var(--color-underline-faint);
+	text-underline-offset: 2px;
+	transition: text-decoration-color var(--duration-fast) var(--ease-standard);
+}
+.chat-status-branch-out {
 	width: var(--icon-size-xs);
 	height: var(--icon-size-xs);
 	flex: none;
+	color: var(--color-text-faint);
+	transition: color var(--duration-fast) var(--ease-standard);
 }
-.chat-status-pr-out {
+.chat-status[data-settled] .chat-status-branch {
 	color: var(--color-text-faint);
 }
-a.chat-status-pr:hover {
-	background: var(--color-fill);
-	border-color: var(--color-border-hover);
-}
-a.chat-status-pr:hover .chat-status-pr-out {
-	color: var(--color-text);
-}
-.chat-status-pr.pr-merged {
-	background: var(--color-merged-bg);
-	border-color: var(--color-merged-border);
-	color: var(--color-merged);
-}
-.chat-status-pr.pr-merged :is(.pr-icon, .chat-status-pr-out) {
-	color: var(--color-merged);
-}
-a.chat-status-pr.pr-merged:hover {
-	background: var(--color-merged-bg-hover);
-	border-color: var(--color-merged-border-hover);
-}
-.chat-status-pr.pr-done {
-	background: var(--color-fill);
-	border-color: var(--color-border-subtle);
-	color: var(--color-text-muted);
+@media (hover: hover) {
+	.chat-status .chat-status-branch-link:hover {
+		color: var(--color-text);
+	}
+	.chat-status .chat-status-branch-link:hover .chat-status-branch-name {
+		text-decoration-color: var(--color-underline);
+	}
+	.chat-status .chat-status-branch-link:hover .chat-status-branch-out {
+		color: var(--color-text);
+	}
 }
 @media (max-width: 959px) {
 	body[data-thread] .bar #sidebar-toggle {
