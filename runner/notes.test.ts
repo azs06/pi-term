@@ -1808,6 +1808,97 @@ it("with sync off, credentials start nothing, and a flush or keep is answered at
 	expect(existsSync(join(state, "notes.git"))).toBe(false);
 });
 
+/**
+ * Run `run` while every `git fetch` is followed by the shell commands `after`: what something else on the machine writes
+ * between a sync's commit and its checkout of what it pulled.
+ */
+async function duringPull<T>(after: string, run: () => Promise<T>): Promise<T> {
+	const bin = join(root, "bin");
+	const git = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	mkdirSync(bin, { recursive: true });
+	writeFileSync(join(bin, "hook"), after);
+	writeFileSync(join(bin, "git"), `#!/bin/sh\n'${git}' "$@"\nstatus=$?\n[ "$1" = fetch ] && sh '${join(bin, "hook")}'\nexit $status\n`);
+	chmodSync(join(bin, "git"), 0o755);
+	const path = process.env.PATH;
+	process.env.PATH = `${bin}:${path}`;
+	try {
+		return await run();
+	} finally {
+		process.env.PATH = path;
+	}
+}
+/** Shell commands that run `commands` the first time only. */
+const once = (commands: string) => `[ -e '${join(root, "ran")}' ] || { touch '${join(root, "ran")}'; ${commands}; }`;
+
+/** Two machines with the same issues log, and the cloud one's next entry pushed, not yet pulled by the Mac. */
+async function appendedElsewhere() {
+	const mac = machine("mac");
+	mac.write("issues.md", "# Issues\n\n## first\nwhat happened\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	cloud.write("issues.md", `${cloud.read("issues.md")}\n## from the cloud\n`);
+	await cloud.sync();
+	return { mac, cloud };
+}
+
+it("never overwrites a note written while it pulls another machine's change to it: both entries are kept", async () => {
+	const { mac, cloud } = await appendedElsewhere();
+	const report = await duringPull(once(`printf '\\n## from the Mac, during the pull\\n' >> '${join(mac.dir, "issues.md")}'`), () => mac.sync());
+	expect(report).toMatchObject({ ok: true, pushed: true, conflicts: ["issues.md"] });
+	for (const text of [mac.read("issues.md"), show("issues.md")]) {
+		expect(text).toContain("## from the cloud");
+		expect(text).toContain("## from the Mac, during the pull");
+	}
+	await cloud.sync();
+	expect(cloud.read("issues.md")).toBe(mac.read("issues.md"));
+});
+
+it("merges a note changed elsewhere in it while it pulls, without markers", async () => {
+	const { mac } = await appendedElsewhere();
+	const file = join(mac.dir, "issues.md");
+	const report = await duringPull(once(`sed 's/^# Issues$/# Issues log/' '${file}' > '${file}.new' && mv '${file}.new' '${file}'`), () => mac.sync());
+	expect(report).toMatchObject({ ok: true, pushed: true, conflicts: [] });
+	expect(mac.read("issues.md")).toBe("# Issues log\n\n## first\nwhat happened\n\n## from the cloud\n");
+});
+
+it("never deletes a note changed while it pulls another machine's deletion of it", async () => {
+	const { mac, cloud } = await appendedElsewhere();
+	await mac.sync();
+	cloud.remove("issues.md");
+	await cloud.sync();
+	const report = await duringPull(once(`echo '## written during the pull' >> '${join(mac.dir, "issues.md")}'`), () => mac.sync());
+	expect(report).toMatchObject({ ok: true });
+	expect(mac.read("issues.md")).toContain("## written during the pull");
+	expect(show("issues.md")).toContain("## written during the pull");
+});
+
+it("merges a file made while it pulls another machine's file of the same name, rather than holding either back", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	const cloud = machine("cloud");
+	await cloud.sync();
+	cloud.write("log.md", "from the cloud\n");
+	await cloud.sync();
+	const report = await duringPull(once(`echo 'from the Mac' > '${join(mac.dir, "log.md")}'`), () => mac.sync());
+	expect(report).toMatchObject({ ok: true, pushed: true, conflicts: ["log.md"] });
+	expect(report?.skipped).toBeUndefined();
+	expect(show("log.md")).toContain("from the cloud");
+	expect(show("log.md")).toContain("from the Mac");
+});
+
+it("leaves a note that changes during every pull as it is, says so, and pulls once it is quiet", async () => {
+	const { mac } = await appendedElsewhere();
+	const report = await duringPull(`echo tick >> '${join(mac.dir, "issues.md")}'`, () => mac.sync());
+	expect(report).toMatchObject({ ok: false, error: expect.stringContaining("issues.md changed here while the sync was pulling it") });
+	expect(mac.read("issues.md")).toBe("# Issues\n\n## first\nwhat happened\ntick\ntick\ntick\n");
+	expect(show("issues.md")).not.toContain("tick");
+	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
+	expect(show("issues.md")).toContain("## from the cloud");
+	expect(show("issues.md")).toContain("tick\ntick\ntick");
+});
+
 it("writes plain commit messages", () => {
 	expect(commitMessage("A\tgroceries.md")).toBe("Add groceries.md");
 	expect(commitMessage("M\twork/plan.md")).toBe("Update plan.md");

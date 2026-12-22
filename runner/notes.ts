@@ -75,6 +75,15 @@ export const keepTiming = { syncWaitMs: 30_000, copyMs: 60_000 };
  * (the base its return is merged from: settleNested), in the git dir.
  */
 const NESTED_FILE = "pi-term-nested.json";
+/** A sync commits and pulls again this many times when what it is about to write keeps changing here, then fails. */
+const PULL_ATTEMPTS = 3;
+
+/** A pull that would have written over, or deleted, what changed here since its commit. Nothing was written. */
+class ChangedDuringPull extends Error {
+	constructor(paths: readonly string[]) {
+		super(`${paths.slice(0, 5).join(", ")} changed here while the sync was pulling it; nothing was overwritten, and it will be tried again`);
+	}
+}
 
 type Credentials = Omit<NotesFrame, "type" | "sync">;
 
@@ -390,7 +399,7 @@ export class NotesSync {
 		return fresh(this.credentials) ? this.credentials : undefined;
 	}
 
-	private async syncOnce(mode: "local" | "remote"): Promise<NotesReport | undefined> {
+	private async syncOnce(mode: "local" | "remote", attempt = 1): Promise<NotesReport | undefined> {
 		const report = (fields: Partial<NotesReport>): NotesReport => ({ type: "notes-report", ok: true, pushed: false, conflicts: [], ...fields });
 		try {
 			const blocked = this.access.check(this.dir, "write");
@@ -491,6 +500,8 @@ export class NotesSync {
 			if (pushed) await git(["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
 			return report({ pushed, conflicts, ...(copies.length > 0 && { copies }), ...(skipped.length > 0 && { skipped }) });
 		} catch (error) {
+			// Commit what changed meanwhile, and merge it with what was pulled.
+			if (error instanceof ChangedDuringPull && attempt < PULL_ATTEMPTS) return this.syncOnce("remote", attempt + 1);
 			return report({ ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 500) });
 		}
 	}
@@ -948,8 +959,9 @@ export class NotesSync {
 
 	/**
 	 * Move HEAD from `from` to `to`, writing the notes that changed into the folder, except where the agent may not
-	 * write, or in a git repository of its own: those files stay as they are. All local changes were committed first, so
-	 * nothing of the user's is lost.
+	 * write, or in a git repository of its own: those files stay as they are. All local changes were committed first, but
+	 * the fetch since took a while: if anything this would write or delete changed here meanwhile, nothing is written and
+	 * it throws (ChangedDuringPull), for the sync to commit that and merge again.
 	 *
 	 * Deletions run first, so a note another machine renamed only in case is not removed again after it is written (on
 	 * a disk that ignores case, both names are one file), and a folder replaced by a file (or the reverse) is emptied
@@ -987,6 +999,9 @@ export class NotesSync {
 			else writes.push({ path, gitlink: mode === "160000", added: status === "A" });
 		}
 		const held = new Map(this.saved().map((entry) => [entry.path, entry]));
+		// Last before anything is written. Not what is held (never committed here), nor video pointers (the runner's own).
+		const changed = await this.changedSinceCommit(git, [...removed, ...writes.map((write) => write.path)].filter((path) => !held.has(path) && !path.startsWith(`${POINTERS}/`)));
+		if (changed.length > 0) throw new ChangedDuringPull(changed);
 		for (const path of removed) {
 			// What is at a held path is this machine's own, never the repo's: the deletion leaves it, and ends the hold.
 			if (held.delete(path)) continue;
@@ -1024,6 +1039,28 @@ export class NotesSync {
 		await this.dropGitlinks(git);
 		await git(["update-index", "-q", "--refresh"], { codes: [1] });
 		return holds.filter((hold) => hold.root !== "");
+	}
+
+	/**
+	 * Which of `paths` differ here from what was just committed (the index): edited or deleted since, or made since where
+	 * there was nothing. What the next commit wouldn't take either (an ignored file, a video, one too large) is not
+	 * counted: clash and tooLargeHere keep those.
+	 */
+	private async changedSinceCommit(git: Git, paths: readonly string[]): Promise<string[]> {
+		const changed: string[] = [];
+		for (let i = 0; i < paths.length; i += 200) {
+			const batch = paths.slice(i, i + 200);
+			const specs = batch.map((path) => `:(top,literal)${path}`);
+			changed.push(...(await git(["diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=all", "--", ...specs])).split("\0").filter(Boolean));
+			// Only the path itself: a folder here where the repo has a file is clash's to hold.
+			const wanted = new Set(batch);
+			for (const path of (await git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...specs])).split("\0")) {
+				if (!wanted.has(path) || isVideo(path)) continue;
+				const stat = lstatSync(join(this.dir, path), { throwIfNoEntry: false });
+				if (stat !== undefined && stat.size <= MAX_NOTE_BYTES) changed.push(path);
+			}
+		}
+		return changed;
 	}
 
 	/** Whether `path` here is a plain file too large for the repo, and not the blob `sha` (so changed here). */
