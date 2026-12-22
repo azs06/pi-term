@@ -2,6 +2,7 @@ import { type ChangeEvent, type FormEvent, type KeyboardEvent, memo, useEffect, 
 import { agentComposerHint, answerPath, MAIN_CONVERSATION, modelLabel, money, pathNote, sizeLabel, tokens } from "../../state.js";
 import { composerInput } from "../../lib/focus.ts";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
+import { usePasteFiles } from "../../lib/paste.ts";
 import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
 import { replaceDraft, setDraftText } from "../../store/chat.ts";
@@ -18,7 +19,7 @@ import { MENU_ID, MentionMenu, rowId, useCandidates } from "./MentionMenu.tsx";
 import { useComposerViewport } from "./useComposerViewport.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { type Candidate, insert, keptMentions, tokenAt } from "./mentions.ts";
-import { addButton, addFiles, clock, composerPlaceholder, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
+import { addButton, addFiles, cancelAdding, clock, composerPlaceholder, hasSomething, MAX_VOICE_MS, pickers, saveVoice, submit, voiceSupported, voiceType, why } from "./compose.ts";
 import { useMainName } from "../agents/main.ts";
 
 /**
@@ -149,7 +150,14 @@ const Tray = memo(function Tray() {
 	const dropPhoto = (index: number) => replaceDraft({ photos: app.getState().composer.draft.photos.filter((_, i) => i !== index) });
 	return (
 		<div id="tray" className="tray" hidden={!pending && !photos.length && !attachments.length}>
-			{pending > 0 && <span className="file-chip" role="status">{pending === 1 ? "Adding file…" : `Adding files · ${pending} left`}</span>}
+			{pending > 0 && (
+				<figure className="file-chip adding-chip">
+					<span role="status">{pending === 1 ? "Adding file…" : `Adding files · ${pending} left`}</span>
+					<button type="button" title="Stop adding" aria-label="Stop adding" onClick={() => cancelAdding(app.getState().composer.draft.key)}>
+						<Icon path={CLOSE_ICON} size={12} />
+					</button>
+				</figure>
+			)}
 			{attachments.map((file, index) => (
 				<figure key={`f${file.id}`} className="file-chip">
 					<span>{`${file.name} · ${sizeLabel(file.size)}`}</span>
@@ -216,6 +224,7 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 	const candidates = useCandidates(open ? token : undefined, taggedAgents);
 	useEffect(() => setActive(0), [token?.query, token?.start]);
 	useComposerViewport(ref, tab, text);
+	usePasteFiles(ref, (files) => void addFiles(files));
 	// Where the caret goes after a pick, set as the picked text is committed (a controlled value puts it at the end).
 	const placeCaret = useRef<number | null>(null);
 	useLayoutEffect(() => {
@@ -318,7 +327,7 @@ const Actions = memo(function Actions() {
 			<ModelPicker />
 			<div className="send-actions">
 				<Voice hidden={busy || !voiceSupported} primary={!something} />
-				<button type="button" id="queue" className="round" aria-label="Queue" title="Queue: send after the current task finishes" hidden={!busy || !something} onClick={() => submit(false)}>
+				<button type="button" id="queue" className="round" aria-label="Queue" title="Queue: send after the current task finishes" disabled={attaching} hidden={!busy || !something} onClick={() => submit(false)}>
 					<Icon path={QUEUE_ICON} size={20} />
 				</button>
 				<button
@@ -328,7 +337,7 @@ const Actions = memo(function Actions() {
 					aria-label={busy ? "Steer" : "Send"}
 					title={busy ? "Steer: add this to the current task after its next step" : "Send"}
 					hidden={!something && (busy || voiceSupported)}
-					disabled={!busy && !something}
+					disabled={attaching || (!busy && !something)}
 				>
 					<Icon path={SEND_ICON} size={20} />
 				</button>

@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { useDiscardFile } from "../common/confirm.ts";
 import { instructionsMarkdown, notesMarkdown } from "../../lib/markdown.ts";
 import { MEDIA, mediaQuery, useMediaQuery } from "../../lib/media.ts";
+import { usePasteFiles } from "../../lib/paste.ts";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
 import { ago, MAIN_CONVERSATION, mainLabel, mainModel, projectHash, sessionHash, sessionModel, sessionModelOptions, sizeLabel } from "../../state.js";
@@ -436,6 +437,16 @@ function NewSession({ project, docked = false }: { project: Project; docked?: bo
 	const files = useLocal((s) => s.sessionFiles[id]) ?? NO_FILES;
 	const attaching = useLocal((s) => Boolean(s.sessionAttaching[id]));
 	const picker = useRef<HTMLInputElement>(null);
+	const task = useRef<HTMLTextAreaElement>(null);
+	const attach = (chosen: File[]) => {
+		if (error) clearSessionError(id);
+		void addSessionFiles(id, chosen);
+	};
+	usePasteFiles(task, (pasted) => {
+		// A start under way empties the files when it lands: one added now would go with them, unsent.
+		if (local.getState().starting[id]) toast("info", "The session is starting; paste again once it's done.");
+		else attach(pasted);
+	});
 	// Why the last start failed: the project's (data.ts), so it outlives this box being drawn in the other place.
 	const error = useLocal((s) => s.sessionErrors[id]);
 	// Docked, the task has the box's first line and + comes after it, as the stylesheet lays a narrow one out.
@@ -471,8 +482,7 @@ function NewSession({ project, docked = false }: { project: Project; docked?: bo
 						// Taken, and the input emptied so the same file can be picked again.
 						const chosen = [...(event.currentTarget.files ?? [])];
 						event.currentTarget.value = "";
-						if (error) clearSessionError(id);
-						void addSessionFiles(id, chosen);
+						attach(chosen);
 					}}
 				/>
 				{/* In the order they are seen, so Tab goes that way too: before the task on a wide screen; on a narrow one, where the
@@ -480,6 +490,7 @@ function NewSession({ project, docked = false }: { project: Project; docked?: bo
 				{!narrow && addButton}
 				<textarea
 					className="session-task"
+					ref={task}
 					rows={1}
 					placeholder="Describe a task (optional)"
 					data-id={id}
