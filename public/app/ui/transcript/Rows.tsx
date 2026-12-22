@@ -3,7 +3,7 @@
  * React keeps each row's element, so a <details> the user opened stays open while its row changes.
  */
 import { type MouseEvent, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { agentAskParts, askBody, askNotSent, askNotSentBody, askState, briefRequestView, chatHash, handoffState, MAIN_CONVERSATION, sessionCard, sessionHash, tapOpensCard, toolSummary } from "../../state.js";
+import { agentAskParts, askBody, askNotSent, askNotSentBody, askState, briefRequestView, chatHash, handoffState, MAIN_CONVERSATION, sessionCard, sessionCardPr, sessionHash, tapOpensCard, toolSummary, withoutPr } from "../../state.js";
 import { liveBlocks, type LivePrefix, markdown, markdownGeneration, subscribeMarkdown, syncArtifactLinks } from "../../lib/markdown.ts";
 import { useDayNow } from "../../lib/time.ts";
 import { app } from "../../store/app.ts";
@@ -31,6 +31,8 @@ import type {
 import { useMainName, useMainTile } from "../agents/main.ts";
 import { Avatar, Icon, IconButton, StatusDot } from "../common/Icon.tsx";
 import { Quoted } from "../common/Quoted.tsx";
+import { useSessionById } from "../projects/Bar.tsx";
+import { PrGlyph } from "../projects/parts.tsx";
 import {
 	ASKED_ICON,
 	BELL_ICON as BELL,
@@ -741,12 +743,39 @@ function AskAnswer({ text, live }: { text: string; live: boolean }) {
 
 function Session({ item }: { item: SessionItem }) {
 	const card = sessionCard(item);
+	const shown = useSessionById(card.sessionId);
+	const pr = sessionCardPr(shown?.session);
+	const repo = shown?.project.repo;
+	// The PR's pill says more than "started" does; once it is merged or closed, more than any word.
+	const word = pr && (pr.settled || card.state === "started" || card.state === "continued") ? "" : card.state;
+	const detail = pr ? withoutPr(card.detail) : card.detail;
+	const prPill = pr && (
+		<>
+			<PrGlyph merged={pr.settled === "merged"} />
+			<span>{pr.label}</span>
+		</>
+	);
 	return (
-		<li className="item session" data-status={item.status} data-error={String(Boolean(item.isError))}>
-			<div className="ask-card session-card" data-openable={card.sessionId !== undefined ? "" : undefined} onClick={(event) => openOnTap(event, "session-open")}>
+		<li className="item session" data-status={item.status} data-error={String(Boolean(item.isError))} data-failed={card.failed}>
+			<div className="ask-card session-card" data-settled={pr?.settled} data-openable={card.sessionId !== undefined ? "" : undefined} onClick={(event) => openOnTap(event, "session-open")}>
 				<span className="ask-question">{`Coding session: ${card.title}`}</span>
-				{/* Where it went (repo · branch), or why it didn't: the card is the only place the user sees either. */}
-				<span className="ask-state">{` · ${card.state}${card.detail ? ` · ${card.detail}` : ""}`}</span>
+				<div className="session-meta">
+					{pr &&
+						(repo ? (
+							<a className={`chat-status-pr pr-${pr.tone}`} href={`https://github.com/${repo}/pull/${pr.number}`} target="_blank" rel="noopener noreferrer" aria-label={`${pr.label} on GitHub (opens in a new tab)`}>
+								{prPill}
+							</a>
+						) : (
+							<span className={`chat-status-pr pr-${pr.tone}`}>{prPill}</span>
+						))}
+					{word && <span className="ask-state">{word}</span>}
+					{/* Where it went (repo · branch), or why it didn't: the card is the only place the user sees either. */}
+					{detail && (
+						<span className="session-detail" title={detail}>
+							{detail}
+						</span>
+					)}
+				</div>
 				<a className="session-open" href={card.sessionId !== undefined ? sessionHash(card.sessionId) : undefined} hidden={card.sessionId === undefined}>
 					Open
 				</a>

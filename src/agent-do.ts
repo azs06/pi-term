@@ -1394,6 +1394,8 @@ export class AgentDO extends DurableObject<Env> {
 		this.shares = env.FILES && env.PUBLIC_URL ? new FileShares(env.FILES, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.media = env.FILES && env.PUBLIC_URL && this.shares ? new NotesMedia(env.FILES, this.shares, ctx.storage.kv, env.PUBLIC_URL, ctx.id.name ?? "root") : undefined;
 		this.prs = new PullRequests(ctx.storage.kv);
+		// PRs that ended before sessions kept that themselves.
+		for (const pr of this.prs.list()) if (pr.state !== "open") this.sessions.setPrState(pr.repo, pr.number, pr.state);
 		this.projects = new Projects(ctx.storage.kv, env.FILES);
 		this.branches = new Branches(ctx.storage.kv);
 		this.clients = new ClientHub(
@@ -1871,7 +1873,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Main's coding_session: coding work in a GitHub project goes into a session of its own (docs/coding-sessions.md §5).
 			const listed = (record: SessionRecord | undefined) => {
 				const session = record === undefined ? undefined : this.sessions.listing(record.conversationId);
-				return session === undefined ? undefined : { session, prState: this.sessionPr(session)?.state };
+				return session === undefined ? undefined : { session, prState: this.sessionPrState(session) };
 			};
 			const sessionTools = codingSessionExtension({
 				projects: () => this.projects.list(),
@@ -1880,7 +1882,7 @@ export class AgentDO extends DurableObject<Env> {
 					const started = await this.startSession(project, body, await this.untrusted(String(ROOT_CONVERSATION_ID)));
 					return { session: started.session, resumed: started.resumed, title: started.conversation?.title ?? "" };
 				},
-				sessions: (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPr(session)?.state })),
+				sessions: (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPrState(session) })),
 				session: (id) => listed(this.sessions.listing(id)),
 				find: (repo, by) => listed(by.pr !== undefined ? this.sessions.byPr(repo, by.pr) : by.branch !== undefined ? this.sessions.byBranch(repo, by.branch) : undefined),
 				pullRequest: (repo, number) => this.pullRequestHead(repo, number),
@@ -5091,6 +5093,9 @@ export class AgentDO extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		// The sidebar's PR list learns from every delivery, a first pass and a new push included, before the filter below.
 		this.prs.update(notice);
+		if (notice.pr !== undefined && (notice.closed || notice.reopened)) this.sessionPrNews(notice, notice.pr.number);
+		// Not news, but a session's card says "closed" until the app lists the projects again.
+		if (notice.reopened) this.clients.broadcastActivity();
 		if (notice.pushed || notice.reopened) return;
 		if (notice.ci !== undefined) {
 			const key = `${GITHUB_CI_PREFIX}${notice.ci.key}`;
@@ -9295,7 +9300,7 @@ export class AgentDO extends DurableObject<Env> {
 				if (this.projects.openId() === id) this.closeProject(false);
 				return this.projects.remove(id);
 			},
-			sessions: async (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPr(session)?.state })),
+			sessions: async (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPrState(session) })),
 			startSession: (project, body) => this.startSession(project, body),
 			askNotes: (project, requestId) => this.requestProjectNotes(project, requestId),
 			prs: (repo) => this.prs.list().filter((pr) => pr.repo.toLowerCase() === repo.toLowerCase()),
@@ -9325,7 +9330,7 @@ export class AgentDO extends DurableObject<Env> {
 					.forProject(project.id)
 					.slice(0, 20)
 					.map((session) => {
-						const pr = session.pr === undefined ? "no PR yet" : `PR #${session.pr}${this.sessionPr(session)?.state ? ` ${this.sessionPr(session)!.state}` : ""}`;
+						const pr = session.pr === undefined ? "no PR yet" : `PR #${session.pr}${this.sessionPrState(session) ? ` ${this.sessionPrState(session)}` : ""}`;
 						return `- Session ${session.conversationId} ${JSON.stringify(session.title || "untitled")}: branch ${session.branch}, ${pr}, last active ${day(session.updatedAt)}`;
 					})
 			: [];
@@ -9386,6 +9391,25 @@ export class AgentDO extends DurableObject<Env> {
 	/** The tracked pull request a session opened, if pi-term still tracks it (src/github/prs.ts). */
 	private sessionPr(session: SessionRecord) {
 		return session.pr === undefined ? undefined : this.prs.list().find((pr) => pr.repo.toLowerCase() === session.repo.toLowerCase() && pr.number === session.pr);
+	}
+
+	/**
+	 * Where a session's PR stands: how it ended, which the session keeps, before the tracked list, where a late review on a
+	 * PR it had dropped brings it back as open.
+	 */
+	private sessionPrState(session: SessionRecord) {
+		return session.ended ?? this.sessionPr(session)?.state;
+	}
+
+	/** A PR was merged, closed or reopened: its sessions keep that. */
+	private sessionPrNews(notice: GitHubNotice, number: number): void {
+		const session = this.sessions.byBranch(notice.repo, notice.branch);
+		// One opened on GitHub or with gh, not by the session's github_pr, is linked here: the branch says whose it is.
+		if (session !== undefined && (session.pr === undefined || (session.ended !== undefined && number > session.pr))) {
+			this.sessions.setPr(session.conversationId, number);
+			this.clients.broadcastSummaries();
+		}
+		this.sessions.setPrState(notice.repo, number, notice.reopened ? undefined : notice.merged ? "merged" : "closed");
 	}
 
 	/**
@@ -9624,7 +9648,8 @@ export class AgentDO extends DurableObject<Env> {
 		const session = this.sessions.get(conversationId as unknown as number);
 		const project = session === undefined ? undefined : this.projects.get(session.projectId);
 		if (session === undefined || project === undefined) return undefined;
-		const pr = this.sessionPr(session);
+		const tracked = this.sessionPr(session);
+		const pr = tracked && { ...tracked, state: this.sessionPrState(session) ?? tracked.state };
 		// With several machines, each Personal one is named (a Restricted one has no GitHub, which a session needs).
 		const single = this.single();
 		const machines = single
@@ -9713,6 +9738,8 @@ export class AgentDO extends DurableObject<Env> {
 		const session = this.sessions.get(conversationId as unknown as number);
 		if (session === undefined || session.repo.toLowerCase() !== pr.repo.toLowerCase() || session.branch !== pr.head) return;
 		this.sessions.setPr(session.conversationId, pr.number);
+		// github_pr only opens, or finds, an open one: a reopening whose delivery was missed ends here.
+		this.sessions.setPrState(pr.repo, pr.number, undefined);
 		this.clients.broadcastSummaries();
 	}
 
@@ -9726,7 +9753,7 @@ export class AgentDO extends DurableObject<Env> {
 		const isOwnerActive = (otherId: number): SessionRecord | undefined => {
 			const otherSession = this.sessions.listing(otherId);
 			if (otherSession === undefined) return undefined;
-			const prState = this.sessionPr(otherSession)?.state;
+			const prState = this.sessionPrState(otherSession);
 			if (prState === "merged" || prState === "closed") return undefined;
 			const prefKey = this.prefKeyOf(otherId as unknown as ConversationId);
 			const pref = prefKey === undefined ? undefined : this.ctx.storage.kv.get<MachinePref>(prefKey);

@@ -42,6 +42,29 @@ async function findSession(id: number): Promise<void> {
 }
 
 /**
+ * A coding session named by its id (its card in Main's chat), with its project, and kept current with the projects. The
+ * latest that /projects carried come first; only an older one has each project's full list asked for.
+ */
+export function useSessionById(id: number | undefined): { project: Project; session: Session } | undefined {
+	const { data: projects } = useQuery(projectsQuery);
+	const github = projects?.available === true ? projects.list.filter((project) => project.kind === "github") : [];
+	const latest = id === undefined ? undefined : findShown(projects, id, () => undefined);
+	const older = id !== undefined && latest === undefined;
+	// The project whose full list has it, once one does: only that list is kept fresh. Until then each is asked for once,
+	// so a deleted session's card doesn't have every refresh list every project again.
+	const holder = older ? findShown(projects, id, cachedSessions)?.project.id : undefined;
+	const full = useQueries({
+		queries: github.map((project) => ({
+			...sessionsQuery(project.id),
+			enabled: older && (holder === undefined ? (query: { state: { data?: Session[] } }) => query.state.data === undefined : holder === project.id),
+			staleTime: 60_000,
+		})),
+		combine: (results) => results.map((result) => result.data),
+	});
+	return latest ?? (older ? findShown(projects, id, (project) => full[github.indexOf(project)]) : undefined);
+}
+
+/**
  * The coding session on screen, with its project, as the projects' lists have it (undefined off a session, or before
  * they are listed). Each GitHub project's full list is read from the cache: the one holding the session on screen is
  * kept fresh (listed again with the projects), the others are only read. One started since the projects were listed
