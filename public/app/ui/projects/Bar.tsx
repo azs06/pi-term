@@ -50,8 +50,15 @@ export function useSessionById(id: number | undefined): { project: Project; sess
 	const github = projects?.available === true ? projects.list.filter((project) => project.kind === "github") : [];
 	const latest = id === undefined ? undefined : findShown(projects, id, () => undefined);
 	const older = id !== undefined && latest === undefined;
+	// The project whose full list has it, once one does: only that list is kept fresh. Until then each is asked for once,
+	// so a deleted session's card doesn't have every refresh list every project again.
+	const holder = older ? findShown(projects, id, cachedSessions)?.project.id : undefined;
 	const full = useQueries({
-		queries: github.map((project) => ({ ...sessionsQuery(project.id), enabled: older, staleTime: 60_000 })),
+		queries: github.map((project) => ({
+			...sessionsQuery(project.id),
+			enabled: older && (holder === undefined ? (query: { state: { data?: Session[] } }) => query.state.data === undefined : holder === project.id),
+			staleTime: 60_000,
+		})),
 		combine: (results) => results.map((result) => result.data),
 	});
 	return latest ?? (older ? findShown(projects, id, (project) => full[github.indexOf(project)]) : undefined);

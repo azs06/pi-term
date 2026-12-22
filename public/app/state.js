@@ -1104,7 +1104,8 @@ export function askBody(item, main = mainLabel()) {
  * A coding session card (Main's `coding_session` start or continue): its title, the session it went to (the result's
  * first line is `Session <id> "<title>" (…)`, src/sessions/extension.ts), and its state words.
  * @param {{ args?: any, result?: string, status?: string, isError?: boolean }} item
- * @returns {{ title: string, sessionId?: number, state: string, detail: string }}
+ * @returns {{ title: string, sessionId?: number, state: string, detail: string, failed?: true }} `failed` also when the
+ *   tool answered without an error but started nothing (ask the user whether to add the repo): `detail` is then why
  */
 export function sessionCard(item) {
 	const result = item.result ?? "";
@@ -1120,7 +1121,16 @@ export function sessionCard(item) {
 	const title = quoted || item.args?.title || task.split("\n")[0].slice(0, 80) || "Coding session";
 	const failed = item.status === "done" && (item.isError || !named);
 	const state = item.status !== "done" ? "starting…" : failed ? (item.args?.action === "continue" ? "not sent" : "not started") : item.args?.action === "continue" ? "message sent" : /started:/.test(result) ? "started" : "continued";
-	return { title, ...(named && !item.isError ? { sessionId: Number(named[1]) } : {}), state, detail: failed ? result : (named?.[3] ?? "") };
+	return { title, ...(named && !item.isError ? { sessionId: Number(named[1]) } : {}), state, detail: failed ? result : (named?.[3] ?? ""), ...(failed && { failed }) };
+}
+
+/**
+ * Where a coding session's card says the work went, beside the PR's pill: without the PR the result named, as it stood
+ * then ("· PR #7 open" would contradict a pill that says it is merged).
+ * @param {string} detail sessionCard's
+ */
+export function withoutPr(detail) {
+	return detail.replace(/, PR #\d+(?: (?:open|merged|closed))?$/, "");
 }
 
 /**

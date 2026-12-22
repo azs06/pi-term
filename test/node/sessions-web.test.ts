@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the browser
-import { mainModel, sessionCard, sessionCardPr, sessionModel, sessionModelOptions, sessionRequest, sessionStartBody, sessionTaskKey, sessionTaskTooLong, transcript } from "../../public/app/state.js";
+import { mainModel, sessionCard, sessionCardPr, withoutPr, sessionModel, sessionModelOptions, sessionRequest, sessionStartBody, sessionTaskKey, sessionTaskTooLong, transcript } from "../../public/app/state.js";
 
 describe("the coding session card", () => {
 	it("names the session from the result's first line and links to it", () => {
@@ -13,7 +13,7 @@ describe("the coding session card", () => {
 	it("shows the task's first line while it starts, and why one failed, with no link", () => {
 		expect(sessionCard({ args: { action: "start", task: "Fix it\nmore" }, status: "running" })).toEqual({ title: "Fix it", state: "starting…", detail: "" });
 		const failed = sessionCard({ args: { action: "start", task: "Fix it" }, status: "done", isError: true, result: 'No GitHub project "x".' });
-		expect(failed).toEqual({ title: "Fix it", state: "not started", detail: 'No GitHub project "x".' });
+		expect(failed).toEqual({ title: "Fix it", state: "not started", detail: 'No GitHub project "x".', failed: true });
 		expect(sessionCard({ args: { action: "continue", session: 3, message: "Hi" }, status: "done", isError: true, result: "No live coding session 3." }).state).toBe("not sent");
 	});
 
@@ -149,5 +149,17 @@ describe("a coding session card's pull request", () => {
 		expect(sessionCardPr({ pr: 5 })?.settled).toBeUndefined();
 		expect(sessionCardPr({ pr: 5, prState: "merged" })).toEqual({ number: 5, label: "PR #5 merged", tone: "merged", settled: "merged" });
 		expect(sessionCardPr({ pr: 5, prState: "closed" })).toEqual({ number: 5, label: "PR #5 closed", tone: "done", settled: "closed" });
+	});
+});
+
+describe("a coding session card's words", () => {
+	it("drops the PR the result named, which the pill says as it is now", () => {
+		expect(withoutPr("me/app · pi/x, PR #7 open")).toBe("me/app · pi/x");
+		expect(withoutPr("me/app · pi/x, PR #7")).toBe("me/app · pi/x");
+		expect(withoutPr("me/app · pi/x")).toBe("me/app · pi/x");
+	});
+	it("is failed when nothing started, with or without an error", () => {
+		const asked = "me/x isn't one of the user's projects. Ask the user in one line whether to add it.";
+		expect(sessionCard({ args: { action: "start", task: "Fix it" }, status: "done", result: asked })).toEqual({ title: "Fix it", state: "not started", detail: asked, failed: true });
 	});
 });
