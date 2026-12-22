@@ -6,7 +6,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { PURGE_PENDING_KEY } from "../src/conversations/conversations.ts";
-import { HELPER_THREAD_PREFIX } from "../src/helpers/background.ts";
+import { HELPER_THREAD_PREFIX, helpersOf } from "../src/helpers/background.ts";
 import { REMINDER_KIND, Reminders, REMINDERS_KEY } from "../src/reminders/reminders.ts";
 // @ts-expect-error plain JS module shared with the browser
 import { emptyState, reduce } from "../public/app/state.js";
@@ -18,9 +18,21 @@ const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
 let headline = "BAN 10/0 v IND";
 let status = "live";
 
-const helperAnswer = (answer: string, delayMs = 0) => async (context: unknown) => {
+const helperAnswer = (answer: string, delayMs = 0) => async (context: unknown, options?: { signal?: AbortSignal }) => {
 	if (JSON.stringify(context).includes("You name chats")) return fauxAssistantMessage("A title");
-	await new Promise((resolve) => setTimeout(resolve, delayMs));
+	if (delayMs > 0 && !options?.signal?.aborted) {
+		await new Promise<void>((resolve) => {
+			const timer = setTimeout(resolve, delayMs);
+			options?.signal?.addEventListener(
+				"abort",
+				() => {
+					clearTimeout(timer);
+					resolve();
+				},
+				{ once: true },
+			);
+		});
+	}
 	return fauxAssistantMessage(answer);
 };
 
@@ -42,6 +54,8 @@ beforeEach(() => {
 	});
 });
 
+let attempt = 0;
+const freshName = (name: string) => `${name}-${++attempt}`;
 const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
 const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
 
@@ -101,7 +115,7 @@ const extract = `const s = await fetchJson("https://api.example/live"); return {
 
 describe("deliverTo", () => {
 	it("gives threads the tools the main chat had alone, and refuses them in a helper's conversation", async () => {
-		const stub = agent("deliver-gates");
+		const stub = agent(freshName("deliver-gates"));
 		const thread = await newThread(stub);
 		const names = await inside(stub, async (instance) => {
 			const of = async (id: number) => (await (await instance.harness.conversation(id, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT)).extensions.map((e: { name: string }) => e.name);
@@ -116,7 +130,7 @@ describe("deliverTo", () => {
 	});
 
 	it("posts a thread's reminder into that thread, pushes it there, and leaves the main chat alone", async () => {
-		const stub = agent("deliver-reminder");
+		const stub = agent(freshName("deliver-reminder"));
 		const thread = await newThread(stub);
 		await recordPushes(stub);
 		faux.setResponses([
@@ -149,7 +163,7 @@ describe("deliverTo", () => {
 	});
 
 	it("pins a thread's ticker in that thread only, writes its end there, and its push opens it", async () => {
-		const stub = agent("deliver-ticker");
+		const stub = agent(freshName("deliver-ticker"));
 		const thread = await newThread(stub);
 		await recordPushes(stub);
 		faux.setResponses([
@@ -176,7 +190,7 @@ describe("deliverTo", () => {
 	});
 
 	it("brings a thread's background helper's answer into that thread as a follow-up, not into the main chat", async () => {
-		const stub = agent("deliver-helper");
+		const stub = agent(freshName("deliver-helper"));
 		const thread = await newThread(stub);
 		const seen: string[] = [];
 		faux.setResponses([
@@ -187,7 +201,7 @@ describe("deliverTo", () => {
 				return fauxAssistantMessage("Mars has two moons.");
 			},
 		]);
-		cheap.setResponses([helperAnswer("Two: Phobos and Deimos.", 200), ...Array.from({ length: 4 }, () => helperAnswer("Two: Phobos and Deimos."))]);
+		cheap.setResponses(Array.from({ length: 5 }, () => helperAnswer("Two: Phobos and Deimos.")));
 		await ask(stub, thread, "how many moons does Mars have? in the background");
 		for (let i = 0; i < 200 && seen.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 25));
 		await settle(stub);
@@ -198,7 +212,7 @@ describe("deliverTo", () => {
 	});
 
 	it("refuses reminders, tickers and background helpers in a temporary chat, with why", async () => {
-		const stub = agent("deliver-temp");
+		const stub = agent(freshName("deliver-temp"));
 		const temp = (await call(stub, "/conversations", "POST", { kind: "temp" })).body.id as number;
 		let results: string[] = [];
 		faux.setResponses([
@@ -225,7 +239,8 @@ describe("deliverTo", () => {
 	});
 
 	it("cancels a deleted thread's reminders, tickers and helpers, and drops what is left for it", { timeout: 30_000 }, async () => {
-		let stub = agent("deliver-deleted");
+		const name = freshName("deliver-deleted");
+		let stub = agent(name);
 		const thread = await newThread(stub);
 		await recordPushes(stub);
 		faux.setResponses([
@@ -239,7 +254,7 @@ describe("deliverTo", () => {
 			),
 			fauxAssistantMessage("All set."),
 		]);
-		cheap.setResponses([helperAnswer("Late answer.", 1_500), ...Array.from({ length: 4 }, () => helperAnswer("A title"))]);
+		cheap.setResponses(Array.from({ length: 5 }, () => helperAnswer("Late answer.", 5_000)));
 		await ask(stub, thread, "set everything up", false);
 		await call(stub, "/reminders", "POST", { text: "Main's own", at: Date.now() + 3_600_000 });
 		const helperConversation = await inside(stub, (instance) => instance.background.running()[0]?.conversationId as number);
@@ -272,13 +287,13 @@ describe("deliverTo", () => {
 		});
 		await settle(stub);
 		await abortAllDurableObjects();
-		stub = agent("deliver-deleted");
+		stub = agent(name);
 		expect((await call(stub, "/reminders")).body.reminders.map((r: any) => r.text)).toEqual(["Main's own"]);
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(PURGE_PENDING_KEY))).toBeUndefined();
 	});
 
 	it("pushes a thread's reminder once, and never to Telegram, though the thread's watcher is open when it fires", async () => {
-		const stub = agent("deliver-reminder-watched");
+		const stub = agent(freshName("deliver-reminder-watched"));
 		const thread = await newThread(stub);
 		await recordPushes(stub);
 		await inside(stub, async (instance) => {
@@ -341,7 +356,8 @@ describe("deliverTo", () => {
 	});
 
 	it("purges a thread's background helpers' conversations with it, those that reported long ago too", { timeout: 30_000 }, async () => {
-		let stub = agent("deliver-helper-purge");
+		const name = freshName("deliver-helper-purge");
+		let stub = agent(name);
 		const thread = await newThread(stub);
 		const seen: string[] = [];
 		faux.setResponses([
@@ -352,14 +368,14 @@ describe("deliverTo", () => {
 				return fauxAssistantMessage("Noted.");
 			},
 		]);
-		cheap.setResponses([helperAnswer("The plan is X.", 200), ...Array.from({ length: 4 }, () => helperAnswer("A title"))]);
+		cheap.setResponses(Array.from({ length: 5 }, () => helperAnswer("The plan is X.")));
 		await ask(stub, thread, "look it up in the background", false);
-		const helper = await inside(stub, (instance) => instance.background.running()[0]?.conversationId as number);
-		expect(helper).toBeGreaterThan(0);
 		for (let i = 0; i < 200 && seen.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 25));
 		await settle(stub);
 		expect(seen[0]).toContain('[Background helper "plan" finished.');
 		expect(await inside(stub, (instance) => instance.background.running())).toEqual([]);
+		const [helper] = await inside(stub, (_instance, state) => helpersOf(state.storage.kv, thread));
+		expect(helper).toBeGreaterThan(0);
 
 		expect((await call(stub, `/conversations/${thread}`, "DELETE")).body).toEqual({ deleted: true });
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(PURGE_PENDING_KEY))).toEqual([thread, helper]);
@@ -367,7 +383,7 @@ describe("deliverTo", () => {
 		await inside(stub, (_instance, state) => state.storage.kv.put(PURGE_PENDING_KEY, [thread]));
 		await settle(stub);
 		await abortAllDurableObjects();
-		stub = agent("deliver-helper-purge");
+		stub = agent(name);
 		const left = await inside(stub, (_instance, state) => ({
 			conversations: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM conversations WHERE id IN (?, ?)", thread, helper).one().n,
 			entries: state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM entries WHERE conversation_id = ?", helper).one().n,
