@@ -1316,7 +1316,7 @@
 	gap: var(--space-0-5) var(--space-1);
 	min-width: 0;
 }
-.session-meta .chat-status-pr {
+.session-meta .session-card-pr {
 	margin-right: var(--space-1);
 }
 .session-detail {

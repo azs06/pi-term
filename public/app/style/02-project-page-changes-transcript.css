@@ -999,6 +999,7 @@ textarea.project-notes-field {
 	margin: 0 auto;
 	padding: var(--space-1) var(--gutter) 0;
 	display: flex;
+	flex-wrap: wrap;
 	gap: var(--space-2);
 }
 .changes-chip-row:empty {
@@ -1029,21 +1030,73 @@ textarea.project-notes-field {
 	transition: color var(--duration-base) var(--ease-standard);
 }
 @media (hover: hover) {
-	.changes-chip:hover {
+	.changes-chip:not(span):hover {
 		background: var(--color-fill);
 		border-color: var(--color-border-hover);
 		box-shadow: var(--shadow-2);
 	}
-	.changes-chip:hover .icon {
+	.changes-chip:not(span):hover .icon {
 		color: var(--color-text);
 	}
 }
-.changes-chip:active {
+.changes-chip:not(span):active {
 	box-shadow: none;
 }
 .changes-chip[aria-pressed="true"] {
 	border-color: var(--color-text);
 	box-shadow: 0 0 0 3px var(--color-halo);
+}
+.pr-chip {
+	text-decoration: none;
+}
+span.pr-chip {
+	cursor: default;
+}
+.pr-chip .pr-icon {
+	width: var(--icon-size-md);
+	height: var(--icon-size-md);
+	margin: 0;
+}
+.pr-chip .pr-chip-out {
+	width: var(--icon-size-xs);
+	height: var(--icon-size-xs);
+	color: var(--color-text-faint);
+}
+@media (hover: hover) {
+	a.pr-chip:hover .pr-chip-out {
+		color: var(--color-text);
+	}
+}
+.pr-chip.pr-merged {
+	background: var(--color-merged-bg);
+	border-color: var(--color-merged-border);
+	color: var(--color-merged);
+}
+.pr-chip.pr-merged :is(.pr-icon, .pr-chip-out) {
+	color: var(--color-merged);
+}
+@media (hover: hover) {
+	a.pr-chip.pr-merged:hover {
+		background: var(--color-merged-bg-hover);
+		border-color: var(--color-merged-border-hover);
+		color: var(--color-merged);
+	}
+	a.pr-chip.pr-merged:hover :is(.pr-icon, .pr-chip-out) {
+		color: var(--color-merged);
+	}
+}
+.pr-chip.pr-done {
+	background: var(--color-fill);
+	border-color: var(--color-border-subtle);
+	color: var(--color-text-muted);
+	box-shadow: none;
+}
+@media (hover: hover) {
+	a.pr-chip.pr-done:hover {
+		background: var(--color-fill-hover);
+		border-color: var(--color-border-hover);
+		color: var(--color-text);
+	}
 }
 .published-chip .live-dot {
 	width: var(--size-8);

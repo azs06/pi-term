@@ -144,11 +144,12 @@ export function useSettledSession(): { status: string; url?: string } {
 	return { status, url: status && shown?.project.repo ? `https://github.com/${shown.project.repo}/pull/${shown.session.pr}` : undefined };
 }
 
-export function ChatStatus() {
+/** Shared PR metadata for the coding session on screen (header branch link and composer PR pill). */
+function useShownPr() {
 	const tab = useTab();
 	const shown = useShownSession();
 	const { status } = useSettledSession();
-	if (tab !== "agent" || !shown) return null;
+	if (tab !== "agent" || !shown) return undefined;
 	const { branch, pr, prState } = shown.session;
 	const repo = shown.project.repo;
 	const prUrl = pr && repo ? `https://github.com/${repo}/pull/${pr}` : undefined;
@@ -157,31 +158,57 @@ export function ChatStatus() {
 	const settled = status !== "" ? (merged ? "merged" : closed ? "closed" : "done") : undefined;
 	const tone = merged ? "merged" : closed ? "done" : "open";
 	const label = status || (pr ? `PR #${pr}` : "");
-	const pillInner = pr ? (
+	return { shown, branch, repo, pr, prUrl, merged, settled, tone, label };
+}
+
+export function ChatStatus() {
+	const info = useShownPr();
+	if (!info) return null;
+	const { shown, branch, repo, prUrl, settled, label } = info;
+	return (
+		<span id="chat-status" className="chat-status" data-settled={settled} title={`${repo ?? shown.project.name}, on ${branch}`}>
+			{prUrl ? (
+				<a
+					className="chat-status-branch chat-status-branch-link"
+					href={prUrl}
+					target="_blank"
+					rel="noopener noreferrer"
+					title={`${repo ?? shown.project.name}, on ${branch} · ${label} (opens on GitHub)`}
+					aria-label={`${branch}, ${label} on GitHub (opens in a new tab)`}
+				>
+					<span className="chat-status-branch-name">{branch}</span>
+					<Icon path={EXTERNAL_ICON} className="icon chat-status-branch-out" />
+				</a>
+			) : (
+				<span className="chat-status-branch">{branch}</span>
+			)}
+		</span>
+	);
+}
+
+/** The coding session's PR pill, shown above the composer alongside ChangesChip. */
+export function PrChip() {
+	const info = useShownPr();
+	if (!info?.pr) return null;
+	const { prUrl, merged, tone, label } = info;
+	const inner = (
 		<>
 			<PrGlyph merged={merged} />
 			<span>{label}</span>
 		</>
-	) : null;
+	);
+	if (!prUrl) return <span className={`changes-chip pr-chip pr-${tone}`}>{inner}</span>;
 	return (
-		<span id="chat-status" className="chat-status" data-settled={settled} title={`${repo ?? shown.project.name}, on ${branch}`}>
-			<span className="chat-status-branch">{branch}</span>
-			{pr &&
-				(prUrl ? (
-					<a
-						className={`chat-status-pr pr-${tone}`}
-						href={prUrl}
-						target="_blank"
-						rel="noopener noreferrer"
-						title={`${label}: opens on GitHub`}
-						aria-label={`${label} on GitHub (opens in a new tab)`}
-					>
-						{pillInner}
-						<Icon path={EXTERNAL_ICON} className="icon chat-status-pr-out" />
-					</a>
-				) : (
-					<span className={`chat-status-pr pr-${tone}`}>{pillInner}</span>
-				))}
-		</span>
+		<a
+			className={`changes-chip pr-chip pr-${tone}`}
+			href={prUrl}
+			target="_blank"
+			rel="noopener noreferrer"
+			title={`${label}: opens on GitHub`}
+			aria-label={`${label} on GitHub (opens in a new tab)`}
+		>
+			{inner}
+			<Icon path={EXTERNAL_ICON} className="icon pr-chip-out" />
+		</a>
 	);
 }

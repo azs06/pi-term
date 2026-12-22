@@ -26,7 +26,7 @@ import { Composer } from "./composer/Composer.tsx";
 import { TempBanner, TempEndDialog, TempToggle } from "./composer/Temp.tsx";
 import { PageActionsSlot, PageLeadSlot, PageSummarySlot } from "./pages/PageHead.tsx";
 import { PageSkeleton } from "./pages/PageSkeleton.tsx";
-import { BarProjectMore, ChatStatus, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
+import { BarProjectMore, ChatStatus, PrChip, ProjectChip, TreeRefresh } from "./projects/Bar.tsx";
 import { useLocal } from "./projects/data.ts";
 import { TokenDialog } from "./settings/TokenDialog.tsx";
 import { BarBrand, BarNewChat, ChatBack, ChatMore, ChatTitle, ConnectionChip, PageBack, SidebarToggle, useBareHeader, ViewTitle } from "./sidebar/Bar.tsx";
@@ -248,6 +248,9 @@ export function App() {
 				</Guard>
 				<Guard name="the changes" quiet>
 					<ChangesChip />
+				</Guard>
+				<Guard name="the pull request" quiet>
+					<PrChip />
 				</Guard>
 				<Guard name="what is online" quiet>
 					<PublishedChip />

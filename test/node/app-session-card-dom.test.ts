@@ -75,7 +75,7 @@ it("shows the PR while it is open, and settles once it is merged", async () => {
 	expect(shown().dataset.settled).toBe("merged");
 	expect(shown().textContent).toContain("PR #7 merged");
 	expect(shown().querySelector(".session-detail")?.textContent).toBe("me/app · pi/drawer");
-	expect(shown().querySelector("a.chat-status-pr")?.getAttribute("href")).toBe("https://github.com/me/app/pull/7");
+	expect(shown().querySelector("a.session-card-pr")?.getAttribute("href")).toBe("https://github.com/me/app/pull/7");
 	expect(asked).toEqual([]);
 });
 
@@ -100,5 +100,5 @@ it("asks once for a deleted session, not again with every refresh", async () => 
 	await act(() => queryClient.invalidateQueries({ queryKey: sessionsQuery("app").queryKey }));
 	await settle();
 	expect(asked).toHaveLength(1);
-	expect(shown().querySelector(".chat-status-pr")).toBeNull();
+	expect(shown().querySelector(".session-card-pr")).toBeNull();
 });
