@@ -48,7 +48,7 @@ const NETWORK_COMMANDS = new Set(["fetch", "push", "pull", "clone", "ls-remote"]
  * they get `treeMs`, as long as a fetch. git does not wait on locks (it fails at once), so the long limit only
  * matters for a disk that stalls.
  */
-const TREE_COMMANDS = new Set(["add", "commit", "status", "checkout", "read-tree", "update-index", "reset", "rm", "diff", "diff-tree", "ls-files", "ls-tree", "merge-tree", "unpack-file"]);
+const TREE_COMMANDS = new Set(["add", "commit", "status", "checkout", "read-tree", "update-index", "reset", "rm", "diff", "diff-tree", "ls-files", "ls-tree", "merge-tree", "unpack-file", "hash-object"]);
 /** A transfer slower than this many bytes a second for this many seconds is ended by git (curl's low-speed limit). */
 const LOW_SPEED: [string, string][] = [
 	["http.lowSpeedLimit", "1000"],

@@ -2173,6 +2173,19 @@ it("keeps syncing when the notices it kept can't be read", async () => {
 	expect(await mac.sync()).toMatchObject({ ok: true, pushed: true });
 });
 
+it("gives a hash the time a large tree takes", async () => {
+	const mac = machine("mac");
+	mac.write("work/plan.md", "shared\n");
+	await mac.sync();
+	execFileSync("git", ["init", "--quiet", join(mac.dir, "work")]);
+	await mac.sync();
+	pushedElsewhere((dir) => file(dir, "work/plan.md", "theirs\n"));
+	await mac.sync();
+	rmSync(join(mac.dir, "work/.git"), { recursive: true });
+	gitTiming.localMs = 2_000;
+	expect(await duringPull("sleep 3", () => mac.sync(), "hash-object")).toMatchObject({ ok: true });
+});
+
 it("writes plain commit messages", () => {
 	expect(commitMessage("A\tgroceries.md")).toBe("Add groceries.md");
 	expect(commitMessage("M\twork/plan.md")).toBe("Update plan.md");
