@@ -11,7 +11,7 @@ The agent's `app` tool builds small web apps and hosts them at `<APPS_URL>/<name
 
 ### Download as PDF
 
-**Download PDF** in an app's ⋯ menu on the Artifacts page saves its current version (the private one, which the public link may be behind) as `<name>.pdf`. `GET /apps/<name>/pdf` (signed in) renders it with Browser Run, the `browser` binding's `pdf` quick action (`src/apps/pdf.ts`). The renderer can't pass Access, so it opens a preview link made for that one render and deleted after it (the agent's previews are untouched), and may load nothing outside that link, so the preview bypass (step 5 above) is required. Only the app's name comes from the request.
+**Download PDF** in an app's ⋯ menu on the Artifacts page saves its current version (the private one, which the public link may be behind) as `<name>.pdf`. `GET /apps/<name>/pdf` (signed in) renders it with Browser Run, the `browser` binding's `pdf` quick action (`src/apps/pdf.ts`). The renderer can't pass Access, so it opens a preview link made for that one render and deleted after it (it lasts 2 minutes if that fails; the agent's previews are untouched), and may load nothing outside that link, so the preview bypass (step 5 above) is required. Only the app's name comes from the request. Links into the app are written into the PDF with its private address, not the render's.
 
 The PDF is A4 with 10 mm margins in the page's own background colour, drawn as on screen (`@media print` rules don't apply), 718 px wide, with backgrounds kept, every `<details>` opened, lazy pictures loaded, and the network and fonts waited for. It is a snapshot of a fresh visit:
 
@@ -19,7 +19,8 @@ The PDF is A4 with 10 mm margins in the page's own background colour, drawn as o
 - Canvas, video and interactive views show their first state. Tabs, menus and other hidden parts that aren't `<details>` stay hidden.
 - A box that scrolls on its own (a full-height app shell) prints only what it shows, and fixed or sticky bars may repeat or cover text.
 - Root-absolute links (`/<name>/…`) don't load, as in a preview.
-- A page that never goes idle, or sends the browser elsewhere, fails with a message instead. Demos can't be downloaded.
+- An app that prints its own address as text shows the render's, which no longer opens.
+- A page that answers with an error, never goes idle, or sends the browser elsewhere fails with a message instead. Demos can't be downloaded.
 
 Browser Run bills quick actions by browser time: on Workers Paid 10 hours a month are included, then $0.09 an hour (on the free plan, 10 minutes a day); a render takes a few seconds. Checked on Cloudflare's pricing page, December 2026.
 

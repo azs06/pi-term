@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
-import { appPdf, SETTLE } from "../src/apps/pdf.ts";
+import { SETTLE } from "../src/apps/pdf-settle.ts";
+import { appPdf, PDF_PREVIEW_MS } from "../src/apps/pdf.ts";
 import { appsRoute } from "../src/apps/routes.ts";
 import { createPreview, previewApp, publishApp } from "../src/apps/store.ts";
 
@@ -103,14 +104,14 @@ describe("an app as a PDF", () => {
 			[failing(429, () => "Rate limit exceeded"), 429, /at its limit/],
 			[failing(422, () => "A timeout was reached. Check gotoOptions/waitForSelector options."), 504, /didn't finish loading/],
 			[failing(422, () => "Network error when attempting to load page"), 502, /\/preview/],
-			[failing(500, (url) => `odd failure at ${url} (${tokenOf(url)})`), 502, /odd failure at broken's page/],
+			[failing(500, (url) => `odd failure at ${url} (${tokenOf(url)})`), 502, /odd failure at the app's page/],
 			[
 				fakeBrowser((options) => {
 					token = tokenOf(options.url);
 					throw new Error(`crashed on ${options.url}`);
 				}).browser,
 				502,
-				/crashed on broken's page/,
+				/crashed on the app's page/,
 			],
 			[fakeBrowser(() => new Response("<html>oops")).browser, 502, /didn't answer with a PDF/],
 		];
@@ -131,6 +132,33 @@ describe("an app as a PDF", () => {
 		const response = await appPdf(bucket(), fakeBrowser(() => new Promise<Response>(() => {})).browser, APPS, "stuck", 50);
 		expect(response.status).toBe(504);
 		expect(await previews("stuck")).toBe(0);
+	});
+
+	it("gives its link a short life, in case it is never deleted, and says so when the delete fails", async () => {
+		await publishApp(bucket(), "short", { "index.html": "x" });
+		let live: [unknown, unknown] | undefined;
+		const { browser } = fakeBrowser(async (options) => {
+			const token = tokenOf(options.url);
+			live = [await previewApp(bucket(), "short", token, Date.now() + PDF_PREVIEW_MS - 5000), await previewApp(bucket(), "short", token, Date.now() + PDF_PREVIEW_MS)];
+			return new Response("%PDF-1.4");
+		});
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const stuck = new Proxy(bucket(), {
+			get: (target, key) => (key === "delete" ? async () => Promise.reject(new Error("R2 is down")) : Reflect.get(target, key).bind(target)),
+		});
+		expect((await appPdf(stuck, browser, APPS, "short")).status).toBe(200);
+		expect(live![0]).toMatchObject({ name: "short" });
+		expect(live![1]).toBeUndefined();
+		expect(warn.mock.calls.join()).toContain("wasn't deleted: Error: R2 is down");
+		warn.mockRestore();
+	});
+
+	it("isn't led to another message by an app's name", async () => {
+		await publishApp(bucket(), "timeout-timer", { "index.html": "x" });
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const response = await route("timeout-timer/pdf", fakeBrowser((options) => Response.json({ errors: [{ message: `odd at ${options.url}` }] }, { status: 500 })).browser);
+		expect(response.status).toBe(502);
+		warn.mockRestore();
 	});
 
 	it("is behind sign-in", async () => {

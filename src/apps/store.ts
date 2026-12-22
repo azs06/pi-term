@@ -406,8 +406,8 @@ export async function makeAppPrivate(bucket: R2Bucket, name: string): Promise<vo
 	if (APP_NAME.test(name)) await bucket.delete(publicKey(name));
 }
 
-/** Lasts 30 minutes. Sweeps the app's expired previews too. */
-export async function createPreview(bucket: R2Bucket, name: string, now = Date.now()): Promise<{ app: AppManifest; token: string; expiresAt: number } | undefined> {
+/** Lasts 30 minutes, or `ttlMs`. Sweeps the app's expired previews too. */
+export async function createPreview(bucket: R2Bucket, name: string, now = Date.now(), ttlMs = PREVIEW_MS): Promise<{ app: AppManifest; token: string; expiresAt: number } | undefined> {
 	const app = APP_NAME.test(name) ? await currentApp(bucket, name) : undefined;
 	if (app === undefined) return undefined;
 	let cursor: string | undefined;
@@ -418,7 +418,7 @@ export async function createPreview(bucket: R2Bucket, name: string, now = Date.n
 		cursor = page.truncated ? page.cursor : undefined;
 	} while (cursor);
 	const token = crypto.randomUUID().replaceAll("-", "");
-	const expiresAt = now + PREVIEW_MS;
+	const expiresAt = now + ttlMs;
 	await bucket.put(previewKey(name, token), JSON.stringify({ app, expiresAt } satisfies Preview), {
 		httpMetadata: { contentType: "application/json" },
 		customMetadata: { expiresAt: String(expiresAt) },
