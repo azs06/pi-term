@@ -490,7 +490,8 @@ export class NotesSync {
 				const dropped = (await git(["diff", "--cached", "--name-status"])).trim();
 				if (dropped) await git(["commit", "--quiet", "--message", commitMessage(dropped)]);
 			}
-			skipped.push(...holds.map((hold) => `${hold.path} (${hold.why}: both are kept as they are, and neither is synced until the one here is moved)`));
+			// One with nothing of this machine's left in its way (inside a repository of its own now) has nothing to say.
+			skipped.push(...holds.filter((hold) => hold.root !== "").map((hold) => `${hold.path} (${hold.why}: both are kept as they are, and neither is synced until the one here is moved)`));
 			if (this.media !== undefined) {
 				const materialized = await this.media.materialize();
 				skipped.push(...materialized.problems);
@@ -1159,7 +1160,8 @@ export class NotesSync {
 	 * (Not left out of the add by pathspec: `add` fails when any pathspec, an exclude one too, reaches a path git ignores.)
 	 */
 	private async unstageHeld(git: Git, holds: readonly Hold[]): Promise<void> {
-		const paths = [...new Set(holds.flatMap((hold) => [hold.path, hold.root]))];
+		// Never an empty root: as a pathspec it names everything, and the whole commit would be taken back.
+		const paths = [...new Set(holds.flatMap((hold) => [hold.path, hold.root]).filter((path) => path !== ""))];
 		// --no-refresh: no comparing folders afterwards (a held folder may be a repository of its own: a gitlink's compare looks inside).
 		for (let i = 0; i < paths.length; i += 200) await git(["reset", "--quiet", "--no-refresh", "--", ...paths.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
 	}

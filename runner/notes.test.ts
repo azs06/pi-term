@@ -93,7 +93,7 @@ function fakeMedia(onUpload?: () => void): { remote: MediaRemote; files: MediaFi
 	return { remote, files };
 }
 
-function machine(name: string, deny: string[] = [], readOnly = false, withMedia = true, onUpload?: () => void, folder = "notes") {
+function machine(name: string, deny: string[] = [], readOnly = false, withMedia = true, onUpload?: () => void, folder = "notes", onPolicy?: () => void) {
 	const reports: NotesReport[] = [];
 	const flushed: NotesFlushed[] = [];
 	const dir = join(root, name, folder);
@@ -109,7 +109,9 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 	writeFileSync(config, JSON.stringify({ folders, deny: deny.map((path) => join(dir, path)) }));
 	const control = new AccessControl(config, state);
 	// The test folders are in the temp dir, which is always writable; a read-only grant is simulated.
-	const access = readOnly ? { policy: () => control.policy(), check: (path: string, mode: "read" | "write") => (mode === "write" ? `${path} is read-only` : undefined) } : control;
+	const access = readOnly
+		? { policy: () => control.policy(), check: (path: string, mode: "read" | "write") => (mode === "write" ? `${path} is read-only` : undefined) }
+		: { policy: () => (onPolicy?.(), control.policy()), check: (path: string, mode: "read" | "write") => control.check(path, mode) };
 	const { remote: mediaRemote, files } = fakeMedia(onUpload);
 	const media = withMedia ? new MediaSync(dir, join(state, "notes-media.json"), files, mediaRemote, (path, mode) => access.check(path, mode)) : undefined;
 	const sync = new NotesSync(dir, join(state, "notes.git"), access, (frame: FromRunner) => {
@@ -1809,15 +1811,15 @@ it("with sync off, credentials start nothing, and a flush or keep is answered at
 });
 
 /**
- * Run `run` while every `git fetch` is followed by the shell commands `after`: what something else on the machine writes
- * between a sync's commit and its checkout of what it pulled.
+ * Run `run` while every `git fetch` (or another git `command`) is followed by the shell commands `after`: what something
+ * else on the machine writes between a sync's commit and its checkout of what it pulled.
  */
-async function duringPull<T>(after: string, run: () => Promise<T>): Promise<T> {
+async function duringPull<T>(after: string, run: () => Promise<T>, command = "fetch"): Promise<T> {
 	const bin = join(root, "bin");
 	const git = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 	mkdirSync(bin, { recursive: true });
 	writeFileSync(join(bin, "hook"), after);
-	writeFileSync(join(bin, "git"), `#!/bin/sh\n'${git}' "$@"\nstatus=$?\n[ "$1" = fetch ] && sh '${join(bin, "hook")}'\nexit $status\n`);
+	writeFileSync(join(bin, "git"), `#!/bin/sh\n'${git}' "$@"\nstatus=$?\n[ "$1" = ${command} ] && sh '${join(bin, "hook")}'\nexit $status\n`);
 	chmodSync(join(bin, "git"), 0o755);
 	const path = process.env.PATH;
 	process.env.PATH = `${bin}:${path}`;
@@ -2041,6 +2043,26 @@ it("keeps pulling while something keeps writing a file no commit takes, and hold
 	const report = await duringPull(`echo tick >> '${log}'`, () => mac.sync());
 	expect(report).toMatchObject({ ok: true, skipped: expect.arrayContaining([expect.stringContaining("run.log")]) });
 	expect(mac.read("other.md")).toBe("other\n");
+});
+
+it("keeps syncing when a file it holds back ends up inside a repository of its own", async () => {
+	const mac = machine("mac");
+	mac.write(".gitignore", "a/b\n");
+	mac.write("a/b", "the Mac's own\n");
+	mac.write("c.md", "one\n");
+	await mac.sync();
+	pushedElsewhere((dir) => file(dir, "a/b", "from elsewhere\n"));
+	await mac.sync();
+	rmSync(join(mac.dir, "a"), { recursive: true });
+	execFileSync("git", ["init", "--quiet", join(mac.dir, "a")]);
+	mac.write("c.md", "edited on the Mac\n");
+	const report = await mac.sync();
+	expect(report).toMatchObject({ ok: true, pushed: true, skipped: ["a (a git repository of its own: not synced)"] });
+	expect(show("c.md")).toBe("edited on the Mac\n");
+	expect(show("a/b")).toBe("from elsewhere\n");
+	pushedElsewhere((dir) => file(dir, "c.md", "edited elsewhere\n"));
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("c.md")).toBe("edited elsewhere\n");
 });
 
 it("writes plain commit messages", () => {
