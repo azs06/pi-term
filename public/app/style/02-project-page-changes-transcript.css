@@ -1030,16 +1030,16 @@ textarea.project-notes-field {
 	transition: color var(--duration-base) var(--ease-standard);
 }
 @media (hover: hover) {
-	.changes-chip:hover {
+	.changes-chip:not(span):hover {
 		background: var(--color-fill);
 		border-color: var(--color-border-hover);
 		box-shadow: var(--shadow-2);
 	}
-	.changes-chip:hover .icon {
+	.changes-chip:not(span):hover .icon {
 		color: var(--color-text);
 	}
 }
-.changes-chip:active {
+.changes-chip:not(span):active {
 	box-shadow: none;
 }
 .changes-chip[aria-pressed="true"] {
@@ -1055,6 +1055,7 @@ span.pr-chip {
 .pr-chip .pr-icon {
 	width: var(--icon-size-md);
 	height: var(--icon-size-md);
+	margin: 0;
 }
 .pr-chip .pr-chip-out {
 	width: var(--icon-size-xs);

@@ -180,13 +180,20 @@ it("links the branch name to GitHub in the session header and renders the PR pil
 	);
 	const openStatus = host.querySelector("#chat-status");
 	expect(openStatus?.getAttribute("data-settled")).toBeNull();
-	expect(openStatus?.querySelector(".chat-status-pr")).toBeNull();
+	expect(openStatus?.querySelector(".chat-status-pr, .session-card-pr")).toBeNull();
 	const openBranchLink = openStatus?.querySelector("a.chat-status-branch-link") as HTMLAnchorElement | null;
 	expect(openBranchLink?.getAttribute("href")).toBe("https://github.com/azs06/pi-term/pull/391");
+	expect(openBranchLink?.getAttribute("title")).toContain("azs06/pi-term");
 	expect(openBranchLink?.textContent).toBe("pi/replace-gemini");
 	const openPrChip = host.querySelector("a.changes-chip.pr-chip.pr-open") as HTMLAnchorElement | null;
 	expect(openPrChip?.getAttribute("href")).toBe("https://github.com/azs06/pi-term/pull/391");
 	expect(openPrChip?.textContent).toContain("PR #391");
+
+	// Off the chat tab, both the header status and the PR pill stay hidden.
+	act(() => patch("ui", { tab: "project" }));
+	expect(host.querySelector("#chat-status")).toBeNull();
+	expect(host.querySelector(".pr-chip")).toBeNull();
+	act(() => patch("ui", { tab: "agent" }));
 
 	act(() => {
 		commit((s) => {
@@ -225,6 +232,33 @@ it("links the branch name to GitHub in the session header and renders the PR pil
 	expect(noPrStatus?.querySelector("a.chat-status-branch-link")).toBeNull();
 	expect(noPrStatus?.querySelector("span.chat-status-branch")?.textContent).toBe("pi/no-pr-yet");
 	expect(host.querySelector(".pr-chip")).toBeNull();
+
+	// Without a GitHub repo on the project, the header branch stays plain text and PrChip renders a non-link span.
+	act(() => {
+		queryClient.setQueryData(projectsQuery.queryKey, {
+			available: true,
+			open: null,
+			github: true,
+			folders: true,
+			limits: {},
+			list: [
+				{
+					...project,
+					repo: undefined,
+					sessions: [{ conversationId: 44, branch: "pi/local-only", title: "no repo", pr: 394, prState: "open", updatedAt: Date.now() }],
+				},
+			],
+		});
+		commit((s) => {
+			s.focusId = 44;
+			s.focus = { kind: "session", title: "no repo" };
+		}, { sync: true });
+	});
+	expect(host.querySelector("a.chat-status-branch-link")).toBeNull();
+	expect(host.querySelector("span.chat-status-branch")?.textContent).toBe("pi/local-only");
+	expect(host.querySelector("a.pr-chip")).toBeNull();
+	const staticPrChip = host.querySelector("span.changes-chip.pr-chip.pr-open");
+	expect(staticPrChip?.textContent).toContain("PR #394");
 });
 
 it("marks merged sessions in the sidebar with data-pr=merged and compact violet #pr badge", () => {

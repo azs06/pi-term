@@ -173,7 +173,7 @@ export function ChatStatus() {
 					href={prUrl}
 					target="_blank"
 					rel="noopener noreferrer"
-					title={`${label}: opens on GitHub (${branch})`}
+					title={`${repo ?? shown.project.name}, on ${branch} · ${label} (opens on GitHub)`}
 					aria-label={`${branch}, ${label} on GitHub (opens in a new tab)`}
 				>
 					<span className="chat-status-branch-name">{branch}</span>

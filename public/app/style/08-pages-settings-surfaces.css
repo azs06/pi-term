@@ -639,7 +639,7 @@
 @media (prefers-reduced-motion: no-preference) {
 	@media (hover: hover) {
 		button:where(.ghost, .danger:not(.menu-row)):hover:not(:disabled),
-		.changes-chip:hover,
+		.changes-chip:not(span):hover,
 		.starter:hover,
 		.memory-act-forget:hover:not(:disabled),
 		.branch-rule button:not(.primary):hover:not(:disabled),
@@ -664,7 +664,7 @@
 	}
 	button:where(.ghost, .danger:not(.menu-row)):active:not(:disabled),
 	button:where(.primary:not(.round)):active:not(:disabled),
-	.changes-chip:active,
+	.changes-chip:not(span):active,
 	.starter:active,
 	.memory-act-forget:active:not(:disabled),
 	.chat-delete .danger-button:active:not(:disabled),

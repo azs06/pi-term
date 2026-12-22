@@ -762,11 +762,11 @@ function Session({ item }: { item: SessionItem }) {
 				<div className="session-meta">
 					{pr &&
 						(repo ? (
-							<a className={`chat-status-pr pr-${pr.tone}`} href={`https://github.com/${repo}/pull/${pr.number}`} target="_blank" rel="noopener noreferrer" aria-label={`${pr.label} on GitHub (opens in a new tab)`}>
+							<a className={`session-card-pr pr-${pr.tone}`} href={`https://github.com/${repo}/pull/${pr.number}`} target="_blank" rel="noopener noreferrer" aria-label={`${pr.label} on GitHub (opens in a new tab)`}>
 								{prPill}
 							</a>
 						) : (
-							<span className={`chat-status-pr pr-${pr.tone}`}>{prPill}</span>
+							<span className={`session-card-pr pr-${pr.tone}`}>{prPill}</span>
 						))}
 					{word && <span className="ask-state">{word}</span>}
 					{/* Where it went (repo · branch), or why it didn't: the card is the only place the user sees either. */}
