@@ -970,6 +970,55 @@ describe("GitHub news of a session", () => {
 	});
 });
 
+describe("how a session's PR stands, from GitHub's deliveries", () => {
+	it("links a PR opened outside the session, settles it on merge or close, and follows a reopen", async () => {
+		const stub = agent("sessions-pr-news");
+		const project = await addRepo(stub);
+		faux.setResponses([fauxAssistantMessage("ok")]);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { title: "Drawer" });
+		const id = started.body.session.conversationId;
+		await settle(stub);
+		const about = { repo: "me/app", branch: "pi/drawer", title: "Drawer", text: "x", url: "u", pr: { number: 7, title: "Drawer", url: "u" } };
+		const listed = async () => {
+			const { sessions } = (await call(stub, `/projects/${project.id}/sessions`)).body as { sessions: { conversationId: number; pr?: number; prState?: string }[] };
+			const session = sessions.find((each) => each.conversationId === id);
+			return [session?.pr, session?.prState];
+		};
+		let told = 0;
+		await inside(stub, (instance) => {
+			const clients = (instance as unknown as { clients: { broadcastActivity(): void } }).clients;
+			const broadcast = clients.broadcastActivity.bind(clients);
+			clients.broadcastActivity = () => {
+				told++;
+				broadcast();
+			};
+		});
+
+		expect(await listed()).toEqual([undefined, undefined]);
+		await inside(stub, (instance) => instance.githubNotice({ ...about, closed: true, merged: true }, "d1"));
+		expect(await listed()).toEqual([7, "merged"]);
+		expect(told).toBe(1);
+
+		await inside(stub, (instance) => instance.githubNotice({ ...about, reopened: true }, "d2"));
+		expect(await listed()).toEqual([7, "open"]);
+		expect(told).toBe(2);
+
+		await inside(stub, (instance) => instance.githubNotice({ ...about, closed: true }, "d3"));
+		expect(await listed()).toEqual([7, "closed"]);
+
+		// The tracked list drops it, then a late review brings it back there as open: the session still says how it ended.
+		await inside(stub, async (instance, state) => {
+			state.storage.kv.delete("github-pr:me/app#7");
+			await instance.githubNotice({ ...about, review: "commented" }, "d4");
+		});
+		expect(await listed()).toEqual([7, "closed"]);
+
+		// A later PR from the same branch takes the ended one's place.
+		await inside(stub, (instance) => instance.githubNotice({ ...about, pr: { number: 9, title: "Again", url: "u" }, closed: true, merged: true }, "d5"));
+		expect(await listed()).toEqual([9, "merged"]);
+	});
+});
+
 describe("session checkout preconditions and unfit machines", () => {
 	const UNFIT_MAC: RunnerHello = {
 		type: "hello",

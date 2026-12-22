@@ -5093,7 +5093,9 @@ export class AgentDO extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		// The sidebar's PR list learns from every delivery, a first pass and a new push included, before the filter below.
 		this.prs.update(notice);
-		if (notice.pr !== undefined && (notice.closed || notice.reopened)) this.sessions.setPrState(notice.repo, notice.pr.number, notice.reopened ? undefined : notice.merged ? "merged" : "closed");
+		if (notice.pr !== undefined && (notice.closed || notice.reopened)) this.sessionPrNews(notice, notice.pr.number);
+		// Not news, but a session's card says "closed" until the app lists the projects again.
+		if (notice.reopened) this.clients.broadcastActivity();
 		if (notice.pushed || notice.reopened) return;
 		if (notice.ci !== undefined) {
 			const key = `${GITHUB_CI_PREFIX}${notice.ci.key}`;
@@ -9391,9 +9393,23 @@ export class AgentDO extends DurableObject<Env> {
 		return session.pr === undefined ? undefined : this.prs.list().find((pr) => pr.repo.toLowerCase() === session.repo.toLowerCase() && pr.number === session.pr);
 	}
 
-	/** Where a session's PR stands: as tracked, else how it ended, which the session keeps. */
+	/**
+	 * Where a session's PR stands: how it ended, which the session keeps, before the tracked list, where a late review on a
+	 * PR it had dropped brings it back as open.
+	 */
 	private sessionPrState(session: SessionRecord) {
-		return this.sessionPr(session)?.state ?? session.ended;
+		return session.ended ?? this.sessionPr(session)?.state;
+	}
+
+	/** A PR was merged, closed or reopened: its sessions keep that. */
+	private sessionPrNews(notice: GitHubNotice, number: number): void {
+		const session = this.sessions.byBranch(notice.repo, notice.branch);
+		// One opened on GitHub or with gh, not by the session's github_pr, is linked here: the branch says whose it is.
+		if (session !== undefined && (session.pr === undefined || (session.ended !== undefined && number > session.pr))) {
+			this.sessions.setPr(session.conversationId, number);
+			this.clients.broadcastSummaries();
+		}
+		this.sessions.setPrState(notice.repo, number, notice.reopened ? undefined : notice.merged ? "merged" : "closed");
 	}
 
 	/**
@@ -9632,7 +9648,8 @@ export class AgentDO extends DurableObject<Env> {
 		const session = this.sessions.get(conversationId as unknown as number);
 		const project = session === undefined ? undefined : this.projects.get(session.projectId);
 		if (session === undefined || project === undefined) return undefined;
-		const pr = this.sessionPr(session);
+		const tracked = this.sessionPr(session);
+		const pr = tracked && { ...tracked, state: this.sessionPrState(session) ?? tracked.state };
 		// With several machines, each Personal one is named (a Restricted one has no GitHub, which a session needs).
 		const single = this.single();
 		const machines = single
@@ -9721,6 +9738,8 @@ export class AgentDO extends DurableObject<Env> {
 		const session = this.sessions.get(conversationId as unknown as number);
 		if (session === undefined || session.repo.toLowerCase() !== pr.repo.toLowerCase() || session.branch !== pr.head) return;
 		this.sessions.setPr(session.conversationId, pr.number);
+		// github_pr only opens, or finds, an open one: a reopening whose delivery was missed ends here.
+		this.sessions.setPrState(pr.repo, pr.number, undefined);
 		this.clients.broadcastSummaries();
 	}
 
