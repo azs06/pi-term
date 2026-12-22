@@ -221,6 +221,95 @@ describe("pushes through pi-term's proxies", () => {
 	});
 });
 
+describe("a push chained after other steps", () => {
+	const CHAINED = 'git add -A && git commit -m "Fix" && git push -u origin pi/x';
+	type Options = { policy?: boolean; grant?: boolean; untrusted?: boolean; unattended?: boolean };
+	/** Runs `body` with a check on a command, as a task of its own in chat 1, and the cards shown so far. */
+	const setup = async (name: string, options: Options, body: (check: (command: string, taskId?: number) => Promise<string | undefined>, cards: Approval[], approvals: Approvals) => Promise<void>) => {
+		const stub = env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName(name));
+		await runInDurableObject(stub, async (_instance, state) => {
+			const cards: Approval[] = [];
+			const approvals = new Approvals({
+				kv: state.storage.kv,
+				unattended: () => options.unattended === true,
+				untrusted: async () => options.untrusted === true,
+				announce: (_pending, added) => void (added && cards.push(added)),
+				parks: () => true,
+				resume: () => {},
+				autoGithubPush: () => options.policy !== false,
+			});
+			if (options.grant) approvals.allowGrant("push", "Plain pushes");
+			const wait = approvalTiming.waitMs;
+			approvalTiming.waitMs = 0;
+			let task = 100;
+			try {
+				await body(async (command, taskId = task++) => (await approvals.check({ name: "bash", arguments: { command } }, { conversationId: 1 as ConversationId, taskId }, BACKGROUND_CONTEXT))?.block, cards, approvals);
+			} finally {
+				approvalTiming.waitMs = wait;
+			}
+		});
+	};
+
+	it("is sent back to be split, with no card; the same call again asks", async () => {
+		await setup("split-again", {}, async (check, cards) => {
+			expect(await check(CHAINED)).toContain("push in a separate call");
+			expect(cards).toEqual([]);
+			expect(await check(CHAINED)).toContain("No answer from the user");
+			expect(cards.map((card) => card.what)).toEqual(["Push code"]);
+		});
+	});
+
+	it("is sent back again, not asked, when the same task is checked twice (a restart)", async () => {
+		await setup("split-restart", {}, async (check, cards) => {
+			await check(CHAINED, 7);
+			expect(await check(CHAINED, 7)).toContain("push in a separate call");
+			expect(cards).toEqual([]);
+		});
+	});
+
+	it("is sent back in a scheduled job, and where only the user's grant lets plain pushes through", async () => {
+		await setup("split-job", { unattended: true }, async (check) => expect(await check(CHAINED)).toContain("push in a separate call"));
+		await setup("split-grant", { policy: false, grant: true }, async (check, cards) => {
+			expect(await check(CHAINED)).toContain("push in a separate call");
+			expect(cards).toEqual([]);
+		});
+	});
+
+	it("asks where splitting wouldn't help: pushes always ask, an untrusted run, a forced push, something else outward", async () => {
+		for (const [name, options, command] of [
+			["split-policy-off", { policy: false }, CHAINED],
+			["split-untrusted", { untrusted: true, grant: true }, CHAINED],
+			["split-force", {}, "git commit -am x && git push --force origin pi/x"],
+			["split-gh", {}, "git commit -am x && git push origin pi/x && gh pr create --fill"],
+		] as const) {
+			await setup(name, options, async (check, cards) => {
+				expect(await check(command), name).toContain("No answer from the user");
+				expect(cards.length, name).toBe(1);
+			});
+		}
+	});
+
+	it("runs as written once approved late", async () => {
+		await setup("split-late", {}, async (check, cards, approvals) => {
+			await check(CHAINED);
+			await check(CHAINED);
+			// Another call is sent back meanwhile, so only the late approval can let this one through.
+			await check("npm test && git push origin pi/y");
+			expect(approvals.decide(cards[0]!.id, true)).toBe(true);
+			expect(await check(CHAINED)).toBeUndefined();
+			expect(await check(CHAINED)).toContain("push in a separate call");
+		});
+	});
+
+	it("asks for the remote's name when a bare push leaves it out, unless plain pushes are always allowed", async () => {
+		await setup("bare", {}, async (check, cards) => {
+			expect(await check("cd repo && git push")).toContain("names no remote");
+			expect(cards).toEqual([]);
+		});
+		await setup("bare-granted", { grant: true }, async (check) => expect(await check("cd repo && git push")).toBeUndefined());
+	});
+});
+
 describe("answers that outlast the wait", () => {
 	/** An approval asked for a while ago, whose wait has run out (the run that waited on it is gone). */
 	const overdue = (kv: SyncKvStorage, id: string, conversationId: string, now: number, detail = "git push", more: Partial<Approval> = {}) =>

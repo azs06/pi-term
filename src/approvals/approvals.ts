@@ -6,7 +6,7 @@ import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 import { addressList, ME, onlyOwner } from "../email/recipients.ts";
 import { sharedFileId } from "../files/meta.ts";
 import type { CardLead, PluginCall } from "../plugins/types.ts";
-import { gitPushes, onlyMentionsPush, OUTWARD_COMMANDS, plainPush, plainPushTarget } from "./shell.ts";
+import { gitPushes, onlyMentionsPush, OUTWARD_COMMANDS, plainPush, plainPushTarget, pushProbe, splittablePush } from "./shell.ts";
 import { harnessWrote } from "../harness-results.ts";
 
 /**
@@ -20,7 +20,9 @@ import { harnessWrote } from "../harness-results.ts";
  *
  * A plain push (`plainPush`, shell.ts) that git sends to pi-term's GitHub proxy needs no approval, even in a
  * scheduled job: the proxy refuses protected branches, tags and deletes (src/github/git-proxy.ts), and opening a pull
- * request only proposes a change. Pushes to Artifacts repos still ask, since their proxy checks no refs. Two ways past
+ * request only proposes a change. One chained after other steps (`git commit … && git push`) can't be checked that way
+ * (a commit's hooks could change where it goes), so it is sent back to the agent to split, not asked (`splitFirst`).
+ * Pushes to Artifacts repos still ask, since their proxy checks no refs. Two ways past
  * the wait for other pushes: the user may always allow plain pushes, on any machine; and in the main chat an approval
  * nobody answered in time stays in the app (parked), so approving it later starts the task again.
  *
@@ -289,7 +291,7 @@ export function outwardCall(
 	ownerEmail: () => string | undefined = () => undefined,
 	destructive: (server: string, tool: string) => boolean = () => false,
 	plugin: (name: string) => PluginCall | undefined = () => undefined,
-): { what: string; detail: string; kind?: GrantKind; refuse?: string; grant?: Grantable; plugin?: string; binding?: string; lead?: CardLead } | undefined {
+): { what: string; detail: string; kind?: GrantKind; /** Only a push beside other steps: it could go in a call of its own (`splitFirst`). */ split?: true; refuse?: string; grant?: Grantable; plugin?: string; binding?: string; lead?: CardLead } | undefined {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
 	if (call.name === "browser" && (args.action === "click" || args.action === "type")) {
 		const element = browserElement(Number(args.n));
@@ -378,7 +380,8 @@ export function outwardCall(
 		if (matched.length > 0) {
 			// Only a push and nothing else outward can be always allowed: `git push && curl -X POST …` still asks.
 			const kind = matched.length === 1 && matched[0]![1] === "Push code" && plainPush(args.command) ? { kind: "push" as const } : {};
-			return { what: matched[0]![1], detail: args.command, ...kind };
+			const split = matched.length === 1 && matched[0]![1] === "Push code" && splittablePush(args.command) ? { split: true as const } : {};
+			return { what: matched[0]![1], detail: args.command, ...kind, ...split };
 		}
 		// A push the pattern can't read (a quoted value with a space: git -C "my project" push) still asks.
 		if (gitPushes(args.command).length > 0) return { what: "Push code", detail: args.command };
@@ -685,6 +688,8 @@ type RunningPush = { readonly at: number; readonly conversationId: string; reado
 
 export class Approvals {
 	private readonly waiters = new Map<string, Set<(decision: "approved" | "denied") => void>>();
+	/** The last call sent back to be split, per conversation (`splitFirst`): the same call made again asks instead. */
+	private readonly sentBack = new Map<string, { readonly digest: string; readonly taskId: string }>();
 
 	constructor(private readonly deps: ApprovalDeps) {}
 
@@ -1128,6 +1133,34 @@ export class Approvals {
 		return strict !== undefined && (await this.deps.untrusted?.(conversationId)) === true ? strict.what : undefined;
 	}
 
+	/**
+	 * A push that asks only for how it is written: other steps beside it (`splittablePush`), or no remote named, so where
+	 * it goes can't be read. Sent back to the agent with how to write it, while a plain push may run unasked here. Not a
+	 * call already asked (a restart) or approved late, which runs as it was approved; and the same call made again asks.
+	 */
+	private async splitFirst(call: Pick<ToolCall, "name" | "arguments">, outward: NonNullable<ReturnType<typeof outwardCall>>, conversationId: string, taskId: string, scope: string): Promise<string | undefined> {
+		const unnamed = outward.kind === "push" && pushProbe(outward.detail) === undefined;
+		if (outward.split !== true && !unnamed) return undefined;
+		const granted = this.granted(scope, "push");
+		if (unnamed ? granted || !this.autoPush() : !granted && !this.autoPush()) return undefined;
+		if (this.find(taskId) !== undefined) return undefined;
+		const digest = await callDigest(call, outward.binding);
+		const runnerId = await this.deps.machine?.(conversationId);
+		if (this.resumeOf(conversationId, { detail: outward.detail, digest, ...(outward.kind ? { kind: outward.kind } : {}), ...(runnerId ? { runnerId } : {}) }) !== undefined) return undefined;
+		const before = this.sentBack.get(conversationId);
+		if (before !== undefined && before.digest === digest && before.taskId !== taskId) return undefined;
+		this.sentBack.set(conversationId, { digest, taskId });
+		const how = "`git push -u origin <branch>` (the remote and branch written out; only cd joined by &&, git reads, grep, head and tail may be in the command). A plain push like that to GitHub runs without asking the user.";
+		return unnamed
+			? `This push names no remote, so where it goes can't be checked, and it didn't run. Write it as ${how}`
+			: `Nothing in this call ran, not even the steps before the push: a push has to be a call of its own. Run the other steps first, without the push, then push in a separate call: ${how}`;
+	}
+
+	/** Whether plain pushes to GitHub run unasked (Settings, on by default). */
+	private autoPush(): boolean {
+		return this.deps.autoGithubPush?.() ?? true;
+	}
+
 	/** What the `beforeTool` hook decides for a call: undefined lets it run, `block` tells the agent why it didn't. */
 	async check(call: Pick<ToolCall, "name" | "arguments">, api: { readonly conversationId: ConversationId; readonly taskId: unknown }, context: Context): Promise<{ block: string } | undefined> {
 		const conversationId = String(api.conversationId);
@@ -1151,7 +1184,9 @@ export class Approvals {
 		const pushTo = probed?.to;
 		// A plain push git sends to pi-term's GitHub proxy, which enforces the branch rules: runs unasked when autoGithubPush
 		// is enabled (default true, never in an untrusted run). It opens no Artifacts write window.
-		if (probed?.github === true && !told && (this.deps.autoGithubPush?.() ?? true)) return undefined;
+		if (probed?.github === true && !told && this.autoPush()) return undefined;
+		const split = told ? undefined : await this.splitFirst(call, outward, conversationId, String(api.taskId), scope);
+		if (split !== undefined) return { block: split };
 		if (this.deps.unattended(api.conversationId)) {
 			return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 		}
@@ -1244,7 +1279,7 @@ export class Approvals {
 					"approvals",
 					// The line on a scout's words only in a run they started (`untrusted`): no other chat pays for it.
 					async ({ conversationId }) =>
-						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command), and PiTerm refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too." +
+						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command: commit and test in calls before it), and PiTerm refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too." +
 						((await this.deps.untrusted?.(String(conversationId))) === true
 							? " In a run that read an integration's results or a connector's, or was started by a message from an agent with integrations, every outward action asks, these too, and so do replacing an agent's brief, editing USER.md, an integration's search, and fetching or opening a page with a query string or on a site those results didn't link to."
 							: ""),
