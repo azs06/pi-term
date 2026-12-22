@@ -1,12 +1,12 @@
 import { waitUntil } from "cloudflare:workers";
-import { READY, SETTLE } from "./pdf-settle.ts";
+import { READY, settleScript } from "./pdf-settle.ts";
 import { APP_NAME, createPreview, currentApp, deletePreview, PREVIEW_PREFIX } from "./store.ts";
 
 /**
  * GET `/apps/<name>/pdf` (pi-term's Worker, behind sign-in): an app's current version as an A4 PDF, drawn by Browser Run
  * (the BROWSER binding's `pdf` quick action). Browser Run can't pass the apps host's Access, so it opens a preview link
  * (store.ts) made for this one render and deleted after it (and short-lived, should the delete never run); the link and
- * its token stay here, out of the PDF too: SETTLE points its links at the private app. The browser may load only
+ * its token stay here, out of the PDF too (pdf-settle.ts). The browser may load only
  * what is under that link (and data:/blob:), so it can't be sent anywhere else, a sign-in page included. It renders with
  * fresh storage: what a page keeps in the reader's localStorage isn't in the PDF.
  */
@@ -31,7 +31,7 @@ const failed = (status: number, error: string) => Response.json({ error }, { sta
 /** What to tell the user when Browser Run fails; `detail` is its own words, the preview link already taken out. */
 export function renderFailure(status: number, detail: string): Response {
 	if (status === 429 || /rate limit|time limit exceeded|code: 429/i.test(detail)) return failed(429, "Browser Run is at its limit (too many renders, or out of browser time). Try again later.");
-	// Also when the marker SETTLE sets never comes: an error answer, or the app sent the browser elsewhere (blocked).
+	// Also when the marker the script sets never comes: an error answer, or the app sent the browser elsewhere (blocked).
 	if (/timeout|timed out/i.test(detail)) return failed(504, "No page to print: it didn't finish loading in time, answered with an error, or sends the browser to another address.");
 	if (/net::ERR_|network error/i.test(detail)) return failed(502, "The renderer couldn't open the app. Check that the apps host lets /preview through without sign-in (docs/apps.md).");
 	return failed(502, `Browser Run couldn't render the page${detail ? `: ${detail.slice(0, 200)}` : "."}`);
@@ -54,7 +54,8 @@ export async function appPdf(bucket: R2Bucket, browser: BrowserRun | undefined, 
 	if (browser === undefined) return failed(501, "PDF downloads aren't set up: PiTerm has no Browser Rendering binding (BROWSER).");
 	const preview = await createPreview(bucket, name, Date.now(), PDF_PREVIEW_MS);
 	if (preview === undefined) return failed(404, `there is no app ${name}`);
-	const url = `${appsUrl.replace(/\/$/, "")}/${PREVIEW_PREFIX}/${name}/${preview.token}/`;
+	const base = appsUrl.replace(/\/$/, "");
+	const url = `${base}/${PREVIEW_PREFIX}/${name}/${preview.token}/`;
 	// Browser Run's errors can quote the address it was on: the token never leaves this function.
 	// (Not the app's name in its place: renderFailure reads these words, and a name may hold "timeout".)
 	const scrub = (text: string) => text.replaceAll(url, "the app's page").replaceAll(preview.token, "…");
@@ -66,7 +67,7 @@ export async function appPdf(bucket: R2Bucket, browser: BrowserRun | undefined, 
 			emulateMediaType: "screen",
 			gotoOptions: { waitUntil: "networkidle0", timeout: LOAD_MS },
 			addStyleTag: [{ content: KEEP_COLOURS }],
-			addScriptTag: [{ content: SETTLE }],
+			addScriptTag: [{ content: settleScript(url, `${base}/${name}/`) }],
 			waitForSelector: { selector: `html[${READY}]`, timeout: SETTLE_MS },
 			pdfOptions: { format: "a4", printBackground: true, margin: { top: MARGIN, right: MARGIN, bottom: MARGIN, left: MARGIN }, timeout: PRINT_MS },
 			cacheTTL: 0,

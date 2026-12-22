@@ -1,6 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
-import { SETTLE } from "../src/apps/pdf-settle.ts";
+import { READY, settleScript } from "../src/apps/pdf-settle.ts";
 import { appPdf, PDF_PREVIEW_MS } from "../src/apps/pdf.ts";
 import { appsRoute } from "../src/apps/routes.ts";
 import { createPreview, previewApp, publishApp } from "../src/apps/store.ts";
@@ -58,8 +58,8 @@ describe("an app as a PDF", () => {
 		expect(may("https://appsXexample/preview/report/x/")).toBe(false);
 		expect(may(`https://evil.example/?u=${options.url}`)).toBe(false);
 		expect(options.pdfOptions).toMatchObject({ format: "a4", printBackground: true });
-		expect(options.addScriptTag).toEqual([{ content: SETTLE }]);
-		expect(SETTLE).toContain(options.waitForSelector.selector.replace(/^html\[|\]$/g, ""));
+		expect(options.addScriptTag).toEqual([{ content: settleScript(options.url, "https://apps.example/report/") }]);
+		expect(options.waitForSelector.selector).toBe(`html[${READY}]`);
 		expect(options.cacheTTL).toBe(0);
 		// And the link is gone once the PDF is made.
 		expect(await previews("report")).toBe(0);
