@@ -805,11 +805,14 @@ export class NotesSync {
 			const batch = restore.slice(i, i + 200);
 			// Looked at again just before the write, in one go: deciding took a while, and what was edited meanwhile stays.
 			const now = await this.hashes(git, batch.map((each) => each.path));
-			const still = batch.filter((each) => now.get(each.path) === each.had);
+			// Deleted since, it is written all the same where a file missing from the start would have been.
+			const rootGone = lstatSync(join(this.dir, root), { throwIfNoEntry: false }) === undefined;
+			const still = batch.filter((each) => now.get(each.path) === each.had || (now.get(each.path) === undefined && (rootGone || each.sha !== each.was)));
 			if (still.length > 0) await git(["checkout", "--quiet", "HEAD", "--", ...still.map((each) => `:(top,literal)${each.path}`)]);
 			written += still.length;
-			for (const { path, sha, was, had } of batch) {
-				if (now.get(path) === had || now.get(path) === sha || sha === was) continue;
+			for (const { path, sha, was } of batch.filter((each) => !still.includes(each))) {
+				// Changed here meanwhile: kept, with the repo's beside it unless only this side changed.
+				if (now.get(path) === undefined || now.get(path) === sha || sha === was) continue;
 				const above = this.nonFolderAbove(path);
 				if (above === undefined) await beside(path, sha);
 				else reports.push(`${path} (not written back from the workspace repo: this machine has the file ${above} in the way)`);

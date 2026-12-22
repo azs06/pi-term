@@ -2186,6 +2186,22 @@ it("gives a hash the time a large tree takes", async () => {
 	expect(await duringPull("sleep 3", () => mac.sync(), "hash-object")).toMatchObject({ ok: true });
 });
 
+it.each(["work/plan.md", "work"])("writes back a returning repository's file when %s is deleted as it is looked at", async (deleted) => {
+	const mac = machine("mac");
+	mac.write("work/plan.md", "shared\n");
+	await mac.sync();
+	execFileSync("git", ["init", "--quiet", join(mac.dir, "work")]);
+	await mac.sync();
+	pushedElsewhere((dir) => file(dir, "work/plan.md", "theirs\n"));
+	await mac.sync();
+	rmSync(join(mac.dir, "work/.git"), { recursive: true });
+	const report = await duringPull(once(`rm -rf '${join(mac.dir, deleted)}'`), () => mac.sync(), "hash-object");
+	expect(report).toMatchObject({ ok: true });
+	expect(report?.skipped).toBeUndefined();
+	expect(mac.read("work/plan.md")).toBe("theirs\n");
+	expect(show("work/plan.md")).toBe("theirs\n");
+});
+
 it("writes plain commit messages", () => {
 	expect(commitMessage("A\tgroceries.md")).toBe("Add groceries.md");
 	expect(commitMessage("M\twork/plan.md")).toBe("Update plan.md");
