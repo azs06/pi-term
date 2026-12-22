@@ -107,7 +107,7 @@ const INERT = new Set(["cd", "echo", "printf", "cat", "tee", "ls", "pwd", "mkdir
  * Readers that may run beside git in such a line, with PLAIN_COMPANIONS: named one by one, since a writer there could
  * write a setting (~/.gitconfig) for that git to run, and some write without a redirect (`tee f`, `uniq in out`).
  */
-const GIT_LINE_READERS = new Set(["cat", "grep", "wc"]);
+const GIT_LINE_READERS = new Set(["cat", "wc"]);
 
 /**
  * Whether a line that has the words `git push` in it only mentions them: in a note it writes, a search, a log it reads.
@@ -172,7 +172,7 @@ function dryRun(args: string[]): boolean {
 }
 
 /** Commands that may run alongside a plain push: moving around and reading output. */
-const PLAIN_COMPANIONS = new Set(["cd", "pushd", "popd", "pwd", "true", "echo", "tail", "head"]);
+const PLAIN_COMPANIONS = new Set(["cd", "pushd", "popd", "pwd", "true", "echo", "tail", "head", "grep"]);
 /** git subcommands that only read, so they may run alongside a plain push (with `readsOnly` arguments). */
 const PLAIN_GIT_READS = new Set(["status", "log", "branch", "rev-parse", "show", "diff"]);
 /** Options of those that write a file or run a program: `git log --output=.git/config` would rewrite where pushes go. */
@@ -226,14 +226,53 @@ export function plainPush(line: string): boolean {
 		let i = 1;
 		while (words[i] === "-C" && words[i + 1] !== undefined) i += 2;
 		if (words[i] !== "push") return false;
-		const args = words.slice(i + 1);
-		const positional = args.filter((arg) => !arg.startsWith("-"));
-		if (args.some((arg) => arg.startsWith("-") && !PLAIN_PUSH_OPTIONS.test(arg))) return false;
-		if (positional[0] !== undefined && !REMOTE_NAME.test(positional[0])) return false;
-		if (positional.slice(1).some((refspec) => !REFSPEC.test(refspec))) return false;
+		if (!plainPushArguments(words.slice(i + 1))) return false;
 		pushes++;
 	}
 	return pushes > 0 && foldersInSequence(bare);
+}
+
+/** Whether a push's arguments are a plain push's: the options above, a remote by name, refspecs that neither force nor delete. */
+function plainPushArguments(args: readonly string[]): boolean {
+	const positional = args.filter((arg) => !arg.startsWith("-"));
+	if (args.some((arg) => arg.startsWith("-") && !PLAIN_PUSH_OPTIONS.test(arg))) return false;
+	if (positional[0] !== undefined && !REMOTE_NAME.test(positional[0])) return false;
+	return positional.slice(1).every((refspec) => REFSPEC.test(refspec));
+}
+
+/**
+ * Whether a line that isn't a plain push would hold one if its other steps ran in calls of their own (`git add -A &&
+ * git commit -m … && git push origin x`): every push in it is written plainly, and only what is beside it isn't. The
+ * approval check then sends it back to be split rather than ask the user (approvals.ts `splitFirst`). It never lets a
+ * line run, so a here-document read wrong here costs a card or a retry, nothing more.
+ */
+export function splittablePush(line: string): boolean {
+	if (plainPush(line)) return false;
+	const bare = joinedOutput(withoutHeredocs(line));
+	let plain = 0;
+	for (const words of simpleCommands(bare)) {
+		if (words[0] !== "git") continue;
+		let i = 1;
+		while (words[i] === "-C" && words[i + 1] !== undefined) i += 2;
+		if (words[i] === "push" && plainPushArguments(words.slice(i + 1))) plain++;
+	}
+	// One forced, to a URL, behind a wrapper or in a nested shell counts here only: that line asks.
+	return plain > 0 && plain === gitPushes(bare).length;
+}
+
+/** A line without its here-documents' text, where a `git push` is only words. */
+function withoutHeredocs(line: string): string {
+	const kept: string[] = [];
+	let end: string | undefined;
+	for (const text of line.split("\n")) {
+		if (end !== undefined) {
+			if (text.trim() === end) end = undefined;
+			continue;
+		}
+		kept.push(text);
+		end = /(?<!<)<<-?\s*(['"]?)([A-Za-z_]\w*)\1/.exec(text)?.[2];
+	}
+	return kept.join("\n");
 }
 
 const MOVES = new Set(["cd", "pushd", "popd"]);

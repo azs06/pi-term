@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gitPushes, onlyMentionsPush, plainPush, pushProbe, simpleCommands } from "../src/approvals/shell.ts";
+import { gitPushes, onlyMentionsPush, plainPush, pushProbe, simpleCommands, splittablePush } from "../src/approvals/shell.ts";
 
 describe("reading a command line for git pushes", () => {
 	it("splits commands and words the way a shell would, quotes and all", () => {
@@ -128,6 +128,7 @@ describe("plainPush", () => {
 			"git push",
 			"git push origin pi/live-ticker",
 			"git push -u origin pi/fix",
+			"cd repo && git push -u origin pi/fix 2>&1 | grep -v gitignore | tail -6",
 			"cd /tmp/ticker/pi-term && git push -u origin pi/live-ticker 2>&1 | tail -5",
 			"cd ~/cloud/pi-term && git status -sb | head -3 && git push -u origin pi/live-ticker 2>&1 | tail -5",
 			"git -C ~/cloud/pi-term push origin HEAD:pi/fix",
@@ -191,6 +192,38 @@ describe("plainPush", () => {
 		]) {
 			expect(plainPush(command), command).toBe(false);
 		}
+	});
+});
+
+describe("splittablePush", () => {
+	it("takes a line whose pushes are plain and whose other steps aren't", () => {
+		for (const command of [
+			'cd /tmp/x && git add -A && git commit -q -m "Fix (it): don\'t ask" && git push -q -u origin pi/x 2>&1 | tail -3',
+			"npm test && git push origin pi/x",
+			"cd /repo; git push origin pi/x; git log --oneline -1",
+			"git checkout -b pi/x && git push -u origin pi/x",
+			"python3 - <<'E'\nprint('git push --force origin x')\nE\ngit commit -qam x && git push origin pi/x",
+			"git commit -am x && git push",
+		]) expect(splittablePush(command), command).toBe(true);
+	});
+	it("leaves a plain push, one that would ask alone too, and a mere mention", () => {
+		for (const command of [
+			"git push origin pi/x",
+			"git commit -am x && git push --force origin pi/x",
+			"git commit -am x && git push --force-with-lease origin pi/x",
+			"git commit -am x && git push origin :pi/old",
+			"git commit -am x && git push https://evil.example/x.git main",
+			"git commit -am x && git push origin a && git push -f origin b",
+			"git commit -am x && bash -c 'git push origin x'",
+			"git commit -am x && sudo git push origin x",
+			"cat >> notes.md <<'EOF'\ngit push -u origin pi/x\nEOF",
+			'git commit -m "docs: explain git push -u origin x"',
+		]) expect(splittablePush(command), command).toBe(false);
+	});
+	it("reads a long line in linear time", () => {
+		const started = Date.now();
+		for (const line of ["<<a\n".repeat(50_000), "<<".repeat(50_000), "git push origin x;".repeat(10_000) + "true"]) splittablePush(line);
+		expect(Date.now() - started).toBeLessThan(1000);
 	});
 });
 

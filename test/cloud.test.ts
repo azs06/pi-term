@@ -447,7 +447,7 @@ it("pushes from the cloud machine when the user approves late, after the Mac cam
 
 it("starts no cloud machine for a push the user denies before anything ran", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-denied-push"));
-	faux.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: "git push" })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
+	faux.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: "git push origin feature/x" })], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
 	const run = submit(stub, "push it");
 	type Pending = { id: string; runnerId?: string };
 	let pending: Pending[] = [];
