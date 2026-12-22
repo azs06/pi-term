@@ -3,17 +3,19 @@ import { EmptyIllustration } from "./EmptyIllustration.tsx";
 import { mainLabel } from "../../state.js";
 import { useQuery } from "@tanstack/react-query";
 import { memo, type ReactNode, useEffect, useState } from "react";
+import { useStore } from "zustand";
 import { delimiterFor, parseCsv } from "../../lib/csv.ts";
 import { toast } from "../../lib/toast.ts";
 import { useShownAgain, useTab } from "../../store/hooks.ts";
 import { authHeaders, qk, queryClient } from "../../store/queries.ts";
 import { Icon } from "../common/Icon.tsx";
 import { galleryQuery } from "./gallery.ts";
-import { EXTERNAL_ICON, FILE_ICON, GLOBE_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, PAPERCLIP_ICON, PLUS_ICON, PROJECT_ICON_PATHS, SEARCH_ICON, TRASH_ICON } from "../common/icons.ts";
+import { DOWNLOAD_ICON, EXTERNAL_ICON, FILE_ICON, GLOBE_ICON, LINK_ICON, LOCK_ICON, MORE_ICON, PAPERCLIP_ICON, PLUS_ICON, PROJECT_ICON_PATHS, SEARCH_ICON, TRASH_ICON } from "../common/icons.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
 import { PageHead } from "./PageHead.tsx";
 import { artifactDeleteAsk, artifactMeta, extension, galleryCount, type GalleryItem, markdownExcerpt, PREVIEW_BYTES, type PreviewKind, previewKind, publicBadge, textExcerpt, wholeLines } from "./artifacts.ts";
+import { downloadAppPdf, pdfStore } from "./artifact-pdf.ts";
 import { setArtifactPublic } from "./artifact-visibility.ts";
 import { askMain } from "./ask.ts";
 
@@ -147,6 +149,7 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 	const meta = artifactMeta(item);
 	const [deleting, setDeleting] = useState(false);
 	const badge = publicBadge(item);
+	const makingPdf = useStore(pdfStore, (s) => item.kind !== "file" && s.making.includes(item.name));
 	return (
 		<li className="artifact-card">
 			<a className="artifact-card-link" href={item.url} target="_blank" rel="noopener noreferrer" data-type={item.kind === "file" ? item.contentType : undefined} title={`${item.name}, ${meta}, opens the private version`}>
@@ -154,7 +157,7 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 				<span className="artifact-text">
 					<span className="artifact-name">{item.name}</span>
 					<span className="artifact-meta">{meta}</span>
-					{badge.hint && <span className="artifact-hint">{badge.hint}</span>}
+					{(makingPdf || badge.hint) && <span className="artifact-hint">{makingPdf ? "Making PDF…" : badge.hint}</span>}
 				</span>
 			</a>
 			{/* A sibling of the card's link (links don't nest): the public version, in its own tab. */}
@@ -192,7 +195,7 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 					className="icon-button artifact-more"
 					aria-label={`More for ${item.name}`}
 					aria-haspopup="menu"
-					title="Open, copy link, make public or private, delete"
+					title={item.kind !== "file" && !item.demo ? "Open, copy link, download PDF, make public or private, delete" : "Open, copy link, make public or private, delete"}
 					disabled={deleting}
 					onClick={(event) => openMenu(<ArtifactMenu item={item} setDeleting={setDeleting} />, event.currentTarget.getBoundingClientRect())}
 				>
@@ -407,6 +410,7 @@ function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (
 					}
 				}}
 			/>
+			{item.kind !== "file" && !item.demo && <PdfRow name={item.name} />}
 			<MenuRow
 				icon={item.publicUrl ? LOCK_ICON : GLOBE_ICON}
 				label={item.publicUrl ? "Make private" : "Make public"}
@@ -425,5 +429,21 @@ function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (
 				}}
 			/>
 		</>
+	);
+}
+
+/** An app or page as a PDF of its current version (artifact-pdf.ts); the card says while it is being made. */
+function PdfRow({ name }: { name: string }) {
+	const making = useStore(pdfStore, (s) => s.making.includes(name));
+	return (
+		<MenuRow
+			icon={DOWNLOAD_ICON}
+			label={making ? "Making PDF…" : "Download PDF"}
+			disabled={making}
+			onClick={() => {
+				closeMenu();
+				void downloadAppPdf(name);
+			}}
+		/>
 	);
 }

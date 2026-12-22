@@ -6,6 +6,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { endSavedEdit, mainModel, projectHash, sessionHash, sessionModel, sessionRequest, sessionStartBody, sessionTaskKey, sessionTaskTooLong, sizeLabel, type trashSession } from "../../state.js";
+import { saveBlob } from "../../lib/save.ts";
 import { MAX_ATTACHMENT_BYTES } from "../../lib/files.ts";
 import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
@@ -308,12 +309,7 @@ export async function saveProjectFile(id: string, path: string, content: string)
 }
 
 export async function downloadProjectFile(id: string, path: string): Promise<void> {
-	const url = URL.createObjectURL(await projectFileBlob(id, path));
-	const link = Object.assign(document.createElement("a"), { href: url, download: path.split("/").at(-1) ?? path });
-	document.body.append(link);
-	link.click();
-	link.remove();
-	setTimeout(() => URL.revokeObjectURL(url), 1000);
+	saveBlob(await projectFileBlob(id, path), path.split("/").at(-1) ?? path);
 }
 
 export function plural(n: number, word: string): string {
