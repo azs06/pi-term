@@ -2,6 +2,7 @@ import { type ChangeEvent, type FormEvent, type KeyboardEvent, memo, useEffect, 
 import { agentComposerHint, answerPath, MAIN_CONVERSATION, modelLabel, money, pathNote, sizeLabel, tokens } from "../../state.js";
 import { composerInput } from "../../lib/focus.ts";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
+import { usePasteFiles } from "../../lib/paste.ts";
 import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
 import { replaceDraft, setDraftText } from "../../store/chat.ts";
@@ -216,6 +217,7 @@ const Input = memo(function Input({ tab }: { tab: Tab }) {
 	const candidates = useCandidates(open ? token : undefined, taggedAgents);
 	useEffect(() => setActive(0), [token?.query, token?.start]);
 	useComposerViewport(ref, tab, text);
+	usePasteFiles(ref, (files) => void addFiles(files));
 	// Where the caret goes after a pick, set as the picked text is committed (a controlled value puts it at the end).
 	const placeCaret = useRef<number | null>(null);
 	useLayoutEffect(() => {

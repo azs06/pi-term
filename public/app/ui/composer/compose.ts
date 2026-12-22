@@ -108,7 +108,7 @@ export async function shrink(file: File): Promise<Photo> {
 /** Whatever was picked: pictures shrink to photos sent with the message, anything else uploads at once. */
 export async function addFiles(chosen: File[]): Promise<void> {
 	const draft = app.getState().composer.draft;
-	const images = chosen.filter((f) => f.type.startsWith("image/")).slice(0, MAX_PHOTOS - draft.photos.length);
+	const images = chosen.filter((f) => f.type.startsWith("image/"));
 	// The chat's draft these are for: another chat may be shown by the time each is ready (store/chat.ts swapDraft).
 	const key = draft.key;
 	const files = [...chosen.filter((file) => !file.type.startsWith("image/")), ...images];
@@ -122,6 +122,11 @@ export async function addFiles(chosen: File[]): Promise<void> {
 				if (image) {
 					const photo = await shrink(file);
 					const photos = draftByKey(key)?.photos ?? [];
+					// Asked as each is ready: another pick or paste may have landed since.
+					if (photos.length >= MAX_PHOTOS) {
+						notify("error", `A message can carry ${MAX_PHOTOS} photos; send these first.`);
+						break;
+					}
 					if (photos.reduce((sum, p) => sum + p.data.length, photo.data.length) > MAX_PHOTO_CHARS) {
 						notify("error", "That's as many photos as one message can carry; send these first.");
 						break;
