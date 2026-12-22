@@ -1320,7 +1320,7 @@
 	margin-right: var(--space-1);
 }
 .session-detail {
-	flex: 1 1 12rem;
+	flex: 1 1 var(--size-200);
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
