@@ -8,7 +8,7 @@ import { pastedFiles, usePasteFiles } from "../../public/app/lib/paste.ts";
 
 const picture = (name = "image.png") => new File(["x"], name, { type: "image/png" });
 // jsdom has no DataTransfer: only what a paste is read by.
-const clipboard = (files: File[], text = "") => ({ files, getData: (type: string) => (type === "text/plain" ? text : "") }) as unknown as DataTransfer;
+const clipboard = (files: File[], text = "", html = "") => ({ files, getData: (type: string) => (type === "text/plain" ? text : type === "text/html" ? html : "") }) as unknown as DataTransfer;
 
 let root: Root;
 const take = vi.fn<(files: File[]) => void>();
@@ -58,6 +58,13 @@ it("leaves a paste of words alone, even with a picture of them beside", () => {
 it("takes a copied file or picture that brings its name or its address", () => {
 	expect(pastedFiles(clipboard([picture("a.png"), picture("b.png")], "a.png\rb.png"))).toHaveLength(2);
 	expect(pastedFiles(clipboard([picture("cat.png")], "https://example.com/cat.png"))).toHaveLength(1);
+});
+
+it("keeps the words of a cell holding only a link or a name, and takes a copied picture's HTML", () => {
+	const cell = (text: string) => `<html><head><style>td {}</style></head><body><!--StartFragment--><table><tr><td>${text}</td></tr></table></body></html>`;
+	for (const text of ["https://example.com/report", "image.png"]) expect(pastedFiles(clipboard([picture()], text, cell(text)))).toEqual([]);
+	const copied = `<meta charset="utf-8"><a href="https://example.com/"><img src="https://example.com/cat.png"></a>`;
+	expect(pastedFiles(clipboard([picture("cat.png")], "https://example.com/cat.png", copied))).toHaveLength(1);
 });
 
 it("takes a paste with nothing focused while the box is shown, not one into another field or over a dialog", () => {

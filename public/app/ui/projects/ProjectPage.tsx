@@ -444,7 +444,8 @@ function NewSession({ project, docked = false }: { project: Project; docked?: bo
 	};
 	usePasteFiles(task, (pasted) => {
 		// A start under way empties the files when it lands: one added now would go with them, unsent.
-		if (!local.getState().starting[id]) attach(pasted);
+		if (local.getState().starting[id]) toast("info", "The session is starting; paste again once it's done.");
+		else attach(pasted);
 	});
 	// Why the last start failed: the project's (data.ts), so it outlives this box being drawn in the other place.
 	const error = useLocal((s) => s.sessionErrors[id]);

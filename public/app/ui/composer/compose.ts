@@ -65,6 +65,8 @@ export function submitText(typed: string, attachments: readonly Attachment[], me
 export function submit(steer: boolean): void {
 	const draft = app.getState().composer.draft;
 	const typed = draft.text.trim();
+	// A file still being added (Enter right after a paste) would miss this message and turn up in the next one.
+	if (draft.busy) return toast("info", "Still adding your file; send once it's in.");
 	if (isEmpty(draft)) return;
 	const images = draft.photos.map(({ data, mimeType }) => ({ data, mimeType }));
 	// Tags whose "@name" is still in the text; the agents among them get it in their own chats too.

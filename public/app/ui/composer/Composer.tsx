@@ -320,7 +320,7 @@ const Actions = memo(function Actions() {
 			<ModelPicker />
 			<div className="send-actions">
 				<Voice hidden={busy || !voiceSupported} primary={!something} />
-				<button type="button" id="queue" className="round" aria-label="Queue" title="Queue: send after the current task finishes" hidden={!busy || !something} onClick={() => submit(false)}>
+				<button type="button" id="queue" className="round" aria-label="Queue" title="Queue: send after the current task finishes" disabled={attaching} hidden={!busy || !something} onClick={() => submit(false)}>
 					<Icon path={QUEUE_ICON} size={20} />
 				</button>
 				<button
@@ -330,7 +330,7 @@ const Actions = memo(function Actions() {
 					aria-label={busy ? "Steer" : "Send"}
 					title={busy ? "Steer: add this to the current task after its next step" : "Send"}
 					hidden={!something && (busy || voiceSupported)}
-					disabled={!busy && !something}
+					disabled={attaching || (!busy && !something)}
 				>
 					<Icon path={SEND_ICON} size={20} />
 				</button>
