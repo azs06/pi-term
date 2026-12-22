@@ -1899,6 +1899,72 @@ it("leaves a note that changes during every pull as it is, says so, and pulls on
 	expect(show("issues.md")).toContain("tick\ntick\ntick");
 });
 
+/** Commit `change` to the repo from a plain clone, as a machine with other rules would. */
+function pushedElsewhere(change: (dir: string) => void) {
+	const dir = join(root, "clone");
+	const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { env: { ...process.env, GIT_AUTHOR_NAME: "o", GIT_AUTHOR_EMAIL: "o@example.com", GIT_COMMITTER_NAME: "o", GIT_COMMITTER_EMAIL: "o@example.com" } });
+	rmSync(dir, { recursive: true, force: true });
+	execFileSync("git", ["clone", "--quiet", remote, dir]);
+	change(dir);
+	git("add", "--all", "--force");
+	git("commit", "--quiet", "-m", "elsewhere");
+	git("push", "--quiet", "origin", "HEAD:main");
+}
+const file = (dir: string, path: string, text: string) => {
+	mkdirSync(dirname(join(dir, path)), { recursive: true });
+	writeFileSync(join(dir, path), text);
+};
+
+it("keeps pulling when a folder with a protected file that differs here becomes a file", async () => {
+	const mac = machine("mac");
+	mac.write("a/secret.md", "shared\n");
+	mac.write("a/note.md", "note\n");
+	await mac.sync();
+	mac.protect(["a/secret.md"]);
+	mac.write("a/secret.md", "the Mac's own\n");
+	await mac.sync();
+	pushedElsewhere((dir) => {
+		rmSync(join(dir, "a"), { recursive: true });
+		file(dir, "a", "a file now\n");
+	});
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("a/secret.md")).toBe("the Mac's own\n");
+});
+
+it("keeps pulling when a file in a skipped folder, which no commit takes, differs here", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	pushedElsewhere((dir) => file(dir, "node_modules/x.js", "v1\n"));
+	await mac.sync();
+	mac.write("node_modules/x.js", "rebuilt here\n");
+	pushedElsewhere((dir) => {
+		rmSync(join(dir, "node_modules"), { recursive: true });
+		file(dir, "other.md", "other\n");
+	});
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("other.md")).toBe("other\n");
+});
+
+it("says what a first attempt merged back even when the pull is run again", async () => {
+	const mac = machine("mac");
+	mac.write("work/plan.md", "shared\n");
+	mac.write("issues.md", "one\n");
+	await mac.sync();
+	execFileSync("git", ["init", "--quiet", join(mac.dir, "work")]);
+	await mac.sync();
+	mac.write("work/plan.md", "the Mac's\n");
+	pushedElsewhere((dir) => {
+		file(dir, "work/plan.md", "theirs\n");
+		file(dir, "issues.md", "one\ntwo\n");
+	});
+	await mac.sync();
+	rmSync(join(mac.dir, "work/.git"), { recursive: true });
+	pushedElsewhere((dir) => file(dir, "issues.md", "one\ntwo\nthree\n"));
+	const report = await duringPull(once(`echo here >> '${join(mac.dir, "issues.md")}'`), () => mac.sync());
+	expect(report).toMatchObject({ ok: true, skipped: [expect.stringContaining("work/plan.md (changed on both machines")] });
+});
+
 it("writes plain commit messages", () => {
 	expect(commitMessage("A\tgroceries.md")).toBe("Add groceries.md");
 	expect(commitMessage("M\twork/plan.md")).toBe("Update plan.md");

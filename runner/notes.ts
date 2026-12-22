@@ -77,6 +77,8 @@ export const keepTiming = { syncWaitMs: 30_000, copyMs: 60_000 };
 const NESTED_FILE = "pi-term-nested.json";
 /** A sync commits and pulls again this many times when what it is about to write keeps changing here, then fails. */
 const PULL_ATTEMPTS = 3;
+/** File times come from a clock that may run a few milliseconds behind Date.now(). */
+const CLOCK_SLACK_MS = 20;
 
 /** A pull that would have written over, or deleted, what changed here since its commit. Nothing was written. */
 class ChangedDuringPull extends Error {
@@ -399,8 +401,10 @@ export class NotesSync {
 		return fresh(this.credentials) ? this.credentials : undefined;
 	}
 
-	private async syncOnce(mode: "local" | "remote", attempt = 1): Promise<NotesReport | undefined> {
+	/** `said` carries what an earlier attempt reported and won't find again (a repository merged back, say). */
+	private async syncOnce(mode: "local" | "remote", attempt = 1, said: readonly string[] = []): Promise<NotesReport | undefined> {
 		const report = (fields: Partial<NotesReport>): NotesReport => ({ type: "notes-report", ok: true, pushed: false, conflicts: [], ...fields });
+		let once = said;
 		try {
 			const blocked = this.access.check(this.dir, "write");
 			if (blocked !== undefined) return mode === "remote" ? report({ ok: false, error: `the workspace is not synced on this machine: ${blocked}` }) : undefined;
@@ -431,7 +435,10 @@ export class NotesSync {
 
 			// Videos go to R2 first, so their pointers are in this commit.
 			const stored = await this.storeMedia(git, scan);
-			const skipped = [...scan.skipped, ...scan.nested.map((rel) => `${rel} (${NESTED_REPO})`), ...rejoined, ...stored.problems];
+			once = [...new Set([...said, ...rejoined, ...stored.problems])];
+			const skipped = [...scan.skipped, ...scan.nested.map((rel) => `${rel} (${NESTED_REPO})`), ...once];
+			// What is written here from now on may miss this commit (checkout).
+			const since = Date.now() - CLOCK_SLACK_MS;
 			// Protected paths are left out: their local files are never staged (a note committed before its rule existed
 			// keeps the repo's version). So are videos and skipped files, and repositories of their own; and no gitlink is
 			// in the index while `add` runs (dropGitlinks).
@@ -482,7 +489,7 @@ export class NotesSync {
 					const tree = resolved.tree;
 					target = (await git(["commit-tree", tree, "-p", localHead, "-p", remoteHead, "-m", "Merge workspace"])).trim();
 				}
-				holds = await this.checkout(git, localHead, target);
+				holds = await this.checkout(git, localHead, target, since);
 				// The pull brought gitlinks (an older runner's), now out of the index: their removal goes with this push.
 				const dropped = (await git(["diff", "--cached", "--name-status"])).trim();
 				if (dropped) await git(["commit", "--quiet", "--message", commitMessage(dropped)]);
@@ -501,7 +508,7 @@ export class NotesSync {
 			return report({ pushed, conflicts, ...(copies.length > 0 && { copies }), ...(skipped.length > 0 && { skipped }) });
 		} catch (error) {
 			// Commit what changed meanwhile, and merge it with what was pulled.
-			if (error instanceof ChangedDuringPull && attempt < PULL_ATTEMPTS) return this.syncOnce("remote", attempt + 1);
+			if (error instanceof ChangedDuringPull && attempt < PULL_ATTEMPTS) return this.syncOnce("remote", attempt + 1, once);
 			return report({ ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 500) });
 		}
 	}
@@ -960,8 +967,9 @@ export class NotesSync {
 	/**
 	 * Move HEAD from `from` to `to`, writing the notes that changed into the folder, except where the agent may not
 	 * write, or in a git repository of its own: those files stay as they are. All local changes were committed first, but
-	 * the fetch since took a while: if anything this would write or delete changed here meanwhile, nothing is written and
-	 * it throws (ChangedDuringPull), for the sync to commit that and merge again.
+	 * the fetch since took a while: if anything this would write or delete was written here since `since`, nothing is
+	 * written and it throws (ChangedDuringPull), for the sync to commit that and merge again. That is checked once, just
+	 * before the writes: something written while they are under way (milliseconds, more for a large pull) is still lost.
 	 *
 	 * Deletions run first, so a note another machine renamed only in case is not removed again after it is written (on
 	 * a disk that ignores case, both names are one file), and a folder replaced by a file (or the reverse) is emptied
@@ -971,7 +979,7 @@ export class NotesSync {
 	 * clashes there (unstageHeld), so the repo keeps the other machine's version, and reported each sync. Returns the
 	 * paths held.
 	 */
-	private async checkout(git: Git, from: string, to: string): Promise<Hold[]> {
+	private async checkout(git: Git, from: string, to: string, since: number): Promise<Hold[]> {
 		const base = from || (await git(["hash-object", "-t", "tree", "/dev/null"])).trim(); // nothing yet: the empty tree
 		// Raw, for the modes: ":<old mode> <new mode> <old id> <new id> <status>", then the path.
 		const fields = (await git(["diff-tree", "-r", "-z", "--no-renames", base, to])).split("\0");
@@ -1000,7 +1008,7 @@ export class NotesSync {
 		}
 		const held = new Map(this.saved().map((entry) => [entry.path, entry]));
 		// Last before anything is written. Not what is held (never committed here), nor video pointers (the runner's own).
-		const changed = await this.changedSinceCommit(git, [...removed, ...writes.map((write) => write.path)].filter((path) => !held.has(path) && !path.startsWith(`${POINTERS}/`)));
+		const changed = await this.changedSinceCommit(git, [...removed, ...writes.map((write) => write.path)].filter((path) => !held.has(path) && !path.startsWith(`${POINTERS}/`)), since);
 		if (changed.length > 0) throw new ChangedDuringPull(changed);
 		for (const path of removed) {
 			// What is at a held path is this machine's own, never the repo's: the deletion leaves it, and ends the hold.
@@ -1042,23 +1050,27 @@ export class NotesSync {
 	}
 
 	/**
-	 * Which of `paths` differ here from what was just committed (the index): edited or deleted since, or made since where
-	 * there was nothing. What the next commit wouldn't take either (an ignored file, a video, one too large) is not
-	 * counted: clash and tooLargeHere keep those.
+	 * Which of `paths` hold a file here that was written since `since` and isn't what was just committed (the index), or
+	 * wasn't there to commit. An older difference is something the commit doesn't take (held, too large, a skipped folder),
+	 * which another commit wouldn't either, so it never stops a pull; nor does an ignored file, which clash keeps. A file
+	 * deleted here meanwhile is not counted: writing over nothing loses nothing.
 	 */
-	private async changedSinceCommit(git: Git, paths: readonly string[]): Promise<string[]> {
+	private async changedSinceCommit(git: Git, paths: readonly string[], since: number): Promise<string[]> {
+		const written = paths.filter((path) => {
+			// Under a file, nothing is at the path (and lstat would throw).
+			if (this.blocker(path) !== undefined) return false;
+			const stat = lstatSync(join(this.dir, path), { throwIfNoEntry: false });
+			return stat !== undefined && !stat.isDirectory() && stat.ctimeMs >= since;
+		});
 		const changed: string[] = [];
-		for (let i = 0; i < paths.length; i += 200) {
-			const batch = paths.slice(i, i + 200);
+		for (let i = 0; i < written.length; i += 200) {
+			const batch = written.slice(i, i + 200);
 			const specs = batch.map((path) => `:(top,literal)${path}`);
-			changed.push(...(await git(["diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=all", "--", ...specs])).split("\0").filter(Boolean));
-			// Only the path itself: a folder here where the repo has a file is clash's to hold.
+			const differs = await git(["diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=all", "--", ...specs]);
+			const added = await git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...specs]);
+			// Only the paths asked about: a pathspec also matches what is below a folder of its name.
 			const wanted = new Set(batch);
-			for (const path of (await git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...specs])).split("\0")) {
-				if (!wanted.has(path) || isVideo(path)) continue;
-				const stat = lstatSync(join(this.dir, path), { throwIfNoEntry: false });
-				if (stat !== undefined && stat.size <= MAX_NOTE_BYTES) changed.push(path);
-			}
+			changed.push(...`${differs}${added}`.split("\0").filter((path) => wanted.has(path)));
 		}
 		return changed;
 	}

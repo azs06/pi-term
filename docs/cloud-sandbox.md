@@ -251,6 +251,12 @@ parser split off, so tool output must redact tokens (the build will pass them on
   - Merges run without touching the folder (`git merge-tree`, then only the changed files are checked out), so the
     access rules hold: a path the agent may not write on that machine is neither uploaded nor written by a pull, and
     the repo keeps its copy there. A workspace folder the agent may not write is not synced on that machine.
+  - A pull never writes over what changed here after its commit (2026-12-22; commands and the user's editor don't wait
+    for a sync, and the fetch takes a while): just before writing, a path written since the sync's `add` that differs
+    from the commit stops the pull, which commits it and merges again, up to three times, then fails and retries later.
+    What stays: something written while the pull's own writes are under way (milliseconds, more for a large pull), and
+    the agent's `write` (and `edit`, between its read and its write), which replaces a whole file, so one based on a
+    read older than a pull still drops what the pull brought.
   - Before an idle stop, the Box asks the cloud machine to push its workspace and waits for its confirmation
     (asking again each minute, up to 5 times). If the last try fails, the machine copies what the repo lacks into
     `~/cloud/recovered-notes/<time>/` (at most 200 MB a stop and 500 MB in all, through the confined file helper)
