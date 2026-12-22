@@ -433,3 +433,8 @@ export async function previewApp(bucket: R2Bucket, name: string, token: string, 
 	const preview = (await object.json()) as Preview;
 	return now < preview.expiresAt ? preview.app : undefined;
 }
+
+/** Ends one preview before its time: a PDF's render (pdf.ts) is done with its link. Others, the agent's too, stay. */
+export async function deletePreview(bucket: R2Bucket, name: string, token: string): Promise<void> {
+	if (APP_NAME.test(name) && PREVIEW_TOKEN.test(token)) await bucket.delete(previewKey(name, token));
+}
