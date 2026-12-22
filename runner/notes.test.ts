@@ -1985,6 +1985,64 @@ it("says what a first attempt merged back even when the pull is run again", asyn
 	expect(report).toMatchObject({ ok: true, skipped: [expect.stringContaining("work/plan.md (changed on both machines")] });
 });
 
+// A file's times say nothing of whether it changed: a folder renamed into place brings files older than the sync.
+it("never overwrites a folder swapped into place while it pulls, whatever its files' times", async () => {
+	const mac = machine("mac");
+	mac.write("site/index.md", "old\n");
+	await mac.sync();
+	pushedElsewhere((dir) => file(dir, "site/index.md", "theirs\n"));
+	const built = join(root, "site.new");
+	file(built, "index.md", "built here\n");
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	const report = await duringPull(once(`mv '${join(mac.dir, "site")}' '${join(root, "site.old")}' && mv '${built}' '${join(mac.dir, "site")}'`), () => mac.sync());
+	expect(report).toMatchObject({ ok: true, conflicts: ["site/index.md"] });
+	expect(mac.read("site/index.md")).toContain("built here");
+});
+
+it("merges a repository that stops being one while it pulls, rather than writing over it", async () => {
+	const mac = machine("mac");
+	mac.write("work/plan.md", "shared\n");
+	await mac.sync();
+	execFileSync("git", ["init", "--quiet", join(mac.dir, "work")]);
+	await mac.sync();
+	mac.write("work/plan.md", "the Mac's\n");
+	pushedElsewhere((dir) => file(dir, "work/plan.md", "theirs\n"));
+	const report = await duringPull(once(`rm -rf '${join(mac.dir, "work/.git")}'`), () => mac.sync());
+	// Committed and merged, as any note both machines changed.
+	expect(report).toMatchObject({ ok: true, conflicts: ["work/plan.md"] });
+	expect(mac.read("work/plan.md")).toContain("the Mac's");
+	expect(mac.read("work/plan.md")).toContain("theirs");
+});
+
+it("never overwrites a note trimmed to fit while the sync that left it out as too large is running", async () => {
+	let trim: (() => void) | undefined;
+	const mac = machine("mac", [], false, true, () => trim?.());
+	mac.write("big.md", "small\n");
+	await mac.sync();
+	mac.write("big.md", "x".repeat(31 * 1024 * 1024));
+	pushedElsewhere((dir) => file(dir, "big.md", "theirs\n"));
+	mac.write("clip.mp4", "a video, so media is uploaded after the scan");
+	trim = () => mac.write("big.md", "trimmed here\n");
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("big.md")).toContain("trimmed here");
+});
+
+it("keeps pulling while something keeps writing a file no commit takes, and holds it", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	await mac.sync();
+	pushedElsewhere((dir) => {
+		file(dir, "run.log", "theirs\n");
+		file(dir, "other.md", "other\n");
+	});
+	const log = join(mac.dir, "run.log");
+	writeFileSync(log, "");
+	truncateSync(log, 31 * 1024 * 1024);
+	const report = await duringPull(`echo tick >> '${log}'`, () => mac.sync());
+	expect(report).toMatchObject({ ok: true, skipped: expect.arrayContaining([expect.stringContaining("run.log")]) });
+	expect(mac.read("other.md")).toBe("other\n");
+});
+
 it("writes plain commit messages", () => {
 	expect(commitMessage("A\tgroceries.md")).toBe("Add groceries.md");
 	expect(commitMessage("M\twork/plan.md")).toBe("Update plan.md");

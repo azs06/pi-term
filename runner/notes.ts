@@ -77,8 +77,6 @@ export const keepTiming = { syncWaitMs: 30_000, copyMs: 60_000 };
 const NESTED_FILE = "pi-term-nested.json";
 /** A sync commits and pulls again this many times when what it is about to write keeps changing here, then fails. */
 const PULL_ATTEMPTS = 3;
-/** File times come from a clock that may run a few milliseconds behind Date.now(). */
-const CLOCK_SLACK_MS = 20;
 
 /** A pull that would have written over, or deleted, what changed here since its commit. Nothing was written. */
 class ChangedDuringPull extends Error {
@@ -437,8 +435,6 @@ export class NotesSync {
 			const stored = await this.storeMedia(git, scan);
 			once = [...new Set([...said, ...rejoined, ...stored.problems])];
 			const skipped = [...scan.skipped, ...scan.nested.map((rel) => `${rel} (${NESTED_REPO})`), ...once];
-			// What is written here from now on may miss this commit (checkout).
-			const since = Date.now() - CLOCK_SLACK_MS;
 			// Protected paths are left out: their local files are never staged (a note committed before its rule existed
 			// keeps the repo's version). So are videos and skipped files, and repositories of their own; and no gitlink is
 			// in the index while `add` runs (dropGitlinks).
@@ -489,7 +485,7 @@ export class NotesSync {
 					const tree = resolved.tree;
 					target = (await git(["commit-tree", tree, "-p", localHead, "-p", remoteHead, "-m", "Merge workspace"])).trim();
 				}
-				holds = await this.checkout(git, localHead, target, since);
+				holds = await this.checkout(git, localHead, target);
 				// The pull brought gitlinks (an older runner's), now out of the index: their removal goes with this push.
 				const dropped = (await git(["diff", "--cached", "--name-status"])).trim();
 				if (dropped) await git(["commit", "--quiet", "--message", commitMessage(dropped)]);
@@ -967,7 +963,7 @@ export class NotesSync {
 	/**
 	 * Move HEAD from `from` to `to`, writing the notes that changed into the folder, except where the agent may not
 	 * write, or in a git repository of its own: those files stay as they are. All local changes were committed first, but
-	 * the fetch since took a while: if anything this would write or delete was written here since `since`, nothing is
+	 * the fetch since took a while: if a commit made now would take something this would write or delete, nothing is
 	 * written and it throws (ChangedDuringPull), for the sync to commit that and merge again. That is checked once, just
 	 * before the writes: something written while they are under way (milliseconds, more for a large pull) is still lost.
 	 *
@@ -979,7 +975,7 @@ export class NotesSync {
 	 * clashes there (unstageHeld), so the repo keeps the other machine's version, and reported each sync. Returns the
 	 * paths held.
 	 */
-	private async checkout(git: Git, from: string, to: string, since: number): Promise<Hold[]> {
+	private async checkout(git: Git, from: string, to: string): Promise<Hold[]> {
 		const base = from || (await git(["hash-object", "-t", "tree", "/dev/null"])).trim(); // nothing yet: the empty tree
 		// Raw, for the modes: ":<old mode> <new mode> <old id> <new id> <status>", then the path.
 		const fields = (await git(["diff-tree", "-r", "-z", "--no-renames", base, to])).split("\0");
@@ -1007,8 +1003,8 @@ export class NotesSync {
 			else writes.push({ path, gitlink: mode === "160000", added: status === "A" });
 		}
 		const held = new Map(this.saved().map((entry) => [entry.path, entry]));
-		// Last before anything is written. Not what is held (never committed here), nor video pointers (the runner's own).
-		const changed = await this.changedSinceCommit(git, [...removed, ...writes.map((write) => write.path)].filter((path) => !held.has(path) && !path.startsWith(`${POINTERS}/`)), since);
+		// Last before anything is written. Not video pointers: the runner's own, and an unusable one is never committed.
+		const changed = await this.changedSinceCommit(git, [...removed, ...writes.map((write) => write.path)].filter((path) => !path.startsWith(`${POINTERS}/`)));
 		if (changed.length > 0) throw new ChangedDuringPull(changed);
 		for (const path of removed) {
 			// What is at a held path is this machine's own, never the repo's: the deletion leaves it, and ends the hold.
@@ -1050,29 +1046,22 @@ export class NotesSync {
 	}
 
 	/**
-	 * Which of `paths` hold a file here that was written since `since` and isn't what was just committed (the index), or
-	 * wasn't there to commit. An older difference is something the commit doesn't take (held, too large, a skipped folder),
-	 * which another commit wouldn't either, so it never stops a pull; nor does an ignored file, which clash keeps. A file
+	 * Which of `paths` a commit made now would take: written or made here since the last one. Asked of the disk and the
+	 * rules as they are now (a repository that stopped being one, a note trimmed to fit), with what a commit leaves out
+	 * left out here too, so a difference it would never take (held, too large, protected, ignored) stops no pull. A file
 	 * deleted here meanwhile is not counted: writing over nothing loses nothing.
 	 */
-	private async changedSinceCommit(git: Git, paths: readonly string[], since: number): Promise<string[]> {
-		const written = paths.filter((path) => {
-			// Under a file, nothing is at the path (and lstat would throw).
-			if (this.blocker(path) !== undefined) return false;
-			const stat = lstatSync(join(this.dir, path), { throwIfNoEntry: false });
-			return stat !== undefined && !stat.isDirectory() && stat.ctimeMs >= since;
-		});
-		const changed: string[] = [];
-		for (let i = 0; i < written.length; i += 200) {
-			const batch = written.slice(i, i + 200);
-			const specs = batch.map((path) => `:(top,literal)${path}`);
-			const differs = await git(["diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=all", "--", ...specs]);
-			const added = await git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...specs]);
-			// Only the paths asked about: a pathspec also matches what is below a folder of its name.
-			const wanted = new Set(batch);
-			changed.push(...`${differs}${added}`.split("\0").filter((path) => wanted.has(path)));
-		}
-		return changed;
+	private async changedSinceCommit(git: Git, paths: readonly string[]): Promise<string[]> {
+		if (paths.length === 0) return [];
+		const scan = await scanNotes(canonical(this.dir), this.protectedRoots());
+		const left = [...this.excluded(), ...scan.excludes, ...nestedOut(scan.nested), ...this.heldOut()];
+		const status = await git(["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all", "--", ".", ...left]);
+		const wanted = new Set(paths);
+		// "XY path": Y is the folder against the index, which holds the last commit.
+		return status
+			.split("\0")
+			.filter((entry) => entry !== "" && entry[1] !== " " && entry[1] !== "D" && wanted.has(entry.slice(3)))
+			.map((entry) => entry.slice(3));
 	}
 
 	/** Whether `path` here is a plain file too large for the repo, and not the blob `sha` (so changed here). */
