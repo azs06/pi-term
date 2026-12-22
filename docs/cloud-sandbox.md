@@ -253,7 +253,9 @@ parser split off, so tool output must redact tokens (the build will pass them on
     the repo keeps its copy there. A workspace folder the agent may not write is not synced on that machine.
   - A pull never writes over what changed here after its commit (2026-12-22; commands and the user's editor don't wait
     for a sync, and the fetch takes a while): just before writing, a path that a commit made now would take stops the
-    pull, which commits it and merges again, up to three times, then fails and retries later.
+    pull, which commits it and merges again, up to three times, then fails and retries later. A file no commit takes
+    (too large, a video, in a skipped folder) that was changed here is left as it is, and the repo keeps the other
+    machine's version.
     What stays: something written while the pull's own writes are under way (milliseconds, more for a large pull), and
     the agent's `write` (and `edit`, between its read and its write), which replaces a whole file, so one based on a
     read older than a pull still drops what the pull brought.
