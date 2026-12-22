@@ -2099,6 +2099,53 @@ it.each(["node_modules/x.js", "clip.mp4"])("never writes over %s, which no commi
 	expect(mac.read(path)).toBe("changed here\n");
 });
 
+it("says what it merged back once a sync gets through, when the one that merged it failed", async () => {
+	const mac = machine("mac");
+	mac.write("work/plan.md", "shared\n");
+	await mac.sync();
+	execFileSync("git", ["init", "--quiet", join(mac.dir, "work")]);
+	await mac.sync();
+	pushedElsewhere((dir) => file(dir, "work/plan.md", "theirs\n"));
+	await mac.sync();
+	mac.write("work/plan.md", "the Mac's\n");
+	rmSync(join(mac.dir, "work/.git"), { recursive: true });
+	mac.offline(true);
+	expect(await mac.sync()).toMatchObject({ ok: false });
+	mac.offline(false);
+	const told = expect.stringContaining("work/plan.md (changed on both machines");
+	expect(await mac.sync()).toMatchObject({ ok: true, skipped: [told] });
+	// Told once.
+	mac.write("a.md", "a\n");
+	expect((await mac.sync())?.skipped).toBeUndefined();
+});
+
+it("does not repeat an upload's failure that the next attempt got past", async () => {
+	let failed = false;
+	const mac = machine("mac", [], false, true, () => {
+		if (failed) return;
+		failed = true;
+		throw new Error("R2 is away");
+	});
+	mac.write("issues.md", "one\n");
+	await mac.sync();
+	pushedElsewhere((dir) => file(dir, "issues.md", "one\ntwo\n"));
+	mac.write("clip.mp4", "a video");
+	const report = await duringPull(once(`echo here >> '${join(mac.dir, "issues.md")}'`), () => mac.sync());
+	expect(failed).toBe(true);
+	expect(report).toMatchObject({ ok: true });
+	expect(report?.skipped).toBeUndefined();
+});
+
+it("reports the conflicts a pull wrote even when the push after it fails", async () => {
+	const mac = machine("mac");
+	mac.write("todo.md", "milk\n");
+	await mac.sync();
+	pushedElsewhere((dir) => file(dir, "todo.md", "oat milk\n"));
+	mac.write("todo.md", "almond milk\n");
+	writeFileSync(join(remote, "hooks/pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+	expect(await mac.sync()).toMatchObject({ ok: false, conflicts: ["todo.md"] });
+});
+
 it("writes plain commit messages", () => {
 	expect(commitMessage("A\tgroceries.md")).toBe("Add groceries.md");
 	expect(commitMessage("M\twork/plan.md")).toBe("Update plan.md");

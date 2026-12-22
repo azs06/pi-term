@@ -21,6 +21,8 @@ const RETRY_MIN_MS = 30_000;
 const RETRY_MAX_MS = 5 * 60_000;
 /** Paths a pull did not write because this machine has something else there (checkout), in the git dir. */
 const HELD_FILE = "pi-term-held.json";
+/** What a sync did that no later one finds again, until a report carries it (tell), in the git dir. */
+const UNTOLD_FILE = "pi-term-untold.json";
 
 /** A path a pull did not write (checkout), and whether the repo has a gitlink there. */
 type Held = { path: string; gitlink: boolean };
@@ -399,10 +401,11 @@ export class NotesSync {
 		return fresh(this.credentials) ? this.credentials : undefined;
 	}
 
-	/** `said` carries what an earlier attempt reported and won't find again (a repository merged back, say). */
-	private async syncOnce(mode: "local" | "remote", attempt = 1, said: readonly string[] = []): Promise<NotesReport | undefined> {
+	private async syncOnce(mode: "local" | "remote", attempt = 1): Promise<NotesReport | undefined> {
 		const report = (fields: Partial<NotesReport>): NotesReport => ({ type: "notes-report", ok: true, pushed: false, conflicts: [], ...fields });
-		let once = said;
+		// What a merge wrote into the folder: reported even when something after it fails, as no later sync finds it.
+		let conflicts: string[] = [];
+		let copies: { path: string; copy: string }[] = [];
 		try {
 			const blocked = this.access.check(this.dir, "write");
 			if (blocked !== undefined) return mode === "remote" ? report({ ok: false, error: `the workspace is not synced on this machine: ${blocked}` }) : undefined;
@@ -427,14 +430,14 @@ export class NotesSync {
 			}
 			await git(["config", "--local", WORKTREE_KEY, canonical(this.dir)]);
 			// Recorded before anything is left out, and merged back if one is not a repository any more.
-			const rejoined = await this.settleNested(git, scan.nested);
+			await this.settleNested(git, scan.nested);
 			// Paths an earlier pull held back keep the repo's version while they still clash (checkout).
 			let holds = await this.settleHolds(git);
 
 			// Videos go to R2 first, so their pointers are in this commit.
 			const stored = await this.storeMedia(git, scan);
-			once = [...new Set([...said, ...rejoined, ...stored.problems])];
-			const skipped = [...scan.skipped, ...scan.nested.map((rel) => `${rel} (${NESTED_REPO})`), ...once];
+			this.tell(stored.settled);
+			const skipped = [...scan.skipped, ...scan.nested.map((rel) => `${rel} (${NESTED_REPO})`), ...stored.problems];
 			// Protected paths are left out: their local files are never staged (a note committed before its rule existed
 			// keeps the repo's version). So are videos and skipped files, and repositories of their own; and no gitlink is
 			// in the index while `add` runs (dropGitlinks).
@@ -470,22 +473,21 @@ export class NotesSync {
 			await git(["fetch", "--quiet", "origin"]);
 			const remoteHead = (await git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"], { codes: [1] })).trim();
 			const localHead = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
-			let conflicts: string[] = [];
-			let copies: { path: string; copy: string }[] = [];
 			if (remoteHead && remoteHead !== localHead && !(localHead && (await this.isAncestor(git, remoteHead, localHead)))) {
 				let target = remoteHead;
+				let merge = { conflicts, copies };
 				if (localHead && !(await this.isAncestor(git, localHead, remoteHead))) {
 					// Merged without touching the folder; conflicting notes get both sides between markers, for the user (but
 					// instructions and skills, which keepRemote settles without markers).
 					const out = await git(["merge-tree", "--write-tree", "--name-only", "--no-messages", "--allow-unrelated-histories", localHead, remoteHead], { codes: [1] });
 					const [merged, ...conflicted] = out.split("\n").filter(Boolean);
 					const resolved = await this.keepRemote(git, merged, [...new Set(conflicted)], localHead, remoteHead);
-					copies = resolved.copies;
-					conflicts = [...new Set(conflicted)].filter((path) => !copies.some((c) => c.path === path));
+					merge = { copies: resolved.copies, conflicts: [...new Set(conflicted)].filter((path) => !resolved.copies.some((c) => c.path === path)) };
 					const tree = resolved.tree;
 					target = (await git(["commit-tree", tree, "-p", localHead, "-p", remoteHead, "-m", "Merge workspace"])).trim();
 				}
 				holds = await this.checkout(git, localHead, target);
+				({ conflicts, copies } = merge);
 				// The pull brought gitlinks (an older runner's), now out of the index: their removal goes with this push.
 				const dropped = (await git(["diff", "--cached", "--name-status"])).trim();
 				if (dropped) await git(["commit", "--quiet", "--message", commitMessage(dropped)]);
@@ -502,11 +504,13 @@ export class NotesSync {
 			const head = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
 			const pushed = head !== "" && head !== remoteHead;
 			if (pushed) await git(["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+			skipped.push(...this.untold());
+			rmSync(join(this.gitDir, UNTOLD_FILE), { force: true });
 			return report({ pushed, conflicts, ...(copies.length > 0 && { copies }), ...(skipped.length > 0 && { skipped }) });
 		} catch (error) {
 			// Commit what changed meanwhile, and merge it with what was pulled.
-			if (error instanceof ChangedDuringPull && attempt < PULL_ATTEMPTS) return this.syncOnce("remote", attempt + 1, once);
-			return report({ ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 500) });
+			if (error instanceof ChangedDuringPull && attempt < PULL_ATTEMPTS) return this.syncOnce("remote", attempt + 1);
+			return report({ ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 500), conflicts, ...(copies.length > 0 && { copies }) });
 		}
 	}
 
@@ -695,26 +699,37 @@ export class NotesSync {
 	/**
 	 * Record each repository of its own found now (`current`), with the commit HEAD is at, before anything about it is
 	 * left out; and merge back each recorded one that is not a repository any more (rejoin), dropping its record only
-	 * once that is done, so one cut short is done again next time rather than its files committed as deleted. Returns
-	 * what the merges report.
+	 * once that is done, so one cut short is done again next time rather than its files committed as deleted. What the
+	 * merges report is kept to be told (tell) before the record goes.
 	 */
-	private async settleNested(git: Git, current: readonly string[]): Promise<string[]> {
+	private async settleNested(git: Git, current: readonly string[]): Promise<void> {
 		const recorded = this.nestedRecord();
 		const head = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
 		const record = { ...recorded };
 		for (const root of current) if (!(root in record)) record[root] = head;
 		if (Object.keys(record).length !== Object.keys(recorded).length) this.saveNested(record);
-		const reports: string[] = [];
 		for (const root of Object.keys(recorded)) {
 			if (current.includes(root)) continue;
 			const absolute = join(this.dir, root);
 			// Still in one (a folder above it became a repository), or protected now: still left alone.
 			if (repoAt(this.dir, absolute) !== undefined || this.access.check(absolute, "write") !== undefined) continue;
-			reports.push(...(await this.rejoin(git, root, recorded[root])));
+			this.tell(await this.rejoin(git, root, recorded[root]));
 			delete record[root];
 			this.saveNested(record);
 		}
-		return reports;
+	}
+
+	private untold(): string[] {
+		const file = join(this.gitDir, UNTOLD_FILE);
+		return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as string[]) : [];
+	}
+
+	/** Keep `messages` for the next report that gets through: this sync may be run again, or fail. */
+	private tell(messages: readonly string[]): void {
+		if (messages.length === 0) return;
+		const file = join(this.gitDir, UNTOLD_FILE);
+		writeFileSync(`${file}.tmp`, JSON.stringify([...new Set([...this.untold(), ...messages])]));
+		renameSync(`${file}.tmp`, file);
 	}
 
 	/**
@@ -939,18 +954,18 @@ export class NotesSync {
 	 * Store this machine's new and changed videos in R2 and write their pointers, then stop tracking any video the repo
 	 * still holds (from before this rule) once its pointer is there. Returns the problems, one per file.
 	 */
-	private async storeMedia(git: Git, scan: Scan): Promise<{ problems: string[]; unusable: Set<string> }> {
+	private async storeMedia(git: Git, scan: Scan): Promise<{ problems: string[]; unusable: Set<string>; settled: string[] }> {
 		if (this.media === undefined) {
-			return { problems: [...scan.videos.keys()].map((rel) => `${rel} (a video: kept in R2, which this machine cannot reach)`), unusable: new Set() };
+			return { problems: [...scan.videos.keys()].map((rel) => `${rel} (a video: kept in R2, which this machine cannot reach)`), unusable: new Set(), settled: [] };
 		}
-		const { problems, unusable } = await this.media.prepare(scan);
+		const { problems, unusable, settled } = await this.media.prepare(scan);
 		const pointers = (await this.media.pointers()).valid;
 		const tracked = existsSync(this.gitDir) ? (await git(["ls-files", "-z"])).split("\0").filter((path) => isVideo(path) && pointers.has(path)) : [];
 		for (let i = 0; i < tracked.length; i += 200) {
 			// --force, so a gitlink by a video's name is not looked inside (unstage).
 			await git(["rm", "--cached", "--force", "--quiet", "--ignore-unmatch", "--",...tracked.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
 		}
-		return { problems, unusable };
+		return { problems, unusable, settled };
 	}
 
 	/** Exit code 1 means "no"; any other failure surfaces in the merge that follows. */
