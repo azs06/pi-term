@@ -1915,6 +1915,26 @@ const file = (dir: string, path: string, text: string) => {
 	writeFileSync(join(dir, path), text);
 };
 
+// What no commit takes differs from HEAD for good: a pull must not wait for it to stop differing.
+it.each(["ignored", "ordinary"])("keeps pulling when a folder becomes a file where this machine has its own %s file, holding what is below", async (kind) => {
+	const mac = machine("mac");
+	mac.write(".gitignore", kind === "ignored" ? "a\n" : "");
+	mac.write("a", "the Mac's own\n");
+	await mac.sync();
+	pushedElsewhere((dir) => {
+		rmSync(join(dir, "a"), { force: true });
+		file(dir, "a/b", "from elsewhere\n");
+	});
+	await mac.sync();
+	pushedElsewhere((dir) => {
+		rmSync(join(dir, "a"), { recursive: true });
+		file(dir, "a", "a file now\n");
+		file(dir, "other.md", "other\n");
+	});
+	expect(await mac.sync()).toMatchObject({ ok: true });
+	expect(mac.read("other.md")).toBe("other\n");
+});
+
 it("keeps pulling when a folder with a protected file that differs here becomes a file", async () => {
 	const mac = machine("mac");
 	mac.write("a/secret.md", "shared\n");

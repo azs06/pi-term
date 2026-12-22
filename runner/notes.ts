@@ -1077,6 +1077,8 @@ export class NotesSync {
 
 	/** Whether `path` here is a plain file too large for the repo, and not the blob `sha` (so changed here). */
 	private async tooLargeHere(git: Git, path: string, sha: string): Promise<boolean> {
+		// Under a file here, nothing is at the path (and lstat would throw, failing this and every later sync).
+		if (this.blocker(path) !== undefined) return false;
 		const stat = lstatSync(join(this.dir, path), { throwIfNoEntry: false });
 		if (!stat?.isFile() || stat.size <= MAX_NOTE_BYTES) return false;
 		return (await git(["hash-object", "--no-filters", "--", join(this.dir, path)])).trim() !== sha;
