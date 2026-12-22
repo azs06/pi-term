@@ -759,8 +759,13 @@ export class NotesSync {
 		const theirs = await entries("HEAD");
 		const before = base === "" ? undefined : await entries(base).catch(() => undefined);
 		const gone = lstatSync(join(this.dir, root), { throwIfNoEntry: false }) === undefined;
-		const restore: string[] = [];
+		/** To write back the repo's version of, with what was here when that was decided (nothing: undefined). */
+		const restore: { path: string; sha: string; was: string | undefined; had: string | undefined }[] = [];
 		const reports: string[] = [];
+		const beside = async (path: string, sha: string) => {
+			const copy = await this.writeCopy(git, path, sha);
+			reports.push(`${path} (changed on both machines while ${root} was a git repository of its own: this machine's version is kept, and the workspace repo's is beside it as ${basename(copy)})`);
+		};
 		for (const [path, { mode, sha }] of theirs) {
 			const absolute = join(this.dir, path);
 			// A repository of its own still inside it (or a folder above made one meanwhile) is left as it is.
@@ -774,7 +779,7 @@ export class NotesSync {
 			const was = before?.get(path)?.sha;
 			if (stat === undefined) {
 				if (!gone && was === sha) continue; // deleted here while apart, unchanged there
-				restore.push(path);
+				restore.push({ path, sha, was, had: undefined });
 				continue;
 			}
 			if (mode === "120000") continue; // a link: this machine's stays
@@ -783,17 +788,46 @@ export class NotesSync {
 			if (local !== undefined && was !== undefined) {
 				// Unchanged here: the repo's version (this one is in the history).
 				if (local === was) {
-					restore.push(path);
+					restore.push({ path, sha, was, had: local });
 					continue;
 				}
 				if (sha === was) continue; // unchanged there: this machine's version is committed
 			}
-			const copy = await this.writeCopy(git, path, sha);
-			reports.push(`${path} (changed on both machines while ${root} was a git repository of its own: this machine's version is kept, and the workspace repo's is beside it as ${basename(copy)})`);
+			await beside(path, sha);
 		}
-		for (let i = 0; i < restore.length; i += 200) await git(["checkout", "--quiet", "HEAD", "--", ...restore.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
-		this.log(`workspace sync: ${root} is no longer a git repository of its own; ${restore.length} files written back from the repo, ${reports.length} kept beside`);
+		let written = 0;
+		for (let i = 0; i < restore.length; i += 200) {
+			const batch = restore.slice(i, i + 200);
+			// Looked at again just before the write, in one go: deciding took a while, and what was edited meanwhile stays.
+			const now = await this.hashes(git, batch.map((each) => each.path));
+			const still = batch.filter((each) => now.get(each.path) === each.had);
+			if (still.length > 0) await git(["checkout", "--quiet", "HEAD", "--", ...still.map((each) => `:(top,literal)${each.path}`)]);
+			written += still.length;
+			for (const { path, sha, was, had } of batch) {
+				if (now.get(path) === had || now.get(path) === sha || sha === was) continue;
+				const above = this.nonFolderAbove(path);
+				if (above === undefined) await beside(path, sha);
+				else reports.push(`${path} (not written back from the workspace repo: this machine has the file ${above} in the way)`);
+			}
+		}
+		this.log(`workspace sync: ${root} is no longer a git repository of its own; ${written} files written back from the repo, ${reports.length} reported`);
 		return reports;
+	}
+
+	/** The blob id of what is at each path here: none for nothing there, "" for what is not a plain file. */
+	private async hashes(git: Git, paths: readonly string[]): Promise<Map<string, string>> {
+		const found = new Map<string, string>();
+		const files: string[] = [];
+		for (const path of paths) {
+			const stat = this.nonFolderAbove(path) === undefined ? lstatSync(join(this.dir, path), { throwIfNoEntry: false }) : null;
+			if (stat === undefined) continue;
+			if (stat?.isFile()) files.push(path);
+			else found.set(path, "");
+		}
+		if (files.length === 0) return found;
+		const ids = (await git(["hash-object", "--no-filters", "--", ...files.map((path) => join(this.dir, path))])).split("\n");
+		files.forEach((path, i) => found.set(path, ids[i]));
+		return found;
 	}
 
 	/**

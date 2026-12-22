@@ -2146,6 +2146,23 @@ it("reports the conflicts a pull wrote even when the push after it fails", async
 	expect(await mac.sync()).toMatchObject({ ok: false, conflicts: ["todo.md"] });
 });
 
+it("keeps an edit made while a returning repository's files are written back", async () => {
+	const mac = machine("mac");
+	mac.write("work/plan.md", "shared\n");
+	await mac.sync();
+	execFileSync("git", ["init", "--quiet", join(mac.dir, "work")]);
+	await mac.sync();
+	pushedElsewhere((dir) => file(dir, "work/plan.md", "theirs\n"));
+	await mac.sync();
+	rmSync(join(mac.dir, "work/.git"), { recursive: true });
+	// Right after the file is hashed, and found unchanged here.
+	const report = await duringPull(once(`echo 'edited late' > '${join(mac.dir, "work/plan.md")}'`), () => mac.sync(), "hash-object");
+	expect(report).toMatchObject({ ok: true, skipped: [expect.stringContaining("work/plan.md (changed on both machines")] });
+	expect(mac.read("work/plan.md")).toBe("edited late\n");
+	const beside = readdirSync(join(mac.dir, "work")).find((name) => name.includes("(conflict "));
+	expect(mac.read(`work/${beside}`)).toBe("theirs\n");
+});
+
 it("writes plain commit messages", () => {
 	expect(commitMessage("A\tgroceries.md")).toBe("Add groceries.md");
 	expect(commitMessage("M\twork/plan.md")).toBe("Update plan.md");
