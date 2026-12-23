@@ -700,8 +700,10 @@
 	}
 }
 .settings .settings-card > button.setting:not([hidden]) {
-	border: 0;
-	border-top: 1px solid var(--color-border-faint);
+	/* Not the border shorthand: it would reset the inset divider's border-image */
+	border-color: var(--color-border-faint);
+	border-style: solid;
+	border-width: 1px 0 0;
 	box-shadow: none;
 }
 .settings .settings-card > button.setting:not([hidden]):first-child {
