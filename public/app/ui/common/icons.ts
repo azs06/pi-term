@@ -158,6 +158,7 @@ export const TOOL_ICONS: Record<string, string> = {
 	mcp: PLUG_ICON,
 };
 
+// reddit_: a removed integration's, still in old chats.
 const PLUGIN_TOOL_PREFIX = /^(?:hn|x|reddit|mcp)_/;
 
 export function toolIcon(name: string): string {

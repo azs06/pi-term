@@ -90,7 +90,6 @@ export function IntegrationsGroup() {
 
 function Status({ plugin }: { plugin: Plugin }) {
 	if (!plugin.added) return <span className="setting-value">Not added</span>;
-	if (plugin.draftOnly) return <span className="setting-value">Drafts only</span>;
 	if (plugin.auth === "none") return <span className="setting-value">Ready</span>;
 	if (!plugin.supported) return <span className="setting-value">Not available</span>;
 	if (plugin.signInNeeded) return <span className="setting-value integration-fault">Sign in again</span>;
@@ -465,7 +464,6 @@ function KeysForm({ plugin, canStoreSecrets }: { plugin: Plugin; canStoreSecrets
 }
 
 function integrationState(plugin: Plugin): string {
-	if (plugin.draftOnly) return `Drafts only: PiTerm doesn't read or post on ${plugin.label}.`;
 	if (plugin.auth === "none") return "Ready. No sign-in needed.";
 	if (!plugin.supported) return `Its sign-in (${plugin.auth}) isn't supported yet.`;
 	const as = plugin.account?.handle ?? plugin.account?.id;
@@ -528,8 +526,8 @@ function SettingsCards({ plugin, answer }: { plugin: Plugin; answer: PluginsAnsw
 					<Line words={`Set ${plugin.missing.join(" and ")} as Worker ${plugin.missing.length === 1 ? "secret" : "secrets"} first. Run this in your PiTerm folder.`} tone="warn" commands={plugin.missing.map((key) => `npx wrangler secret put ${key}`)} />
 				)}
 				{/* One that needs no sign-in says this of itself; what a provider said of a sign-in is its answer. */}
-				{!plugin.draftOnly && plugin.problem?.reason && <Line words={plugin.auth === "none" ? plugin.problem.reason : `${plugin.label} said: ${plugin.problem.reason}`} tone={plugin.auth === "none" ? "plain" : "fault"} />}
-				{!plugin.draftOnly && plugin.problem?.sunset && <Line words={`${plugin.label} ends this access: ${plugin.problem.sunset}.`} tone="plain" />}
+				{plugin.problem?.reason && <Line words={plugin.auth === "none" ? plugin.problem.reason : `${plugin.label} said: ${plugin.problem.reason}`} tone={plugin.auth === "none" ? "plain" : "fault"} />}
+				{plugin.problem?.sunset && <Line words={`${plugin.label} ends this access: ${plugin.problem.sunset}.`} tone="plain" />}
 			</div>
 			{questions.map((field) => (
 				<Question key={field.key} plugin={plugin} field={field} as={as} />

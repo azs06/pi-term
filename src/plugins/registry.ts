@@ -1,7 +1,6 @@
 import { MIN_GATED_MINUTES } from "../jobs/schedule.ts";
 import { checkHost } from "../ticker/isolate.ts";
 import { hn } from "./hn/manifest.ts";
-import { reddit } from "./reddit/manifest.ts";
 import type { AuthSpec, Plugin, SecretRef } from "./types.ts";
 import { x } from "./x/manifest.ts";
 
@@ -15,7 +14,7 @@ import { x } from "./x/manifest.ts";
  * everything outward to its end, src/approvals/approvals.ts `untrustedCall`); in an agent, the scout profile
  * (`SCOUT_REFUSES`, src/agents/agents.ts), so a chat with one can't also reach the machine or private data.
  */
-const ALL: readonly Plugin[] = [hn, x, reddit];
+const ALL: readonly Plugin[] = [hn, x];
 
 const ID = /^[a-z][a-z0-9]{0,15}$/;
 

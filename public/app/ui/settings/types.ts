@@ -52,7 +52,6 @@ export type Plugin = {
 	label: string;
 	summary: string;
 	tagline: string | null;
-	draftOnly: boolean;
 	auth: "none" | "oauth2" | "api-key" | string;
 	supported: boolean;
 	added: boolean;

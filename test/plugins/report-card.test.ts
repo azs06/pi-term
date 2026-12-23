@@ -90,8 +90,8 @@ describe("a scout's answer to Main", () => {
 			ref,
 			agentId: scout.id,
 			answers: true,
-			// Every integration the Scout has (Reddit's too), and nothing else.
-			hosts: ["news.ycombinator.com", "reddit.com", "www.reddit.com", "old.reddit.com"],
+			// The sites of the integrations the Scout has (X isn't set up here), and nothing else.
+			hosts: ["news.ycombinator.com"],
 			sources: [
 				{ source: "Hacker News", title: "Ask HN: The Arc Effect", figure: "25 points", url: "https://news.ycombinator.com/item?id=121003" },
 				// Cited by its title; its chip goes to its discussion on HN, not to the site it links.

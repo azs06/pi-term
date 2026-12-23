@@ -75,7 +75,7 @@ export type AuthSpec =
 			readonly clientAuth: "basic" | "body";
 			/** Write scopes are asked for only once the user turns writes on. */
 			readonly scopes: { readonly read: readonly string[]; readonly write: readonly string[] };
-			/** Extra authorize parameters (Reddit's `duration: "permanent"`). */
+			/** Extra authorize parameters (a provider's `duration: "permanent"`). */
 			readonly extraAuthorize?: Readonly<Record<string, string>>;
 			/** Refresh tokens are single-use (X's): the previous access token is kept until it expires. */
 			readonly rotatingRefresh: boolean;

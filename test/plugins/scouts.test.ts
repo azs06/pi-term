@@ -11,13 +11,17 @@ import { scoutBrief, TELL_MAIN } from "../../src/agents/scouts.ts";
 import { mergeSystemMessages } from "../../src/memory/extension.ts";
 import { hn } from "../../src/plugins/hn/manifest.ts";
 import type { AuthSpec, Plugin } from "../../src/plugins/types.ts";
+import { x } from "../../src/plugins/x/manifest.ts";
 import { addAllPlugins, addPlugins, API, fakePlugin, useBy } from "./fake.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
 const model = { provider: "faux", modelId: "chat" };
 
-/** The deps: this build's plugins, or `plugins` with `fetch` and an encryption key (a sign-in). */
+/** A second integration that needs no sign-in, beside Hacker News: a scout with more than one. */
+const wiki = fakePlugin({ kind: "none" }, { id: "wiki", displayName: "Wiki", summary: "pages to read", tools: [{ ...fakePlugin().tools.find((tool) => tool.name === "fake_items")!, name: "wiki_items" }], watches: [] });
+
+/** The deps: this build's plugins and `wiki`, or `plugins` with `fetch` and an encryption key (a sign-in). */
 function deps(more: { plugins?: readonly Plugin[]; fetch?: typeof fetch } = {}) {
 	setAgentDepsFactory(() => {
 		const models = createModels();
@@ -28,7 +32,8 @@ function deps(more: { plugins?: readonly Plugin[]; fetch?: typeof fetch } = {}) 
 			model,
 			jobModel: { provider: "cheap", modelId: "small" },
 			pluginFetch: more.fetch ?? ((async () => Response.json({})) as unknown as typeof fetch),
-			...(more.plugins === undefined ? {} : { plugins: more.plugins, connectorsKey: "test scouts key" }),
+			plugins: more.plugins ?? [hn, x, wiki],
+			...(more.plugins === undefined ? {} : { connectorsKey: "test scouts key" }),
 		};
 	});
 }
@@ -103,25 +108,25 @@ describe("asking by integration", () => {
 		await addPlugins(stub, "hn");
 		await useBy(stub, "shared", "hn");
 		const seen = await ask(stub, [
-			{ action: "message", integration: "reddit", text: "Draft a reply to this post: …" },
+			{ action: "message", integration: "wiki", text: "Read this page: …" },
 			{ action: "message", integration: "hn", text: "Top stories?" },
 		]);
 		// Only the added one is named; one not added is as if there were none, and nothing is made for it.
 		expect(seen.main[0]).toContain("Integrations: Hacker News (hn).");
-		expect(seen.main[0]).not.toContain("Reddit");
-		expect(seen.results[0]).toContain("There is no integration reddit: hn.");
+		expect(seen.main[0]).not.toContain("Wiki");
+		expect(seen.results[0]).toContain("There is no integration wiki: hn.");
 		const [scout, ...others] = await agents(stub);
 		expect(others).toEqual([]);
 		expect(scout).toMatchObject({ name: "Scout", extensions: ["web", "hn"] });
 		// Added and given to the Scout: it joins it. Removed: it leaves it, and the Scout stays held as one.
-		await addPlugins(stub, "reddit");
+		await addPlugins(stub, "wiki");
 		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "hn"]);
-		await useBy(stub, "shared", "reddit");
-		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "hn", "reddit"]);
+		await useBy(stub, "shared", "wiki");
+		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "hn", "wiki"]);
 		expect((await call(stub, "/plugins/hn/remove", "POST")).status).toBe(200);
-		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "reddit"]);
-		expect((await call(stub, `/agents/${scout.id}`, "PATCH", { extensions: ["web", "reddit", "coding-tools"] })).status).toBe(400);
-		expect((await ask(stub, [{ action: "message", integration: "hn", text: "Top stories now?" }])).results[0]).toContain("There is no integration hn: reddit.");
+		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "wiki"]);
+		expect((await call(stub, `/agents/${scout.id}`, "PATCH", { extensions: ["web", "wiki", "coding-tools"] })).status).toBe(400);
+		expect((await ask(stub, [{ action: "message", integration: "hn", text: "Top stories now?" }])).results[0]).toContain("There is no integration hn: wiki.");
 	});
 
 	it("makes the shared Scout the first time, with pi-term's brief and limits, and delivers Main's words in the same turn with the request for the answer back", { timeout: 60_000 }, async () => {
@@ -132,10 +137,10 @@ describe("asking by integration", () => {
 		const [scout, ...others] = await agents(stub);
 		expect(others).toEqual([]);
 		// Every integration set up (X isn't signed in here), and the web; the defaults; no USER.md; no brief from Main.
-		expect(scout).toMatchObject({ name: "Scout", avatar: "🔭", extensions: ["web", "hn", "reddit"], shareUserMd: false, dailyUsd: 0.5, runsPerDay: 24, brief: "" });
+		expect(scout).toMatchObject({ name: "Scout", avatar: "🔭", extensions: ["web", "hn", "wiki"], shareUserMd: false, dailyUsd: 0.5, runsPerDay: 24, brief: "" });
 		expect(scout.briefAskedAt).toBeUndefined();
 		expect(scout.fixedBrief).toContain("- Hacker News: top stories, items with their comments, and search.");
-		expect(scout.fixedBrief).toContain("- Reddit: draft replies");
+		expect(scout.fixedBrief).toContain("- Wiki: pages to read.");
 		expect(scout.fixedBrief).toContain("send it to Main with agent_report tellMain");
 		// Asked in Main's turn, which ends with the step; Main wrote no brief and was asked for none.
 		expect(seen.results[0]).toContain("Asked Scout: Find HN posts about Rust from this week. Its answer comes in here as its message after your turn");
@@ -149,11 +154,11 @@ describe("asking by integration", () => {
 
 		// The next request goes to the same Scout, and its brief is pi-term's alone.
 		const again = await ask(stub, [
-			{ action: "message", integration: "reddit", text: "Draft a reply to this post: …" },
+			{ action: "message", integration: "wiki", text: "Read this page: …" },
 			{ action: "set_brief", agentId: scout.id, brief: "The user likes Rust." },
 		]);
 		expect((await agents(stub)).map((each) => each.id)).toEqual([scout.id]);
-		expect(again.results[0]).toContain("Asked Scout: Draft a reply");
+		expect(again.results[0]).toContain("Asked Scout: Read this page");
 		expect(again.results[1]).toContain("Scout's brief is PiTerm's");
 		expect((await call(stub, `/agents/${scout.id}/brief`, "POST", {})).status).toBe(409);
 		expect((await call(stub, `/agents/${scout.id}`)).body.brief).toBe("");
@@ -171,7 +176,7 @@ describe("asking by integration", () => {
 		const seen = await ask(stub, [{ action: "message", integration: "hn", text: "Top stories now?" }]);
 		const made = (await agents(stub)).find((each) => each.id !== mine.body.id)!;
 		expect(made.id).not.toBe(first.id);
-		expect(made).toMatchObject({ name: "Scout 2", extensions: ["web", "hn", "reddit"] });
+		expect(made).toMatchObject({ name: "Scout 2", extensions: ["web", "hn", "wiki"] });
 		expect(seen.results[0]).toContain("Asked Scout 2:");
 		expect(await chatOf(stub, mine.body.conversationId)).not.toContain("Top stories now?");
 	});
@@ -180,7 +185,7 @@ describe("asking by integration", () => {
 		const stub = agent("scouts-unset");
 		await addAllPlugins(stub, "shared");
 		const seen = await ask(stub, [{ action: "message", integration: "x", text: "Any new mentions?" }, { action: "message", integration: "nope", text: "?" }, { action: "message", integration: "hn", agentId: "a1234", text: "?" }]);
-		expect(seen.main[0]).toContain("Integrations: Hacker News (hn), X (x, not set up), Reddit (reddit).");
+		expect(seen.main[0]).toContain("Integrations: Hacker News (hn), X (x, not set up), Wiki (wiki).");
 		expect(seen.main[0]).toContain("[Set up <label>](#settings/connectors/<id>)");
 		expect(seen.results[0]).toContain("X isn't set up, so nothing was sent. Tell the user it needs a one-time setup, with this link: [Set up X](#settings/connectors/x)");
 		expect(seen.results[1]).toContain("There is no integration nope");
@@ -195,15 +200,15 @@ describe("which agent an integration's requests go to", () => {
 		await addAllPlugins(stub, "shared");
 		await ask(stub, [{ action: "message", integration: "hn", text: "First question" }]);
 		const [scout] = await agents(stub);
-		expect(scout.extensions).toEqual(["web", "hn", "reddit"]);
+		expect(scout.extensions).toEqual(["web", "hn", "wiki"]);
 		const moved = await call(stub, "/plugins/hn/use", "PUT", { use: "main" });
 		expect(moved.status).toBe(200);
 		expect(moved.body.plugin.usedBy).toEqual({ use: "main", agent: null });
-		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "reddit"]);
-		expect((await call(stub, `/agents/${scout.id}`, "PATCH", { extensions: ["web", "reddit", "coding-tools"] })).status).toBe(400);
+		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "wiki"]);
+		expect((await call(stub, `/agents/${scout.id}`, "PATCH", { extensions: ["web", "wiki", "coding-tools"] })).status).toBe(400);
 		const seen = await ask(stub, [{ action: "message", integration: "hn", text: "Second question" }]);
 		expect(seen.results[0]).toContain("Hacker News is yours to use directly");
-		expect(seen.main[0]).toContain("X and Reddit go to scouts, so you don't hold their tools: for a request that needs one, `agents message {integration, text}`");
+		expect(seen.main[0]).toContain("X and Wiki go to scouts, so you don't hold their tools: for a request that needs one, `agents message {integration, text}`");
 		expect(seen.main[0]).toContain("Use the other through its tools.");
 		expect(await chatOf(stub, scout.conversationId)).not.toContain("Second question");
 	});
@@ -223,7 +228,7 @@ describe("which agent an integration's requests go to", () => {
 		const moved = await call(stub, "/plugins/hn/use", "PUT", { use: "own" });
 		expect(moved.status).toBe(200);
 		expect(moved.body.plugin.usedBy).toEqual({ use: "own", agent: null });
-		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "reddit"]);
+		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "wiki"]);
 		const seen = await ask(stub, [{ action: "message", integration: "hn", text: "Second question" }]);
 		const own = (await agents(stub)).find((each) => each.name === "Hacker News scout")!;
 		expect(own).toMatchObject({ avatar: "HN", extensions: ["web", "hn"], shareUserMd: false });
@@ -234,7 +239,7 @@ describe("which agent an integration's requests go to", () => {
 		expect(await chatOf(stub, reader.body.conversationId)).not.toContain("question");
 
 		// With its last integration gone, the Scout is still held as a scout: what it read stays in its history.
-		expect((await call(stub, "/plugins/reddit/use", "PUT", { use: "own" })).status).toBe(200);
+		expect((await call(stub, "/plugins/wiki/use", "PUT", { use: "own" })).status).toBe(200);
 		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web"]);
 		const widened = await call(stub, `/agents/${scout.id}`, "PATCH", { extensions: ["web", "coding-tools"] });
 		expect(widened.status).toBe(400);
@@ -262,7 +267,7 @@ describe("which agent an integration's requests go to", () => {
 		expect(moved.status).toBe(409);
 		expect(moved.body.error).toContain("Scout: its schedule watches hn");
 		expect(await usedBy(stub, "hn")).toMatchObject({ use: "shared" });
-		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "hn", "reddit"]);
+		expect((await call(stub, `/agents/${scout.id}`)).body.extensions).toEqual(["web", "hn", "wiki"]);
 	});
 
 	it("goes where Settings says once the agent is ready: moved while the Scout was being made, to the integration's own", { timeout: 60_000 }, async () => {
@@ -311,8 +316,8 @@ describe("which agent an integration's requests go to", () => {
 			instance.applyAgent = async () => {
 				throw new Error("configure failed");
 			};
-			// Reddit moves to its own agent behind Settings' back, and the Scout's edit is stored but not configured.
-			instance.ctx.storage.kv.put("integration-use:reddit", "own");
+			// Wiki moves to its own agent behind Settings' back, and the Scout's edit is stored but not configured.
+			instance.ctx.storage.kv.put("integration-use:wiki", "own");
 			await instance.syncScout().catch(() => {});
 			instance.applyAgent = apply;
 			const record = instance.agents.get(scout.id);
