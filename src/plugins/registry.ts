@@ -47,6 +47,8 @@ export function checkPlugin(plugin: Plugin, reserved: { readonly extensions?: It
 		if (names.has(tool.name)) return `tool ${tool.name} is declared twice`;
 		if (builtIn.has(tool.name)) return `tool ${tool.name} is a built-in tool's name`;
 		names.add(tool.name);
+		// A scope signing in never asks for would leave the tool refused for good.
+		if (tool.needs !== undefined && !(plugin.auth.kind === "oauth2" && tool.needs.scopes.every((scope) => plugin.auth.kind === "oauth2" && plugin.auth.scopes.read.includes(scope)))) return `tool ${tool.name} needs a scope that signing in doesn't ask for (auth.scopes.read)`;
 		if (tool.effect !== "read" && tool.effect !== "write") return `tool ${tool.name} must say whether it reads or writes (effect)`;
 		if (tool.effect === "write" && tool.approval === undefined) return `write tool ${tool.name} needs its approval card (approval)`;
 		if (tool.writes !== undefined && !(Number.isInteger(tool.writes) && tool.writes >= 1)) return `tool ${tool.name}: writes must be a whole number of at least 1`;

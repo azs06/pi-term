@@ -2030,7 +2030,7 @@ export class AgentDO extends DurableObject<Env> {
 				// A write is held to the sign-in its card was approved under, until it is sent.
 				signIn: (plugin) => {
 					const record = grants.record(plugin);
-					return record.connected ? { generation: record.generation, ...(record.account?.id && { id: record.account.id }), ...(record.account?.handle && { handle: record.account.handle }), ...(record.writes && { writes: true }) } : undefined;
+					return record.connected ? { generation: record.generation, ...(record.account?.id && { id: record.account.id }), ...(record.account?.handle && { handle: record.account.handle }), ...(record.writes && { writes: true }), ...(record.scopes && { scopes: record.scopes }) } : undefined;
 				},
 				// Only a card the user approved (or a late approval's rerun) answers for a task: one asked and not answered never does.
 				approvedAs: (taskId) => {

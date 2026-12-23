@@ -28,6 +28,8 @@ export type GrantRecord = {
 	readonly signInNeeded?: boolean;
 	/** The sign-in asked for the write scopes too. */
 	readonly writes?: boolean;
+	/** The scopes the sign-in asked for; unset for one from before they were kept. */
+	readonly scopes?: readonly string[];
 	/** What `status` said last, when it wasn't ok, or gave a sunset. */
 	readonly problem?: { readonly reason?: string; readonly sunset?: string };
 };
@@ -39,7 +41,7 @@ type StoredSecrets = { readonly set: readonly string[]; readonly sealed: Sealed 
  * A sign-in the user started, kept sealed until their browser comes back. `client`: a hash of the app's keys it was
  * started with, so one that comes back after they were changed isn't kept under the new ones.
  */
-export type PendingPluginSignIn = { readonly plugin: string; readonly verifier: string; readonly redirectUri: string; readonly generation: number; readonly writes: boolean; readonly client?: string };
+export type PendingPluginSignIn = { readonly plugin: string; readonly verifier: string; readonly redirectUri: string; readonly generation: number; readonly writes: boolean; readonly scopes?: readonly string[]; readonly client?: string };
 
 /** How long a sign-in may take, from leaving the app to coming back. */
 export const PLUGIN_SIGN_IN_MS = 15 * 60_000;
@@ -197,8 +199,9 @@ export class PluginGrants {
 		const client = await this.client(plugin);
 		const state = randomToken();
 		const verifier = randomToken();
-		await this.pending.put(state, { plugin: plugin.id, verifier, redirectUri, generation: this.record(plugin).generation, writes, client: await clientHash(client) } satisfies PendingPluginSignIn, this.now());
-		const scope = [...auth.scopes.read, ...(writes ? auth.scopes.write : [])].join(" ");
+		const scopes = [...auth.scopes.read, ...(writes ? auth.scopes.write : [])];
+		await this.pending.put(state, { plugin: plugin.id, verifier, redirectUri, generation: this.record(plugin).generation, writes, scopes, client: await clientHash(client) } satisfies PendingPluginSignIn, this.now());
+		const scope = scopes.join(" ");
 		const page = new URL(await authorizeUrl(auth.authorizeUrl, client.clientId, redirectUri, state, verifier, { ...(scope && { scope }), ...auth.extraAuthorize }));
 		if (!auth.pkce) {
 			page.searchParams.delete("code_challenge");
@@ -230,7 +233,7 @@ export class PluginGrants {
 			const sealed = await this.vault.seal(`plugin:${plugin.id}`, tokens);
 			if (this.record(plugin).generation !== pending.generation) throw new Error(`${plugin.displayName} was signed in or out meanwhile: start again`);
 			this.deps.kv.put(`plugin:${plugin.id}:secret`, sealed);
-			return this.change(plugin, (record) => ({ generation: record.generation + 1, connected: true, at: this.now(), writes: pending.writes, ...(account && { account }), ...(problem && { problem }) }));
+			return this.change(plugin, (record) => ({ generation: record.generation + 1, connected: true, at: this.now(), writes: pending.writes, ...(pending.scopes && { scopes: pending.scopes }), ...(account && { account }), ...(problem && { problem }) }));
 		});
 	}
 
