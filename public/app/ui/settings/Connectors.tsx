@@ -4,13 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
-import { Icon } from "../common/Icon.tsx";
 import { PLUS_ICON } from "../common/icons.ts";
 import { connectorsOpen, handoff } from "./boot.ts";
 import { CopyRow } from "./CopyRow.tsx";
 import { type Connector, type ConnectorDependents, type ConnectorNote, type ConnectorTool, connectorsQuery, suggestedName } from "./types.ts";
 import { connectorAccessLines } from "../../state.js";
 import { Dialog } from "../common/Dialog.tsx";
+import { RowTile } from "./RowTile.tsx";
 
 const TOKEN_NOTE = "Leave it empty to sign in instead, where the server offers that. A token is encrypted before it is stored, and never shown again.";
 const ENCRYPTION_COMMAND = "openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY";
@@ -219,6 +219,7 @@ function ConnectorRow({ server, others, act, failed }: { server: Connector; othe
 	return (
 		<li className="connector">
 			<div className="setting">
+				<RowTile letter={server.name} />
 				<span className="setting-text" title={server.url}>
 					<span>{server.name}</span>
 					<small className={server.signInNeeded && !server.signedOut ? "connector-expired" : ""}>{facts}</small>
@@ -367,9 +368,7 @@ function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
 	return (
 		<details id="connector-add" className="connector-add settings-card" ref={add}>
 			<summary>
-				<span className="setting-icon-tile setting-icon-add" aria-hidden="true">
-					<Icon path={PLUS_ICON} size={18} />
-				</span>
+				<RowTile icon={PLUS_ICON} add />
 				Connect a server
 			</summary>
 			<form id="connector-form" className="connector-form" noValidate ref={form} onSubmit={send}>

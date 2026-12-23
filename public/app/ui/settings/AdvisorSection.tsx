@@ -4,6 +4,8 @@ import { toast } from "../../lib/toast.ts";
 import { viaWords } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { type AdvisorModelAnswer, type AdvisorModelRef, advisorModelQuery } from "./types.ts";
+import { BRAIN_ICON } from "../common/icons.ts";
+import { RowTile } from "./RowTile.tsx";
 
 export const modelKey = (ref: AdvisorModelRef | null): string => (ref ? `${ref.provider}/${ref.modelId}` : "");
 
@@ -92,6 +94,7 @@ export function AdvisorSection({ open }: { open: boolean }) {
 			</h2>
 			<div className="settings-card">
 				<div className="setting setting-select">
+					<RowTile icon={BRAIN_ICON} />
 					<span className="setting-text">
 						<label htmlFor="advisor-model">Advisor model</label>
 						<small className={unavailable ? "setting-blocked" : undefined}>{help}</small>

@@ -6,6 +6,7 @@ import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
 import { BRANCH_ICON, CLOSE_ICON, GITHUB_ICON, LOCK_ICON, PLUS_ICON, REPO_ICON, SHIELD_ICON, TAG_ICON, TRASH_ICON, UPLOAD_ICON } from "../common/icons.ts";
 import { type BranchRules, branchRulesQuery, type CiRepository, ciReposQuery, DEFAULT_GIT_POLICY, type GitPolicy, gitPolicyQuery, type Grant, grantsQuery, patternList } from "./types.ts";
+import { RowTile } from "./RowTile.tsx";
 
 /** Built-in default protected branch patterns (matches src/github/git-proxy.ts DEFAULT_PROTECTED). */
 const BUILTIN_DEFAULTS = ["main", "master", "dev", "develop", "release/*"];
@@ -101,9 +102,7 @@ function SecurityAndApprovals({
 			<p className="sheet-note">Control which Git actions agents run automatically and which require approval.</p>
 			<div className="settings-card">
 				<label className="setting">
-					<span className="setting-icon-tile" data-online={policy.autoGithubPush ? "true" : undefined} aria-hidden="true">
-						<Icon path={GITHUB_ICON} size={18} />
-					</span>
+					<RowTile icon={GITHUB_ICON} />
 					<span className="setting-text">
 						<span>Auto-allow GitHub pushes</span>
 						<small>Push to non-protected GitHub branches and open pull requests without asking.</small>
@@ -119,9 +118,7 @@ function SecurityAndApprovals({
 					/>
 				</label>
 				<label id="grant-push" className="setting">
-					<span className="setting-icon-tile" data-online={push ? "true" : undefined} aria-hidden="true">
-						<Icon path={UPLOAD_ICON} size={18} />
-					</span>
+					<RowTile icon={UPLOAD_ICON} />
 					<span className="setting-text">
 						<span>Plain pushes to other remotes</span>
 						<small id="grant-push-since">
@@ -141,9 +138,7 @@ function SecurityAndApprovals({
 					/>
 				</label>
 				<label className="setting">
-					<span className="setting-icon-tile" data-online={policy.allowTags ? "true" : undefined} aria-hidden="true">
-						<Icon path={TAG_ICON} size={18} />
-					</span>
+					<RowTile icon={TAG_ICON} />
 					<span className="setting-text">
 						<span>Allow tag pushes</span>
 						<small>Let agents push Git tags (refs/tags/*) through the GitHub proxy.</small>
@@ -159,9 +154,7 @@ function SecurityAndApprovals({
 					/>
 				</label>
 				<label className="setting">
-					<span className="setting-icon-tile" data-online={policy.allowDeletes ? "true" : undefined} aria-hidden="true">
-						<Icon path={TRASH_ICON} size={18} />
-					</span>
+					<RowTile icon={TRASH_ICON} />
 					<span className="setting-text">
 						<span>Allow branch deletes</span>
 						<small>Let agents delete non-protected branches on GitHub.</small>
@@ -177,20 +170,16 @@ function SecurityAndApprovals({
 					/>
 				</label>
 				<div className="setting">
-					<span className="setting-icon-tile" aria-hidden="true">
-						<Icon path={LOCK_ICON} size={18} />
-					</span>
+					<RowTile icon={LOCK_ICON} />
 					<span className="setting-text">
 						<span>Force pushes</span>
 						<small>Force pushes always require explicit approval before running.</small>
 					</span>
-					<span className="setting-policy-pill">Always ask</span>
+					<span className="setting-pill">Always ask</span>
 				</div>
 				{others.map((grant) => (
 					<div key={grant.kind} className="setting">
-						<span className="setting-icon-tile" data-online="true" aria-hidden="true">
-							<Icon path={SHIELD_ICON} size={18} />
-						</span>
+						<RowTile icon={SHIELD_ICON} />
 						<span className="setting-text">
 							<span>{grant.label ?? grant.kind}</span>
 							<small>{`Pre-approved since ${formatDate(grant.at)}.`}</small>
@@ -300,9 +289,7 @@ function ProtectedBranches({
 			<p className="sheet-note">Block direct pushes to protected branch patterns across all repositories or customize per repo.</p>
 			<div className="settings-card">
 				<label className="setting">
-					<span className="setting-icon-tile" data-online={policy.protectDefaultBranch ? "true" : undefined} aria-hidden="true">
-						<Icon path={BRANCH_ICON} size={18} />
-					</span>
+					<RowTile icon={BRANCH_ICON} />
 					<span className="setting-text">
 						<span>Protect default branch</span>
 						<small>Always block pushes to each repository's default branch regardless of pattern lists.</small>
@@ -318,6 +305,7 @@ function ProtectedBranches({
 					/>
 				</label>
 				<div className="setting branch-defaults-row">
+					<RowTile icon={SHIELD_ICON} />
 					<span className="setting-text">
 						<span className="branch-defaults-head">
 							<span>Default patterns</span>
@@ -383,9 +371,7 @@ function ProtectedBranches({
 				}}
 			>
 				<summary>
-					<span className="setting-icon-tile setting-icon-add" aria-hidden="true">
-						<Icon path={PLUS_ICON} size={18} />
-					</span>
+					<RowTile icon={PLUS_ICON} add />
 					Add repository override
 				</summary>
 				<form id="branch-rules-form" className="connector-form" noValidate ref={form} onSubmit={submit}>
@@ -492,9 +478,7 @@ function CiAccess({ open }: { open: boolean }) {
 			<div id="ci-repos-list" className="settings-card">
 				{repos.length === 0 ? (
 					<div className="setting">
-						<span className="setting-icon-tile" aria-hidden="true">
-							<Icon path={REPO_ICON} size={18} />
-						</span>
+						<RowTile icon={REPO_ICON} />
 						<span className="setting-text">
 							<span>No repositories approved yet</span>
 							<small>Agents will ask before reading workflows or CI logs for a repository.</small>
@@ -506,9 +490,7 @@ function CiAccess({ open }: { open: boolean }) {
 						const meta = [wfCount > 0 ? `${wfCount} workflow${wfCount === 1 ? "" : "s"}` : "", `Approved ${formatDate(entry.at)}`].filter(Boolean).join(" · ");
 						return (
 							<div key={entry.repo} className="setting">
-								<span className="setting-icon-tile" data-online="true" aria-hidden="true">
-									<Icon path={REPO_ICON} size={18} />
-								</span>
+								<RowTile icon={REPO_ICON} />
 								<span className="setting-text">
 									<span className="branch-rule-repo">{entry.repo}</span>
 									<small>{meta}</small>

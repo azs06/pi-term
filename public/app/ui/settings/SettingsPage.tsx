@@ -13,7 +13,7 @@ import { askToConfirm } from "../common/confirm.ts";
 import { LEGEND, pausedMeans, STATE_TONE, STATE_WORDS } from "../common/dots.ts";
 import { useMainName } from "../agents/main.ts";
 import { Icon, StatusDot } from "../common/Icon.tsx";
-import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
+import { BRANCH_ICON, CHEVRON_RIGHT_ICON, LOCK_ICON, MOON_ICON, PLUG_ICON, SKILLS_ICON, SUN_ICON } from "../common/icons.ts";
 import { AlertsRow } from "../pages/AlertsSection.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { ExperimentalRow } from "../sidebar/Experimental.tsx";
@@ -27,6 +27,7 @@ import { DeploySection } from "./Deploys.tsx";
 import { MachinesSection } from "./Machines.tsx";
 import { DevicesSection } from "./Devices.tsx";
 import { IntegrationPage, IntegrationsGroup, IntegrationsProvider, reloadIntegrations } from "./Integrations.tsx";
+import { RowTile } from "./RowTile.tsx";
 import { SkillsSection } from "./SkillsSection.tsx";
 import { connectorsQuery, type IntegrationNotice, pluginsQuery, skillsQuery } from "./types.ts";
 import { useSettingsAt } from "./where.ts";
@@ -43,7 +44,7 @@ const THEME_OPTIONS: [Theme, string][] = [
 	["light", "Light"],
 	["dark", "Dark"],
 ];
-const CHEVRON = <Icon path={CHEVRON_RIGHT_ICON} size={16} />;
+const CHEVRON = <Icon path={CHEVRON_RIGHT_ICON} size={16} className="icon setting-chevron" />;
 
 const focusSoon = (find: () => HTMLElement | null | undefined) => requestAnimationFrame(() => find()?.focus({ preventScroll: true }));
 const heading = () => document.getElementById("view-title");
@@ -177,6 +178,7 @@ export function SettingsPage() {
 							</h2>
 							<div className="settings-card">
 								<div className="setting theme-setting">
+									<RowTile icon={theme === "dark" ? MOON_ICON : SUN_ICON} />
 									<span className="setting-text" aria-hidden="true">
 										<span>Theme</span>
 										<small>
@@ -208,6 +210,7 @@ export function SettingsPage() {
 								</h2>
 								<div id="settings-agent" className="settings-card">
 									<button type="button" className="setting setting-link" data-page="skills" onClick={() => goTo(settingsHash("skills"))}>
+										<RowTile icon={SKILLS_ICON} />
 										<span className="setting-text">Skills</span>
 										<span id="settings-skills-count" className="setting-value">
 											{skillCount > 0 ? String(skillCount) : ""}
@@ -215,6 +218,7 @@ export function SettingsPage() {
 										{CHEVRON}
 									</button>
 									<button type="button" className="setting setting-link" data-page="connectors" onClick={() => goTo(settingsHash("connectors"))}>
+										<RowTile icon={PLUG_ICON} />
 										<span className="setting-text">Connectors</span>
 										<span id="settings-connectors-count" className="setting-value">
 											{count > 0 ? String(count) : ""}
@@ -222,10 +226,12 @@ export function SettingsPage() {
 										{CHEVRON}
 									</button>
 									<button type="button" className="setting setting-link" data-page="approvals" onClick={() => goTo(settingsHash("approvals"))}>
+										<RowTile icon={BRANCH_ICON} />
 										<span className="setting-text">Git</span>
 										{CHEVRON}
 									</button>
 									<button type="button" id="settings-token-row" className="setting setting-link" data-page="token" hidden={!hasToken} onClick={() => goTo(settingsHash("token"))}>
+										<RowTile icon={LOCK_ICON} />
 										<span className="setting-text">Access token</span>
 										<span className="setting-value">Saved</span>
 										{CHEVRON}
@@ -242,6 +248,7 @@ export function SettingsPage() {
 							</h2>
 							<div className="settings-card">
 								<div className="setting">
+									<RowTile icon={LOCK_ICON} />
 									<span className="setting-text">
 										<span>Access token</span>
 										<small>Saved in this browser. Forgetting signs you out.</small>

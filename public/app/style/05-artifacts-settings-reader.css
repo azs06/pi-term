@@ -158,8 +158,11 @@ a.side-row > * {
 	color: var(--color-text);
 	margin: 0 0 var(--space-3);
 }
+.settings-head:has(+ .sheet-note) {
+	margin-bottom: var(--space-1);
+}
 .settings-head + .sheet-note {
-	margin-top: calc(-1 * var(--space-1));
+	padding-bottom: var(--space-3);
 }
 .settings-card {
 	margin: 0;
@@ -228,6 +231,8 @@ a.side-row > * {
 	background: var(--color-fill);
 	border: 1px solid var(--color-border-faint);
 	color: var(--color-text-muted);
+	font: var(--type-title-3);
+	line-height: 1;
 	transition:
 		background-color var(--duration-fast) var(--ease-standard),
 		border-color var(--duration-fast) var(--ease-standard),
@@ -249,6 +254,24 @@ a.side-row > * {
 		border-color: var(--color-border-hover);
 		color: var(--color-text);
 	}
+}
+/* A row's fixed state in a word; -ask when it waits for you (the row itself is the button) */
+.setting-pill {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	padding: var(--space-0-5) var(--space-2);
+	border-radius: var(--radius-full);
+	background: var(--color-fill);
+	border: 1px solid var(--color-border-subtle);
+	color: var(--color-text-muted);
+	font: var(--type-label-xs);
+	white-space: nowrap;
+}
+.setting-pill-ask {
+	background: var(--color-accent-bg);
+	border-color: var(--color-accent-border);
+	color: var(--color-accent);
 }
 .setting-live-pill {
 	display: inline-flex;
@@ -362,13 +385,17 @@ a.side-row > * {
 	color: var(--color-text);
 	background: var(--color-tint-subtle);
 }
+/* On a phone the control takes a line of its own under the row's tile and words */
 .theme-setting,
 .setting-select {
-	flex-direction: column;
-	align-items: stretch;
+	flex-wrap: wrap;
+}
+:is(.theme-setting, .setting-select) > .setting-text {
+	flex-basis: calc(100% - var(--size-36) - var(--space-3));
 }
 .setting-select > select {
 	font: var(--type-body);
+	flex: 1 1 100%;
 	min-width: 0;
 	max-width: 100%;
 	padding: var(--space-1-5) var(--space-8) var(--space-1-5) var(--space-3);
@@ -379,8 +406,10 @@ label.setting {
 @media (min-width: 720px) {
 	.theme-setting,
 	.setting-select {
-		flex-direction: row;
-		align-items: center;
+		flex-wrap: nowrap;
+	}
+	:is(.theme-setting, .setting-select) > .setting-text {
+		flex-basis: 0;
 	}
 	.setting-select > select {
 		flex: none;
@@ -412,15 +441,6 @@ label.setting {
 .connector > .setting {
 	min-height: var(--size-52);
 	padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-}
-@media (max-width: 480px) {
-	.connector > .setting {
-		flex-wrap: wrap;
-		gap: var(--space-2);
-	}
-	.connector > .setting > .setting-text {
-		flex-basis: 100%;
-	}
 }
 .connector > .sheet-note {
 	padding: 0 var(--space-3) var(--space-3);
@@ -573,38 +593,11 @@ label.setting {
 	min-height: var(--size-52);
 	padding: var(--space-2) var(--space-3);
 }
-.integration-row .setting-text small {
-	white-space: normal;
-}
-.integration-tile {
-	flex: none;
-	display: inline-grid;
-	place-items: center;
-	width: var(--size-36);
-	height: var(--size-36);
-	border-radius: var(--radius-md);
-	border: 1px solid var(--color-border-faint);
-	font: var(--type-title-3);
-	line-height: 1;
-	color: var(--color-text);
-	background: var(--color-fill);
-}
-.integration-head .integration-tile {
+.integration-head .setting-icon-tile {
 	width: var(--size-40);
 	height: var(--size-40);
 	border-radius: var(--radius-lg);
 	font-size: var(--font-size-16);
-}
-.integration-setup {
-	font: var(--type-label-sm);
-	line-height: 1;
-	flex: none;
-	padding: var(--space-1-5) var(--space-3);
-	background: var(--color-surface);
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-full);
-	box-shadow: var(--shadow-1);
-	color: var(--color-text);
 }
 .setting-value.integration-fault {
 	color: var(--color-danger);
@@ -843,18 +836,6 @@ a.integration-out:hover {
 }
 .git-settings > section {
 	min-width: 0;
-}
-.setting-policy-pill {
-	display: inline-flex;
-	align-items: center;
-	flex: none;
-	padding: var(--space-0-5) var(--space-2);
-	border-radius: var(--radius-full);
-	background: var(--color-fill);
-	border: 1px solid var(--color-border-subtle);
-	color: var(--color-text-muted);
-	font: var(--type-label-xs);
-	white-space: nowrap;
 }
 .branch-defaults-row {
 	align-items: flex-start;

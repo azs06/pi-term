@@ -660,6 +660,8 @@ a.setup-chip:hover {
 }
 .integration-add {
 	flex: none;
+	/* Its + sits where the other rows' chevrons do */
+	margin-right: calc((18px - var(--control-h-md)) / 2);
 	min-width: var(--control-h-md);
 	min-height: var(--control-h-md);
 	border: 1px solid transparent;

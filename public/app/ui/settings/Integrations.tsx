@@ -10,6 +10,7 @@ import { handoff, integrationsOpen } from "./boot.ts";
 import { signIn } from "./Connectors.tsx";
 import { CopyRow } from "./CopyRow.tsx";
 import { type IntegrationNotice, type Plugin, type PluginField, type PluginsAnswer, type PluginTool, patternList } from "./types.ts";
+import { RowTile } from "./RowTile.tsx";
 
 /** How a tool may run, in the user's words: a read runs unasked unless set to ask; a write always asks. */
 const TOOL_SETTING_WORDS: Record<string, string> = { auto: "Runs unasked", ask: "Asks first", off: "Off" };
@@ -87,14 +88,6 @@ export function IntegrationsGroup() {
 	);
 }
 
-function Tile({ plugin }: { plugin: Plugin }) {
-	return (
-		<span className="integration-tile" data-plugin={plugin.id} aria-hidden="true">
-			{plugin.label.slice(0, 1)}
-		</span>
-	);
-}
-
 function Status({ plugin }: { plugin: Plugin }) {
 	if (!plugin.added) return <span className="setting-value">Not added</span>;
 	if (plugin.draftOnly) return <span className="setting-value">Drafts only</span>;
@@ -102,7 +95,7 @@ function Status({ plugin }: { plugin: Plugin }) {
 	if (!plugin.supported) return <span className="setting-value">Not available</span>;
 	if (plugin.signInNeeded) return <span className="setting-value integration-fault">Sign in again</span>;
 	if (plugin.connected) return <span className="setting-value">{plugin.account?.handle ?? "Connected"}</span>;
-	return <span className="integration-setup">Set up</span>;
+	return <span className="setting-pill setting-pill-ask">Set up</span>;
 }
 
 function IntegrationRow({ plugin }: { plugin: Plugin }) {
@@ -111,13 +104,13 @@ function IntegrationRow({ plugin }: { plugin: Plugin }) {
 	return (
 		<li className={plugin.added ? undefined : "integration-unadded"}>
 			<button type="button" className="setting setting-link integration-row" data-plugin={plugin.id} onClick={() => openIntegration(plugin.id)}>
-				<Tile plugin={plugin} />
+				<RowTile letter={plugin.label} />
 				<span className="setting-text">
 					<span>{plugin.label}</span>
 					<small>{plugin.tagline ?? plugin.summary}</small>
 				</span>
 				{plugin.added && <Status plugin={plugin} />}
-				{plugin.added && <Icon path={CHEVRON} size={16} />}
+				{plugin.added && <Icon path={CHEVRON} size={16} className="icon setting-chevron" />}
 			</button>
 			{!plugin.added && <AddButton plugin={plugin} />}
 		</li>
@@ -166,7 +159,7 @@ export function IntegrationPage() {
 	return (
 		<>
 			<div className="integration-head">
-				<Tile plugin={plugin} />
+				<RowTile letter={plugin.label} />
 				<p>{plugin.tagline ?? plugin.summary}</p>
 			</div>
 			<NoticeLine plugin={plugin} answer={answer} />

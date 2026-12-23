@@ -3,6 +3,8 @@ import { useStore } from "zustand";
 import { toast } from "../../lib/toast.ts";
 import { deviceId } from "../../store/device.ts";
 import { authHeaders, postJSON } from "../../store/queries.ts";
+import { BELL_ICON } from "../common/icons.ts";
+import { RowTile } from "../settings/RowTile.tsx";
 import { alerts, deviceLabel, fromBase64Url, renderAlerts } from "./boot.ts";
 
 export function AlertsRow() {
@@ -66,6 +68,7 @@ export function AlertsRow() {
 
 	return (
 		<label id="setting-alerts" className="setting" hidden={!shown}>
+			<RowTile icon={BELL_ICON} />
 			<span className="setting-text">
 				<span>Alerts on this device</span>
 				<small id="notify-note" className={denied ? "setting-blocked" : undefined}>
