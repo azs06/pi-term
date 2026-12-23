@@ -28,7 +28,7 @@ const post = (id: string, author: string, text: string, more: Partial<Post> = {}
  * X's API: `mentions` newest first (pages of max_results, since_id honoured), `bookmarks` in the order given, posts by
  * id, search over `posts`, and the token endpoint.
  */
-function xApi(state: { mentions?: Post[]; bookmarks?: Post[]; posts?: Post[]; headers?: Record<string, string>; status?: number; fail?: (url: URL) => number | undefined } = {}) {
+function xApi(state: { mentions?: Post[]; bookmarks?: Post[]; errors?: { detail: string }[]; posts?: Post[]; headers?: Record<string, string>; status?: number; fail?: (url: URL) => number | undefined } = {}) {
 	const seen: URL[] = [];
 	const fetcher = (async (input: string, init: RequestInit = {}) => {
 		const url = new URL(input);
@@ -60,7 +60,7 @@ function xApi(state: { mentions?: Post[]; bookmarks?: Post[]; posts?: Post[]; he
 			const after = Number(url.searchParams.get("pagination_token") ?? 0);
 			const end = after + Number(url.searchParams.get("max_results") ?? 100);
 			const data = all.slice(after, end);
-			return Response.json({ data, includes: { users: users.filter((user) => data.some((each) => each.author_id === user.id)) }, meta: { result_count: data.length, ...(end < all.length ? { next_token: String(end) } : {}) } }, { headers });
+			return Response.json({ data, includes: { users: users.filter((user) => data.some((each) => each.author_id === user.id)) }, meta: { result_count: data.length, ...(end < all.length ? { next_token: String(end) } : {}) }, ...(state.errors && { errors: state.errors }) }, { headers });
 		}
 		if (url.pathname === "/2/tweets") {
 			const ids = (url.searchParams.get("ids") ?? "").split(",");
@@ -333,6 +333,23 @@ describe("x_bookmarks", () => {
 		});
 	});
 
+	it("keeps a post whose author X didn't name when filtering, and says so, as it does X's errors", async () => {
+		await withKv("x-bookmarks-unknown", async (kv) => {
+			const state = { bookmarks: [post("1", "9999", "who"), post("2", "3003", "bob's")], errors: [{ detail: "Could not find user with id: [9999]." }] };
+			const host = hostOf(kv, xApi(state).fetcher);
+			const result = await run(host, "x_bookmarks", { from: "alice" });
+			expect(ids(result)).toEqual(["1"]);
+			expect(result.text).toContain("2 bookmarks read from X (all billed), 0 of them by @alice.");
+			expect(result.text).toContain("they may not be @alice's");
+			expect(result.text).toContain("X reported 1 error with this page, so something may be missing from it: Could not find user with id: [9999].");
+			// Nothing but an error isn't the end of the bookmarks.
+			state.bookmarks = [];
+			const none = await run(host, "x_bookmarks", {});
+			expect(none.isError).toBe(true);
+			expect(none.text).toContain("X gave no bookmarks, with an error: Could not find user");
+		});
+	});
+
 	it("loses none of a page too long for one result: the rest come next, from the cache, read and billed once", async () => {
 		await withKv("x-bookmarks-held", async (kv) => {
 			const clock = { now: Date.parse("2026-10-23T12:00:00Z") };
@@ -346,7 +363,7 @@ describe("x_bookmarks", () => {
 			// Every one whole, none cut by the host, in order, and then on to X's next page.
 			expect(results.flatMap(ids)).toEqual(all.slice(0, 10).map((each) => each.id));
 			for (const i of results.flatMap(ids).keys()) expect(results.map((result) => result.text).join()).toContain(`word end ${i}`);
-			expect(results.every((result) => result.text.length < RESULT_CHARS + 1_000 && !result.text.includes("characters omitted"))).toBe(true);
+			expect(results.every((result) => result.text.length < RESULT_CHARS + 1_000 && !result.text.includes("characters cut"))).toBe(true);
 			expect(seen).toHaveLength(1);
 			expect(results.map(cost).reduce((sum, each) => sum + each, 0)).toBeCloseTo(0.05);
 			expect(host.spentToday(x)).toBeCloseTo(0.05);
@@ -358,12 +375,17 @@ describe("x_bookmarks", () => {
 			expect(ids(filtered).every((id) => Number(id) % 2 === 1)).toBe(true);
 			expect(cost(filtered)).toBe(0);
 
-			// Kept a day at most: then it says to start again, and reads nothing.
+			// Held from a later page, the token says which page that was.
+			const later = await run(host, "x_bookmarks", { limit: 10, pagination_token: "2" });
+			expect(nextToken(later)).toMatch(/^more:[0-9a-f-]{36}:2$/);
+
+			// Kept a day at most: then it says which page to read again, and reads nothing.
 			clock.now += 24 * 3_600_000 + 1;
 			const sent = seen.length;
 			const gone = await run(host, "x_bookmarks", { pagination_token: nextToken(again) });
 			expect(gone.isError).toBe(true);
-			expect(gone.text).toContain("aren't held any more");
+			expect(gone.text).toContain("aren't held any more (a day at most): call x_bookmarks without pagination_token");
+			expect((await run(host, "x_bookmarks", { pagination_token: nextToken(later) })).text).toContain('with pagination_token "2"');
 			expect(seen).toHaveLength(sent);
 		});
 	});

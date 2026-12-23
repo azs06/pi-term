@@ -105,7 +105,7 @@ export function itemOf(post: XPost, users: ReadonlyMap<string, XUser>): Item {
 		url: postUrl(post.id, author?.username),
 		...(author?.username !== undefined ? { author: `@${author.username}` } : post.author_id === undefined ? {} : { author: `user ${post.author_id}` }),
 		...(Number.isFinite(at) ? { at } : {}),
-		text: post.note_tweet?.text === undefined ? linked(unescape(post.text ?? ""), post.entities?.urls) : linked(unescape(post.note_tweet.text), post.note_tweet.entities?.urls),
+		text: post.note_tweet?.text === undefined ? linked(unescape(post.text ?? ""), post.entities?.urls) : linked(unescape(post.note_tweet.text), post.note_tweet.entities?.urls ?? post.entities?.urls),
 		meta,
 	};
 }

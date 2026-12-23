@@ -24,7 +24,10 @@ const BOOKMARKS_DEFAULT = 20;
  * RESULT_CHARS: past that the host would cut posts out of the middle, billed and then paged past.
  */
 const BOOKMARKS_CHARS = 24_000;
-/** A pagination token of ours: posts already read (and billed) that didn't fit, kept for a day. */
+/**
+ * A pagination token of ours, for posts already read (and billed) that didn't fit, kept for a day:
+ * `more:<key>`, then `:<X's token of the page they are from>` (none for the first), to read it again once they are gone.
+ */
 const HELD = "more:";
 const HELD_MS = 24 * 3_600_000;
 /** Most posts a search reads unless Settings say otherwise. */
@@ -78,6 +81,9 @@ const mentions = pluginTool({
 /** Bookmarks read from X, not all of them shown yet, and where X's next page starts. */
 type Held = { readonly items: readonly Item[]; readonly next?: string };
 
+/** An author's handle as an item names it, lowercased; undefined when X didn't say who they are. */
+const handleOf = (item: Item) => (item.author?.startsWith("@") === true ? item.author.slice(1).toLowerCase() : undefined);
+
 /**
  * A page of the user's bookmarks. X has no search or filter over them, so `from` is applied here, to posts already read
  * and billed. What doesn't fit in one result is kept and given by the next call, from the cache: nothing is read twice.
@@ -87,7 +93,7 @@ const bookmarks = pluginTool({
 	description: `The user's own bookmarked posts on X, newest bookmarks first, each with its author, when, its text in full, its counts and links. X can't search or filter bookmarks: go through them page by page with pagination_token (its API reaches only about the newest 800). Each post read is billed: about $${POST_READ_USD}, or $${OWNED_READ_USD} when the user's account owns the X app (X's listed price, though $${POST_READ_USD} has been reported even then). Reads only.`,
 	parameters: Type.Object({
 		limit: Type.Optional(Type.Integer({ description: `How many bookmarks to read from X (1-${BOOKMARKS_MAX}, default ${BOOKMARKS_DEFAULT}), each billed`, minimum: 1, maximum: BOOKMARKS_MAX })),
-		pagination_token: Type.Optional(Type.String({ description: "To go on: the token the last x_bookmarks result gave", pattern: `^(${HELD})?[A-Za-z0-9_=-]{1,200}$` })),
+		pagination_token: Type.Optional(Type.String({ description: "To go on: the token the last x_bookmarks result gave", pattern: `^(${HELD}[A-Za-z0-9-]{1,64}(:[A-Za-z0-9_=-]{1,200})?|[A-Za-z0-9_=-]{1,200})$` })),
 		from: Type.Optional(Type.String({ description: "Show only this author's posts (@handle). Filtered here after reading, so the posts left out are billed too", pattern: "^@?[A-Za-z0-9_]{1,15}$" })),
 	}),
 	effect: "read",
@@ -95,25 +101,36 @@ const bookmarks = pluginTool({
 	execute: (args, ctx) =>
 		answered(async () => {
 			const owner = me(ctx);
-			const key = (token: string) => `bookmarks:${owner}:${token}`;
+			const key = (held: string) => `bookmarks:${owner}:${held}`;
 			const token = args.pagination_token;
 			const kept = token?.startsWith(HELD) === true;
+			// X's token of the page these are from.
+			const [heldKey, origin] = kept ? token!.slice(HELD.length).split(":") : [undefined, token];
+			const said: string[] = [];
 			let read: Held;
 			if (kept) {
-				const held = ctx.cache.get<Held>(key(token!));
-				if (held === undefined) return { refused: "those bookmarks aren't held any more (a day at most): call x_bookmarks without pagination_token to start again from the newest" };
+				const held = ctx.cache.get<Held>(key(heldKey!));
+				if (held === undefined) return { refused: `those bookmarks aren't held any more (a day at most): call x_bookmarks ${origin === undefined ? "without pagination_token" : `with pagination_token "${origin}"`} to read their page again (billed again if on another day)` };
 				read = held;
 			} else {
 				const params = new URLSearchParams({ ...POST_FIELDS, "tweet.fields": `${POST_FIELDS["tweet.fields"]},entities`, max_results: String(clamp(args.limit, 1, BOOKMARKS_MAX, BOOKMARKS_DEFAULT)), ...(token === undefined ? {} : { pagination_token: token }) });
 				const page = await getJson<XPage>(ctx, `${API}/users/${owner}/bookmarks?${params}`);
 				read = { items: itemsOf(page), ...(page.meta?.next_token === undefined ? {} : { next: page.meta.next_token }) };
+				// What X couldn't give is said, so a page with holes, or none at all, doesn't pass for the whole of it.
+				const error = page.errors?.[0];
+				if (error !== undefined) {
+					const why = String(error.detail ?? error.title ?? error.message ?? "no reason given").slice(0, 200);
+					if (read.items.length === 0 && read.next === undefined) return { refused: `X gave no bookmarks, with an error: ${why}` };
+					said.push(`X reported ${page.errors!.length} error${page.errors!.length === 1 ? "" : "s"} with this page, so something may be missing from it: ${why}`);
+				}
 			}
 			const from = args.from?.replace(/^@/, "").toLowerCase();
 			const items: Item[] = [];
 			let size = 0;
 			let rest: readonly Item[] = [];
 			for (const [index, item] of read.items.entries()) {
-				if (from !== undefined && item.author?.toLowerCase() !== `@${from}`) continue;
+				// One whose author X didn't name may be theirs: it is shown, and said to be unknown.
+				if (from !== undefined && (handleOf(item) ?? from) !== from) continue;
 				size += JSON.stringify(item).length;
 				if (items.length > 0 && size > BOOKMARKS_CHARS) {
 					rest = read.items.slice(index);
@@ -121,13 +138,14 @@ const bookmarks = pluginTool({
 				}
 				items.push(item);
 			}
-			const said: string[] = [];
-			if (from !== undefined && !kept) said.push(`${read.items.length} bookmarks read from X (all billed), ${items.length + rest.filter((item) => item.author?.toLowerCase() === `@${from}`).length} of them by @${from}.`);
+			if (from !== undefined && !kept) said.push(`${read.items.length} bookmarks read from X (all billed), ${read.items.filter((item) => handleOf(item) === from).length} of them by @${from}.`);
 			else if (from !== undefined && items.length === 0) said.push(`None of the rest are by @${from}.`);
+			if (from !== undefined && items.some((item) => handleOf(item) === undefined)) said.push(`X didn't name the author of some shown here, so they may not be @${from}'s.`);
 			const again = from === undefined ? "" : ` and the same from (@${from})`;
 			if (rest.length > 0) {
-				const more = `${HELD}${crypto.randomUUID()}`;
-				ctx.cache.put(key(more), { items: rest, ...(read.next === undefined ? {} : { next: read.next }) } satisfies Held, HELD_MS);
+				const held = crypto.randomUUID();
+				const more = `${HELD}${held}${origin === undefined ? "" : `:${origin}`}`;
+				ctx.cache.put(key(held), { items: rest, ...(read.next === undefined ? {} : { next: read.next }) } satisfies Held, HELD_MS);
 				said.push(`More of the bookmarks already read didn't fit here: call x_bookmarks with pagination_token "${more}"${again} for them (nothing more is billed).`);
 			} else if (read.next !== undefined) said.push(`Older bookmarks: call x_bookmarks with pagination_token "${read.next}"${again}.`);
 			else said.push("That is the last of the bookmarks X gives (its API reaches only about the newest 800).");
