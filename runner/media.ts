@@ -230,12 +230,14 @@ export class MediaSync {
 
 	/**
 	 * Before committing: settle conflicted pointers, store new and changed videos in R2 and point to them, and drop the
-	 * pointers of videos deleted here. Returns the problems, one per file, and the pointer files not to stage.
+	 * pointers of videos deleted here. Returns the problems, one per file, the pointer files not to stage, and what was
+	 * settled: said once, as no later sync finds it again.
 	 */
-	async prepare(scan: Scan): Promise<{ problems: string[]; unusable: Set<string> }> {
+	async prepare(scan: Scan): Promise<{ problems: string[]; unusable: Set<string>; settled: string[] }> {
 		const state = this.load();
 		const pointers = await this.pointers();
 		const problems = [...pointers.problems];
+		const settled: string[] = [];
 		this.pending = 0;
 		for (const [rel, sides] of pointers.conflicted) {
 			const [kept, ...others] = [...new Map(sides.map((side) => [side.sha256, side])).values()].sort((a, b) => (a.sha256 < b.sha256 ? -1 : 1));
@@ -247,7 +249,7 @@ export class MediaSync {
 				}
 				await this.writePointer(rel, kept);
 				pointers.valid.set(rel, kept);
-				if (others.length > 0) problems.push(`${rel}: edited on two machines; both are kept (${others.map((other) => conflictName(rel, other.sha256)).join(", ")})`);
+				if (others.length > 0) settled.push(`${rel}: edited on two machines; both are kept (${others.map((other) => conflictName(rel, other.sha256)).join(", ")})`);
 			} catch (error) {
 				problems.push(`${rel}: ${message(error)}`);
 			}
@@ -290,7 +292,7 @@ export class MediaSync {
 		}
 		for (const rel of Object.keys(state)) if (!scan.videos.has(rel) && !pointers.present.has(rel) && this.missing(rel)) delete state[rel];
 		this.save(state);
-		return { problems, unusable: pointers.unusable };
+		return { problems, unusable: pointers.unusable, settled };
 	}
 
 	/**

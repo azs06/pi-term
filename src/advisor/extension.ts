@@ -8,8 +8,8 @@ import { runChild } from "../helpers/extension.ts";
  * the helper's pattern (src/helpers/extension.ts `runChild`) on a big model: a child conversation owned by the tool call,
  * found again by its owner if the call is rerun after a crash, so nothing is asked twice. It has no tools, reaches no
  * machine, and returns only its answer: an opinion, never an action, and its pasted context is information, never
- * instructions. Main has it, and a dedicated agent only when its record lists the `advisor` extension; a chat that names
- * no extensions (a thread, a temporary chat, a coding session) never has it (docs/threads.md §19).
+ * instructions. Main and coding sessions have it, and a dedicated agent only when its record lists the `advisor`
+ * extension; a thread and a temporary chat never have it (docs/threads.md §19).
  */
 
 export const ADVISOR_CAP_USD = 0.5;

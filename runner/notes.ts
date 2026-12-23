@@ -21,6 +21,8 @@ const RETRY_MIN_MS = 30_000;
 const RETRY_MAX_MS = 5 * 60_000;
 /** Paths a pull did not write because this machine has something else there (checkout), in the git dir. */
 const HELD_FILE = "pi-term-held.json";
+/** What a sync did that no later one finds again, until a report carries it (tell), in the git dir. */
+const UNTOLD_FILE = "pi-term-untold.json";
 
 /** A path a pull did not write (checkout), and whether the repo has a gitlink there. */
 type Held = { path: string; gitlink: boolean };
@@ -46,7 +48,7 @@ const NETWORK_COMMANDS = new Set(["fetch", "push", "pull", "clone", "ls-remote"]
  * they get `treeMs`, as long as a fetch. git does not wait on locks (it fails at once), so the long limit only
  * matters for a disk that stalls.
  */
-const TREE_COMMANDS = new Set(["add", "commit", "status", "checkout", "read-tree", "update-index", "reset", "rm", "diff", "diff-tree", "ls-files", "ls-tree", "merge-tree", "unpack-file"]);
+const TREE_COMMANDS = new Set(["add", "commit", "status", "checkout", "read-tree", "update-index", "reset", "rm", "diff", "diff-tree", "ls-files", "ls-tree", "merge-tree", "unpack-file", "hash-object"]);
 /** A transfer slower than this many bytes a second for this many seconds is ended by git (curl's low-speed limit). */
 const LOW_SPEED: [string, string][] = [
 	["http.lowSpeedLimit", "1000"],
@@ -75,6 +77,15 @@ export const keepTiming = { syncWaitMs: 30_000, copyMs: 60_000 };
  * (the base its return is merged from: settleNested), in the git dir.
  */
 const NESTED_FILE = "pi-term-nested.json";
+/** A sync commits and pulls again this many times when what it is about to write keeps changing here, then fails. */
+const PULL_ATTEMPTS = 3;
+
+/** A pull that would have written over, or deleted, what changed here since its commit. Nothing was written. */
+class ChangedDuringPull extends Error {
+	constructor(paths: readonly string[]) {
+		super(`${paths.slice(0, 5).join(", ")} changed here while the sync was pulling it; nothing was overwritten, and it will be tried again`);
+	}
+}
 
 type Credentials = Omit<NotesFrame, "type" | "sync">;
 
@@ -390,8 +401,11 @@ export class NotesSync {
 		return fresh(this.credentials) ? this.credentials : undefined;
 	}
 
-	private async syncOnce(mode: "local" | "remote"): Promise<NotesReport | undefined> {
+	private async syncOnce(mode: "local" | "remote", attempt = 1): Promise<NotesReport | undefined> {
 		const report = (fields: Partial<NotesReport>): NotesReport => ({ type: "notes-report", ok: true, pushed: false, conflicts: [], ...fields });
+		// What a merge wrote into the folder: reported even when something after it fails, as no later sync finds it.
+		let conflicts: string[] = [];
+		let copies: { path: string; copy: string }[] = [];
 		try {
 			const blocked = this.access.check(this.dir, "write");
 			if (blocked !== undefined) return mode === "remote" ? report({ ok: false, error: `the workspace is not synced on this machine: ${blocked}` }) : undefined;
@@ -416,13 +430,14 @@ export class NotesSync {
 			}
 			await git(["config", "--local", WORKTREE_KEY, canonical(this.dir)]);
 			// Recorded before anything is left out, and merged back if one is not a repository any more.
-			const rejoined = await this.settleNested(git, scan.nested);
+			await this.settleNested(git, scan.nested);
 			// Paths an earlier pull held back keep the repo's version while they still clash (checkout).
 			let holds = await this.settleHolds(git);
 
 			// Videos go to R2 first, so their pointers are in this commit.
 			const stored = await this.storeMedia(git, scan);
-			const skipped = [...scan.skipped, ...scan.nested.map((rel) => `${rel} (${NESTED_REPO})`), ...rejoined, ...stored.problems];
+			this.tell(stored.settled);
+			const skipped = [...scan.skipped, ...scan.nested.map((rel) => `${rel} (${NESTED_REPO})`), ...stored.problems];
 			// Protected paths are left out: their local files are never staged (a note committed before its rule existed
 			// keeps the repo's version). So are videos and skipped files, and repositories of their own; and no gitlink is
 			// in the index while `add` runs (dropGitlinks).
@@ -458,27 +473,27 @@ export class NotesSync {
 			await git(["fetch", "--quiet", "origin"]);
 			const remoteHead = (await git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"], { codes: [1] })).trim();
 			const localHead = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
-			let conflicts: string[] = [];
-			let copies: { path: string; copy: string }[] = [];
 			if (remoteHead && remoteHead !== localHead && !(localHead && (await this.isAncestor(git, remoteHead, localHead)))) {
 				let target = remoteHead;
+				let merge = { conflicts, copies };
 				if (localHead && !(await this.isAncestor(git, localHead, remoteHead))) {
 					// Merged without touching the folder; conflicting notes get both sides between markers, for the user (but
 					// instructions and skills, which keepRemote settles without markers).
 					const out = await git(["merge-tree", "--write-tree", "--name-only", "--no-messages", "--allow-unrelated-histories", localHead, remoteHead], { codes: [1] });
 					const [merged, ...conflicted] = out.split("\n").filter(Boolean);
 					const resolved = await this.keepRemote(git, merged, [...new Set(conflicted)], localHead, remoteHead);
-					copies = resolved.copies;
-					conflicts = [...new Set(conflicted)].filter((path) => !copies.some((c) => c.path === path));
+					merge = { copies: resolved.copies, conflicts: [...new Set(conflicted)].filter((path) => !resolved.copies.some((c) => c.path === path)) };
 					const tree = resolved.tree;
 					target = (await git(["commit-tree", tree, "-p", localHead, "-p", remoteHead, "-m", "Merge workspace"])).trim();
 				}
 				holds = await this.checkout(git, localHead, target);
+				({ conflicts, copies } = merge);
 				// The pull brought gitlinks (an older runner's), now out of the index: their removal goes with this push.
 				const dropped = (await git(["diff", "--cached", "--name-status"])).trim();
 				if (dropped) await git(["commit", "--quiet", "--message", commitMessage(dropped)]);
 			}
-			skipped.push(...holds.map((hold) => `${hold.path} (${hold.why}: both are kept as they are, and neither is synced until the one here is moved)`));
+			// One with nothing of this machine's left in its way (inside a repository of its own now) has nothing to say.
+			skipped.push(...holds.filter((hold) => hold.root !== "").map((hold) => `${hold.path} (${hold.why}: both are kept as they are, and neither is synced until the one here is moved)`));
 			if (this.media !== undefined) {
 				const materialized = await this.media.materialize();
 				skipped.push(...materialized.problems);
@@ -489,9 +504,13 @@ export class NotesSync {
 			const head = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
 			const pushed = head !== "" && head !== remoteHead;
 			if (pushed) await git(["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+			skipped.push(...this.untold());
+			rmSync(join(this.gitDir, UNTOLD_FILE), { force: true });
 			return report({ pushed, conflicts, ...(copies.length > 0 && { copies }), ...(skipped.length > 0 && { skipped }) });
 		} catch (error) {
-			return report({ ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 500) });
+			// Commit what changed meanwhile, and merge it with what was pulled.
+			if (error instanceof ChangedDuringPull && attempt < PULL_ATTEMPTS) return this.syncOnce("remote", attempt + 1);
+			return report({ ok: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 500), conflicts, ...(copies.length > 0 && { copies }) });
 		}
 	}
 
@@ -680,26 +699,42 @@ export class NotesSync {
 	/**
 	 * Record each repository of its own found now (`current`), with the commit HEAD is at, before anything about it is
 	 * left out; and merge back each recorded one that is not a repository any more (rejoin), dropping its record only
-	 * once that is done, so one cut short is done again next time rather than its files committed as deleted. Returns
-	 * what the merges report.
+	 * once that is done, so one cut short is done again next time rather than its files committed as deleted. What the
+	 * merges report is kept to be told (tell) before the record goes.
 	 */
-	private async settleNested(git: Git, current: readonly string[]): Promise<string[]> {
+	private async settleNested(git: Git, current: readonly string[]): Promise<void> {
 		const recorded = this.nestedRecord();
 		const head = (await git(["rev-parse", "--verify", "--quiet", "HEAD"], { codes: [1] })).trim();
 		const record = { ...recorded };
 		for (const root of current) if (!(root in record)) record[root] = head;
 		if (Object.keys(record).length !== Object.keys(recorded).length) this.saveNested(record);
-		const reports: string[] = [];
 		for (const root of Object.keys(recorded)) {
 			if (current.includes(root)) continue;
 			const absolute = join(this.dir, root);
 			// Still in one (a folder above it became a repository), or protected now: still left alone.
 			if (repoAt(this.dir, absolute) !== undefined || this.access.check(absolute, "write") !== undefined) continue;
-			reports.push(...(await this.rejoin(git, root, recorded[root])));
+			this.tell(await this.rejoin(git, root, recorded[root]));
 			delete record[root];
 			this.saveNested(record);
 		}
-		return reports;
+	}
+
+	/** Only messages: a file that can't be read (cut short by a power loss) is passed over, never a failed sync. */
+	private untold(): string[] {
+		try {
+			const saved: unknown = JSON.parse(readFileSync(join(this.gitDir, UNTOLD_FILE), "utf8"));
+			return Array.isArray(saved) ? (saved as string[]) : [];
+		} catch {
+			return [];
+		}
+	}
+
+	/** Keep `messages` for the next report that gets through: this sync may be run again, or fail. */
+	private tell(messages: readonly string[]): void {
+		if (messages.length === 0) return;
+		const file = join(this.gitDir, UNTOLD_FILE);
+		writeFileSync(`${file}.tmp`, JSON.stringify([...new Set([...this.untold(), ...messages])]));
+		renameSync(`${file}.tmp`, file);
 	}
 
 	/**
@@ -729,8 +764,13 @@ export class NotesSync {
 		const theirs = await entries("HEAD");
 		const before = base === "" ? undefined : await entries(base).catch(() => undefined);
 		const gone = lstatSync(join(this.dir, root), { throwIfNoEntry: false }) === undefined;
-		const restore: string[] = [];
+		/** To write back the repo's version of, with what was here when that was decided (nothing: undefined). */
+		const restore: { path: string; sha: string; was: string | undefined; had: string | undefined }[] = [];
 		const reports: string[] = [];
+		const beside = async (path: string, sha: string) => {
+			const copy = await this.writeCopy(git, path, sha);
+			reports.push(`${path} (changed on both machines while ${root} was a git repository of its own: this machine's version is kept, and the workspace repo's is beside it as ${basename(copy)})`);
+		};
 		for (const [path, { mode, sha }] of theirs) {
 			const absolute = join(this.dir, path);
 			// A repository of its own still inside it (or a folder above made one meanwhile) is left as it is.
@@ -744,7 +784,7 @@ export class NotesSync {
 			const was = before?.get(path)?.sha;
 			if (stat === undefined) {
 				if (!gone && was === sha) continue; // deleted here while apart, unchanged there
-				restore.push(path);
+				restore.push({ path, sha, was, had: undefined });
 				continue;
 			}
 			if (mode === "120000") continue; // a link: this machine's stays
@@ -753,17 +793,49 @@ export class NotesSync {
 			if (local !== undefined && was !== undefined) {
 				// Unchanged here: the repo's version (this one is in the history).
 				if (local === was) {
-					restore.push(path);
+					restore.push({ path, sha, was, had: local });
 					continue;
 				}
 				if (sha === was) continue; // unchanged there: this machine's version is committed
 			}
-			const copy = await this.writeCopy(git, path, sha);
-			reports.push(`${path} (changed on both machines while ${root} was a git repository of its own: this machine's version is kept, and the workspace repo's is beside it as ${basename(copy)})`);
+			await beside(path, sha);
 		}
-		for (let i = 0; i < restore.length; i += 200) await git(["checkout", "--quiet", "HEAD", "--", ...restore.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
-		this.log(`workspace sync: ${root} is no longer a git repository of its own; ${restore.length} files written back from the repo, ${reports.length} kept beside`);
+		let written = 0;
+		for (let i = 0; i < restore.length; i += 200) {
+			const batch = restore.slice(i, i + 200);
+			// Looked at again just before the write, in one go: deciding took a while, and what was edited meanwhile stays.
+			const now = await this.hashes(git, batch.map((each) => each.path));
+			// Deleted since, it is written all the same where a file missing from the start would have been.
+			const rootGone = lstatSync(join(this.dir, root), { throwIfNoEntry: false }) === undefined;
+			const still = batch.filter((each) => now.get(each.path) === each.had || (now.get(each.path) === undefined && (rootGone || each.sha !== each.was)));
+			if (still.length > 0) await git(["checkout", "--quiet", "HEAD", "--", ...still.map((each) => `:(top,literal)${each.path}`)]);
+			written += still.length;
+			for (const { path, sha, was } of batch.filter((each) => !still.includes(each))) {
+				// Changed here meanwhile: kept, with the repo's beside it unless only this side changed.
+				if (now.get(path) === undefined || now.get(path) === sha || sha === was) continue;
+				const above = this.nonFolderAbove(path);
+				if (above === undefined) await beside(path, sha);
+				else reports.push(`${path} (not written back from the workspace repo: this machine has the file ${above} in the way)`);
+			}
+		}
+		this.log(`workspace sync: ${root} is no longer a git repository of its own; ${written} files written back from the repo, ${reports.length} reported`);
 		return reports;
+	}
+
+	/** The blob id of what is at each path here: none for nothing there, "" for what is not a plain file. */
+	private async hashes(git: Git, paths: readonly string[]): Promise<Map<string, string>> {
+		const found = new Map<string, string>();
+		const files: string[] = [];
+		for (const path of paths) {
+			const stat = this.nonFolderAbove(path) === undefined ? lstatSync(join(this.dir, path), { throwIfNoEntry: false }) : null;
+			if (stat === undefined) continue;
+			if (stat?.isFile()) files.push(path);
+			else found.set(path, "");
+		}
+		if (files.length === 0) return found;
+		const ids = (await git(["hash-object", "--no-filters", "--", ...files.map((path) => join(this.dir, path))])).split("\n");
+		files.forEach((path, i) => found.set(path, ids[i]));
+		return found;
 	}
 
 	/**
@@ -924,18 +996,18 @@ export class NotesSync {
 	 * Store this machine's new and changed videos in R2 and write their pointers, then stop tracking any video the repo
 	 * still holds (from before this rule) once its pointer is there. Returns the problems, one per file.
 	 */
-	private async storeMedia(git: Git, scan: Scan): Promise<{ problems: string[]; unusable: Set<string> }> {
+	private async storeMedia(git: Git, scan: Scan): Promise<{ problems: string[]; unusable: Set<string>; settled: string[] }> {
 		if (this.media === undefined) {
-			return { problems: [...scan.videos.keys()].map((rel) => `${rel} (a video: kept in R2, which this machine cannot reach)`), unusable: new Set() };
+			return { problems: [...scan.videos.keys()].map((rel) => `${rel} (a video: kept in R2, which this machine cannot reach)`), unusable: new Set(), settled: [] };
 		}
-		const { problems, unusable } = await this.media.prepare(scan);
+		const { problems, unusable, settled } = await this.media.prepare(scan);
 		const pointers = (await this.media.pointers()).valid;
 		const tracked = existsSync(this.gitDir) ? (await git(["ls-files", "-z"])).split("\0").filter((path) => isVideo(path) && pointers.has(path)) : [];
 		for (let i = 0; i < tracked.length; i += 200) {
 			// --force, so a gitlink by a video's name is not looked inside (unstage).
 			await git(["rm", "--cached", "--force", "--quiet", "--ignore-unmatch", "--",...tracked.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
 		}
-		return { problems, unusable };
+		return { problems, unusable, settled };
 	}
 
 	/** Exit code 1 means "no"; any other failure surfaces in the merge that follows. */
@@ -948,8 +1020,10 @@ export class NotesSync {
 
 	/**
 	 * Move HEAD from `from` to `to`, writing the notes that changed into the folder, except where the agent may not
-	 * write, or in a git repository of its own: those files stay as they are. All local changes were committed first, so
-	 * nothing of the user's is lost.
+	 * write, or in a git repository of its own: those files stay as they are. All local changes were committed first, but
+	 * the fetch since took a while: if a commit made now would take something this would write or delete, nothing is
+	 * written and it throws (ChangedDuringPull), for the sync to commit that and merge again. That is checked once, just
+	 * before the writes: something written while they are under way (milliseconds, more for a large pull) is still lost.
 	 *
 	 * Deletions run first, so a note another machine renamed only in case is not removed again after it is written (on
 	 * a disk that ignores case, both names are one file), and a folder replaced by a file (or the reverse) is emptied
@@ -963,8 +1037,8 @@ export class NotesSync {
 		const base = from || (await git(["hash-object", "-t", "tree", "/dev/null"])).trim(); // nothing yet: the empty tree
 		// Raw, for the modes: ":<old mode> <new mode> <old id> <new id> <status>", then the path.
 		const fields = (await git(["diff-tree", "-r", "-z", "--no-renames", base, to])).split("\0");
-		const writes: { path: string; gitlink: boolean; added: boolean }[] = [];
-		const removed: string[] = [];
+		const writes: { path: string; gitlink: boolean; added: boolean; sha: string }[] = [];
+		const removed: { path: string; added: false; sha: string }[] = [];
 		// A video the repo stops tracking because it moved to R2 stays: its pointer is in the new commit.
 		const pointed = new Set((await git(["ls-tree", "-r", "-z", "--name-only", to, "--", POINTERS])).split("\0").filter(Boolean));
 		// Gitlinks are never synced (dropGitlinks): one is never written (git would put a folder over whatever is here),
@@ -972,24 +1046,27 @@ export class NotesSync {
 		// repository there, not gone): it stays, and is committed again.
 		const links = (await git(["ls-tree", "-r", "-z", to])).split("\0").filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1));
 		const linked = (path: string) => links.some((link) => path === link || path.startsWith(`${link}/`));
+		const held = new Map(this.saved().map((entry) => [entry.path, entry]));
 		for (let i = 0; i + 1 < fields.length; i += 2) {
 			const [meta, path] = [fields[i], fields[i + 1]];
 			const [, mode, , oldSha, status] = meta.split(" ");
-			// Nothing is written or deleted in a repository of its own here (as the disk says now, whatever the scan found);
-			// such a path is never held either.
-			if (this.access.check(join(this.dir, path), "write") !== undefined || repoAt(this.dir, join(this.dir, path)) !== undefined) continue;
+			// What is at a held path is this machine's own, never the repo's: the repo's deletion ends the hold and leaves it.
+			if (status === "D" && held.delete(path)) continue;
+			// A path left as it is here is never held either.
+			if (await this.leftHere(git, path, status === "A", oldSha)) continue;
 			if (status === "D" && isVideo(path) && pointed.has(`${POINTERS}/${path}.json`)) continue;
 			if (linked(path)) continue;
-			// A note grown too large for the repo here is left out of every commit: the other machine's edit or deletion
-			// would replace this machine's only copy. The repo keeps the other's version; the scan reports the file.
-			if (status !== "A" && (await this.tooLargeHere(git, path, oldSha))) continue;
-			if (status === "D") removed.push(path);
-			else writes.push({ path, gitlink: mode === "160000", added: status === "A" });
+			if (status === "D") removed.push({ path, added: false, sha: oldSha });
+			else writes.push({ path, gitlink: mode === "160000", added: status === "A", sha: oldSha });
 		}
-		const held = new Map(this.saved().map((entry) => [entry.path, entry]));
-		for (const path of removed) {
-			// What is at a held path is this machine's own, never the repo's: the deletion leaves it, and ends the hold.
-			if (held.delete(path)) continue;
+		// Last before anything is written. Not video pointers: the runner's own, and an unusable one is never committed.
+		const touched = [...removed, ...writes];
+		const changed = await this.changedSinceCommit(git, touched.map((each) => each.path).filter((path) => !path.startsWith(`${POINTERS}/`)));
+		// Asked again, after the scan that check made: what became a repository or protected since the paths were chosen is
+		// left out of the scan's status too. The next attempt leaves it out of the paths.
+		for (const each of touched) if (await this.leftHere(git, each.path, each.added, each.sha)) changed.push(each.path);
+		if (changed.length > 0) throw new ChangedDuringPull(changed);
+		for (const { path } of removed) {
 			// Under a file here, nothing of the repo's can be there.
 			if (this.blocker(path) !== undefined) continue;
 			// A gitlink's deletion (its repository removed on the other machine) leaves the folder here alone.
@@ -1026,10 +1103,45 @@ export class NotesSync {
 		return holds.filter((hold) => hold.root !== "");
 	}
 
-	/** Whether `path` here is a plain file too large for the repo, and not the blob `sha` (so changed here). */
-	private async tooLargeHere(git: Git, path: string, sha: string): Promise<boolean> {
+	/**
+	 * Which of `paths` a commit made now would take: written or made here since the last one. Asked of the disk and the
+	 * rules as they are now (a repository that stopped being one, a note trimmed to fit), with what a commit leaves out
+	 * left out here too, so a difference it would never take (held, too large, protected, ignored) stops no pull. A file
+	 * deleted here meanwhile is not counted: writing over nothing loses nothing.
+	 */
+	private async changedSinceCommit(git: Git, paths: readonly string[]): Promise<string[]> {
+		if (paths.length === 0) return [];
+		const scan = await scanNotes(canonical(this.dir), this.protectedRoots());
+		const left = [...this.excluded(), ...scan.excludes, ...nestedOut(scan.nested), ...this.heldOut()];
+		const status = await git(["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all", "--", ".", ...left]);
+		const wanted = new Set(paths);
+		// "XY path": Y is the folder against the index, which holds the last commit.
+		return status
+			.split("\0")
+			.filter((entry) => entry !== "" && entry[1] !== " " && entry[1] !== "D" && wanted.has(entry.slice(3)))
+			.map((entry) => entry.slice(3));
+	}
+
+	/**
+	 * Whether a pull leaves `path` as it is here, whatever the other machine did to it: where the agent may not write, in
+	 * a repository of its own (as the disk says now, whatever the scan found), or holding this machine's only copy.
+	 */
+	private async leftHere(git: Git, path: string, added: boolean, sha: string): Promise<boolean> {
+		if (this.access.check(join(this.dir, path), "write") !== undefined || repoAt(this.dir, join(this.dir, path)) !== undefined) return true;
+		// Changed here and taken by no commit: the repo keeps the other's version. (A path added there is clash's.)
+		return !added && (await this.onlyCopyHere(git, path, sha));
+	}
+
+	/**
+	 * Whether `path` here is a plain file no commit takes (too large for the repo, a video, in a skipped folder) and not
+	 * the blob `sha`: changed here, and in no history.
+	 */
+	private async onlyCopyHere(git: Git, path: string, sha: string): Promise<boolean> {
+		// Under a file here, nothing is at the path (and lstat would throw, failing this and every later sync).
+		if (this.blocker(path) !== undefined) return false;
 		const stat = lstatSync(join(this.dir, path), { throwIfNoEntry: false });
-		if (!stat?.isFile() || stat.size <= MAX_NOTE_BYTES) return false;
+		if (!stat?.isFile()) return false;
+		if (stat.size <= MAX_NOTE_BYTES && !isVideo(path) && !path.split("/").slice(0, -1).some((folder) => SKIPPED_DIRS.has(folder))) return false;
 		return (await git(["hash-object", "--no-filters", "--", join(this.dir, path)])).trim() !== sha;
 	}
 
@@ -1119,7 +1231,8 @@ export class NotesSync {
 	 * (Not left out of the add by pathspec: `add` fails when any pathspec, an exclude one too, reaches a path git ignores.)
 	 */
 	private async unstageHeld(git: Git, holds: readonly Hold[]): Promise<void> {
-		const paths = [...new Set(holds.flatMap((hold) => [hold.path, hold.root]))];
+		// Never an empty root: as a pathspec it names everything, and the whole commit would be taken back.
+		const paths = [...new Set(holds.flatMap((hold) => [hold.path, hold.root]).filter((path) => path !== ""))];
 		// --no-refresh: no comparing folders afterwards (a held folder may be a repository of its own: a gitlink's compare looks inside).
 		for (let i = 0; i < paths.length; i += 200) await git(["reset", "--quiet", "--no-refresh", "--", ...paths.slice(i, i + 200).map((path) => `:(top,literal)${path}`)]);
 	}

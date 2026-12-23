@@ -2046,8 +2046,8 @@ export class AgentDO extends DurableObject<Env> {
 			// `with`: the chosen extension one comes with (what runs on a machine comes with files and shell); "" for every
 			// chat's (usage, approvals, reactions, standing instructions, skills). `plugin`: an integration, and `optIn`: one
 			// only an agent that names it gets (a chat that names none, a thread's, a temporary chat's or a session's, has
-			// neither).
-			const chatSet: readonly { readonly extension: Extension; readonly with?: string; readonly plugin?: true; readonly optIn?: true }[] = [
+			// neither), but for one marked `sessions`, which coding sessions get too.
+			const chatSet: readonly { readonly extension: Extension; readonly with?: string; readonly plugin?: true; readonly optIn?: true; readonly sessions?: true }[] = [
 				{ extension: CodingTools },
 				...(attachments === undefined ? [] : [{ extension: attachments, with: CodingTools.name }]),
 				{ extension: webTools },
@@ -2071,7 +2071,8 @@ export class AgentDO extends DurableObject<Env> {
 				// Every chat with Main; no agent's (not in AGENT_EXTENSIONS).
 				...(deployStatusTools === undefined ? [] : [{ extension: deployStatusTools }]),
 				{ extension: helperTools },
-				{ extension: advisorTools, optIn: true },
+				// Off a thread's and a temporary chat's prompt, but a coding session's plans and diffs are what it is for.
+				{ extension: advisorTools, optIn: true, sessions: true },
 				// Every chat with Main (threads, temporary chats, sessions); an agent when it names it.
 				...(reviewTools === undefined ? [] : [{ extension: reviewTools }]),
 				{ extension: remindTools },
@@ -2084,13 +2085,14 @@ export class AgentDO extends DurableObject<Env> {
 				// A scout (an agent with an integration, or held as one: `agentScout`) has no ask_main: its tools are listed, even
 				// with no allowlist.
 				const scout = spec.extensions !== undefined && (spec.scout === true || this.scout(spec.extensions));
-				// None chosen is a thread's: all of them but integrations and the opt-in ones (the advisor). An agent's names not offered here (a binding gone) are
+				// None chosen is a thread's: all of them but integrations and the opt-in ones (the advisor, which a session
+				// gets all the same). An agent's names not offered here (a binding gone) are
 				// left out, and so is an integration the user hasn't added (removing one takes it off every agent anyway), and a
 				// scout's that reach the machine or private data (`SCOUT_REFUSES`), should one made before it was refused them
 				// still name some.
 				const chosen = spec.extensions === undefined ? undefined : new Set(scout ? spec.extensions.filter((name) => !SCOUT_REFUSES.includes(name)) : spec.extensions);
 				const picked = chatSet.filter((each) =>
-					chosen === undefined ? each.plugin !== true && each.optIn !== true : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with),
+					chosen === undefined ? each.plugin !== true && (each.optIn !== true || (each.sessions === true && spec.session === true)) : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with),
 				);
 				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
 				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);

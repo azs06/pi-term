@@ -270,6 +270,49 @@ describe("the advisor", () => {
 		}
 	});
 
+	it("works in a coding session, under the same caps, and reaches a session made before sessions had it", async () => {
+		const stub = agent("advisor-session");
+		const names = async (instance: any, id: number) => ((await (await instance.harness.conversation(id, BACKGROUND_CONTEXT)).agent(BACKGROUND_CONTEXT)).extensions as { name: string }[]).map((each) => each.name);
+		const { id, was, now } = await inside(stub, async (instance) => {
+			let id = 0;
+			await instance.conversations.createSession(
+				(model: unknown, thinkingLevel: unknown) => instance.agentSpec({ model, thinkingLevel, session: true }),
+				(made: number) => {
+					id = made;
+					instance.sessions.add({ conversationId: made, projectId: "p1", repo: "me/app", branch: "pi/plan", base: "main" });
+				},
+				{ title: "a session", model: { provider: "faux", modelId: "tools" } },
+			);
+			// As one made before sessions had the advisor: its set without it.
+			const conversation = await instance.harness.conversation(id, BACKGROUND_CONTEXT);
+			const current = await conversation.agent(BACKGROUND_CONTEXT);
+			await conversation.configure({ extensions: current.extensions.filter((each: { name: string }) => each.name !== "advisor") }, BACKGROUND_CONTEXT);
+			const was = await names(instance, id);
+			await instance.reapplyChats();
+			return { id, was, now: await names(instance, id) };
+		});
+		expect(was).not.toContain("advisor");
+		expect(now).toContain("advisor");
+
+		const offered: string[][] = [];
+		let result: Message | undefined;
+		main.setResponses([
+			(context) => {
+				offered.push(((context.messages as any[]).filter((m) => m.role === "system") as any[]).flatMap((m) => (m.toolsAdded ?? []).map((tool: any) => tool.name)));
+				return fauxAssistantMessage([fauxToolCall("advisor", { question: "Is this diff safe?" })], { stopReason: "toolUse" });
+			},
+			(context) => {
+				result = (context.messages as unknown as Message[]).findLast((m) => m.role === "toolResult");
+				return fauxAssistantMessage("It agreed.");
+			},
+		]);
+		advice.setResponses([advising("It is safe.")]);
+		await ask(stub, "a review from advisor", id);
+		expect(offered[0]).toContain("advisor");
+		expect(result?.isError).toBeFalsy();
+		expect(textOf(result)).toMatch(/^It is safe\.\n\(advisor spent \$0\.0000\)$/);
+	});
+
 	it("isn't offered to an agent without it, and works in one that has it", async () => {
 		const stub = agent("advisor-agent");
 		const offered: string[][] = [];

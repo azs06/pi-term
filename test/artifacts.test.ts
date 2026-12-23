@@ -55,12 +55,14 @@ function fakeArtifacts() {
 			repo.tokens.push(plaintext);
 			return { id: "tok", plaintext, scope: scope as "read" | "write", expiresAt: "2026-10-11T20:00:00.000Z" };
 		},
+		// As the binding: a ref is a branch or a full commit id (never a shortened one), and history starts at it.
 		async log(opts: { ref?: string; limit?: number } = {}) {
 			const limit = opts.limit ?? 50;
 			const ref = opts.ref ?? repo.branch;
 			const other = repo.branches.get(ref);
 			if (other === undefined && ref !== repo.branch && !repo.commits.some((c) => c.hash === ref)) throw artifactsError("NOT_FOUND");
-			return (other?.commits ?? repo.commits).slice(0, limit).map((c) => ({
+			const from = Math.max(0, repo.commits.findIndex((c) => c.hash === ref));
+			return (other?.commits ?? repo.commits.slice(from)).slice(0, limit).map((c) => ({
 				hash: c.hash,
 				treeHash: `${c.hash}-tree`,
 				message: c.message,
@@ -193,7 +195,7 @@ it("reads a file at the default branch, tied to the commit", async () => {
 	const result = await body(await run(fake.namespace, { action: "read", name: "dumps", path: "index.md" }));
 	expect(result).toContain("dumps/index.md");
 	expect(result).toContain("# Hello");
-	expect(result).toContain("at main (aaaaaaa, first commit)"); // seeded commit hash
+	expect(result).toContain(`at main (${"0".padStart(40, "a")}, first commit)`); // seeded commit hash
 });
 
 it("browses the root and a subdirectory, and reads a nested file", async () => {
@@ -225,6 +227,32 @@ it("lists commits newest first and reports an empty repo", async () => {
 	expect(empty.isError).toBeUndefined();
 	// A count is a whole number of at least one.
 	expect(await body(await run(fake.namespace, { action: "log", name: "log", limit: 0 }))).toContain("1 commit on main");
+});
+
+it("takes back every commit id log and info list, so an older version can be read", async () => {
+	const fake = fakeArtifacts();
+	const repo = fake.seed("history", { "issues.md": "x" });
+	repo.commits.unshift({ hash: "cf0be0c".padEnd(40, "1"), message: "second commit", author: "Md. Atiquzzaman Soikat", at: 1_700_000_100 });
+	const log = await body(await run(fake.namespace, { action: "log", name: "history" }));
+	const listed = [...log.matchAll(/^([0-9a-f]{40}) /gm)].map((match) => match[1]!);
+	expect(listed).toEqual(repo.commits.map((each) => each.hash));
+	expect((await body(await run(fake.namespace, { action: "info", name: "history" }))).match(/^ {2}[0-9a-f]{40} /gm)).toHaveLength(2);
+
+	const older = listed[1]!;
+	const read = await run(fake.namespace, { action: "read", name: "history", path: "issues.md", ref: older });
+	expect(read.isError).toBeUndefined();
+	expect(await body(read)).toContain(`at commit (${older}, first commit)`);
+	expect(repo.reads.at(-1)).toBe(older);
+	expect(await body(await run(fake.namespace, { action: "tree", name: "history", ref: older }))).toContain("file issues.md");
+	expect(await body(await run(fake.namespace, { action: "log", name: "history", ref: older }))).toContain("1 commit on");
+
+	// A shortened id resolves to no commits in the binding: the answer says what to pass instead.
+	for (const ref of ["cf0be0c", "main~9"]) {
+		repo.branches.set(ref, { commits: [], files: new Map() });
+		const short = await run(fake.namespace, { action: "read", name: "history", path: "issues.md", ref });
+		expect(short.isError).toBe(true);
+		expect(await body(short)).toContain(`No branch, tag, or commit ${ref} in history. A commit is named by its full 40-character id`);
+	}
 });
 
 it("has no way to hand out a token", async () => {
@@ -271,7 +299,7 @@ it("reads a file at the ref asked for, labelled with that ref's commit", async (
 	repo.branches.set("feature", { commits: [{ hash: "f".repeat(40), message: "feature work", author: "t", at: 1_700_000_100 }], files: new Map([["a.md", "on feature"]]) });
 	const result = await body(await run(fake.namespace, { action: "read", name: "multi", path: "a.md", ref: "feature" }));
 	expect(result).toContain("on feature");
-	expect(result).toContain("at feature (fffffff, feature work)");
+	expect(result).toContain(`at feature (${"f".repeat(40)}, feature work)`);
 	expect(result).not.toContain("main");
 	// The file is read at the commit the label names, not at a branch that may move in between.
 	expect(repo.reads.at(-1)).toBe("f".repeat(40));
