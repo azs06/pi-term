@@ -96,7 +96,7 @@ describe("Hacker News, where it is offered", () => {
 			throw new Error("never came");
 		};
 		const snapshot = (await until((message) => message.type === "snapshot" && message.conversationId === thread)) as Extract<ServerToClient, { type: "snapshot" }>;
-		// The ones the user added: X and Reddit, not added here, aren't named.
+		// The ones the user added: X, not added here, isn't named.
 		expect(snapshot.plugins).toEqual([{ id: "hn", label: "Hacker News" }]);
 		socket.close();
 	});

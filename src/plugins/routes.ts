@@ -239,8 +239,6 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 		label: plugin.displayName,
 		summary: plugin.summary,
 		tagline: plugin.tagline ?? null,
-		// Declares no request to make: it only drafts, for the user to post by hand.
-		draftOnly: plugin.endpoints.length === 0,
 		auth: plugin.auth.kind,
 		supported,
 		added: host.added(plugin.id),

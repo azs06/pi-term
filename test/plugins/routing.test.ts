@@ -14,7 +14,7 @@ import { addAllPlugins, addPlugins, useBy } from "./fake.ts";
 // Main holds each integration the user added and left to Main (Settings' Used by, the default); one given to a scout it
 // asks for by name (test/plugins/scouts.test.ts). Dedicated agents have those they name. Threads, temporary chats and
 // coding sessions never have one, and can't reach agents at all. Main's prompt names each added one with whether it is
-// set up (this build's registry: Hacker News and Reddit need no sign-in, X isn't signed in here); it can still propose an
+// set up (this build's registry: Hacker News needs no sign-in, X isn't signed in here); it can still propose an
 // agent of its own with one, for the user's card.
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
@@ -84,7 +84,7 @@ describe("integrations, where they are", () => {
 		expect(integrationTools(main)).toEqual(expect.arrayContaining(["hn_top", "hn_search", "x_search", "x_mentions"]));
 		expect(main).toContain("agents");
 		// Right after where the web is, as an agent's come; everything else as it was.
-		expect(main.filter((name) => !integrationTools([name]).length && !name.startsWith("reddit_"))).toEqual(before);
+		expect(main.filter((name) => !integrationTools([name]).length)).toEqual(before);
 		expect(main.indexOf("hn_top")).toBeGreaterThan(main.indexOf("web_fetch"));
 		for (const conversation of [thread, temp, session]) {
 			const offered = await toolsOffered(stub, conversation);
@@ -169,7 +169,7 @@ describe("Main and integrations", () => {
 		);
 		await ask(stub, "what's on Hacker News about Rust?");
 		// Each, with whether it is set up: X isn't signed in here.
-		expect(sections[0]).toContain("Integrations: Hacker News (hn), X (x, not set up), Reddit (reddit).");
+		expect(sections[0]).toContain("Integrations: Hacker News (hn), X (x, not set up).");
 		expect(results[0]).toContain("Proposed the agent HN scout.");
 		const [card] = (await inside(stub, (instance) => instance.pendingWithProposals() as any[])).filter((each) => each.kind === "agent");
 		expect(card.agent).toMatchObject({ name: "HN scout", extensions: ["hn", "web"], shareUserMd: false, brief });
