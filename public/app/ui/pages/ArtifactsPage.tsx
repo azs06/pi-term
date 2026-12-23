@@ -195,7 +195,7 @@ const ArtifactCard = memo(function ArtifactCard({ item }: { item: GalleryItem })
 					className="icon-button artifact-more"
 					aria-label={`More for ${item.name}`}
 					aria-haspopup="menu"
-					title={item.kind !== "file" && !item.demo ? "Open, copy link, download PDF, make public or private, delete" : "Open, copy link, make public or private, delete"}
+					title={item.kind !== "file" && item.pdf ? "Open, copy link, download PDF, make public or private, delete" : "Open, copy link, make public or private, delete"}
 					disabled={deleting}
 					onClick={(event) => openMenu(<ArtifactMenu item={item} setDeleting={setDeleting} />, event.currentTarget.getBoundingClientRect())}
 				>
@@ -410,7 +410,7 @@ function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (
 					}
 				}}
 			/>
-			{item.kind !== "file" && !item.demo && <PdfRow name={item.name} />}
+			{item.kind !== "file" && item.pdf && <PdfRow name={item.name} />}
 			<MenuRow
 				icon={item.publicUrl ? LOCK_ICON : GLOBE_ICON}
 				label={item.publicUrl ? "Make private" : "Make public"}
@@ -432,7 +432,7 @@ function ArtifactMenu({ item, setDeleting }: { item: GalleryItem; setDeleting: (
 	);
 }
 
-/** An app or page as a PDF of its current version (artifact-pdf.ts); the card says while it is being made. */
+/** An app or page as a PDF of its current version (artifact-pdf.ts), only where the agent offers one (src/apps/store.ts offersPdf); the card says while it is being made. */
 function PdfRow({ name }: { name: string }) {
 	const making = useStore(pdfStore, (s) => s.making.includes(name));
 	return (
