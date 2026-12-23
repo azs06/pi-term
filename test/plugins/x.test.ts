@@ -5,9 +5,9 @@ import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import { readGate } from "../../src/jobs/gate.ts";
 import { PluginGrants } from "../../src/plugins/grants.ts";
-import { PluginHost, type PluginHostDeps, pathMatches } from "../../src/plugins/host.ts";
+import { PluginHost, type PluginHostDeps, pathMatches, RESULT_CHARS } from "../../src/plugins/host.ts";
 import { checkPlugin, PLUGINS } from "../../src/plugins/registry.ts";
-import { pluginsRoute, pluginView } from "../../src/plugins/routes.ts";
+import { pluginCallback, pluginsRoute, pluginView } from "../../src/plugins/routes.ts";
 import { rateHeaders } from "../../src/plugins/x/api.ts";
 import { x } from "../../src/plugins/x/manifest.ts";
 
@@ -19,12 +19,16 @@ const users = [
 	{ id: "3003", username: "bob", name: "Bob" },
 ];
 
-type Post = { id: string; text: string; author_id: string; created_at: string; conversation_id?: string; in_reply_to_user_id?: string; referenced_tweets?: { type: string; id: string }[]; public_metrics?: Record<string, number>; note_tweet?: { text: string } };
+type Urls = { urls: { url: string; expanded_url: string }[] };
+type Post = { id: string; text: string; author_id: string; created_at: string; conversation_id?: string; in_reply_to_user_id?: string; referenced_tweets?: { type: string; id: string }[]; public_metrics?: Record<string, number>; entities?: Urls; note_tweet?: { text: string; entities?: Urls } };
 
 const post = (id: string, author: string, text: string, more: Partial<Post> = {}): Post => ({ id, text, author_id: author, created_at: "2026-10-23T09:00:00.000Z", conversation_id: id, public_metrics: { reply_count: 1, retweet_count: 2, like_count: 3, quote_count: 0 }, ...more });
 
-/** X's API: `mentions` newest first (pages of max_results, since_id honoured), posts by id, and search over `posts`. */
-function xApi(state: { mentions?: Post[]; posts?: Post[]; headers?: Record<string, string>; status?: number; fail?: (url: URL) => number | undefined } = {}) {
+/**
+ * X's API: `mentions` newest first (pages of max_results, since_id honoured), `bookmarks` in the order given, posts by
+ * id, search over `posts`, and the token endpoint.
+ */
+function xApi(state: { mentions?: Post[]; bookmarks?: Post[]; posts?: Post[]; headers?: Record<string, string>; status?: number; fail?: (url: URL) => number | undefined } = {}) {
 	const seen: URL[] = [];
 	const fetcher = (async (input: string, init: RequestInit = {}) => {
 		const url = new URL(input);
@@ -32,6 +36,7 @@ function xApi(state: { mentions?: Post[]; posts?: Post[]; headers?: Record<strin
 		const headers = { ...state.headers };
 		const status = state.status ?? state.fail?.(url);
 		if (status !== undefined) return Response.json({ title: "Too Many Requests", detail: "Too Many Requests" }, { status, headers });
+		if (url.pathname === "/2/oauth2/token") return Response.json({ access_token: "x-token", refresh_token: "x-refresh", expires_in: 7200 });
 		if (new Headers(init.headers).get("authorization") !== "Bearer x-token") return Response.json({ title: "Unauthorized" }, { status: 401 });
 		const page = (list: Post[]) => {
 			const per = Number(url.searchParams.get("max_results") ?? 10);
@@ -50,6 +55,13 @@ function xApi(state: { mentions?: Post[]; posts?: Post[]; headers?: Record<strin
 		};
 		if (url.pathname === "/2/users/me") return Response.json({ data: users[0] }, { headers });
 		if (url.pathname === `/2/users/${ME}/mentions`) return page(state.mentions ?? []);
+		if (url.pathname === `/2/users/${ME}/bookmarks`) {
+			const all = state.bookmarks ?? [];
+			const after = Number(url.searchParams.get("pagination_token") ?? 0);
+			const end = after + Number(url.searchParams.get("max_results") ?? 100);
+			const data = all.slice(after, end);
+			return Response.json({ data, includes: { users: users.filter((user) => data.some((each) => each.author_id === user.id)) }, meta: { result_count: data.length, ...(end < all.length ? { next_token: String(end) } : {}) } }, { headers });
+		}
 		if (url.pathname === "/2/tweets") {
 			const ids = (url.searchParams.get("ids") ?? "").split(",");
 			const data = (state.posts ?? []).filter((each) => ids.includes(each.id));
@@ -96,13 +108,14 @@ describe("the X plugin", () => {
 			clientId: { env: "X_CLIENT_ID" },
 			clientSecret: { env: "X_CLIENT_SECRET" },
 			clientAuth: "basic",
-			scopes: { read: ["tweet.read", "users.read", "offline.access"], write: ["tweet.write"] },
+			scopes: { read: ["tweet.read", "users.read", "bookmark.read", "offline.access"], write: ["tweet.write"] },
 			rotatingRefresh: true,
 		});
 		// Posting is off until the user allows it, and only then does signing in ask for tweet.write.
 		expect(x.settings?.writes).toMatchObject({ type: "boolean", default: false });
 		expect(x.tools.map((tool) => [tool.name, tool.effect])).toEqual([
 			["x_mentions", "read"],
+			["x_bookmarks", "read"],
 			["x_post_lookup", "read"],
 			["x_search", "read"],
 			["x_post", "write"],
@@ -243,6 +256,174 @@ describe("the X plugin", () => {
 			expect(seen).toHaveLength(1);
 			clock.now += 601_000;
 			expect((await run(host, "x_search", { query: "pi-term" })).isError).toBeFalsy();
+		});
+	});
+});
+
+/** The ids of the posts a result gives, in order. */
+const ids = (result: { text: string }) => [...result.text.matchAll(/^\[(\d+)\]$/gm)].map((match) => match[1]!);
+/** The pagination token a result says to go on with. */
+const nextToken = (result: { text: string }) => /pagination_token "([^"]+)"/.exec(result.text)?.[1];
+
+describe("x_bookmarks", () => {
+	it("reads the signed-in account's bookmarks a page at a time, with links written out, at a post's price unless the account owns the app", async () => {
+		await withKv("x-bookmarks", async (kv) => {
+			const link = (url: string, expanded_url: string) => ({ urls: [{ url, expanded_url }] });
+			const { seen, fetcher } = xApi({
+				bookmarks: [
+					post("100", "2002", "an idea &amp; a tool https://t.co/aaa", { entities: link("https://t.co/aaa", "https://example.com/tool?a=1&b=2") }),
+					post("300", "3003", "cut https://t.co/bbb", { entities: link("https://t.co/bbb", "https://x.com/i/web/status/300"), note_tweet: { text: "the long one, to https://t.co/ccc and https://t.co/ccc", entities: link("https://t.co/ccc", "https://example.com/long") } }),
+					post("200", "2002", "older"),
+				],
+			});
+			const host = hostOf(kv, fetcher);
+			const first = await run(host, "x_bookmarks", { limit: 2 });
+			expect(first.isError).toBeFalsy();
+			const url = seen[0]!;
+			expect(url.pathname).toBe(`/2/users/${ME}/bookmarks`);
+			expect(url.searchParams.get("max_results")).toBe("2");
+			expect(url.searchParams.get("expansions")).toBe("author_id");
+			expect(url.searchParams.get("tweet.fields")?.split(",")).toEqual(expect.arrayContaining(["note_tweet", "entities", "public_metrics"]));
+			// In X's order (the bookmarks', not the posts' ids).
+			expect(ids(first)).toEqual(["100", "300"]);
+			expect(first.text).toContain("by @alice, 2026-10-23T09:00:00.000Z\nhttps://x.com/alice/status/100\n");
+			expect(first.text).toContain("an idea & a tool https://example.com/tool?a=1&b=2");
+			expect(first.text).toContain("the long one, to https://example.com/long and https://example.com/long");
+			expect(first.text).toContain('Older bookmarks: call x_bookmarks with pagination_token "2".');
+			expect(cost(first)).toBeCloseTo(0.01);
+
+			kv.put("plugin:x:settings", { ownsApp: true });
+			const second = await run(host, "x_bookmarks", { limit: 2, pagination_token: "2" });
+			expect(seen[1]!.searchParams.get("pagination_token")).toBe("2");
+			expect(ids(second)).toEqual(["200"]);
+			expect(second.text).toContain("That is the last of the bookmarks X gives");
+			expect(cost(second)).toBeCloseTo(0.001);
+			expect(host.spentToday(x)).toBeCloseTo(0.011);
+
+			// 20 unless told, and never the 100 X takes, whose pages have been seen to stop early.
+			await run(host, "x_bookmarks", {});
+			await run(host, "x_bookmarks", { limit: 500 });
+			expect(seen.slice(2).map((each) => each.searchParams.get("max_results"))).toEqual(["20", "90"]);
+			// The endpoint is `{me}`: the signed-in account's only, as mentions are.
+			const endpoint = x.endpoints.find((each) => each.path.endsWith("/bookmarks"))!;
+			expect(endpoint).toMatchObject({ method: "GET", path: "/2/users/{me}/bookmarks", effect: "read" });
+			expect(pathMatches(endpoint.path, "/2/users/2002/bookmarks", ME)).toBe(false);
+			expect(x.endpoints.filter((each) => each.path.includes("bookmarks"))).toHaveLength(1);
+		});
+	});
+
+	it("shows one author's when asked, filtering after the read: every post read is still counted", async () => {
+		await withKv("x-bookmarks-from", async (kv) => {
+			const { seen, fetcher } = xApi({ bookmarks: [post("1", "2002", "one"), post("2", "3003", "two"), post("3", "2002", "three"), post("4", "3003", "four")] });
+			const host = hostOf(kv, fetcher);
+			const some = await run(host, "x_bookmarks", { limit: 3, from: "@Alice" });
+			expect(ids(some)).toEqual(["1", "3"]);
+			expect(some.text).toContain("3 bookmarks read from X (all billed), 2 of them by @alice.");
+			expect(some.text).toContain('pagination_token "3" and the same from (@alice)');
+			expect(some.details).toMatchObject({ items: 2 });
+			expect(cost(some)).toBeCloseTo(0.015);
+			// Not sent to X, which has no such filter.
+			expect(seen[0]!.search).not.toMatch(/alice|from/i);
+
+			const none = await run(host, "x_bookmarks", { limit: 3, pagination_token: "3", from: "alice" });
+			expect(ids(none)).toEqual([]);
+			expect(none.text).toContain("1 bookmarks read from X (all billed), 0 of them by @alice.");
+			expect(cost(none)).toBeCloseTo(0.005);
+			expect(host.spentToday(x)).toBeCloseTo(0.02);
+		});
+	});
+
+	it("loses none of a page too long for one result: the rest come next, from the cache, read and billed once", async () => {
+		await withKv("x-bookmarks-held", async (kv) => {
+			const clock = { now: Date.parse("2026-10-23T12:00:00Z") };
+			const long = (i: number) => post(String(1000 + i), i % 2 === 0 ? "2002" : "3003", "cut", { note_tweet: { text: `long ${i} ${"word ".repeat(1_000)}end ${i}` } });
+			const all = Array.from({ length: 12 }, (_, i) => long(i));
+			const { seen, fetcher } = xApi({ bookmarks: all });
+			const host = hostOf(kv, fetcher, clock);
+			const results = [await run(host, "x_bookmarks", { limit: 10 })];
+			while (nextToken(results.at(-1)!)?.startsWith("more:")) results.push(await run(host, "x_bookmarks", { pagination_token: nextToken(results.at(-1)!) }));
+			expect(results.length).toBeGreaterThan(2);
+			// Every one whole, none cut by the host, in order, and then on to X's next page.
+			expect(results.flatMap(ids)).toEqual(all.slice(0, 10).map((each) => each.id));
+			for (const i of results.flatMap(ids).keys()) expect(results.map((result) => result.text).join()).toContain(`word end ${i}`);
+			expect(results.every((result) => result.text.length < RESULT_CHARS + 1_000 && !result.text.includes("characters omitted"))).toBe(true);
+			expect(seen).toHaveLength(1);
+			expect(results.map(cost).reduce((sum, each) => sum + each, 0)).toBeCloseTo(0.05);
+			expect(host.spentToday(x)).toBeCloseTo(0.05);
+			expect(nextToken(results.at(-1)!)).toBe("10");
+
+			// An author's, out of what is held too.
+			const again = await run(host, "x_bookmarks", { limit: 10 });
+			const filtered = await run(host, "x_bookmarks", { pagination_token: nextToken(again), from: "bob" });
+			expect(ids(filtered).every((id) => Number(id) % 2 === 1)).toBe(true);
+			expect(cost(filtered)).toBe(0);
+
+			// Kept a day at most: then it says to start again, and reads nothing.
+			clock.now += 24 * 3_600_000 + 1;
+			const sent = seen.length;
+			const gone = await run(host, "x_bookmarks", { pagination_token: nextToken(again) });
+			expect(gone.isError).toBe(true);
+			expect(gone.text).toContain("aren't held any more");
+			expect(seen).toHaveLength(sent);
+		});
+	});
+
+	it("stops at the daily spend stop, a filtered page's unshown posts counted toward it", async () => {
+		await withKv("x-bookmarks-stop", async (kv) => {
+			const { seen, fetcher } = xApi({ bookmarks: Array.from({ length: 270 }, (_, i) => post(String(1000 + i), "2002", `b ${i}`)) });
+			const host = hostOf(kv, fetcher);
+			// $0.45 a page of 90: the third takes the day past $1.
+			for (const token of [undefined, "90", "180"]) expect((await run(host, "x_bookmarks", { limit: 90, from: "bob", ...(token && { pagination_token: token }) })).isError).toBeFalsy();
+			const refused = await run(host, "x_bookmarks", {});
+			expect(refused.isError).toBe(true);
+			expect(refused.text).toContain("daily spend stop");
+			expect(seen).toHaveLength(3);
+		});
+	});
+
+	it("asks for a new sign-in under one from before bookmarks, and leaves the other tools as they were", async () => {
+		await withKv("x-bookmarks-scope", async (kv) => {
+			const { seen, fetcher } = xApi({ bookmarks: [post("1", "2002", "one")], mentions: [post("100", "2002", "hi")] });
+			const signIn = (scopes?: string[]) => ({ signIn: () => ({ generation: 1, id: ME, ...(scopes && { scopes }) }) });
+			for (const scopes of [undefined, ["tweet.read", "users.read", "offline.access"]]) {
+				const old = hostOf(kv, fetcher, undefined, signIn(scopes));
+				const refused = await run(old, "x_bookmarks", {});
+				expect(refused.isError).toBe(true);
+				expect(refused.text).toBe("x_bookmarks can't run: this X sign-in can't read the user's bookmarks: the user signs in to X again under Settings → Connectors → X.");
+				expect(seen).toEqual([]);
+				expect((await run(old, "x_mentions", {})).isError).toBeFalsy();
+				seen.length = 0;
+			}
+			expect((await run(hostOf(kv, fetcher, undefined, signIn(["bookmark.read"])), "x_bookmarks", {})).isError).toBeFalsy();
+			// A tool may only need what signing in asks for.
+			expect(checkPlugin({ ...x, auth: { ...(x.auth as Extract<typeof x.auth, { kind: "oauth2" }>), scopes: { read: ["tweet.read"], write: [] } } })).toContain("tool x_bookmarks needs a scope");
+		});
+	});
+
+	it("shows in Settings that a sign-in is needed, until one asks for bookmarks", async () => {
+		await withKv("x-bookmarks-settings", async (kv) => {
+			const { fetcher } = xApi();
+			const env = (name: string) => ({ X_CLIENT_ID: "env-id", X_CLIENT_SECRET: "env-secret" })[name];
+			const grants = new PluginGrants({ kv, keyMaterial: "k", fetch: fetcher, env });
+			const host = hostOf(kv, fetcher, undefined, { ready: () => grants.ready(x), me: () => grants.me(x), accessToken: () => grants.accessToken(x) });
+			const deps = { host, grants, kv, approvals: true, base: "https://pi.example" };
+			const view = () => pluginView(x, deps, env);
+			expect(view().signInAgainFor).toEqual([]);
+			// As kept by a sign-in from before the scopes were recorded.
+			kv.put("plugin:x:grant", { generation: 1, connected: true, account: { id: ME } });
+			expect(view().signInAgainFor).toEqual(["read your bookmarks"]);
+			host.setSetting("x_bookmarks", "off");
+			expect(view().signInAgainFor).toEqual([]);
+			host.setSetting("x_bookmarks", "auto");
+
+			const connect = new URL("https://pi.example/plugins/x/connect");
+			const started = (await (await pluginsRoute(new Request(connect, { method: "POST" }), connect, deps, env)).json()) as { signIn: string };
+			const page = new URL(started.signIn);
+			expect(page.searchParams.get("scope")).toBe("tweet.read users.read bookmark.read offline.access");
+			const back = await pluginCallback("x", new URL(`https://pi.example/plugins/x/oauth/callback?state=${page.searchParams.get("state")}&code=c`), deps);
+			expect(new URL(back.headers.get("location")!).searchParams.get("plugin-error")).toBeNull();
+			expect(grants.record(x).scopes).toContain("bookmark.read");
+			expect(view().signInAgainFor).toEqual([]);
 		});
 	});
 });

@@ -34,10 +34,13 @@ export type XPost = {
 	readonly in_reply_to_user_id?: string;
 	readonly referenced_tweets?: readonly { readonly type?: string; readonly id?: string }[];
 	readonly public_metrics?: { readonly reply_count?: number; readonly retweet_count?: number; readonly like_count?: number; readonly quote_count?: number };
-	readonly note_tweet?: { readonly text?: string };
-	/** Who it @mentions (`tweet.fields=entities`). */
-	readonly entities?: { readonly mentions?: readonly { readonly username?: string; readonly id?: string }[] };
+	readonly note_tweet?: { readonly text?: string; readonly entities?: { readonly urls?: readonly XUrl[] } };
+	/** Who it @mentions and what it links to (`tweet.fields=entities`; a long post's links are in `note_tweet`'s). */
+	readonly entities?: { readonly mentions?: readonly { readonly username?: string; readonly id?: string }[]; readonly urls?: readonly XUrl[] };
 };
+
+/** A link in a post: the t.co address its text holds, and where the author's link goes. */
+export type XUrl = { readonly url?: string; readonly expanded_url?: string };
 
 /** A page of posts as X answers it: `includes.tweets`, the posts its posts quote or reply to, when expanded. */
 export type XPage = {
@@ -69,6 +72,9 @@ export const handlesIn = (text: string) => [...new Set([...text.matchAll(/(?<![A
 /** X escapes these three in a post's text. */
 export const unescape = (text: string) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
+/** A post's text with its t.co links written out as where they go, when its links were asked for. */
+const linked = (text: string, urls: readonly XUrl[] = []) => urls.reduce((out, { url, expanded_url }) => (url && expanded_url ? out.split(url).join(expanded_url) : out), text);
+
 export function clamp(value: unknown, min: number, max: number, fallback: number): number {
 	const number = typeof value === "number" && Number.isFinite(value) ? Math.round(value) : fallback;
 	return Math.min(max, Math.max(min, number));
@@ -99,7 +105,7 @@ export function itemOf(post: XPost, users: ReadonlyMap<string, XUser>): Item {
 		url: postUrl(post.id, author?.username),
 		...(author?.username !== undefined ? { author: `@${author.username}` } : post.author_id === undefined ? {} : { author: `user ${post.author_id}` }),
 		...(Number.isFinite(at) ? { at } : {}),
-		text: unescape(post.note_tweet?.text ?? post.text ?? ""),
+		text: post.note_tweet?.text === undefined ? linked(unescape(post.text ?? ""), post.entities?.urls) : linked(unescape(post.note_tweet.text), post.note_tweet.entities?.urls),
 		meta,
 	};
 }
