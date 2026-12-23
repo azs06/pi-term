@@ -1,8 +1,10 @@
 import { getSupportedThinkingLevels, type ThinkingLevel } from "@earendil-works/pi-ai";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { compactorFrom, createAgentDeps, FALLBACK_MODEL, MODEL_CHOICES } from "../src/agent-do.ts";
 
 const workerDeps = (env: object) => createAgentDeps(env as Parameters<typeof createAgentDeps>[0]);
+
+afterEach(() => vi.restoreAllMocks());
 
 it("serves Mistral 5 Flash and Nano only with a non-blank MISTRAL_API_KEY", () => {
 	expect(workerDeps({}).models.getModel("mistral", "mistral-5-flash")).toBeUndefined();
@@ -57,10 +59,9 @@ it.each([
 	expect(answer.usage).toMatchObject({ input: 1_000_000, cacheRead: 2_000_000 });
 	expect(answer.usage.cost.cacheRead).toBeCloseTo(2 * price.cacheRead, 10);
 	expect(answer.usage.cost.total).toBeCloseTo(price.input + 2 * price.cacheRead + price.output, 10);
-	vi.restoreAllMocks();
 });
 
-it.each(["mistral-5-flash", "mistral-5-nano"])("offers %s low, high and max, and sends nothing Mistral 5 doesn't take", async (modelId) => {
+it.each(["mistral-5-flash", "mistral-5-nano"])("offers %s low, high and max, and sends no other reasoning_effort", async (modelId) => {
 	const { models } = workerDeps({ MISTRAL_API_KEY: "mis-test" });
 	const model = models.getModel("mistral", modelId)!;
 	expect(getSupportedThinkingLevels(model)).toEqual(["low", "high", "max"]);
@@ -68,8 +69,7 @@ it.each(["mistral-5-flash", "mistral-5-nano"])("offers %s low, high and max, and
 	const sent = async (reasoning?: ThinkingLevel) => {
 		const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("refused", { status: 400 }));
 		await models.completeSimple(model, { messages: [{ role: "user", content: "hi", timestamp: 0 }] }, { apiKey: "mis-test", reasoning });
-		const body = JSON.parse(fetch.mock.calls[0]![1]!.body as string) as Record<string, unknown>;
-		vi.restoreAllMocks();
+		const body = JSON.parse(fetch.mock.lastCall![1]!.body as string) as Record<string, unknown>;
 		expect(body).not.toHaveProperty("prompt_mode");
 		return body.reasoning_effort;
 	};
