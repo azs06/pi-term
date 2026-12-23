@@ -7,6 +7,9 @@ import { readCapped } from "../web/extension.ts";
  * read up to MAX_BODY_BYTES, as the plugin host holds an integration's requests (src/plugins/host.ts).
  */
 
+/** A plain web API added as a connector (src/mcp/api.ts): `header` holds the key as it is (else it is a bearer token); `docs` links its OpenAPI description. */
+export type ApiSettings = { readonly header?: string; readonly docs?: string };
+
 export type McpServerConfig = {
 	readonly name: string;
 	readonly url: string;
@@ -16,6 +19,8 @@ export type McpServerConfig = {
 	readonly fromSettings?: boolean;
 	/** The stored connector's revision: a client made for an older one is not reused. */
 	readonly revision?: number;
+	/** Set for a plain web API, reached without MCP (src/mcp/api.ts). */
+	readonly api?: ApiSettings;
 };
 
 /** Connector names: lower-case, short, usable in a URL path. */
@@ -39,6 +44,8 @@ export type McpTool = {
 	readonly description?: string;
 	readonly inputSchema?: unknown;
 	readonly annotations?: { readonly readOnlyHint?: boolean; readonly destructiveHint?: boolean; readonly title?: string };
+	/** pi-term's own mark on an API's tools that change things (src/mcp/api.ts): asked every time, never set or granted otherwise. */
+	readonly alwaysAsks?: boolean;
 };
 
 export type McpCallResult = { readonly content?: readonly { type: string; text?: string; [key: string]: unknown }[]; readonly isError?: boolean; readonly structuredContent?: unknown };
@@ -115,7 +122,14 @@ export function quotesServer(error: unknown): boolean {
 	return !(error instanceof McpRefused) && !(error instanceof McpHttpError && !error.quoted);
 }
 
-export class McpClient {
+/** How a connector is reached: an MCP server's client, or an API's (src/mcp/api.ts). */
+export interface ConnectorClient {
+	readonly config: McpServerConfig;
+	listTools(): Promise<McpTool[]>;
+	callTool(name: string, args: Record<string, unknown>): Promise<McpCallResult>;
+}
+
+export class McpClient implements ConnectorClient {
 	private session: string | undefined;
 	private initialized = false;
 	private nextId = 1;

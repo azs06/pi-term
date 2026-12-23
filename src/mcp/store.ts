@@ -5,6 +5,7 @@
  * connector is a URL the agent may send data to.
  */
 
+import type { ApiSettings } from "./client.ts";
 import { OneTime, type Sealed, Vault } from "../plugins/vault.ts";
 
 export type ConnectorSecret =
@@ -39,6 +40,8 @@ export type StoredConnector = {
 	readonly credential?: ConnectorSecret["kind"];
 	/** Its sign-in ran out (the refresh token was refused): the user must sign in again. */
 	readonly signInNeeded?: boolean;
+	/** A plain web API rather than an MCP server (src/mcp/api.ts); its key is the `token` secret. */
+	readonly api?: ApiSettings;
 };
 
 const LIST_KEY = "connectors";
@@ -75,13 +78,13 @@ export class Connectors {
 		return this.list().find((c) => c.name === name);
 	}
 
-	async add(name: string, url: string, secret: ConnectorSecret | undefined, now = Date.now()): Promise<StoredConnector> {
+	async add(name: string, url: string, secret: ConnectorSecret | undefined, now = Date.now(), api?: ApiSettings): Promise<StoredConnector> {
 		// Sealed first, then the list read and written with no wait between, so a change meanwhile isn't overwritten.
 		const sealed = secret && (await this.seal(name, secret));
 		const list = this.list();
 		if (list.some((c) => c.name === name)) throw new Error(`a connector named ${name} already exists`);
 		if (list.length >= MAX_CONNECTORS) throw new Error(`at most ${MAX_CONNECTORS} connectors`);
-		const connector: StoredConnector = { name, url, addedAt: now, revision: 1, ...(secret && sealed && { secret: sealed, credential: secret.kind }) };
+		const connector: StoredConnector = { name, url, addedAt: now, revision: 1, ...(secret && sealed && { secret: sealed, credential: secret.kind }), ...(api && { api }) };
 		this.kv.put(LIST_KEY, [...list, connector]);
 		return connector;
 	}

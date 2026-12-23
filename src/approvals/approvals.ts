@@ -260,6 +260,18 @@ export function connectorDetail(args: unknown, destructive = false): string {
 	return `${destructive ? "Its server marks this tool destructive: it may delete or overwrite something.\n\n" : ""}${argumentsDetail(args)}`;
 }
 
+/**
+ * A request to a plain web API as its card shows it (src/mcp/api.ts): the method and whole URL, the query again as written
+ * when the URL had to encode it, then what the body holds, a field a line. The tool's other arguments are in the URL.
+ */
+export function apiDetail(request: string, args: Record<string, unknown>): string {
+	const { query, body } = args;
+	const head = query !== undefined && request.includes("%") ? `${request}\n${argumentsDetail({ query })}` : request;
+	if (body === undefined) return head;
+	const fields = typeof body === "object" && body !== null && !Array.isArray(body) && Object.keys(body).length > 0;
+	return `${head}\n\n${argumentsDetail(fields ? body : { body })}`;
+}
+
 /** An email's card: the whole message, as for a comment (its HTML version and attachments too), since approving sends all of it. */
 function emailCard(args: Record<string, unknown>, owner: string | undefined): { what: string; detail: string } {
 	const to = addressList(args.to, owner);
@@ -536,6 +548,11 @@ export type ApprovalDeps = {
 	readonly skipsApproval?: (server: string, tool: string, scope: string) => boolean;
 	/** Connector tools their server marks destructive, which their card says. */
 	readonly destructive?: (server: string, tool: string) => boolean;
+	/**
+	 * For a connector that is a plain web API (src/mcp/api.ts): the request a call makes ("POST https://…"), which its card
+	 * leads with, and whether an agent may be always allowed it (never one that changes things); or why it can't be made.
+	 */
+	readonly apiCall?: (server: string, tool: string, args: Record<string, unknown>) => { readonly request: string; readonly grantable: boolean } | { readonly refused: string } | undefined;
 	readonly browserElement?: (n: number) => { link: boolean; label: string; url?: string } | undefined;
 	/** The user's own address, if known: an email only to them goes unasked. */
 	readonly ownerEmail?: () => string | undefined;
@@ -1161,6 +1178,11 @@ export class Approvals {
 		return this.deps.autoGithubPush?.() ?? true;
 	}
 
+	private apiCall(call: Pick<ToolCall, "name" | "arguments">) {
+		const args = (call.arguments ?? {}) as Record<string, unknown>;
+		return call.name === "mcp" && args.action === "call" ? this.deps.apiCall?.(String(args.server ?? ""), String(args.tool ?? ""), (args.arguments ?? {}) as Record<string, unknown>) : undefined;
+	}
+
 	/** What the `beforeTool` hook decides for a call: undefined lets it run, `block` tells the agent why it didn't. */
 	async check(call: Pick<ToolCall, "name" | "arguments">, api: { readonly conversationId: ConversationId; readonly taskId: unknown }, context: Context): Promise<{ block: string } | undefined> {
 		const conversationId = String(api.conversationId);
@@ -1172,8 +1194,11 @@ export class Approvals {
 		// up, so everyday work doesn't read the run's inputs.
 		const strict = asked ?? (await this.strictCall(call, conversationId));
 		const told = (asked !== undefined || strict !== undefined) && (await this.deps.untrusted?.(conversationId)) === true;
-		const outward = told ? strict : asked;
-		if (outward === undefined) return undefined;
+		const plain = told ? strict : asked;
+		if (plain === undefined) return undefined;
+		const web = this.apiCall(call);
+		if (web !== undefined && "refused" in web) return { block: web.refused };
+		const outward = web === undefined ? plain : { ...plain, detail: apiDetail(web.request, ((call.arguments as Record<string, unknown>).arguments ?? {}) as Record<string, unknown>) };
 		if (outward.refuse !== undefined) return { block: outward.refuse };
 		// Before a push's probe or a grant: what an integration's watch brought decides nothing that would ask.
 		if ((await this.deps.watchWoken?.(conversationId)) === true) {
@@ -1191,7 +1216,7 @@ export class Approvals {
 			return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 		}
 		// No grant in an untrusted run: neither one given before, nor "Always" on its card.
-		const grant = told ? undefined : grantFor(call, outward, scope);
+		const grant = told || web?.grantable === false ? undefined : grantFor(call, outward, scope);
 		const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
 		if (this.granted(scope, grant?.key)) {
 			// The Artifacts write window opens for its few minutes only, for this scope on the machine the push runs on: a
@@ -1243,6 +1268,11 @@ export class Approvals {
 		// Signed out, or in again, while the card waited: what was approved was another sign-in's.
 		if (answer === "approved" && outward.binding !== undefined && this.deps.plugin?.(call.name)?.binding !== outward.binding) {
 			return { block: `Approved, but not run: the integration was signed out or signed in again while the card waited, and an approval covers only the sign-in it was given under (${outward.what.toLowerCase()}). Tell the user; ask again only if they still want it.` };
+		}
+		// Its connector removed, or added again elsewhere, while the card waited: what was approved was another request.
+		if (answer === "approved" && web !== undefined) {
+			const now = this.apiCall(call);
+			if (now === undefined || "refused" in now || now.request !== web.request) return { block: `Approved, but not run: the connector was changed while the card waited (${outward.what.toLowerCase()}). Tell the user; ask again only if they still want it.` };
 		}
 		if (answer === "approved") {
 			// The machine it was asked on was a guess while the run had none pinned (the Mac may have woken, or gone, since):
