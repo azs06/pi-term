@@ -1,0 +1,114 @@
+import { waitUntil } from "cloudflare:workers";
+import { READY, settleScript } from "./pdf-settle.ts";
+import { APP_NAME, createPreview, currentApp, deletePreview, PREVIEW_PREFIX } from "./store.ts";
+
+/**
+ * GET `/apps/<name>/pdf` (pi-term's Worker, behind sign-in): an app's current version as an A4 PDF, drawn by Browser Run
+ * (the BROWSER binding's `pdf` quick action). Browser Run can't pass the apps host's Access, so it opens a preview link
+ * (store.ts) made for this one render and deleted after it (and short-lived, should the delete never run); the link and
+ * its token stay here, out of the PDF too (pdf-settle.ts). The browser may load only
+ * what is under that link (and data:/blob:), so it can't be sent anywhere else, a sign-in page included. It renders with
+ * fresh storage: what a page keeps in the reader's localStorage isn't in the PDF.
+ */
+
+/** A4 at 96 px an inch is 794 × 1123; less 10 mm (38 px) margins. The page lays out at this width, so scripts see it too. */
+const VIEWPORT = { width: 718, height: 1047, deviceScaleFactor: 2 };
+const MARGIN = "10mm";
+/* Together well under the deadline, which also covers starting the browser and sending the PDF back. */
+const LOAD_MS = 25_000;
+const SETTLE_MS = 12_000;
+const PRINT_MS = 20_000;
+/** How long the render's link lasts if it is never deleted. */
+export const PDF_PREVIEW_MS = 2 * 60_000;
+/** The whole request, should Browser Run never answer. */
+export const PDF_DEADLINE_MS = 75_000;
+const KEEP_COLOURS = "*, *::before, *::after { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }";
+
+const regexEscape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const failed = (status: number, error: string) => Response.json({ error }, { status, headers: { "cache-control": "no-store" } });
+
+/** What to tell the user when Browser Run fails; `detail` is its own words, the preview link already taken out. */
+export function renderFailure(status: number, detail: string): Response {
+	if (status === 429 || /rate limit|time limit exceeded|code: 429/i.test(detail)) return failed(429, "Browser Run is at its limit (too many renders, or out of browser time). Try again later.");
+	// Also when the marker the script sets never comes: an error answer, or the app sent the browser elsewhere (blocked).
+	if (/timeout|timed out/i.test(detail)) return failed(504, "No page to print: it didn't finish loading in time, answered with an error, or sends the browser to another address.");
+	if (/net::ERR_|network error/i.test(detail)) return failed(502, "The renderer couldn't open the app. Check that the apps host lets /preview through without sign-in (docs/apps.md).");
+	return failed(502, `Browser Run couldn't render the page${detail ? `: ${detail.slice(0, 200)}` : "."}`);
+}
+
+async function errorText(response: Response): Promise<string> {
+	const text = await response.text().catch(() => "");
+	try {
+		const body = JSON.parse(text) as { errors?: { message?: string }[]; error?: string };
+		return body.errors?.map((e) => e.message).join("; ") || body.error || text;
+	} catch {
+		return text;
+	}
+}
+
+export async function appPdf(bucket: R2Bucket, browser: BrowserRun | undefined, appsUrl: string, name: string, deadlineMs = PDF_DEADLINE_MS): Promise<Response> {
+	const app = APP_NAME.test(name) ? await currentApp(bucket, name) : undefined;
+	if (app === undefined) return failed(404, `there is no app ${name}`);
+	if (app.demo) return failed(400, "A demo can't be downloaded as a PDF.");
+	if (browser === undefined) return failed(501, "PDF downloads aren't set up: PiTerm has no Browser Rendering binding (BROWSER).");
+	const preview = await createPreview(bucket, name, Date.now(), PDF_PREVIEW_MS);
+	if (preview === undefined) return failed(404, `there is no app ${name}`);
+	const base = appsUrl.replace(/\/$/, "");
+	const url = `${base}/${PREVIEW_PREFIX}/${name}/${preview.token}/`;
+	// Browser Run's errors can quote the address it was on: the token never leaves this function.
+	// (Not the app's name in its place: renderFailure reads these words, and a name may hold "timeout".)
+	const scrub = (text: string) => text.replaceAll(url, "the app's page").replaceAll(preview.token, "…");
+	const render = async (): Promise<Response> => {
+		const response = await browser.quickAction("pdf", {
+			url,
+			allowRequestPattern: [`^${regexEscape(url)}`, "^data:", "^blob:"],
+			viewport: VIEWPORT,
+			emulateMediaType: "screen",
+			gotoOptions: { waitUntil: "networkidle0", timeout: LOAD_MS },
+			addStyleTag: [{ content: KEEP_COLOURS }],
+			addScriptTag: [{ content: settleScript(url, `${base}/${name}/`) }],
+			waitForSelector: { selector: `html[${READY}]`, timeout: SETTLE_MS },
+			pdfOptions: { format: "a4", printBackground: true, margin: { top: MARGIN, right: MARGIN, bottom: MARGIN, left: MARGIN }, timeout: PRINT_MS },
+			cacheTTL: 0,
+		});
+		if (!response.ok) {
+			const detail = scrub(await errorText(response));
+			console.warn(`PDF of app ${name}: Browser Run answered ${response.status}: ${detail.slice(0, 500)}`);
+			return renderFailure(response.status, detail);
+		}
+		const pdf = await response.arrayBuffer();
+		if (new TextDecoder().decode(pdf.slice(0, 5)) !== "%PDF-") {
+			console.warn(`PDF of app ${name}: Browser Run's answer is not a PDF (${response.headers.get("content-type")})`);
+			return failed(502, "Browser Run didn't answer with a PDF.");
+		}
+		return new Response(pdf, {
+			headers: {
+				"content-type": "application/pdf",
+				"content-disposition": `attachment; filename="${name}.pdf"`,
+				"cache-control": "no-store",
+				"x-content-type-options": "nosniff",
+			},
+		});
+	};
+	const work = async (): Promise<Response> => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const deadline = new Promise<Response>((resolve) => {
+				timer = setTimeout(() => resolve(failed(504, "Making the PDF took too long, so it was given up. Try again.")), deadlineMs);
+			});
+			return await Promise.race([render(), deadline]);
+		} catch (error) {
+			const detail = scrub(error instanceof Error ? error.message : String(error));
+			console.warn(`PDF of app ${name}: ${detail.slice(0, 500)}`);
+			return renderFailure(500, detail);
+		} finally {
+			clearTimeout(timer);
+			await deletePreview(bucket, name, preview.token).catch((error) => console.warn(`PDF of app ${name}: its preview link wasn't deleted: ${scrub(String(error))}`));
+		}
+	};
+	const done = work();
+	// A client that goes away shouldn't stop the cleanup (Workers allows it about 30 s more; the link's own life is the rest).
+	waitUntil(done);
+	return done;
+}

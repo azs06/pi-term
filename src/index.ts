@@ -355,7 +355,7 @@ export default {
 		}
 		if (url.pathname === "/apps" || url.pathname.startsWith("/apps/")) {
 			if (env.FILES === undefined || !env.APPS_URL) return Response.json({ error: "apps are not set up" }, { status: 404 });
-			return appsRoute(request, env.FILES, env.APPS_URL, url.pathname.slice("/apps/".length), env.DEMOS_URL);
+			return appsRoute(request, env.FILES, env.APPS_URL, url.pathname.slice("/apps/".length), env.DEMOS_URL, env.BROWSER);
 		}
 		// The app's own files: the page with its Content-Security-Policy (src/app-shell.ts).
 		return shellResponse(await env.ASSETS.fetch(request), url);
