@@ -235,6 +235,25 @@ describe("hosted apps", () => {
 		await deleteApp(bucket(), "told-app");
 	});
 
+	it("lets the agent offer an app as a PDF on publishing, or later without a new version", async () => {
+		const tool = (appsExtension(bucket(), "https://apps.example/") as any).tools[0];
+		const run = async (args: object) => tool.execute(args, { conversationId: ROOT_CONVERSATION_ID });
+		const files = { "index.html": "<h1>trip</h1>", "map.js": "1" };
+		const line = async () => ((await run({ action: "list" })).output[0].text as string).split("\n").find((l) => l.startsWith("trip:"));
+		await run({ action: "publish", name: "trip", files });
+		expect(await line()).not.toContain("PDF download");
+		expect((await run({ action: "pdf", name: "trip", pdf: true })).output[0].text).toBe("trip now has Download PDF, in its menu on the Artifacts page.");
+		expect(await line()).toContain("trip: v1, 2 files, PDF download");
+		await run({ action: "publish", name: "trip", files, pdf: false });
+		expect(await line()).not.toContain("PDF download");
+		expect((await run({ action: "pdf", name: "trip" })).isError).toBe(true);
+		expect((await run({ action: "pdf", name: "missing", pdf: true })).isError).toBe(true);
+		await bucket().put("apps/a-site/current.json", JSON.stringify({ name: "a-site", version: 1, files: ["index.html"], updatedAt: 1, hasWorker: false, demo: true }));
+		expect((await run({ action: "pdf", name: "a-site", pdf: true })).output[0].text).toContain("a demo can't be downloaded");
+		await deleteApp(bucket(), "trip");
+		await deleteApp(bucket(), "a-site");
+	});
+
 	it("bundles shared-file assets explicitly and serves them privately, publicly, and in previews", async () => {
 		const id = "DTuMYHkzsdYIWRbkgNAiUQ";
 		const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);

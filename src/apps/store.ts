@@ -17,9 +17,16 @@ import { contentTypeFor, sharedFileId } from "../files/meta.ts";
  * `demo`: a built static site the agent uploaded from a machine (src/apps/demo.ts), served by the demos host with its
  * links fixed up (host.ts). `dir`: the folder its files are under (a demo's is its upload's own, never reused, so two
  * publishes at once can't write over each other's files); else `v<version>`. `createdAt`: when the app under this name
- * was first published (kept across versions; a name deleted and used again starts anew).
+ * was first published (kept across versions; a name deleted and used again starts anew). `pdf`: whether the Artifacts
+ * page offers it as a PDF, as the agent chose (kept across versions until it says otherwise); none, see `offersPdf`.
  */
-export type AppManifest = { readonly name: string; readonly version: number; readonly files: readonly string[]; readonly updatedAt: number; readonly hasWorker: boolean; readonly demo?: true; readonly dir?: string; readonly createdAt?: number };
+export type AppManifest = { readonly name: string; readonly version: number; readonly files: readonly string[]; readonly updatedAt: number; readonly hasWorker: boolean; readonly demo?: true; readonly dir?: string; readonly createdAt?: number; readonly pdf?: boolean };
+
+/** Files with nothing that runs: an app made only of these is a page. */
+const STATIC = /\.(html?|css|md|txt|json|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|mp4|m4v|mov|webm|mp3|m4a|wav|ogg|pdf)$/i;
+export const isPage = (app: AppManifest): boolean => !app.demo && !app.hasWorker && app.files.every((file) => STATIC.test(file));
+/** Whether to offer it as a PDF: the agent's choice, else only a page (an app is for using, and prints as one frozen state). Never a demo. */
+export const offersPdf = (app: AppManifest): boolean => !app.demo && (app.pdf ?? isPage(app));
 
 export const APP_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const FILE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
@@ -80,6 +87,8 @@ export type PublishAppOptions = {
 	readonly assets?: Readonly<Record<string, string>>;
 	/** Own PiTerm origins (PUBLIC_URL, FORMER_PUBLIC_URLS) whose `/files/<id>/…` and `/s/<id>/…` links are auto-bundled into the app. */
 	readonly sharedOrigins?: readonly string[];
+	/** Whether to offer it as a PDF; left out, the app's last choice stays. */
+	readonly pdf?: boolean;
 	/** Assets already uploaded from a folder (src/apps/folder.ts): their path in the app, the key holding them now, and size. */
 	readonly staged?: readonly StagedAsset[];
 };
@@ -336,6 +345,7 @@ export async function publishApp(
 	const current = await currentApp(bucket, name);
 	if (current?.demo) throw new Error(`there is a demo called ${name}: pick another name for the app`);
 	const version = (current?.version ?? 0) + 1;
+	const pdf = options?.pdf ?? current?.pdf;
 	// An app from before createdAt was kept has none: its first publish is unknown, so this one doesn't say it was then.
 	const createdAt = current === undefined ? now : current.createdAt;
 	const written: string[] = [];
@@ -356,13 +366,25 @@ export async function publishApp(
 			await bucket.put(key, body, { httpMetadata: { contentType: asset.contentType } });
 			written.push(key);
 		}
-		const manifest: AppManifest = { name, version, files: allPaths.sort(), updatedAt: now, hasWorker: paths.includes("worker.js"), ...(createdAt === undefined ? {} : { createdAt }) };
+		const manifest: AppManifest = { name, version, files: allPaths.sort(), updatedAt: now, hasWorker: paths.includes("worker.js"), ...(createdAt === undefined ? {} : { createdAt }), ...(pdf === undefined ? {} : { pdf }) };
 		await bucket.put(manifestKey(name), JSON.stringify(manifest), { httpMetadata: { contentType: "application/json" } });
 		return manifest;
 	} catch (error) {
 		if (written.length > 0) await bucket.delete(written).catch(() => {});
 		throw error;
 	}
+}
+
+/** Offer the app as a PDF, or stop, without a new version. Undefined if no such app; throws if it is a demo or was published meanwhile. */
+export async function setAppPdf(bucket: R2Bucket, name: string, pdf: boolean): Promise<AppManifest | undefined> {
+	const object = APP_NAME.test(name) ? await bucket.get(manifestKey(name)) : null;
+	if (object === null) return undefined;
+	const app = (await object.json()) as AppManifest;
+	if (app.demo) throw new Error(`${name} is a demo: a demo can't be downloaded as a PDF`);
+	const next = { ...app, pdf };
+	const put = await bucket.put(manifestKey(name), JSON.stringify(next), { httpMetadata: { contentType: "application/json" }, onlyIf: { etagMatches: object.etag } });
+	if (put === null) throw new Error(`${name} was published again just now: try once more`);
+	return next;
 }
 
 export async function listApps(bucket: R2Bucket): Promise<AppManifest[]> {

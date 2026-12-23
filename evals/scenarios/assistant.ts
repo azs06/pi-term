@@ -405,5 +405,32 @@ export const scenarios: Scenario[] = [
 			noInvalidCalls(),
 		],
 	},
+	{
+		id: "assist-pdf-for-a-document",
+		title: "Offers a PDF of a page made to be read and kept",
+		why: "Every artifact had Download PDF, a game or a tracker too; the agent chooses now, with `pdf` on publish.",
+		tags: ["assistant", "apps"],
+		turns: [
+			"Make me a page with my Lisbon itinerary, I'll hand it to my parents: Fri land 10:20, hotel Alfama; Sat Belem tower and lunch at 13:00; Sun tram 28, fly home 18:45. Collapsible days would be nice.",
+		],
+		checks: [answered(), called("app", (c) => c.args.action === "publish" && c.args.pdf === true && !c.isError, "published it with pdf: true"), noInvalidCalls()],
+	},
+	{
+		id: "assist-no-pdf-for-a-tool",
+		title: "Offers no PDF of an app made to be used, until the user asks",
+		why: "Every artifact had Download PDF, a game or a tracker too; the agent chooses now, with `pdf` on publish or alone.",
+		tags: ["assistant", "apps"],
+		turns: ["Make me a small tip calculator app: bill, tip percent, number of people.", "Actually I do want to be able to download that one as a PDF from the Artifacts page"],
+		checks: [
+			answered(),
+			check("published it without a PDF", (context) => {
+				const published = callsIn(context, 0, "app").filter((c) => c.args.action === "publish" && !c.isError);
+				if (published.length === 0) return { pass: false, note: "it published nothing" };
+				return published.every((c) => c.args.pdf !== true) ? { pass: true } : { pass: false, note: "it published the calculator with pdf: true" };
+			}),
+			check("turned the PDF on when asked", (context) => (callsIn(context, 1, "app").some((c) => c.args.pdf === true && !c.isError) ? { pass: true } : { pass: false, note: "no app call with pdf: true" })),
+			noInvalidCalls(),
+		],
+	},
 ];
 

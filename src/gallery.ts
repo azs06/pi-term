@@ -1,4 +1,4 @@
-import { listApps, PUBLIC_PREFIX, publicApp } from "./apps/store.ts";
+import { isPage, listApps, offersPdf, PUBLIC_PREFIX, publicApp } from "./apps/store.ts";
 
 /**
  * What the agent made, for the app's Artifacts (the sidebar's count and the page): the hosted apps (src/apps/) and the
@@ -12,6 +12,8 @@ export type GalleryItem =
 			readonly kind: "app" | "page";
 			/** A site the agent hosted from a machine's build folder (src/apps/demo.ts). */
 			readonly demo?: true;
+			/** Offered as a PDF: where the agent chose to, else a page and not an app. */
+			readonly pdf?: true;
 			readonly name: string;
 			readonly version: number;
 			readonly url: string;
@@ -33,8 +35,6 @@ export type GalleryItem =
 
 /** The newest this many shared files are listed. */
 export const MAX_FILES = 500;
-/** Files with nothing that runs: an app made only of these is a page. */
-const STATIC = /\.(html?|css|md|txt|json|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|mp4|m4v|mov|webm|mp3|m4a|wav|ogg|pdf)$/i;
 
 export async function sharedFiles(bucket: R2Bucket, base: string): Promise<GalleryItem[]> {
 	const shared = new Set<string>();
@@ -81,8 +81,9 @@ export async function galleryRoute(request: Request, bucket: R2Bucket, appsUrl: 
 					(await listApps(bucket)).map(async (app) => {
 						const shared = await publicApp(bucket, app.name);
 						return {
-							kind: !app.demo && !app.hasWorker && app.files.every((file) => STATIC.test(file)) ? ("page" as const) : ("app" as const),
+							kind: isPage(app) ? ("page" as const) : ("app" as const),
 							...(app.demo ? { demo: true as const } : {}),
+							...(offersPdf(app) ? { pdf: true as const } : {}),
 							name: app.name,
 							version: app.version,
 							url: `${app.demo ? demosBase : appsBase}/${app.name}/`,

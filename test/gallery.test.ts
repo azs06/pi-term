@@ -48,6 +48,21 @@ it("says which version an app's public link serves, once the app has moved on", 
 	expect(item).toMatchObject({ version: 2, publicVersion: 1, publicUrl: "https://apps.example/p/drifting/" });
 });
 
+it("offers a PDF where the agent chose to, else only of a page", async () => {
+	const pdf = async (name: string) => (await list()).find((entry) => entry.name === name)?.pdf === true;
+	const script = { "index.html": "<h1>x</h1>", "app.js": "1" };
+	await publishApp(bucket(), "plain-page", { "index.html": "<h1>x</h1>" });
+	await publishApp(bucket(), "plain-app", script);
+	await publishApp(bucket(), "chart-report", script, { pdf: true });
+	await publishApp(bucket(), "poster-page", { "index.html": "<h1>x</h1>" }, { pdf: false });
+	expect(await Promise.all(["plain-page", "plain-app", "chart-report", "poster-page"].map(pdf))).toEqual([true, false, true, false]);
+	// A later version keeps the choice until one says otherwise.
+	await publishApp(bucket(), "chart-report", script);
+	expect(await pdf("chart-report")).toBe(true);
+	await publishApp(bucket(), "chart-report", script, { pdf: false });
+	expect(await pdf("chart-report")).toBe(false);
+});
+
 it("answers only GET", async () => {
 	expect((await galleryRoute(new Request("https://pi.example/gallery", { method: "POST" }), bucket(), undefined, "https://pi.example")).status).toBe(405);
 });

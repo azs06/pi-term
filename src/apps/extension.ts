@@ -5,12 +5,12 @@ import { type ChatOf, mainChatOnly } from "../conversations/deliver.ts";
 import type { FileShares } from "../files/shares.ts";
 import type { DemoMachine } from "./demo.ts";
 import { listed, publishAppFolder } from "./folder.ts";
-import { createPreview, currentApp, deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_APP_ASSET_BYTES, MAX_APP_BYTES, MAX_APP_FILES, PREVIEW_MS, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp, publishApp } from "./store.ts";
+import { createPreview, currentApp, deleteApp, listApps, makeAppPrivate, makeAppPublic, MAX_APP_ASSET_BYTES, MAX_APP_BYTES, MAX_APP_FILES, offersPdf, PREVIEW_MS, PREVIEW_PREFIX, PUBLIC_PREFIX, publicApp, publishApp, setAppPdf } from "./store.ts";
 
 /**
  * The agent's side of hosted apps: publish (a new version goes live), list, delete, preview (a 30-minute link the
  * browser tool can open, to look at what it built), and, only while approvals are on (src/approvals/), share (make a
- * version public once the user approves) and unshare. In any of the user's chats (a temporary one too: an app is work
+ * version public once the user approves) and unshare. It also says which are worth a PDF (`pdf`, on publish or alone). In any of the user's chats (a temporary one too: an app is work
  * the user asked for, kept like a file), never in a helper's or job's run.
  */
 
@@ -18,10 +18,10 @@ const actions = (canShare: boolean, canDemo: boolean) => {
 	const demo = canDemo ? [Type.Literal("demo")] : [];
 	const demoWords = canDemo ? ", demo (host a built site's folder from the machine)" : "";
 	return canShare
-		? Type.Union([Type.Literal("publish"), ...demo, Type.Literal("list"), Type.Literal("delete"), Type.Literal("preview"), Type.Literal("share"), Type.Literal("unshare")], {
-				description: `publish an app (new version)${demoWords}, list apps, delete one (an app or a demo: takes it down), preview it (a link to look at it), share (make a version public, after the user approves) or unshare it`,
+		? Type.Union([Type.Literal("publish"), ...demo, Type.Literal("list"), Type.Literal("delete"), Type.Literal("preview"), Type.Literal("pdf"), Type.Literal("share"), Type.Literal("unshare")], {
+				description: `publish an app (new version)${demoWords}, list apps, delete one (an app or a demo: takes it down), preview it (a link to look at it), pdf (turn its Download PDF on or off without publishing), share (make a version public, after the user approves) or unshare it`,
 			})
-		: Type.Union([Type.Literal("publish"), ...demo, Type.Literal("list"), Type.Literal("delete"), Type.Literal("preview")], { description: `publish an app (new version)${demoWords}, list apps, delete one (an app or a demo: takes it down), or preview it (a link to look at it)` });
+		: Type.Union([Type.Literal("publish"), ...demo, Type.Literal("list"), Type.Literal("delete"), Type.Literal("preview"), Type.Literal("pdf")], { description: `publish an app (new version)${demoWords}, list apps, delete one (an app or a demo: takes it down), preview it (a link to look at it), or pdf (turn its Download PDF on or off without publishing)` });
 };
 
 const WHERE = "on the machine (absolute, ~/..., or relative to the working folder), e.g. build/ or dist/ after a";
@@ -38,6 +38,12 @@ const parameters = (canShare: boolean, canDemo: boolean, canRead: boolean) =>
 		...((canDemo || canRead) && { folder: Type.Optional(Type.String({ description: folderWords(canDemo, canRead) })) }),
 		name: Type.Optional(Type.String({ description: "the app's name, lower-case letters, digits, dashes (its URL path)" })),
 		...(canShare && { version: Type.Optional(Type.Number({ description: "share: the version to make public, the current one (from publish or list)" })) }),
+		pdf: Type.Optional(
+			Type.Boolean({
+				description:
+					"publish, pdf: whether the user gets Download PDF for it. true for something read from top to bottom that they may keep, print or send: a report, summary, itinerary, invoice, CV, recipe. false for something used on screen: a tracker, calculator, game, dashboard, or anything whose content is behind tabs or kept in the page. Choose it on the first publish; left out later, the last choice stays.",
+			}),
+		),
 		files: Type.Optional(
 			Type.Record(Type.String(), Type.String(), {
 				description: "publish: every text file of the app by relative path, e.g. {\"index.html\": \"…\", \"app.js\": \"…\"}; text only. A worker.js (an ES module exporting fetch) answers requests no file matches.",
@@ -111,7 +117,7 @@ export function appsExtension(
 					const shared = await Promise.all(apps.map((a) => publicApp(bucket, a.name)));
 					const line = (a: (typeof apps)[number], i: number) => {
 						const pub = shared[i] === undefined ? "private" : `public v${shared[i]!.version} at ${baseOf(a)}/${PUBLIC_PREFIX}/${a.name}/`;
-						return `${a.name}: ${a.demo ? "demo, " : ""}v${a.version}, ${a.files.length} files${a.hasWorker ? " + worker" : ""} — ${baseOf(a)}/${a.name}/ (${pub})`;
+						return `${a.name}: ${a.demo ? "demo, " : ""}v${a.version}, ${a.files.length} files${a.hasWorker ? " + worker" : ""}${offersPdf(a) ? ", PDF download" : ""} — ${baseOf(a)}/${a.name}/ (${pub})`;
 					};
 					return text(apps.length ? apps.map(line).join("\n") : "No apps yet.");
 				}
@@ -129,6 +135,11 @@ export function appsExtension(
 					const shared = await makeAppPublic(bucket, args.name, version);
 					if (shared === undefined) return text(`There is no app ${args.name}.`, true);
 					return text(`${args.name} v${shared.version} is public: ${baseOf(shared)}/${PUBLIC_PREFIX}/${args.name}/ — anyone with this link can open it without signing in. Give the user this link.`);
+				}
+				if (action === "pdf") {
+					if (args.pdf === undefined) return text("pdf needs pdf: true to offer Download PDF, false to stop", true);
+					if ((await setAppPdf(bucket, args.name, args.pdf)) === undefined) return text(`There is no app ${args.name}.`, true);
+					return text(args.pdf ? `${args.name} now has Download PDF, in its menu on the Artifacts page.` : `${args.name} no longer has Download PDF.`);
 				}
 				if (action === "preview") {
 					const preview = await createPreview(bucket, args.name);
@@ -155,7 +166,7 @@ export function appsExtension(
 					if (job) return text("A scheduled job can't publish from a folder: send files, or ask in a chat.", true);
 					if (shares === undefined) return text("Publishing from a folder isn't set up here: send files.", true);
 					if (api.env === undefined) return text("No machine is available to read the folder from.", true);
-					const made = await publishAppFolder(bucket, shares, api.env as unknown as DemoMachine, args.name, folder, context, { sharedOrigins });
+					const made = await publishAppFolder(bucket, shares, api.env as unknown as DemoMachine, args.name, folder, context, { sharedOrigins, pdf: args.pdf });
 					published(api.conversationId, made.name);
 					const left = made.leftOut.length > 0 ? ` Left out, as always from a folder: ${listed(made.leftOut)}.` : "";
 					const broken =
@@ -164,7 +175,7 @@ export function appsExtension(
 							: "";
 					return text(`Published ${made.name} v${made.version} from ${folder} (${made.files.length} files): ${base}/${made.name}/ — give the user this link.${left}${broken}`);
 				}
-				const manifest = await publishApp(bucket, args.name, args.files ?? {}, { assets: args.assets, sharedOrigins });
+				const manifest = await publishApp(bucket, args.name, args.files ?? {}, { assets: args.assets, sharedOrigins, pdf: args.pdf });
 				published(api.conversationId, manifest.name);
 				return text(`Published ${manifest.name} v${manifest.version}: ${base}/${manifest.name}/ — give the user this link.`);
 			} catch (error) {

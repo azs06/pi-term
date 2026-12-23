@@ -46,7 +46,7 @@ export async function publishAppFolder(
 	name: string,
 	folder: string,
 	context: Context,
-	options: Pick<PublishAppOptions, "now" | "sharedOrigins"> = {},
+	options: Pick<PublishAppOptions, "now" | "sharedOrigins" | "pdf"> = {},
 ): Promise<AppManifest & { leftOut: string[]; rootLinks: string[] }> {
 	checkAppName(name);
 	if ((await currentApp(bucket, name))?.demo) throw new Error(`there is a demo called ${name}: pick another name for the app`);
