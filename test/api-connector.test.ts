@@ -4,6 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { apiDetail } from "../src/approvals/approvals.ts";
 import { ApiClient, apiProblem, apiRequest, apiTools } from "../src/mcp/api.ts";
 import type { McpServerConfig } from "../src/mcp/client.ts";
 import { cacheTools, mcpReadOnly, mcpSkipsApproval, setAskOverride } from "../src/mcp/extension.ts";
@@ -110,6 +111,15 @@ const SPEC = {
 	},
 	components: { schemas: { Item: { type: "object", properties: { name: { type: "string" }, parent: { $ref: "#/components/schemas/Item" } } } } },
 };
+
+describe("an API request's card", () => {
+	it("shows the whole request once: its URL, then every field sent", () => {
+		expect(apiDetail("DELETE https://a.example/x", { path: "/x" })).toBe("DELETE https://a.example/x");
+		expect(apiDetail("POST https://a.example/x?q=a%26b", { path: "/x", query: { q: "a&b" }, body: { text: "one\ntwo", tags: ["a"] } })).toBe('POST https://a.example/x?q=a%26b\nquery: {"q":"a&b"}\n\ntext:\n  one\n  two\n\ntags: ["a"]');
+		expect(apiDetail("POST https://a.example/x", { body: {} })).toBe("POST https://a.example/x\n\nbody: {}");
+		expect(apiDetail("POST https://a.example/x", { body: [1] })).toBe("POST https://a.example/x\n\nbody: [1]");
+	});
+});
 
 describe("an API's OpenAPI description", () => {
 	const docs = parseDocs(JSON.stringify(SPEC), "https://docs.example/openapi.json", shop);
@@ -233,7 +243,7 @@ describe("an API in the agent", () => {
 		const { body } = await call(stub, "/submit", "POST", { text: "add a hat" });
 		const [card] = await pending(stub);
 		expect(card.what).toBe("Use shop: send");
-		expect(card.detail).toBe('POST https://api.shop.example/v1/items?draft=true\n\nmethod: POST\npath: /items\nquery: {"draft":true}\nbody: {"name":"Hat"}');
+		expect(card.detail).toBe('POST https://api.shop.example/v1/items?draft=true\n\nname: Hat');
 		expect(fake.seen.slice(before).map((each) => each.method)).toEqual(["GET"]);
 		await call(stub, `/approvals/${encodeURIComponent(card.id)}`, "POST", { approve: true });
 		await stub.fetch(`https://agent/wait?submission=${body.submissionId}`);

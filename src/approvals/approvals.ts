@@ -260,6 +260,18 @@ export function connectorDetail(args: unknown, destructive = false): string {
 	return `${destructive ? "Its server marks this tool destructive: it may delete or overwrite something.\n\n" : ""}${argumentsDetail(args)}`;
 }
 
+/**
+ * A request to a plain web API as its card shows it (src/mcp/api.ts): the method and whole URL, the query again as written
+ * when the URL had to encode it, then what the body holds, a field a line. The tool's other arguments are in the URL.
+ */
+export function apiDetail(request: string, args: Record<string, unknown>): string {
+	const { query, body } = args;
+	const head = query !== undefined && request.includes("%") ? `${request}\n${argumentsDetail({ query })}` : request;
+	if (body === undefined) return head;
+	const fields = typeof body === "object" && body !== null && !Array.isArray(body) && Object.keys(body).length > 0;
+	return `${head}\n\n${argumentsDetail(fields ? body : { body })}`;
+}
+
 /** An email's card: the whole message, as for a comment (its HTML version and attachments too), since approving sends all of it. */
 function emailCard(args: Record<string, unknown>, owner: string | undefined): { what: string; detail: string } {
 	const to = addressList(args.to, owner);
@@ -1186,7 +1198,7 @@ export class Approvals {
 		if (plain === undefined) return undefined;
 		const web = this.apiCall(call);
 		if (web !== undefined && "refused" in web) return { block: web.refused };
-		const outward = web === undefined ? plain : { ...plain, detail: `${web.request}\n\n${plain.detail}` };
+		const outward = web === undefined ? plain : { ...plain, detail: apiDetail(web.request, ((call.arguments as Record<string, unknown>).arguments ?? {}) as Record<string, unknown>) };
 		if (outward.refuse !== undefined) return { block: outward.refuse };
 		// Before a push's probe or a grant: what an integration's watch brought decides nothing that would ask.
 		if ((await this.deps.watchWoken?.(conversationId)) === true) {

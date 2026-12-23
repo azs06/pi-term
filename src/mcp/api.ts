@@ -38,7 +38,7 @@ const TOOLS: readonly McpTool[] = [
 ];
 const DOCS_TOOL: McpTool = {
 	name: "docs",
-	description: "Look up the API's operations: `search` words list those that match (none lists the first), `operation` (\"GET /items/{id}\") gives one's parameters and body.",
+	description: "Look up what the API can do: search its operations by words, or give one (GET /items/{id}) for its parameters and body.",
 	inputSchema: { type: "object", properties: { search: { type: "string" }, operation: { type: "string" } }, additionalProperties: false },
 	annotations: { readOnlyHint: true },
 };

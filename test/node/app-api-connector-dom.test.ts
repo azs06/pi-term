@@ -55,15 +55,14 @@ const type = (name: string, value: string) =>
 	});
 const submit = () => act(async () => void host.querySelector("#api-form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
 
-it("shows an API as one, with no Refresh, and its changes' Ask first held on", () => {
+it("shows an API as one, with no Refresh, and no Ask first box on what always asks", () => {
 	const row = host.querySelector(".connector")!;
 	expect(row.querySelector("small")!.textContent).toContain("API · key saved");
 	expect([...row.querySelectorAll("button")].map((button) => button.textContent)).not.toContain("Refresh");
 	expect([...row.querySelectorAll<HTMLInputElement>(".connector-tool input")].map((box) => [box.checked, box.disabled])).toEqual([
 		[false, false],
-		[true, true],
 	]);
-	expect(row.textContent).toContain("always asks");
+	expect([...row.querySelectorAll(".connector-ask")].map((each) => each.textContent)).toEqual(["Ask first", "Always asks"]);
 });
 
 it("adds an API with what was typed, its name suggested from the address, and keeps the form when it is refused", async () => {
@@ -73,7 +72,7 @@ it("adds an API with what was typed, its name suggested from the address, and ke
 	await type("test", "/me");
 	answer = () => Response.json({ error: "the API refused this key (HTTP 401)" }, { status: 502 });
 	await submit();
-	await vi.waitFor(() => expect(host.querySelector("#api-form [role=alert]")!.textContent).toContain("refused this key"));
+	await vi.waitFor(() => expect(host.querySelector("#api-form [role=alert]")!.textContent).toBe("The API refused this key (HTTP 401)"));
 	expect(field("url").value).toBe("https://api.staticly.example/v1");
 	answer = () => Response.json({ server: SHOP }, { status: 201 });
 	await submit();

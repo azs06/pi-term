@@ -529,6 +529,9 @@ label.setting {
 	padding: var(--space-1-5) var(--space-2) var(--space-1-5) var(--space-5);
 	cursor: pointer;
 }
+.connector-tool-fixed {
+	cursor: default;
+}
 .connector-tool .setting-text small {
 	display: -webkit-box;
 	-webkit-line-clamp: 2;
@@ -585,6 +588,17 @@ label.setting {
 }
 .connector-form button[type="submit"] {
 	justify-self: start;
+}
+/* The fields few need, folded under the ones all do */
+.connector-more > summary {
+	width: fit-content;
+	min-height: var(--control-h-md);
+	margin-left: calc(-1 * var(--space-2));
+}
+.connector-more > div {
+	display: grid;
+	gap: var(--space-3);
+	padding-top: var(--space-2);
 }
 
 /* It sits in a list item, so .settings-card > .setting doesn't reach it */
