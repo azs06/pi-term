@@ -12,6 +12,7 @@ import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { BACK_ICON, CLOSE_ICON, CLOUD_ICON, DEVICE_ICON, PLUS_ICON } from "../common/icons.ts";
 import { claimWords, machineRows, PAIR_COMMAND, type PairClaim, PRESETS, type Preset, typedCode } from "./pairing.ts";
+import { RowTile } from "./RowTile.tsx";
 
 function MachineFolders({ runner }: { runner: Runner }) {
 	const [path, setPath] = useState("");
@@ -163,9 +164,7 @@ export function MachinesSection() {
 					const isCloud = row.id === "cloud";
 					return (
 						<div key={row.id} className="setting machine-row" data-machine={row.id} data-online={online ? "true" : undefined}>
-							<span className="setting-icon-tile" data-online={online ? "true" : undefined} aria-hidden="true">
-								<Icon path={isCloud ? CLOUD_ICON : DEVICE_ICON} size={18} />
-							</span>
+							<RowTile icon={isCloud ? CLOUD_ICON : DEVICE_ICON} online={online} />
 							<span className="setting-text">
 								<span className="machine-name">{row.name}</span>
 								<small>{row.about}</small>
@@ -186,9 +185,7 @@ export function MachinesSection() {
 					);
 				})}
 				<button type="button" id="machine-add" className="setting setting-link" onClick={() => setAdding(true)}>
-					<span className="setting-icon-tile setting-icon-add" aria-hidden="true">
-						<Icon path={PLUS_ICON} size={18} />
-					</span>
+					<RowTile icon={PLUS_ICON} add />
 					<span className="setting-text">
 						<span>Add machine</span>
 						<small>Approve the code a new machine shows</small>

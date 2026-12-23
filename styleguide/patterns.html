@@ -184,12 +184,15 @@
 
 		<section class="sg-section">
 			<h2>Settings cards &amp; rows</h2>
-			<p>Settings groups rows inside elevated <code>radius-xl</code> cards separated by hairline dividers, with 36px framed icon tiles (live emerald when active/online), mono shortcut keycaps, and pill switches. <span style="font: var(--type-caption)">settings/SettingsPage.tsx · settings/Devices.tsx</span></p>
+			<p>Settings groups rows inside elevated <code>radius-xl</code> cards separated by hairline dividers, one row design throughout: a 36px framed icon tile, a label with its description, then one control or state at the end, with inset dividers. Tiles stay neutral; green only says a machine or device is online, never that a setting is on (its switch says that). Shortcuts are mono keycaps, switches pills. <span style="font: var(--type-caption)">settings/SettingsPage.tsx · settings/Devices.tsx</span></p>
 			<div class="sg-example" data-sg-id="settings-card">
 				<div class="sg-stage">
 					<div class="settings" style="padding: 0">
 						<div class="settings-card">
 							<div class="setting theme-setting">
+								<span class="setting-icon-tile" aria-hidden="true">
+									<svg class="icon" viewBox="0 0 20 20" width="18" height="18"><path d="M10 3.5a4.8 4.8 0 0 0 6.5 6.5 6.5 6.5 0 1 1-6.5-6.5Z"/></svg>
+								</span>
 								<span class="setting-text">
 									<span>Theme</span>
 									<small>Match your system, or pick light or dark <kbd class="setting-kbd">⌘⇧L</kbd></small>

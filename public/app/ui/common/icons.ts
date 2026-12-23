@@ -50,6 +50,10 @@ export const TEMP_ICON = "M6 3.5h8M6 16.5h8M7 3.5v2.3c0 1.6 1.1 2.7 3 4.2 1.9-1.
 export const CHANGES_ICON = "M5.5 2.5h6l3.5 3.5v11.5h-9.5Z M10 6.5v4 M8 8.5h4 M8 13.5h4";
 
 export const BELL_ICON = "M6 8.5a4 4 0 0 1 8 0c0 3.5 1.5 5 1.5 5h-11S6 12 6 8.5ZM8.5 16a1.6 1.6 0 0 0 3 0";
+/** Several chats: one speech bubble behind another. */
+export const CHATS_ICON = "M7 12.5H5A1.5 1.5 0 0 1 3.5 11V5A1.5 1.5 0 0 1 5 3.5h7A1.5 1.5 0 0 1 13.5 5v1M8.5 8.5h7A1.5 1.5 0 0 1 17 10v4a1.5 1.5 0 0 1-1.5 1.5H13L10.5 17.5v-2h-2A1.5 1.5 0 0 1 7 14v-4a1.5 1.5 0 0 1 1.5-1.5Z";
+/** A skill: an open book of steps. */
+export const SKILLS_ICON = "M10 5.5C8.5 4.3 6.3 4 3.5 4v11c2.8 0 5 .3 6.5 1.5M10 5.5C11.5 4.3 13.7 4 16.5 4v11c-2.8 0-5 .3-6.5 1.5M10 5.5v11";
 /** Mark a chat or agent unread: a speech bubble with an unread dot in the corner. */
 export const UNREAD_ICON = "M16 10v1.5a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3H5A1.5 1.5 0 0 1 3.5 11.5v-6A1.5 1.5 0 0 1 5 4h5.5M15.5 3a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5Z";
 /** A request one side sent the other (pi-term asking Main): an arrow turning down and on. */

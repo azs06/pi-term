@@ -127,6 +127,7 @@
 	padding: var(--space-4) 0;
 }
 .settings .settings-card > .sheet-note {
+	max-width: none;
 	padding: var(--space-4) 0;
 }
 .settings .settings-card + .settings-card {
@@ -379,13 +380,29 @@
 	padding-left: 0;
 	padding-right: 0;
 }
-.settings .connector > .setting {
+/* A row in a list item is the same row as one straight in the card */
+.settings .settings-card > li > .setting {
 	min-height: 0;
-	padding-block: var(--space-4);
+	padding: var(--space-4) 0;
+}
+/* What belongs to a row lines up with its words, past the tile */
+.settings .connector > :is(.sheet-note, .connector-tools) {
+	margin-left: calc(var(--size-36) + var(--space-3));
+}
+.settings .connector > .connector-tools > summary {
+	padding-left: 0;
 }
 .settings .theme-setting,
 .settings .setting-select {
-	gap: var(--space-2) var(--space-4);
+	gap: var(--space-2) var(--space-3);
+}
+/*
+ * A row that opens something is as wide as the card, so its hover fills edge to edge, but its divider is inset like every
+ * other row's: the border is painted only between the card's paddings.
+ */
+.settings .settings-card > :is(a, button).setting-link,
+.settings .integrations-list > li {
+	border-image: linear-gradient(to right, transparent var(--settings-pad-x), var(--color-border-faint) var(--settings-pad-x) calc(100% - var(--settings-pad-x)), transparent calc(100% - var(--settings-pad-x))) 1;
 }
 /* Hover fills edge to edge without clipping focus rings on the card */
 .settings .settings-card > a.setting-link,
@@ -684,7 +701,7 @@
 }
 .settings .settings-card > button.setting:not([hidden]) {
 	border: 0;
-	border-top: 1px solid var(--color-border-subtle);
+	border-top: 1px solid var(--color-border-faint);
 	box-shadow: none;
 }
 .settings .settings-card > button.setting:not([hidden]):first-child {

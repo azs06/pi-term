@@ -4,7 +4,7 @@ import { toast } from "../../lib/toast.ts";
 import { api, type ApiError, authHeaders, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
-import { PLUS_ICON } from "../common/icons.ts";
+import { PENCIL_ICON, PLUS_ICON, SKILLS_ICON, TRASH_ICON } from "../common/icons.ts";
 import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
 import { PageSkeleton } from "../pages/PageSkeleton.tsx";
 import {
@@ -14,6 +14,7 @@ import {
 	type SkillSummaryItem,
 	skillsQuery,
 } from "./types.ts";
+import { RowTile } from "./RowTile.tsx";
 
 const reloadSkills = () =>
 	Promise.all([
@@ -36,6 +37,14 @@ const SOURCE_LABEL: Record<SkillSummaryItem["source"], string> = {
 	zip: "ZIP",
 	agent: "Agent",
 };
+
+/** Where a skill came from, who has it and its files, in one quiet line. */
+function skillFacts(skill: SkillSummaryItem): string {
+	const agents = skill.assignedAgents?.map((agent) => agent.name) ?? [];
+	const who = skill.shared ? "Shared" : agents.length > 0 ? "" : "Selected agents";
+	const files = skill.files.length;
+	return [SOURCE_LABEL[skill.source], who, agents.length > 0 ? `Assigned to ${agents.join(", ")}` : "", files > 0 ? `${files} ${files === 1 ? "file" : "files"}` : ""].filter(Boolean).join(" · ");
+}
 
 type EditorState =
 	| { mode: "closed" }
@@ -101,7 +110,7 @@ export function SkillsSection({ open }: { open: boolean }) {
 
 	return (
 		<section className="skills-settings" data-page="skills" aria-labelledby="skills-title">
-			<div className="skills-head-row">
+			<div className="settings-sec-head skills-head-row">
 				<div>
 					<h2 id="skills-title" className="settings-head">
 						Skills
@@ -200,33 +209,24 @@ export function SkillsSection({ open }: { open: boolean }) {
 						skills.map((skill) => (
 							<li key={skill.slug} className="skill-row">
 								<div className="setting">
-									<div className="setting-text skill-row-body">
+									<RowTile icon={SKILLS_ICON} />
+									<div className="setting-text">
 										<div className="skill-row-title">
 											<span>{skill.name}</span>
-											<code className="skill-slug">{skill.slug}</code>
-											<span className={`tag tag-wide ${skill.shared ? "tag-fill" : "tag-quiet"}`}>
-												{skill.shared ? "Shared" : "Selected agents"}
-											</span>
-											<span className="tag tag-wide tag-quiet">{SOURCE_LABEL[skill.source]}</span>
-											{skill.files.length > 0 && (
-												<span className="tag tag-wide tag-quiet">
-													{`${skill.files.length} ${skill.files.length === 1 ? "file" : "files"}`}
-												</span>
-											)}
+											{/* The slug only where the name doesn't already say it. */}
+											{skill.slug !== skill.name && <code className="skill-slug">{skill.slug}</code>}
+											<small>{skillFacts(skill)}</small>
 										</div>
-										<small>{skill.description || "No description"}</small>
-										{skill.assignedAgents && skill.assignedAgents.length > 0 && (
-											<small className="skill-agents-note">
-												{`Explicitly assigned to: ${skill.assignedAgents.map((a) => a.name).join(", ")}`}
-											</small>
-										)}
+										<small className="skill-about" title={skill.description || undefined}>
+											{skill.description || "No description"}
+										</small>
 									</div>
 									<div className="skill-row-actions">
-										<button type="button" className="ghost" onClick={() => void openEdit(skill.slug)}>
-											Edit
+										<button type="button" className="icon-button" aria-label={`Edit ${skill.name}`} title="Edit" onClick={() => void openEdit(skill.slug)}>
+											<Icon path={PENCIL_ICON} size={18} />
 										</button>
-										<button type="button" className="ghost danger" onClick={() => deleteSkill(skill)}>
-											Delete
+										<button type="button" className="icon-button skill-delete" aria-label={`Delete ${skill.name}`} title="Delete" onClick={() => deleteSkill(skill)}>
+											<Icon path={TRASH_ICON} size={18} />
 										</button>
 									</div>
 								</div>

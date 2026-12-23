@@ -12,6 +12,7 @@ import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { BACK_ICON, BROWSER_ICON, CHEVRON_RIGHT_ICON, CLOSE_ICON } from "../common/icons.ts";
 import { type Device, devicesQuery } from "./types.ts";
+import { RowTile } from "./RowTile.tsx";
 
 const DEVICE_KINDS: Record<Device["kind"], { label: string; icon: string }> = {
 	web: { label: "Browser", icon: BROWSER_ICON },
@@ -59,9 +60,7 @@ export function DevicesSection({ open }: { open: boolean }) {
 			<div id="devices-list" className="settings-card device-list" hidden={devices.length === 0}>
 				{listed.map((device) => (
 					<button key={device.id} type="button" className="setting setting-link device-row" data-device={device.id} data-viewing={device.viewing} onClick={() => setPicked(device.id)}>
-						<span className="setting-icon-tile" data-online={device.viewing ? "true" : undefined} aria-hidden="true">
-							<Icon path={kindOf(device).icon} size={18} className="icon device-kind" />
-						</span>
+						<RowTile icon={kindOf(device).icon} online={device.viewing} iconClass="icon device-kind" />
 						<span className="setting-text">
 							<span className="device-name">{deviceName(device)}</span>
 							<small>{deviceAbout(device, now)}</small>

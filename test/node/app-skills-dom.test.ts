@@ -93,7 +93,7 @@ describe("Settings -> Skills UI (DOM)", () => {
 		});
 
 		// Click Edit -> loading skeleton appears outside SkillEditor (no blank form mounted yet!).
-		const editBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Edit");
+		const editBtn = [...host.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Edit Private Ops");
 		expect(editBtn).toBeDefined();
 		await act(async () => {
 			editBtn!.click();

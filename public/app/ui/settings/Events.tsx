@@ -4,10 +4,10 @@ import { type FormEvent, useRef, useState } from "react";
 import { ago, EVENT_SIGNING_NOTE, eventDeliveryLine, eventTitle } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
-import { Icon } from "../common/Icon.tsx";
-import { PLUS_ICON } from "../common/icons.ts";
+import { PLUS_ICON, PULSE_ICON } from "../common/icons.ts";
 import { CopyRow } from "./CopyRow.tsx";
 import { type EventsAnswer, eventsQuery } from "./types.ts";
+import { RowTile } from "./RowTile.tsx";
 
 export function EventsSection({ open }: { open: boolean }) {
 	const { data } = useQuery(eventsQuery(open));
@@ -67,12 +67,13 @@ export function EventsSection({ open }: { open: boolean }) {
 					sources.map((source) => (
 						<li key={source.id} className="connector">
 							<div className="setting">
+								<RowTile icon={PULSE_ICON} />
 								<span className="setting-text">
 									<span>{source.name}</span>
 									<small>{source.builtIn ? "Built in: checks, reviews and merges on the agent's own branches and pull requests" : source.lastAt ? `Last event ${ago(source.lastAt)}` : "No events yet"}</small>
 								</span>
 								{!source.builtIn && (
-									<button type="button" className="ghost" onClick={() => remove(source.id, source.name)}>
+									<button type="button" className="ghost danger" onClick={() => remove(source.id, source.name)}>
 										Remove
 									</button>
 								)}
@@ -94,9 +95,7 @@ export function EventsSection({ open }: { open: boolean }) {
 			)}
 			<details className="connector-add settings-card" ref={details}>
 				<summary>
-					<span className="setting-icon-tile setting-icon-add" aria-hidden="true">
-						<Icon path={PLUS_ICON} size={18} />
-					</span>
+					<RowTile icon={PLUS_ICON} add />
 					Add an event source
 				</summary>
 				<form className="connector-form" noValidate ref={form} onSubmit={add}>

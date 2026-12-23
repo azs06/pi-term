@@ -1,9 +1,9 @@
 /* The cloud machine's awake time and estimated cost this month, under Machines. Hidden where there is no cloud machine */
 import { useQuery } from "@tanstack/react-query";
 import { dollars } from "../../state.js";
-import { Icon } from "../common/Icon.tsx";
 import { CLOUD_ICON } from "../common/icons.ts";
 import { type CloudUsageAnswer, cloudUsageQuery } from "./types.ts";
+import { RowTile } from "./RowTile.tsx";
 
 /** Time awake, as the row says it: "0 min", "12 min", "3 h 5 min". */
 export function awakeWords(ms: number): string {
@@ -37,9 +37,7 @@ export function CloudUsageSection({ open }: { open: boolean }) {
 			<p className="sheet-note">An estimate at Cloudflare's list prices, not its bill.</p>
 			<div className="settings-card">
 				<div className="setting">
-					<span className="setting-icon-tile" data-online={data?.awake ? "true" : undefined} aria-hidden="true">
-						<Icon path={CLOUD_ICON} size={18} />
-					</span>
+					<RowTile icon={CLOUD_ICON} online={data?.awake} />
 					{words ? (
 						<>
 							<span className="setting-text">
