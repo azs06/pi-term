@@ -56,17 +56,18 @@ export function ConnectorsSection({ open }: { open: boolean }) {
 	return (
 		<section className="connectors" data-page="connectors" aria-labelledby="connectors-title">
 			<h2 id="connectors-title" className="settings-head">
-				MCP servers
+				MCP servers and APIs
 			</h2>
-			<p className="sheet-note">External tool servers. Write actions ask for approval by default.</p>
+			<p className="sheet-note">External tool servers and web APIs. Write actions ask for approval by default.</p>
 			<p id="connectors-note" className={`sheet-note connectors-warn${note?.ok === true ? " connectors-ok" : ""}`} hidden={note === undefined}>
 				{note?.text ?? ""}
 			</p>
 			{!data && isFetching && <PageSkeleton layout="list" label="Loading servers" />}
 			<ul id="connectors-list" hidden={!data} className="connectors-list settings-card">
-				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} others={servers.filter((each) => each.name !== server.name).map((each) => each.name)} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">No MCP servers connected yet.</li>}
+				{servers === undefined ? null : servers.length > 0 ? servers.map((server) => <ConnectorRow key={server.name} server={server} others={servers.filter((each) => each.name !== server.name).map((each) => each.name)} act={act} failed={(text) => setNote({ text })} />) : <li className="connector-empty">Nothing connected yet.</li>}
 			</ul>
 			<ConnectorAdd canStoreTokens={data?.canStoreTokens ?? true} />
+			<ApiAdd canStoreTokens={data?.canStoreTokens ?? true} />
 		</section>
 	);
 }
@@ -213,8 +214,8 @@ function ConnectorRow({ server, others, act, failed }: { server: Connector; othe
 	} catch {}
 	const path = `/connectors/${encodeURIComponent(server.name)}`;
 	const signsIn = server.credential === "oauth";
-	const credential = server.signedOut ? "signed out" : server.signInNeeded ? "sign-in expired" : signsIn ? "signed in" : server.hasToken ? "token saved" : "";
-	const facts = [where, [server.source === "config" ? "from MCP_SERVERS" : "", credential].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
+	const credential = server.signedOut ? "signed out" : server.signInNeeded ? "sign-in expired" : signsIn ? "signed in" : server.hasToken ? (server.api ? "key saved" : "token saved") : "";
+	const facts = [where, [server.source === "config" ? "from MCP_SERVERS" : "", server.api ? "API" : "", credential].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
 	const tools = server.tools;
 	return (
 		<li className="connector">
@@ -226,7 +227,7 @@ function ConnectorRow({ server, others, act, failed }: { server: Connector; othe
 				</span>
 				{signsIn && (server.signedOut || server.signInNeeded) ? (
 					<ConnectorButton label="Sign in" className="primary" act={act} run={() => signIn(api(`${path}/sign-in`, { method: "POST" }))} />
-				) : (
+				) : server.api ? null : (
 					<ConnectorButton label="Refresh" act={act} run={() => api(`${path}/refresh`, { method: "POST" })} />
 				)}
 				{signsIn && !server.signedOut && (
@@ -303,13 +304,13 @@ function ConnectorToolRow({ server, tool, failed }: { server: string; tool: Conn
 			<label className="connector-tool">
 				<span className="setting-text">
 					<span>{tool.name}</span>
-					<small>{[tool.readOnly ? "read-only" : "not marked read-only", tool.chosen ? "your choice" : "", tool.description ?? ""].filter(Boolean).join(" · ")}</small>
+					<small>{[tool.alwaysAsks ? "always asks" : tool.readOnly ? "read-only" : "not marked read-only", tool.chosen ? "your choice" : "", tool.description ?? ""].filter(Boolean).join(" · ")}</small>
 				</span>
 				<span className="connector-ask">Ask first</span>
 				<input
 					type="checkbox"
 					checked={pending ?? tool.ask}
-					disabled={pending !== undefined}
+					disabled={pending !== undefined || tool.alwaysAsks === true}
 					onChange={async (event) => {
 						const checked = event.currentTarget.checked;
 						setPending(checked);
@@ -402,6 +403,90 @@ function ConnectorAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
 				</p>
 				<button type="submit" className="primary" disabled={submit !== "Connect"}>
 					{submit}
+				</button>
+			</form>
+		</details>
+	);
+}
+
+/** A web API without an MCP server (src/mcp/api.ts): its address, a key, and optionally its OpenAPI description. */
+function ApiAdd({ canStoreTokens }: { canStoreTokens: boolean }) {
+	const add = useRef<HTMLDetailsElement>(null);
+	const form = useRef<HTMLFormElement>(null);
+	const nameTyped = useRef(false);
+	const [busy, setBusy] = useState(false);
+	const [failure, setFailure] = useState<string>();
+	const send = async (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		const value = (name: string) => ((form.current?.elements.namedItem(name) as HTMLInputElement | null)?.value ?? "").trim();
+		setBusy(true);
+		setFailure(undefined);
+		try {
+			await api("/connectors", { method: "POST", body: JSON.stringify({ name: value("name"), url: value("url"), token: value("key"), test: value("test"), api: { header: value("header"), docs: value("docs") } }) });
+			form.current?.reset();
+			nameTyped.current = false;
+			if (add.current) add.current.open = false;
+			await reload();
+		} catch (error) {
+			setFailure((error as Error).message);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<details id="api-add" className="connector-add settings-card" ref={add}>
+			<summary>
+				<RowTile icon={PLUS_ICON} add />
+				Connect an API
+			</summary>
+			<form id="api-form" className="connector-form" noValidate ref={form} onSubmit={send}>
+				<label>
+					API address
+					<input
+						name="url"
+						type="url"
+						required
+						placeholder="https://api.example.com/v1"
+						autoComplete="off"
+						spellCheck={false}
+						onInput={(event) => {
+							const name = form.current?.elements.namedItem("name") as HTMLInputElement | null | undefined;
+							if (name && !nameTyped.current) name.value = suggestedName(event.currentTarget.value.trim());
+						}}
+					/>
+					<small>The agent can only reach paths under this address.</small>
+				</label>
+				<label>
+					Name
+					<input name="name" required maxLength={32} placeholder="shop" autoComplete="off" autoCapitalize="off" spellCheck={false} onInput={(event) => (nameTyped.current = event.currentTarget.value !== "")} />
+					<small>Lower-case letters, digits, - or _. The agent calls it by this.</small>
+				</label>
+				<label>
+					Key
+					<input name="key" type="password" placeholder="Optional" autoComplete="off" disabled={!canStoreTokens} />
+					<small>{canStoreTokens ? "Encrypted before it is stored, and never shown again. Prefer a read-only key if you only need to read." : "Keys need an encryption key first. Run this once in your PiTerm folder:"}</small>
+				</label>
+				{!canStoreTokens && <CopyRow label="Terminal" value={ENCRYPTION_COMMAND} />}
+				<label>
+					Key header
+					<input name="header" placeholder="Optional, such as X-API-Key" autoComplete="off" autoCapitalize="off" spellCheck={false} />
+					<small>Leave it empty to send the key as a bearer token.</small>
+				</label>
+				<label>
+					OpenAPI link
+					<input name="docs" type="url" placeholder="Optional: https://example.com/openapi.json" autoComplete="off" spellCheck={false} />
+					<small>An OpenAPI 3 description in JSON, so the agent can look up what the API does.</small>
+				</label>
+				<label>
+					Test path
+					<input name="test" placeholder="Optional, such as /me" autoComplete="off" autoCapitalize="off" spellCheck={false} />
+					<small>Read once now, to check that the key works.</small>
+				</label>
+				<p className="connector-error" role="alert" hidden={failure === undefined}>
+					{failure}
+				</p>
+				<button type="submit" className="primary" disabled={busy}>
+					{busy ? "Connecting…" : "Connect"}
 				</button>
 			</form>
 		</details>

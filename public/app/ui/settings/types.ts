@@ -1,11 +1,13 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api, qk } from "../../store/queries.ts";
 
-export type ConnectorTool = { name: string; description?: string; readOnly?: boolean; ask: boolean; chosen?: boolean };
+export type ConnectorTool = { name: string; description?: string; readOnly?: boolean; ask: boolean; chosen?: boolean; /** An API's tool that changes things: it asks every time. */ alwaysAsks?: boolean };
 
 export type Connector = {
 	name: string;
 	url: string;
+	/** A plain web API rather than an MCP server. */
+	api?: { header?: string; docs?: string };
 	source: "settings" | "config";
 	hasToken: boolean;
 	credential?: string | null;

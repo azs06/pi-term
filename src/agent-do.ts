@@ -129,7 +129,8 @@ import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, MAX_FAILU
 import { type Approval, approvalNotice, approvalTiming, Approvals, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
-import { McpClient, McpHttpError, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
+import { apiProblem, apiRequest, apiTools, ApiClient, connectorClient } from "./mcp/api.ts";
+import { type ApiSettings, McpClient, McpHttpError, McpRefused, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
 import { askOverrides, cachedTools, cacheTools, forgetServer, mcpDestructive, mcpExtension, mcpReadOnly, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
 import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, randomToken, register as registerClient, renew as renewTokens, revoke as revokeTokens, type SignInPlan, SignInUnsupported } from "./mcp/oauth.ts";
 import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS, type ConnectorMention, connectorMentionedIn, REMOVED_CONNECTOR_KEEP_MS, REMOVED_CONNECTORS_KEY, type RemovedConnectors } from "./mcp/store.ts";
@@ -1500,6 +1501,7 @@ export class AgentDO extends DurableObject<Env> {
 				// Settings' "run without approval" is Main's: an agent skips only what its server says is read-only.
 				skipsApproval: (server, tool, scope) => (scope === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
 				destructive: (server, tool) => mcpDestructive(ctx.storage.kv, server, tool),
+				apiCall: (server, tool, args) => this.apiCall(server, tool, args),
 				ownerEmail: () => this.ownerEmail(),
 				toolRunning: async (conversationId, taskId) => {
 					// Approvals keep ids as text; the harness's are numbers.
@@ -8445,7 +8447,20 @@ export class AgentDO extends DurableObject<Env> {
 	/** Every connector: those in MCP_SERVERS, then those added in Settings (a name in both is the MCP_SERVERS one). */
 	private mcpServers(): McpServerConfig[] {
 		const stored = this.connectors.list().filter((c) => !this.configServers.some((s) => s.name === c.name));
-		return [...this.configServers, ...stored.map((c) => ({ name: c.name, url: c.url, fromSettings: true, revision: c.revision }))];
+		return [...this.configServers, ...stored.map((c) => ({ name: c.name, url: c.url, fromSettings: true, revision: c.revision, ...(c.api && { api: c.api }) }))];
+	}
+
+	/** The request a call to an API's tool makes, for its card (src/approvals/); undefined for an MCP server's, or `docs`. */
+	private apiCall(server: string, tool: string, args: Record<string, unknown>): { request: string; grantable: boolean } | { refused: string } | undefined {
+		const config = this.mcpServers().find((each) => each.name === server);
+		if (config?.api === undefined || tool === "docs") return undefined;
+		try {
+			const { method, url } = apiRequest(config, tool, args);
+			return { request: `${method} ${url.href}`, grantable: tool === "get" };
+		} catch (error) {
+			if (error instanceof McpRefused) return { refused: error.message };
+			throw error;
+		}
 	}
 
 	/**
@@ -8575,6 +8590,7 @@ export class AgentDO extends DurableObject<Env> {
 		return {
 			name: server.name,
 			url: server.url,
+			...(server.api && { api: server.api }),
 			source: server.fromSettings ? "settings" : "config",
 			hasToken: server.fromSettings ? this.connectors.get(server.name)?.secret !== undefined : Boolean(server.token),
 			...(server.fromSettings && {
@@ -8594,7 +8610,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Settings → Connectors. `GET /connectors` lists them; `POST /connectors {name, url, token?}` adds one once it answers
-	 * with its tools; `POST /connectors/{name}/refresh` lists its tools again; `PUT /connectors/{name}/tools/{tool}
+	 * with its tools; `POST /connectors {api: {header?, docs?}, name, url, token?, test?}` adds a plain web API (src/mcp/api.ts);
+	 * `POST /connectors/{name}/refresh` lists its tools again; `PUT /connectors/{name}/tools/{tool}
 	 * {ask: true|false|null}` chooses whether that tool waits for approval (null: as its server says); `DELETE
 	 * /connectors/{name}` removes one added here. The agent has no way to change this list.
 	 */
@@ -8608,7 +8625,7 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json({ enabled: this.connectorsEnabled, canStoreTokens: this.connectors.canStoreSecrets, servers: this.mcpServers().map((s) => this.connectorView(s)) });
 			}
 			if (request.method !== "POST") return fail("not found", 404);
-			const body = (await request.json().catch(() => ({}))) as { name?: unknown; url?: unknown; token?: unknown };
+			const body = (await request.json().catch(() => ({}))) as { name?: unknown; url?: unknown; token?: unknown; api?: unknown; test?: unknown };
 			const name = String(body.name ?? "").trim();
 			const serverUrl = String(body.url ?? "").trim();
 			const token = typeof body.token === "string" ? body.token.trim() : "";
@@ -8618,6 +8635,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (this.connectors.list().length >= MAX_CONNECTORS) return fail(`at most ${MAX_CONNECTORS} connectors`, 409);
 			if (token.length > MAX_TOKEN_CHARS) return fail("the token is too long");
 			if (token && !this.connectors.canStoreSecrets) return fail("saving a token needs the CONNECTORS_KEY secret", 409);
+			if (typeof body.api === "object" && body.api !== null) return await this.addApi(name, serverUrl, token, body.api as Record<string, unknown>, typeof body.test === "string" ? body.test.trim() : "");
 			let tools;
 			try {
 				tools = await new McpClient({ name, url: serverUrl }, async () => token || undefined, this.mcpFetch).listTools();
@@ -8681,7 +8699,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (part === "refresh" && rawTool === undefined && request.method === "POST") {
 			try {
-				cacheTools(kv, name, await new McpClient(server, (refused) => this.mcpToken(server, refused), this.mcpFetch).listTools());
+				cacheTools(kv, name, await connectorClient(server, (refused) => this.mcpToken(server, refused), this.mcpFetch).listTools());
 			} catch (error) {
 				if (error instanceof McpHttpError && error.status === 401 && this.connectors.get(name)?.credential === "oauth") {
 					this.connectors.markSignInNeeded(name);
@@ -8702,6 +8720,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (part === "sign-in" && rawTool === undefined && request.method === "POST") {
 			if (!server.fromSettings) return fail(`${name} is listed in MCP_SERVERS: its token is a Worker secret`, 409);
+			if (server.api !== undefined) return fail(`${name} is an API with a key: there is nothing to sign in to`, 409);
 			// Ask without credentials, for the server's 401 and where it says to sign in.
 			let challenge: string | undefined;
 			try {
@@ -8721,10 +8740,46 @@ export class AgentDO extends DurableObject<Env> {
 			if (tool.length === 0 || tool.length > 128) return fail("not a tool name");
 			const body = (await request.json().catch(() => ({}))) as { ask?: unknown };
 			if (body.ask !== null && typeof body.ask !== "boolean") return fail("ask must be true, false or null");
+			if (body.ask === false && cachedTools(kv, name)?.find((each) => each.name === tool)?.alwaysAsks) return fail(`${name}'s ${tool} can change anything its key can, so it always asks`, 409);
 			setAskOverride(kv, name, tool, body.ask ?? undefined);
 			return Response.json({ server: this.connectorView(server) });
 		}
 		return fail("not found", 404);
+	}
+
+	/**
+	 * Add a plain web API (src/mcp/api.ts): its description is read, and `test`, a path, must answer with the key, before
+	 * anything is kept. Without `test` nothing is asked of the API: no path is sure to answer.
+	 */
+	private async addApi(name: string, url: string, key: string, given: Record<string, unknown>, test: string): Promise<Response> {
+		const fail = (error: string, status = 400) => Response.json({ error }, { status });
+		const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+		const api: ApiSettings = { ...(text(given.header) && { header: text(given.header) }), ...(text(given.docs) && { docs: text(given.docs) }) };
+		const { env } = this;
+		const problem = apiProblem(name, url, api, key, ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS, env.DEMOS_URL));
+		if (problem !== undefined) return fail(problem);
+		const client = new ApiClient({ name, url, api }, async () => key || undefined, this.mcpFetch);
+		try {
+			if (api.docs !== undefined) await client.docs();
+			if (test) {
+				const result = await client.callTool("get", { path: test });
+				// Its status line alone: what the API said isn't the app's to show as its own.
+				if (result.isError) return fail(`the test path answered ${String(result.content?.[0]?.text ?? "").split("\n")[0]}`, 502);
+			}
+		} catch (error) {
+			if (error instanceof McpHttpError && error.status === 401) return fail(key ? "the API refused this key (HTTP 401)" : "the API wants a key (HTTP 401)", 502);
+			return fail(error instanceof Error ? error.message : String(error), 502);
+		}
+		try {
+			await this.connectors.add(name, url, key ? { kind: "token", token: key } : undefined, undefined, api);
+		} catch (error) {
+			return fail(error instanceof Error ? error.message : String(error), 409);
+		}
+		const kv = this.ctx.storage.kv;
+		forgetServer(kv, name);
+		this.connectorNameTaken(name);
+		cacheTools(kv, name, apiTools(api));
+		return Response.json({ server: this.connectorView(this.mcpServers().find((s) => s.name === name)!) }, { status: 201 });
 	}
 
 	/** Approvals waiting, plus schedule proposals, which the app shows as cards with Approve and Deny buttons. */
