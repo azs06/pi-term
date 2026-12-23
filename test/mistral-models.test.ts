@@ -16,13 +16,13 @@ it("serves Mistral 5 Flash and Nano only with a non-blank MISTRAL_API_KEY", () =
 		id: "mistral-5-flash",
 		contextWindow: 1_000_000,
 		maxTokens: 256_000,
-		cost: { input: 0.21, output: 0.6 },
+		cost: { input: 0.21, output: 0.6, cacheRead: 0.025, cacheWrite: 0 },
 	});
 	expect(deps.models.getModel("mistral", "mistral-5-nano")).toMatchObject({
 		id: "mistral-5-nano",
 		contextWindow: 1_000_000,
 		maxTokens: 256_000,
-		cost: { input: 0.105, output: 0.3 },
+		cost: { input: 0.105, output: 0.3, cacheRead: 0.0125, cacheWrite: 0 },
 	});
 	expect(deps.fallbacks).toEqual([FALLBACK_MODEL]);
 	expect(deps.model).toEqual(FALLBACK_MODEL);
@@ -41,4 +41,20 @@ it("accepts COMPACTOR_MODEL=mistral/<id> when MISTRAL_API_KEY is set and ignores
 	expect(withoutKey.memory?.compactor).toEqual(FALLBACK_MODEL);
 	expect(error).toHaveBeenCalledWith("COMPACTOR_MODEL mistral/mistral-5-nano is not a model this Worker can use; memory is summarized by deepseek/deepseek-flash");
 	error.mockRestore();
+});
+
+it.each([
+	["mistral-5-flash", { input: 0.21, cacheRead: 0.025, output: 0.6 }],
+	["mistral-5-nano", { input: 0.105, cacheRead: 0.0125, output: 0.3 }],
+])("counts %s's cached input at its own price", async (modelId, price) => {
+	const usage = { prompt_tokens: 3_000_000, completion_tokens: 1_000_000, total_tokens: 4_000_000, prompt_tokens_details: { cached_tokens: 2_000_000 } };
+	const chunk = { id: "1", choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }], usage };
+	vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`));
+	const { models } = workerDeps({ MISTRAL_API_KEY: "mis-test" });
+	const answer = await models.completeSimple(models.getModel("mistral", modelId)!, { messages: [{ role: "user", content: "hi", timestamp: 0 }] }, { apiKey: "mis-test" });
+	expect(answer.stopReason).toBe("stop");
+	expect(answer.usage).toMatchObject({ input: 1_000_000, cacheRead: 2_000_000 });
+	expect(answer.usage.cost.cacheRead).toBeCloseTo(2 * price.cacheRead, 10);
+	expect(answer.usage.cost.total).toBeCloseTo(price.input + 2 * price.cacheRead + price.output, 10);
+	vi.restoreAllMocks();
 });

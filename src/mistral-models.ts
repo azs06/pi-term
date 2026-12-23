@@ -6,7 +6,8 @@ const MISTRAL_5_NANO_ID = "mistral-5-nano";
 /**
  * Mistral's provider with Mistral 5 Flash and Mistral 5 Nano. If the bundled pi-ai catalog already includes them,
  * they are kept as-is; otherwise they are added alongside the catalog's own models with Mistral's documented pricing
- * and limits ($0.21/$0.60 and $0.105/$0.30 per million tokens, 1M context, 256K output).
+ * and limits (input/cached input/output of $0.21/$0.025/$0.60 and $0.105/$0.0125/$0.30 per million tokens, with no
+ * charge for writing the cache; 1M context, 256K output).
  */
 export function mistralWithV5(): ReturnType<typeof mistralProvider> {
 	const provider = mistralProvider();
@@ -24,7 +25,7 @@ export function mistralWithV5(): ReturnType<typeof mistralProvider> {
 			name: "Mistral 5 Flash",
 			contextWindow: 1_000_000,
 			maxTokens: 256_000,
-			cost: { input: 0.21, output: 0.6, cacheRead: 0, cacheWrite: 0 },
+			cost: { input: 0.21, output: 0.6, cacheRead: 0.025, cacheWrite: 0 },
 		});
 	}
 	if (!models.some((each) => each.id === MISTRAL_5_NANO_ID)) {
@@ -34,7 +35,7 @@ export function mistralWithV5(): ReturnType<typeof mistralProvider> {
 			name: "Mistral 5 Nano",
 			contextWindow: 1_000_000,
 			maxTokens: 256_000,
-			cost: { input: 0.105, output: 0.3, cacheRead: 0, cacheWrite: 0 },
+			cost: { input: 0.105, output: 0.3, cacheRead: 0.0125, cacheWrite: 0 },
 		});
 	}
 	if (extra.length === 0) return provider;
