@@ -193,6 +193,7 @@ describe("the New agent form", () => {
 				face: null,
 				purpose: "Watch r/SaaS",
 				model: { provider: "faux", modelId: "chat" },
+				pickerModels: null,
 				thinkingLevel: null,
 				imageGen: null,
 				extensions: ["web", "reminders"],
@@ -267,6 +268,29 @@ describe("the New agent form", () => {
 		const body = (extra: Record<string, unknown> = {}) => agentPayload({ ...agentFormFields(record), ...extra }).body!;
 		expect(agentChanges(record, body({ extensions: ["reminders"] }))).toEqual({ extensions: ["reminders"], tools: null });
 		expect(agentChanges(record, body({ name: "Other" }))).toEqual({ name: "Other" });
+	});
+
+	it("sends the models its picker offers, or null for the list in Settings, and only when they changed", () => {
+		expect(agentFormFields(undefined).pickerModels).toBeNull();
+		expect(agentPayload(filled({ pickerModels: ["faux/chat", "faux/other", "faux/chat"] })).body?.pickerModels).toEqual(["faux/chat", "faux/other"]);
+		const none = agentPayload(filled({ pickerModels: [] }));
+		expect(none.body).toBeUndefined();
+		expect(none.errors).toEqual({ pickerModels: "Pick at least one, or use the list in Settings." });
+		const plain = { name: "Scout", avatar: "", color: "", purpose: "p", model: { provider: "faux", modelId: "chat" }, extensions: ["web"], shareUserMd: true, whenMacSleeps: "fallback", dailyUsd: 0.5, runsPerDay: 24 };
+		const own = { ...plain, pickerModels: ["faux/chat", "faux/other"] };
+		const body = (record: Record<string, unknown>, extra: Record<string, unknown> = {}) => agentPayload({ ...agentFormFields(record), ...extra }).body!;
+		expect(agentChanges(plain, body(plain))).toEqual({});
+		expect(agentChanges(plain, body(plain, { pickerModels: ["faux/chat"] }))).toEqual({ pickerModels: ["faux/chat"] });
+		expect(agentChanges(own, body(own))).toEqual({});
+		// The same ones in another order are no change; one fewer, one swapped or none of its own is.
+		expect(agentChanges(own, body(own, { pickerModels: ["faux/other", "faux/chat"] }))).toEqual({});
+		expect(agentChanges(own, body(own, { pickerModels: ["faux/chat"] }))).toEqual({ pickerModels: ["faux/chat"] });
+		expect(agentChanges(own, body(own, { pickerModels: ["faux/chat", "faux/third"] }))).toEqual({ pickerModels: ["faux/chat", "faux/third"] });
+		expect(agentChanges(own, body(own, { pickerModels: null }))).toEqual({ pickerModels: null });
+		// The server's refusals of it land on it, not on Model.
+		expect(agentErrorField("its model list has one that isn't available: faux/gone")).toBe("pickerModels");
+		expect(agentErrorField("its model list needs at least one model (null uses the list in Settings)")).toBe("pickerModels");
+		expect(agentErrorField("pickerModels must be a list of names")).toBe("pickerModels");
 	});
 
 	it("sends the face picked, or null for the letter, and only when it changed", () => {

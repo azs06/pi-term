@@ -188,6 +188,7 @@ a.side-row > * {
 /* Each stays drawn while hidden, so what was typed in one is kept on coming back to it */
 .settings[data-page="general"] .settings-body > :not([data-page~="general"]),
 .settings[data-page="general"] .settings-general-rail > :not([data-page~="general"]),
+.settings[data-page="models"] .settings-body > :not([data-page="models"]),
 .settings[data-page="skills"] .settings-body > :not([data-page="skills"]),
 .settings[data-page="approvals"] .settings-body > :not([data-page="approvals"]),
 .settings[data-page="connectors"] .settings-body > :not([data-page="connectors"]),
@@ -195,6 +196,17 @@ a.side-row > * {
 .settings[data-page="token"] .settings-body > :not([data-page~="token"]),
 .settings[data-page="token"] .settings-general-rail > :not([data-page~="token"]) {
 	display: none;
+}
+.models-group {
+	margin-top: var(--space-5);
+}
+.sheet-note + .models-group {
+	margin-top: var(--space-2);
+}
+.models-group > h3 {
+	font: var(--type-title-3);
+	color: var(--color-text-muted);
+	margin: 0 0 var(--space-2);
 }
 .setting-link {
 	font: inherit;

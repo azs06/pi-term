@@ -34,7 +34,7 @@
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ requestId: string, conversationId: number, text: string, images: string[], submission?: number, entry?: number }} Sending
  * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean, limit?: "runs" | "budget" | "both", bySource?: Record<string, number>, runsLeft?: number | null, resetAt?: number, timeZone?: string } }} AgentLimits
- * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
+ * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, pickerModels?: string[], paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
  * @typedef {{ id: number, kind: "main" | "thread" | "agent" | "session", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, avatar?: string, model?: { provider: string, modelId: string }, thinkingLevel?: string, agent?: SummaryAgent, session?: { projectId: string, branch: string, pr?: number } }} Summary
  */
 
@@ -1355,23 +1355,44 @@ function loginsWhere(runnerId, runners, several = severalNow) {
 	return runnerId ? machineLabel(runners ?? [], runnerId) : "your machines";
 }
 
-/** A relayed provider as the user signs in to it with `pi` on the Mac. */
-const SIGN_IN_NAMES = { openai: "ChatGPT", "openai-codex": "ChatGPT", zai: "Z.ai" };
+/** A provider as the user knows it: what a relayed one is signed in to with `pi` on the Mac, or whose key the server has. */
+const PROVIDER_NAMES = { openai: "ChatGPT", "openai-codex": "ChatGPT", zai: "Z.ai", "openai-api": "OpenAI API", anthropic: "Claude", google: "Gemini", mistral: "Mistral", deepseek: "DeepSeek", "opencode-go": "OpenCode Go" };
 
 export function signInBroken(choice) {
 	return Boolean(choice?.viaMac && choice.signIn && choice.signIn.state !== "ok");
 }
 
 /**
- * The models a picker offers: the server's list without those whose sign-in on the Mac is broken (until the Mac says
- * otherwise; one that has never said keeps them all), and the current model always, marked `expired` when it is one
- * of those, so no one's choice changes under them. A current model off the list (pt's /model takes any) is added.
- * @param {{ value: string, label: string, viaMac: boolean, fallbacks?: string[], signIn?: { state: string, reason?: string } }[]} choices
+ * The models the user has on, of the server's list: an agent's own when it has a list (`own`, its `pickerModels`, which
+ * may name ones off in Settings), else all but those turned off in Settings → Models (`off`). When that leaves none (a
+ * key taken away since), the next wider list, so there is always one to pick.
+ * @template {{ value: string, off?: boolean }} C
+ * @param {C[]} choices
+ * @param {readonly string[] | null} [own]
+ * @returns {C[]}
+ */
+export function modelsOn(choices, own) {
+	const its = own ? choices.filter((choice) => own.includes(choice.value)) : [];
+	if (its.length > 0) return its;
+	const on = choices.filter((choice) => !choice.off);
+	return on.length > 0 ? on : choices;
+}
+
+/**
+ * The models a picker offers: those that are on (modelsOn) without the ones whose sign-in on the Mac is broken (until
+ * the Mac says otherwise; one that has never said keeps them all), and the current model always, marked `expired` when
+ * it is one of those, so no one's choice changes under them. A current model off the list (pt's /model takes any) is added.
+ * @param {{ value: string, label: string, viaMac: boolean, off?: boolean, fallbacks?: string[], signIn?: { state: string, reason?: string } }[]} choices
  * @param {string} current `provider/modelId`, or "" for none
+ * @param {readonly string[] | null} [own] an agent's own list, for a picker of that agent's
  * @returns {{ value: string, label: string, viaMac: boolean, fallbacks?: string[], signIn?: { state: string, reason?: string }, expired?: boolean }[]}
  */
-export function pickerChoices(choices, current) {
-	const shown = choices.flatMap((choice) => (!signInBroken(choice) ? [choice] : choice.value === current ? [{ ...choice, expired: true }] : []));
+export function pickerChoices(choices, current, own) {
+	const on = new Set(modelsOn(choices, own));
+	const shown = choices.flatMap((choice) => {
+		if (choice.value === current) return [signInBroken(choice) ? { ...choice, expired: true } : choice];
+		return on.has(choice) && !signInBroken(choice) ? [choice] : [];
+	});
 	if (current && !shown.some((choice) => choice.value === current)) {
 		const provider = current.slice(0, current.indexOf("/"));
 		const broken = choices.find((choice) => signInBroken(choice) && choice.value.startsWith(`${provider}/`));
@@ -1388,19 +1409,44 @@ export function pickerChoices(choices, current) {
  * @param {boolean} [several] whether several machines of the user's are paired (answerPath's runners), else as last listed
  */
 function signInNote(signIn, provider, several = severalNow) {
-	const name = SIGN_IN_NAMES[provider] ?? provider;
+	const name = PROVIDER_NAMES[provider] ?? provider;
 	const where = loginsWhere(undefined, undefined, several);
 	const why = signIn.state === "signed-out" ? `you're signed out of ${name} in pi on ${where}` : `your ${name} sign-in on ${where} has expired`;
 	return { why, until: `until you sign in to ${name} again on ${several ? "one of your machines" : "the Mac"} (run \`pi\` and log in)`, ...(signIn.reason && { reason: signIn.reason }), ...(several && { said: "Your machine" }) };
 }
 
 /**
+ * The server's models as Settings → Models lists them, under their provider's name. Each with who is on it now (`users`:
+ * Main and agents, from the sidebar's rows), who keep it when it is turned off, and `broken` when it is not offered for
+ * now though on, since its sign-in on the Mac is broken: why, in words.
+ * @param {{ value: string, label: string, viaMac: boolean, off?: boolean, signIn?: { state: string, reason?: string } }[]} choices
+ * @param {Summary[]} summaries
+ */
+export function modelGroups(choices, summaries) {
+	/** @type {{ name: string, models: { value: string, label: string, on: boolean, users: string[], broken?: string }[] }[]} */
+	const groups = [];
+	for (const choice of choices) {
+		const provider = choice.value.slice(0, choice.value.indexOf("/"));
+		const name = PROVIDER_NAMES[provider] ?? provider;
+		const users = summaries.filter((row) => (row.kind === "main" || row.agent) && row.model && `${row.model.provider}/${row.model.modelId}` === choice.value).map((row) => row.agent?.name ?? mainLabel());
+		const model = { value: choice.value, label: choice.label, on: !choice.off, users, ...(signInBroken(choice) && { broken: signInNote(choice.signIn, provider).why }) };
+		const group = groups.find((each) => each.name === name);
+		if (group) group.models.push(model);
+		else groups.push({ name, models: [model] });
+	}
+	return groups;
+}
+
+/**
  * The options of a model select that isn't the top bar's (an agent's form): pickerChoices, each labelled and with a
  * title that says, for one whose sign-in is broken, what answers instead and how to bring it back.
+ * @param {Parameters<typeof pickerChoices>[0]} choices
+ * @param {string} current
+ * @param {readonly string[] | null} [own] an agent's own list
  * @returns {{ value: string, label: string, title: string }[]}
  */
-export function modelOptions(choices, current) {
-	return pickerChoices(choices, current).map((choice) => {
+export function modelOptions(choices, current, own) {
+	return pickerChoices(choices, current, own).map((choice) => {
 		const standIns = choice.fallbacks?.length ? choice.fallbacks.join(", then ") : "another model";
 		if (choice.expired) {
 			const note = signInNote(choice.signIn, choice.value.slice(0, choice.value.indexOf("/")));
@@ -1432,8 +1478,8 @@ export function mainModel(summaries) {
 /**
  * The model a new coding session is asked to start on, from the project's pick: "" for none, so the POST leaves `model`
  * out and the server starts it on Main's model at Main's thinking level (a `model` sent alone drops the level). A pick
- * no longer offered (gone from the list, or its sign-in on the Mac broken) is dropped, and so is one that is Main's
- * model now: asking for it by name would only lose Main's thinking level.
+ * no longer offered (gone from the list, turned off in Settings, or its sign-in on the Mac broken) is dropped, and so is
+ * one that is Main's model now: asking for it by name would only lose Main's thinking level.
  * @param {string | undefined} pick `provider/modelId`
  * @param {{ value: string, label: string, viaMac: boolean, signIn?: { state: string } }[]} choices
  * @param {string} main Main's model, `provider/modelId`, or "" while not known
@@ -1887,7 +1933,7 @@ export function parseRoute(hash, known = {}) {
 }
 
 /** Settings' sections as its URL names them; the token is a section of its own on a phone only. */
-export const SETTINGS_SECTIONS = ["general", "skills", "connectors", "approvals", "token"];
+export const SETTINGS_SECTIONS = ["general", "models", "skills", "connectors", "approvals", "token"];
 
 /**
  * What a Settings URL names (its hash's name, without the `#` or a query): `settings` is General, `settings/<section>`
@@ -1896,7 +1942,7 @@ export const SETTINGS_SECTIONS = ["general", "skills", "connectors", "approvals"
  * newer form in its place). A section it doesn't know is General (`fallback`, also put right in the URL). Undefined
  * for any other route.
  * @param {string} name
- * @returns {{ section: "general" | "skills" | "connectors" | "approvals" | "token" | "integration", plugin?: string, legacy?: true, fallback?: true } | undefined}
+ * @returns {{ section: "general" | "models" | "skills" | "connectors" | "approvals" | "token" | "integration", plugin?: string, legacy?: true, fallback?: true } | undefined}
  */
 export function settingsRoute(name) {
 	if (name === "settings") return { section: "general" };
@@ -1904,7 +1950,7 @@ export function settingsRoute(name) {
 	const plugin = setupTarget(`#${name}`);
 	if (plugin !== undefined) return { section: "integration", plugin, ...(name.startsWith("settings/integrations/") ? { legacy: true } : {}) };
 	const section = name.slice("settings/".length);
-	if (section !== "general" && SETTINGS_SECTIONS.includes(section)) return { section: /** @type {"skills" | "connectors" | "approvals" | "token"} */ (section) };
+	if (section !== "general" && SETTINGS_SECTIONS.includes(section)) return { section: /** @type {"models" | "skills" | "connectors" | "approvals" | "token"} */ (section) };
 	return { section: "general", fallback: true };
 }
 
@@ -1965,6 +2011,7 @@ const FIELD_WORDS = {
 	brief: "its brief",
 	notes: "its notes",
 	model: "its model",
+	pickerModels: "its model list",
 	thinkingLevel: "its reasoning",
 	imageGen: "its image generation",
 	extensions: "its tools",
@@ -3654,6 +3701,8 @@ export function agentPayload(form) {
 	else if (purpose.length > AGENT_LIMITS.purpose) errors.purpose = `At most ${AGENT_LIMITS.purpose} characters.`;
 	const at = String(form.model ?? "").indexOf("/");
 	if (at <= 0 || at === form.model.length - 1) errors.model = "Pick a model.";
+	const pickerModels = Array.isArray(form.pickerModels) ? [...new Set(form.pickerModels)] : null;
+	if (pickerModels?.length === 0) errors.pickerModels = "Pick at least one, or use the list in Settings.";
 	const rawThinking = String(form.thinkingLevel ?? "");
 	if (rawThinking && !ALL_THINKING_LEVELS.includes(rawThinking)) errors.thinkingLevel = "Pick a reasoning level.";
 	let dailyUsd = null;
@@ -3688,6 +3737,7 @@ export function agentPayload(form) {
 			face: form.face || null,
 			purpose,
 			model: { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) },
+			pickerModels,
 			thinkingLevel: normalizeThinkingLevel(form.thinkingLevel) || null,
 			imageGen: typeof form.imageGen === "boolean" ? form.imageGen : null,
 			extensions: [...new Set(form.extensions ?? [])],
@@ -3724,6 +3774,7 @@ export function agentErrorField(message) {
 	if (/purpose|what the agent is for/i.test(text)) return "purpose";
 	if (/\bavatar\b|\bcolor\b/i.test(text)) return "avatar";
 	if (/^face\b/.test(text)) return "face";
+	if (/^pickerModels\b|\bmodel list\b/.test(text)) return "pickerModels";
 	if (/\bmodel\b/i.test(text)) return "model";
 	if (/thinking/i.test(text)) return "thinkingLevel";
 	if (/imageGen/i.test(text)) return "imageGen";
@@ -3750,6 +3801,8 @@ export function agentFormFields(record) {
 		...(record?.fixedBrief ? {} : { brief: record?.brief ?? "" }),
 		...(record?.id === undefined ? {} : { notes: record.notes ?? "" }),
 		model: record?.model ? `${record.model.provider}/${record.model.modelId}` : "",
+		// The models its picker offers; null for the list in Settings.
+		pickerModels: Array.isArray(record?.pickerModels) ? [...record.pickerModels] : null,
 		thinkingLevel: normalizeThinkingLevel(record?.thinkingLevel),
 		imageGen: typeof record?.imageGen === "boolean" ? record.imageGen : null,
 		extensions: [...(record?.extensions ?? [])],
@@ -3795,6 +3848,7 @@ export function agentChanges(record, body, started) {
 	const changes = {};
 	const same = {
 		model: (a, b) => a?.provider === b?.provider && a?.modelId === b?.modelId,
+		pickerModels: (a, b) => Array.isArray(a) === Array.isArray(b) && new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
 		thinkingLevel: (a, b) => (a === "off" ? null : (a ?? null)) === (b === "off" ? null : (b ?? null)),
 		extensions: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
 		// None given is stored as none (undefined) and typed as [].

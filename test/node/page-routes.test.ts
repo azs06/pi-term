@@ -6,7 +6,7 @@ const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage
 
 describe("Settings' URL", () => {
 	it("builds each URL as it reads it back", () => {
-		for (const [section, plugin] of [["general"], ["connectors"], ["approvals"], ["token"], ["integration", "hn"]]) {
+		for (const [section, plugin] of [["general"], ["models"], ["skills"], ["connectors"], ["approvals"], ["token"], ["integration", "hn"]]) {
 			const hash = settingsHash(section, plugin);
 			expect(parseRoute(hash, known)).toEqual({ kind: "settings", section, ...(plugin ? { plugin } : {}) });
 		}

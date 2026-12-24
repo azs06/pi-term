@@ -133,6 +133,8 @@ export type AgentRecord = {
 	readonly briefBy?: "main" | "user";
 	readonly notes: string;
 	readonly model: ModelRef;
+	/** The models its picker offers (`provider/modelId`), also ones turned off in Settings; none for the list in Settings. */
+	readonly pickerModels?: readonly string[];
 	readonly thinkingLevel?: string;
 	/** Per-agent override for the model provider's paid image model (Nano Banana 3 / GPT Image): undefined inherits deployment default, true promotes to default, false hides it. */
 	readonly imageGen?: boolean;
@@ -169,6 +171,8 @@ export type AgentInput = {
 	readonly face?: unknown;
 	readonly purpose?: unknown;
 	readonly model?: unknown;
+	/** `provider/modelId`s, at least one; null for the list in Settings. */
+	readonly pickerModels?: unknown;
 	readonly thinkingLevel?: unknown;
 	readonly imageGen?: unknown;
 	readonly whenMacSleeps?: unknown;
@@ -218,6 +222,7 @@ export type AgentInput = {
 
 export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpose" | "model" | "whenMacSleeps" | "shareUserMd" | "skillMode" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
 	readonly thinkingLevel: string | undefined;
+	readonly pickerModels: readonly string[] | undefined;
 	readonly imageGen?: boolean | undefined;
 	readonly skills: readonly string[] | undefined;
 	readonly tools: readonly string[] | undefined;
@@ -256,6 +261,8 @@ export function runsInWords(scheduled: AgentSchedule | undefined): string {
 
 export type AgentChoices = {
 	readonly hasModel: (model: ModelRef) => boolean;
+	/** The models an agent's own picker list may have (`provider/modelId`): the app's, those turned off in Settings included. */
+	readonly pickerModels?: () => readonly string[];
 	/** The `AGENT_EXTENSIONS` and plugins this deployment has installed. */
 	readonly extensions: ReadonlySet<string>;
 	readonly plugins: readonly string[];
@@ -404,6 +411,18 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		connectors = names.filter((each) => configured.has(each));
 	}
 
+	let pickerModels = current?.pickerModels;
+	if (input.pickerModels === null) pickerModels = undefined;
+	else if (given("pickerModels")) {
+		const values = list(input.pickerModels, "pickerModels");
+		const offered = new Set(choices.pickerModels?.() ?? []);
+		// As its connectors: one it had that is gone since is dropped, not refused.
+		const had = new Set(current?.pickerModels ?? []);
+		for (const each of values) if (!offered.has(each) && !had.has(each)) fail(`its model list has one that isn't available: ${each}`);
+		pickerModels = values.filter((each) => offered.has(each));
+		if (pickerModels.length === 0) fail("its model list needs at least one model (null uses the list in Settings)");
+	}
+
 	// Null is no limit, and the ceilings are for a limit; omitted, a new agent gets the default and an edit keeps its own.
 	let dailyUsd = current === undefined ? AGENT_DEFAULT_DAILY_USD : current.dailyUsd;
 	if (input.dailyUsd === null) dailyUsd = null;
@@ -529,6 +548,7 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		...(brief === undefined ? {} : { brief }),
 		...(brief !== undefined && input.briefBy === "main" ? { briefByMain: true as const } : {}),
 		model: model!,
+		pickerModels,
 		thinkingLevel,
 		imageGen,
 		whenMacSleeps,
@@ -624,6 +644,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 	brief_by TEXT,
 	notes TEXT NOT NULL DEFAULT '',
 	model TEXT NOT NULL,
+	picker_models TEXT,
 	thinking_level TEXT,
 	image_gen INTEGER,
 	when_mac_sleeps TEXT NOT NULL DEFAULT 'fallback',
@@ -646,7 +667,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 );
 `;
 const COLUMNS =
-	"id, conversation_id, name, avatar, color, face, purpose, brief, brief_at, brief_by, notes, model, thinking_level, image_gen, when_mac_sleeps, share_user_md, skill_mode, skills, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
+	"id, conversation_id, name, avatar, color, face, purpose, brief, brief_at, brief_by, notes, model, picker_models, thinking_level, image_gen, when_mac_sleeps, share_user_md, skill_mode, skills, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
 
 /**
  * The no-limit migration (docs/threads.md §18.3): a table made by PR 5 has `daily_usd` and `runs_per_day` NOT NULL,
@@ -678,6 +699,7 @@ type Row = {
 	brief_by: string | null;
 	notes: string;
 	model: string;
+	picker_models: string | null;
 	thinking_level: string | null;
 	image_gen: number | null;
 	when_mac_sleeps: string;
@@ -712,6 +734,7 @@ const fromRow = (row: Row): AgentRecord => ({
 	...(row.brief_at === null ? {} : { briefAt: row.brief_at, briefBy: row.brief_by === "user" ? ("user" as const) : ("main" as const) }),
 	notes: row.notes,
 	model: modelOf(row.model),
+	...(row.picker_models === null ? {} : { pickerModels: JSON.parse(row.picker_models) as string[] }),
 	...(row.thinking_level === null ? {} : { thinkingLevel: row.thinking_level }),
 	...(row.image_gen === null ? {} : { imageGen: row.image_gen === 1 }),
 	whenMacSleeps: row.when_mac_sleeps === "wait" ? "wait" : "fallback",
@@ -757,6 +780,8 @@ export class Agents {
 		// Per-agent skills: existing agents default to 'shared' (scouts are enforced at runtime & on next edit).
 		if (!columns.some((column) => column.name === "skill_mode")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN skill_mode TEXT NOT NULL DEFAULT 'shared'");
 		if (!columns.some((column) => column.name === "skills")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN skills TEXT");
+		// The models its picker offers: none (the list in Settings) for every agent made before.
+		if (!columns.some((column) => column.name === "picker_models")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN picker_models TEXT");
 		allowNoLimit(storage);
 	}
 
@@ -811,8 +836,8 @@ export class Agents {
 	/** Store a new agent, configured onto its conversation already (`applied_rev = rev`). Call inside a transaction with its index row. */
 	insert(record: AgentRecord): void {
 		this.sql(
-			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, face, purpose, notes, model, thinking_level, image_gen, when_mac_sleeps, share_user_md, skill_mode, skills, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, face, purpose, notes, model, picker_models, thinking_level, image_gen, when_mac_sleeps, share_user_md, skill_mode, skills, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.id,
 			record.conversationId,
 			record.name,
@@ -822,6 +847,7 @@ export class Agents {
 			record.purpose,
 			record.notes,
 			modelKey(record.model),
+			record.pickerModels === undefined ? null : JSON.stringify(record.pickerModels),
 			record.thinkingLevel ?? null,
 			record.imageGen === undefined ? null : record.imageGen ? 1 : 0,
 			record.whenMacSleeps,
@@ -846,7 +872,7 @@ export class Agents {
 	/** An edit: every field set from `fields`, and `rev` bumped (the caller configures the conversation, then `applied`). */
 	update(id: string, fields: AgentFields): AgentRecord {
 		this.sql(
-			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, face = ?, purpose = ?, notes = COALESCE(?, notes), model = ?, thinking_level = ?, image_gen = ?, when_mac_sleeps = ?, share_user_md = ?, skill_mode = ?, skills = ?, extensions = ?, tools = ?, connectors = ?,
+			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, face = ?, purpose = ?, notes = COALESCE(?, notes), model = ?, picker_models = ?, thinking_level = ?, image_gen = ?, when_mac_sleeps = ?, share_user_md = ?, skill_mode = ?, skills = ?, extensions = ?, tools = ?, connectors = ?,
 			 daily_usd = ?, runs_per_day = ?, status = ?, paused_reason = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
 			fields.name,
 			fields.avatar,
@@ -855,6 +881,7 @@ export class Agents {
 			fields.purpose,
 			fields.notes ?? null,
 			modelKey(fields.model),
+			fields.pickerModels === undefined ? null : JSON.stringify(fields.pickerModels),
 			fields.thinkingLevel ?? null,
 			fields.imageGen === undefined ? null : fields.imageGen ? 1 : 0,
 			fields.whenMacSleeps,

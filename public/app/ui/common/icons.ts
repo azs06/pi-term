@@ -68,6 +68,8 @@ export const DEVICE_ICON = "M3 5.5A1.5 1.5 0 0 1 4.5 4h11A1.5 1.5 0 0 1 17 5.5v7
 export const BROWSER_ICON = "M3.5 4.5h13a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM2.5 8h15";
 export const BRAIN_ICON =
 	"M10 4.5v11M10 4.5A2.4 2.4 0 0 0 5.6 3.6 2.4 2.4 0 0 0 4 6.8a2.6 2.6 0 0 0 0 4.4 2.4 2.4 0 0 0 1.6 3.4A2.4 2.4 0 0 0 10 15.5M10 4.5a2.4 2.4 0 0 1 4.4-.9A2.4 2.4 0 0 1 16 6.8a2.6 2.6 0 0 1 0 4.4 2.4 2.4 0 0 1-1.6 3.4A2.4 2.4 0 0 1 10 15.5M7.2 8.2A1.8 1.8 0 0 0 10 9.6M12.8 8.2A1.8 1.8 0 0 1 10 9.6";
+/** A chip: the models, in Settings. */
+export const MODEL_ICON = "M6.5 5h7A1.5 1.5 0 0 1 15 6.5v7a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 5 13.5v-7A1.5 1.5 0 0 1 6.5 5ZM8 2.5V5M12 2.5V5M8 15v2.5M12 15v2.5M2.5 8H5M2.5 12H5M15 8h2.5M15 12h2.5";
 /** A combined thinking + tools trace: connected step nodes beside short summary lines. */
 export const STEPS_ICON = "M5.5 4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM5.5 13a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM5.5 7v6M9.5 5.5h6.5M9.5 10h4.5M9.5 14.5h6.5";
 export const PROMPT_ICON = "M4 6l4 4-4 4M10 14.5h6";
