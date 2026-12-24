@@ -1,19 +1,27 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { afterEach, expect, it, vi } from "vitest";
-import { compactorFrom, createAgentDeps, FALLBACK_MODEL, MODEL_CHOICES } from "../src/agent-do.ts";
+import { compactorFrom, createAgentDeps, FALLBACK_MODEL, MODEL_CHOICES, withFlashPrice } from "../src/agent-do.ts";
 import { callFrom } from "../src/usage/ledger.ts";
 
 const workerDeps = (env: object) => createAgentDeps(env as Parameters<typeof createAgentDeps>[0]);
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+/** Midnight Pacific time on January 1, 2027, when Google doubles the price of Gemini 3.8 and 3.6 Flash. */
+const NEW_YEAR = Date.parse("2027-01-01T00:00:00-08:00");
+const at = (now: number) => vi.spyOn(Date, "now").mockReturnValue(now);
 
 /** A Gemini SSE stream that answers `text`, as generativelanguage.googleapis.com sends it. */
-function geminiStream(text: string): Response {
+function geminiStream(text: string, cached = 0): Response {
 	const chunks = [
 		{
 			responseId: "resp_gem_1",
 			candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP" }],
-			usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 20, totalTokenCount: 1020 },
+			usageMetadata: { promptTokenCount: 1000, cachedContentTokenCount: cached, candidatesTokenCount: 20, totalTokenCount: 1020 },
 		},
 	];
 	const body = chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("");
@@ -47,6 +55,7 @@ it("serves Google's Gemini models only with a non-blank GEMINI_API_KEY", () => {
 });
 
 it("streams a reply with GEMINI_API_KEY, stamped `google`, which Usage bills", async () => {
+	at(NEW_YEAR - 1);
 	const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => geminiStream("Hello from Gemini."));
 	vi.stubGlobal("fetch", fetcher);
 	const { models } = workerDeps({ GEMINI_API_KEY: "gem-test" });
@@ -62,6 +71,35 @@ it("streams a reply with GEMINI_API_KEY, stamped `google`, which Usage bills", a
 	expect(call).toMatchObject({ model: "google/gemini-3.8-flash", input: 1000, output: 20, id: "resp_gem_1" });
 	expect(call?.cost).toBeCloseTo((1000 * 0.75 + 20 * 3.75) / 1e6, 10);
 	expect(call?.listCost).toBeUndefined();
+});
+
+it("bills Gemini 3.8 and 3.6 Flash at Google's new price from January 1, 2027, in an instance started before it too", async () => {
+	vi.stubGlobal("fetch", vi.fn(async () => geminiStream("Hello from Gemini.", 600)));
+	at(NEW_YEAR - 1);
+	const { models } = workerDeps({ GEMINI_API_KEY: "gem-test" });
+	const billed = async (id: string) => {
+		const reply = (await models.streamSimple(models.getModel("google", id)!, { messages: [{ role: "user", content: "hi", timestamp: 1 }] }).result()) as AssistantMessage;
+		const call = callFrom(reply, "chat", 0, () => false);
+		expect(call).toMatchObject({ model: `google/${id}`, input: 400, cacheRead: 600, output: 20 });
+		return call?.cost;
+	};
+	const others = () => models.getModels("google").filter((each) => !["gemini-3.8-flash", "gemini-3.6-flash"].includes(each.id)).map((each) => [each.id, each.cost]);
+	const before = others();
+	for (const id of ["gemini-3.8-flash", "gemini-3.6-flash"]) expect(await billed(id), id).toBeCloseTo((400 * 0.75 + 600 * 0.075 + 20 * 3.75) / 1e6, 10);
+	at(NEW_YEAR);
+	for (const id of ["gemini-3.8-flash", "gemini-3.6-flash"]) expect(await billed(id), id).toBeCloseTo((400 * 1.5 + 600 * 0.15 + 20 * 7.5) / 1e6, 10);
+	expect(models.getAllModels("google").find((each) => each.id === "gemini-3.8-flash")?.cost.input).toBe(1.5);
+	// Every other model keeps its price, Helium too.
+	expect(others()).toEqual(before);
+	expect(before.map(([id]) => id)).toContain("gemini-helium");
+});
+
+it("leaves Gemini Flash's price to the catalog once that has another", () => {
+	at(NEW_YEAR);
+	const provider = googleProvider();
+	const later = { input: 1.25, output: 6, cacheRead: 0.125, cacheWrite: 0 };
+	const newer = { ...provider, getModels: () => provider.getModels().map((each) => ({ ...each, cost: later })) };
+	expect(withFlashPrice(newer).getModels().find((each) => each.id === "gemini-3.8-flash")?.cost).toEqual(later);
 });
 
 it("streams a reply with Gemini Helium under its own id, billed at Hydrogen's price", async () => {
