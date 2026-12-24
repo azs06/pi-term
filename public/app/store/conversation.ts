@@ -183,6 +183,7 @@ export function flush(): void {
 		hasItems: items.length > 0,
 		earlier: state.earlier === true,
 		busy: state.busy,
+		compacting: (state.compacting?.length ?? 0) > 0,
 		focusId: state.focusId,
 		focus: state.focus,
 		summaries: state.summaries,

@@ -18,7 +18,7 @@
  *   runners: Runner[],
  *   machine?: ChatMachine | null,
  *   machineOf?: number,
- *   choices: { value: string, label: string, contextWindow?: number, thinkingLevels?: string[], viaMac: boolean, fallbacks?: string[], signIn?: { state: "ok" | "signed-out" | "failing", reason?: string } }[],
+ *   choices: { value: string, label: string, contextWindow?: number, compactsAt?: number, thinkingLevels?: string[], viaMac: boolean, fallbacks?: string[], signIn?: { state: "ok" | "signed-out" | "failing", reason?: string } }[],
  *   notices: { level: "info" | "error", text: string, at: number }[],
  *   memorySpend: number,
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
@@ -29,7 +29,7 @@
  *   summaries: Summary[],
  *   earlier?: boolean,
  *   historyFrom?: number,
- *   headId?: number,
+ *   compacting?: number[],
  * }} State
  * @typedef {{ text: string, at: number, from: "user" | "assistant", entryId: number }} Last
  * @typedef {{ requestId: string, conversationId: number, text: string, images: string[], submission?: number, entry?: number }} Sending
@@ -60,28 +60,17 @@ export const REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "�
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
 /**
- * Entries in the order a chat shows them: by id, but a compaction's head marker (it summarizes what came before its head,
- * though its id is newer than the entries after it) first, as the server's view has it.
- * @param {Entry} a
- * @param {Entry} b
- */
-function byPlace(a, b) {
-	return Number(b.head !== undefined) - Number(a.head !== undefined) || a.id - b.id;
-}
-
-/**
- * The cursor history is read back from (GET /conversations/<id>/entries?before=): the chat's oldest entry here that is
- * not a head marker.
+ * The cursor history is read back from (GET /conversations/<id>/entries?before=): the chat's oldest entry here.
  * @param {Entry[]} entries
  */
 export function historyCursor(entries) {
-	return entries.find((e) => e.head === undefined)?.id;
+	return entries[0]?.id;
 }
 
 function appendEntry(state, entry) {
 	if (!entry || state.entries.some((e) => e.id === entry.id)) return;
 	state.entries.push(entry);
-	state.entries.sort(byPlace);
+	state.entries.sort((a, b) => a.id - b.id);
 	if (entry.kind === "pt.reaction") dropArrived(state);
 }
 
@@ -226,11 +215,8 @@ export function readEarlier(state, conversationId, page, before) {
 	// Asked before an entry that is no longer the oldest here (a snapshot came meanwhile, after a reconnect): it would no
 	// longer join, and could leave a gap behind it that nothing reads back. Dropped; the button asks again from here.
 	if (before !== undefined && historyCursor(state.entries) !== before) return state;
-	const first = state.entries[0]?.id ?? Infinity;
-	// Entries before the oldest here; a compacted chat's head marker, which leads the chat though its id is newer, once.
-	const held = new Set(state.entries.map((entry) => entry.id));
-	const older = page.entries.filter((e) => (e.id < first || e.head !== undefined) && !held.has(e.id));
-	state.entries = [...older, ...state.entries];
+	const first = historyCursor(state.entries) ?? Infinity;
+	state.entries = [...page.entries.filter((e) => e.id < first), ...state.entries];
 	state.earlier = page.more;
 	if (!page.more) state.historyFrom = conversationId;
 	return state;
@@ -250,23 +236,19 @@ export function reduce(state, message) {
 		const next = emptyState();
 		// Older entries read since (readEarlier) stay: the snapshot, sent again on every reconnect, has only its newest.
 		const first = s.entries[0]?.id;
-		// A compacted chat's head marker (state.js readEarlier) is older in place though newer by id.
 		// Only when what is held joins onto the snapshot (holds its first entry): else they would show with a gap between.
-		// And only from the same compaction: one since moved the chat's start (its head), and what is held before it is gone.
-		const sameHead = (message.head ?? null) === (state.headId ?? null);
-		const joins = sameHead && first !== undefined && state.entries.some((e) => e.conversationId === message.conversationId && e.id === first);
-		const incoming = message.truncated > 0 && joins ? new Set(s.entries.map((entry) => entry.id)) : undefined;
-		const older = incoming ? state.entries.filter((e) => e.conversationId === message.conversationId && (e.id < first || e.head !== undefined) && !incoming.has(e.id)) : [];
+		const held = message.truncated > 0 ? state.entries.filter((e) => e.conversationId === message.conversationId) : [];
+		const older = held.some((e) => e.id === first) ? held.filter((e) => e.id < first) : [];
 		next.entries = [...older, ...s.entries];
 		// Whether the server holds entries before the oldest here (the snapshot left them out, and none read reach the start).
 		next.earlier = message.truncated > 0 && !(older.length > 0 && state.historyFrom === message.conversationId);
 		next.historyFrom = older.length > 0 ? state.historyFrom : undefined;
-		next.headId = message.head;
 		next.live = s.generation?.message ? clone(s.generation.message) : null;
 		for (const slot of s.tools ?? []) {
 			if (slot.status !== "done") next.tools.set(slot.callId, { callId: slot.callId, name: slot.name, output: slot.output ?? "", status: slot.status });
 		}
 		next.busy = s.run !== undefined;
+		next.compacting = (s.compactions ?? []).map((compaction) => compaction.taskId);
 		next.inbox = [...(s.inbox ?? [])];
 		next.agent = s.agent ?? {};
 		next.usage = s.usage ?? next.usage;
@@ -423,7 +405,8 @@ export function reduce(state, message) {
 				notice(state, "info", `Retrying (attempt ${event.attempt}): ${event.errorMessage}`);
 				break;
 			case "task_failed":
-				notice(state, "error", `${event.kind} failed: ${event.message}`);
+				// A failed compaction ends the run that waited for it, which says so itself (`submission`).
+				if (event.kind !== "pi.compaction") notice(state, "error", `${event.kind} failed: ${event.message}`);
 				break;
 			case "submission":
 				if (event.record?.status === "unanswered") notice(state, "error", event.record.detail ?? `Not answered (${event.record.reason})`);
@@ -433,7 +416,10 @@ export function reduce(state, message) {
 				else if (event.record?.requestId) patchSending(state, event.record.requestId, { submission: event.record.id });
 				break;
 			case "compaction_start":
-				notice(state, "info", "Compacting older context…");
+				state.compacting = [...(state.compacting ?? []), event.taskId];
+				break;
+			case "compaction_end":
+				state.compacting = (state.compacting ?? []).filter((taskId) => taskId !== event.taskId);
 				break;
 		}
 	}
@@ -1792,7 +1778,8 @@ export function totalCost(usage) {
 
 /**
  * What the footer shows: this chat's spend so far, by model and on memory's summaries, and how big the last request's
- * context was (its input plus cached tokens), which is what the next turn starts from.
+ * context was (its input plus cached tokens), which is what the next turn starts from, against the size it is compacted
+ * at (`compactsAt`: src/conversations/compaction.ts). The main chat never is, so its is against the model's window.
  */
 export function meter(state) {
 	const models = Object.entries(state.usage?.models ?? {})
@@ -1807,9 +1794,10 @@ export function meter(state) {
 	const u = last?.usage;
 	const lastModel = last?.provider && last?.model ? `${last.provider}/${last.model}` : undefined;
 	// A fallback can answer in place of the selected model. Only its own window applies.
-	const contextWindow = lastModel ? state.choices?.find((choice) => choice.value === lastModel)?.contextWindow : undefined;
+	const choice = lastModel ? state.choices?.find((each) => each.value === lastModel) : undefined;
+	const main = (state.focusId ?? MAIN_CONVERSATION) === MAIN_CONVERSATION;
 	// Memory's summaries are the main chat's: another chat (a thread, an agent's) doesn't carry their spend.
-	const memory = (state.focusId ?? MAIN_CONVERSATION) === MAIN_CONVERSATION ? (state.memorySpend ?? 0) : 0;
+	const memory = main ? (state.memorySpend ?? 0) : 0;
 	return {
 		total: totalCost(state.usage) + memory,
 		models,
@@ -1817,7 +1805,8 @@ export function meter(state) {
 		context: u ? (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0) : undefined,
 		lastCost: u?.cost?.total,
 		lastModel,
-		contextWindow,
+		contextWindow: choice?.contextWindow,
+		compactsAt: main ? undefined : choice?.compactsAt,
 	};
 }
 

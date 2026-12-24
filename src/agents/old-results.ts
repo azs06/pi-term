@@ -1,11 +1,12 @@
 import type { Message, ToolResultMessage } from "@earendil-works/pi-ai";
 
 /**
- * An agent's chat is never reset, and on a large window its compaction (70% of it, src/conversations/watchers.ts) may
- * be months away: every run would send again every page it ever fetched. So each request of an agent's run sends the
- * big tool results of earlier runs cut short (docs/threads.md §6): their first `OLD_RESULT_KEEP_CHARS` characters and
- * one line saying the rest was dropped. Only the request is rewritten (the `agent-profile` extension's `beforeRequest`,
- * src/agents/profile.ts): the stored transcript stays whole, for the app, GET /context and a compaction's summary.
+ * An agent's chat is never reset, and on a large window it goes a long time between compactions (at up to 400k tokens,
+ * src/conversations/compaction.ts): every run would send again every page fetched since. So each request of an agent's
+ * run sends the big tool results of earlier runs cut short (docs/threads.md §6): their first `OLD_RESULT_KEEP_CHARS`
+ * characters and one line saying the rest was dropped. Only the request is rewritten (the `agent-profile` extension's
+ * `beforeRequest`, src/agents/profile.ts): the stored transcript stays whole, for the app, GET /context and a
+ * compaction's summary.
  *
  * By size, not by tool, so a page, a connector's answer, a helper's report and a screenshot are all covered. The same
  * stored result is always cut to the same bytes (nothing in the line varies), so the provider's prompt cache still

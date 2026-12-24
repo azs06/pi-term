@@ -166,7 +166,8 @@ defaults to `mac` for old runners, `viaMac` and `macRunner` stay as aliases, and
 - **Which chat a request is.** A relayed request carries only pi-durable's provider session id. The usage extension,
   which every conversation has, notes each conversation's session before every request and after every answer, into
   a map kept in memory (`relaySessions`). A new conversation has its session from creation, so even its first request is
-  known; only a compaction request after a restart is not, and it starts at the primary.
+  known, and a compaction's too; only one that a restart cut off while it waited for its summary is not, and it
+  starts at the primary.
 - **Fast fail.** Each machine is checked before its request (`RunnerLink.check`, answered within 5 s or given up on),
   and a request that has heard nothing in `relayTiming.firstEventMs` (10 s) checks the machine again; a machine that
   doesn't answer is given up on and the next one, or the API chain, answers.

@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import { type Conversation, type ConversationId, defineExtension, defineTool, type EntryRecord, section } from "@earendil-works/pi-durable";
+import { type Conversation, type ConversationId, defineExtension, defineTool, type EntryId, type EntryRecord, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import type { Memory } from "./memory/memory.ts";
 
@@ -58,7 +58,8 @@ export function reactionLine(data: Pick<ReactionData, "emoji" | "on" | "excerpt"
 export async function userReaction(conversation: Conversation, entry: number, emoji: string, on: boolean, key: string | undefined, context: Context, forModel = false): Promise<void> {
 	if (!REACTIONS.includes(emoji)) throw new Error("not one of the reactions");
 	if (!Number.isInteger(entry)) throw new Error("no such message");
-	const target = (await conversation.context(context)).entries.find((e) => (e.id as unknown as number) === entry);
+	// From the transcript, not the model's context: a reply behind a compaction's summary still shows in the app.
+	const target = (await conversation.entries({ minEntryId: entry as unknown as EntryId, maxEntryId: entry as unknown as EntryId }, 1, undefined, context)).items[0];
 	if (target?.kind !== "pi.assistant" || !textOf(target).trim()) throw new Error("only the agent's replies take reactions");
 	const data: ReactionData = { entry, emoji, on: on !== false, at: Date.now(), excerpt: excerpt(textOf(target)), ...(key ? { key: key.slice(0, 64) } : {}) };
 	const model = forModel ? { model: [{ role: "user" as const, content: reactionLine(data), timestamp: data.at }] } : {};
@@ -112,6 +113,18 @@ export function reactionsExtension(deps: { root: () => Conversation; memory: () 
 
 const THREAD_REACT_PROMPT = `You can react to the user's message with an emoji (the react tool), as people do in a chat. React when it says something a reply would only pad: thanks, good news, a done task, something funny. A reaction can go with a reply or stand in for one; don't react to every message. The user can react to your replies too; their reactions show as their own short lines, and are feedback to take into account, not requests.`;
 
+/** The user's latest message, wherever it is: a long run's own can be behind a compaction's summary by now. */
+async function latestUserEntry(conversation: Conversation, context: Context): Promise<number | undefined> {
+	let cursor: Parameters<Conversation["entries"]>[2];
+	do {
+		const page = await conversation.entries({}, 100, cursor, context);
+		const found = page.items.find((entry) => entry.kind === "pi.user");
+		if (found !== undefined) return found.id as unknown as number;
+		cursor = page.next;
+	} while (cursor !== undefined);
+	return undefined;
+}
+
 /**
  * Reactions in a thread (docs/threads.md §3.3): the agent's `react` tool on the user's latest message, without memory
  * (which only the main chat has). The user's reactions there carry their own line for the model (`userReaction`).
@@ -129,7 +142,7 @@ export function threadReactionsExtension(deps: { conversation: (id: Conversation
 		async execute(args, api, context) {
 			if (!REACTIONS.includes(args.emoji)) return fail(`Not one of the reactions: use one of ${REACTIONS.join(" ")}`);
 			const conversation = await deps.conversation(api.conversationId, context);
-			const entry = conversation && ((await conversation.context(context)).entries.findLast((e) => e.kind === "pi.user")?.id as unknown as number | undefined);
+			const entry = conversation && (await latestUserEntry(conversation, context));
 			if (entry === undefined) return fail("There is no message of the user's to react to.");
 			const details: AgentReaction = { entry, emoji: args.emoji, on: args.remove !== true };
 			return { output: [{ type: "text", text: args.remove ? `Took back ${args.emoji}.` : `Reacted ${args.emoji}.` }], details };

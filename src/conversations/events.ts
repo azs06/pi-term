@@ -8,7 +8,6 @@ import {
 	type AgentState,
 	type CompactionReason,
 	type CompactionStatus,
-	type Conversation,
 	type ConversationId,
 	type ConversationView,
 	type EntryId,
@@ -62,7 +61,10 @@ export type MessageChange =
 
 export type SnapshotEvent = {
 	type: "snapshot";
-	/** The observed transcript window (or a bounded snapshot in ClientHub): newest entries, oldest first. */
+	/**
+	 * The observed transcript window (or a bounded snapshot in ClientHub): newest entries, oldest first. All of the
+	 * transcript's, not only those the model still reads: a compaction is an entry in its place, after what it summarizes.
+	 */
 	entries: readonly EntryRecord[];
 	/** Newest entry ID at this observed revision (even when `entries` is empty or trimmed). */
 	tail?: EntryId;
@@ -131,7 +133,6 @@ const WINDOW = { min: 50, max: 400 } as const;
  * MB a stream. A streamed answer commits about ten times a second, so this is a listener some ten seconds behind.
  */
 export const MAX_PENDING = 100;
-const PAGE = 200;
 
 type Parts = { live: LiveState; inbox: InboxState | undefined; agent: AgentState | undefined; usage: UsageState | undefined };
 
@@ -148,41 +149,14 @@ function queued(inbox: InboxState | undefined): QueuedItem[] {
 	return (inbox?.items ?? []).map((item) => ({ id: item.id, mode: item.mode }));
 }
 
-/**
- * Active entries within the observed window alone (no storage reads): if a compaction head marker is present in
- * `view.entries`, return `[newestMarker, ...activeFromHead]` and keep `before` only if older active entries remain
- * before the window. Otherwise return the window entries and `view.before` as-is.
- */
-function activeWindow(view: ConversationView): { readonly entries: readonly EntryRecord[]; readonly before?: EntryId } {
-	let marker: EntryRecord | undefined;
-	for (let i = view.entries.length - 1; i >= 0; i--) {
-		if (view.entries[i]!.head !== undefined) {
-			marker = view.entries[i];
-			break;
-		}
-	}
-	if (marker === undefined) {
-		return { entries: view.entries, ...(view.before === undefined ? {} : { before: view.before }) };
-	}
-	const minId = marker.head as unknown as number;
-	const active = view.entries.filter((entry) => entry.head === undefined && (entry.id as unknown as number) >= minId);
-	const beforeId = view.before as unknown as number | undefined;
-	const hasBefore = beforeId !== undefined && beforeId >= minId;
-	return {
-		entries: [marker, ...active],
-		...(hasBefore ? { before: view.before } : {}),
-	};
-}
-
 function snapshotOf(view: ConversationView): SnapshotEvent {
 	const { live, inbox, agent, usage } = parts(view);
 	const tail = tailOf(view);
-	const { entries, before } = activeWindow(view);
 	return {
 		type: "snapshot",
-		entries,
+		entries: view.entries,
 		...(tail === undefined ? {} : { tail }),
-		...(before === undefined ? {} : { before }),
+		...(view.before === undefined ? {} : { before: view.before }),
 		...(live.run === undefined ? {} : { run: { inputs: live.run.inputs } }),
 		...(live.generation === undefined ? {} : { generation: live.generation as SnapshotEvent["generation"] }),
 		tools: live.tools ?? [],
@@ -206,29 +180,6 @@ function maxEntryId(entries: readonly EntryRecord[], tail: EntryId | undefined):
 /** The newest entry a view has seen: its window's last, else the one before its window. */
 function tailOf(view: ConversationView): EntryId | undefined {
 	return view.entries.at(-1)?.id ?? view.before;
-}
-
-/**
- * The active transcript up to entry `tail`, as pi-durable 1.0's view held it: the newest head marker, then the entries
- * from its head on that are not head markers; without a marker, every entry. Oldest first.
- */
-export async function activeEntries(conversation: Conversation, tail: EntryId | undefined, context: Context): Promise<EntryRecord[]> {
-	if (tail === undefined) return [];
-	const newestFirst: EntryRecord[] = [];
-	let marker: EntryRecord | undefined;
-	let cursor: Parameters<Conversation["entries"]>[2];
-	scan: do {
-		const page = await conversation.entries({ maxEntryId: tail }, PAGE, cursor, context);
-		for (const entry of page.items) {
-			// Past the newest marker's head: what the marker summarizes.
-			if (marker?.head !== undefined && entry.id < marker.head) break scan;
-			if (entry.head === undefined) newestFirst.push(entry);
-			else marker ??= entry;
-		}
-		cursor = page.next;
-	} while (cursor !== undefined);
-	const entries = newestFirst.reverse();
-	return marker === undefined ? entries : [marker, ...entries];
 }
 
 /**

@@ -1,10 +1,27 @@
 import { expect, it } from "vitest";
-import { buildBoundedSnapshot, HISTORY_PAGE_BYTES, historyPage, lightEntry, lightEvents, readHistoryPage, viewHead } from "../src/clients.ts";
+import { buildBoundedSnapshot, HISTORY_PAGE_BYTES, lightEntry, lightEvents, readHistoryPage } from "../src/clients.ts";
 
 type Entry = Parameters<typeof lightEntry>[0];
 const screenshot = "A".repeat(300_000);
 const toolResult = (id: number, data = screenshot) =>
 	({ id, conversationId: 9, kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "t", toolName: "view_image", content: [{ type: "text", text: "shot.png:" }, { type: "image", data, mimeType: "image/png" }], isError: false, timestamp: 1 }] }) as unknown as Entry;
+const plain = (id: number, size = 400) => ({ id, conversationId: 9, kind: "pi.user", model: [{ role: "user", content: "x".repeat(size) }] }) as unknown as Entry;
+/** A chat's stored entries, read newest first as `Conversation.entries()` reads them, and how many were read. */
+const store = (items: readonly Entry[], pageSize = Infinity) => {
+	const read = { pages: 0, entries: 0 };
+	const conversation = {
+		entries: async (query: { minEntryId?: number; maxEntryId?: number }, limit: number, cursor: number | undefined) => {
+			const matching = items.filter((entry) => (entry.id as unknown as number) <= (query.maxEntryId ?? Infinity) && (entry.id as unknown as number) >= (query.minEntryId ?? 0)).toReversed();
+			const from = cursor ?? 0;
+			const to = from + Math.min(limit, pageSize);
+			read.pages++;
+			read.entries += Math.min(to, matching.length) - from;
+			return { items: matching.slice(from, to), next: to < matching.length ? to : undefined };
+		},
+	} as unknown as Parameters<typeof readHistoryPage>[0];
+	return { conversation, read };
+};
+const idsOf = (entries: readonly Entry[]) => entries.map((entry) => entry.id as unknown as number);
 const user = (id: number, text = "x".repeat(200)) => ({ id, conversationId: 9, kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text }, { type: "image", data: screenshot, mimeType: "image/png" }] }] }) as unknown as Entry;
 
 it("sends a tool result's images without their data, and keeps its text and a user's photo", () => {
@@ -19,10 +36,10 @@ it("sends a tool result's images without their data, and keeps its text and a us
 	expect(lightEntry(plain)).toBe(plain);
 });
 
-it("pages a chat's history back from an entry, newest first within the limit, oldest first in the page", () => {
-	const entries = Array.from({ length: 3000 }, (_, i) => user(i + 1, "y".repeat(500)) as Entry).map((e) => ({ ...e, model: [{ role: "user", content: "y".repeat(500) }] }) as unknown as Entry);
-	const first = historyPage(entries, 2001);
-	const ids = first.entries.map((e) => e.id as unknown as number);
+it("pages a chat's history back from an entry, newest first within the limit, oldest first in the page", async () => {
+	const { conversation } = store(Array.from({ length: 3000 }, (_, i) => plain(i + 1, 500)));
+	const first = await readHistoryPage(conversation, 2001);
+	const ids = idsOf(first.entries);
 	expect(ids.at(-1)).toBe(2000);
 	expect(ids).toEqual(ids.toSorted((a, b) => a - b));
 	expect(JSON.stringify(first.entries).length).toBeLessThanOrEqual(HISTORY_PAGE_BYTES);
@@ -32,8 +49,8 @@ it("pages a chat's history back from an entry, newest first within the limit, ol
 	let more = first.more;
 	let pages = 1;
 	while (more) {
-		const page = historyPage(entries, before);
-		before = page.entries[0]!.id as unknown as number;
+		const page = await readHistoryPage(conversation, before);
+		before = idsOf(page.entries)[0]!;
 		more = page.more;
 		pages++;
 	}
@@ -41,14 +58,14 @@ it("pages a chat's history back from an entry, newest first within the limit, ol
 	expect(pages).toBeGreaterThan(2);
 });
 
-it("pages light entries, so screenshots don't crowd out the history", () => {
-	const entries = [user(1), toolResult(2), toolResult(3), toolResult(4)].map((e, i) => (i === 0 ? ({ ...e, model: [{ role: "user", content: "hi" }] } as unknown as Entry) : e));
-	const page = historyPage(entries, 5);
-	expect(page.entries.map((e) => e.id)).toEqual([1, 2, 3, 4]);
+it("pages light entries, so screenshots don't crowd out the history", async () => {
+	const { conversation } = store([plain(1), toolResult(2), toolResult(3), toolResult(4)]);
+	const page = await readHistoryPage(conversation, 5);
+	expect(idsOf(page.entries)).toEqual([1, 2, 3, 4]);
 	expect(page.more).toBe(false);
 	// One entry at least, however large.
-	expect(historyPage([user(1)], 2, 10).entries).toHaveLength(1);
-	expect(historyPage(entries, 1)).toEqual({ entries: [], more: false });
+	expect((await readHistoryPage(store([user(1)]).conversation, 2, 10)).entries).toHaveLength(1);
+	expect(await readHistoryPage(conversation, 1)).toEqual({ entries: [], more: false });
 });
 
 it("strips a tool result's images from its message_start too, not only from its entry", () => {
@@ -65,47 +82,25 @@ it("strips a tool result's images from its message_start too, not only from its 
 	expect(light[2]).toBe(events[2]);
 });
 
-it("pages nothing before a compacted view's head marker itself, and says which compaction a view starts from", () => {
-	const plain = (id: number) => ({ id, conversationId: 9, kind: "pi.user", model: [{ role: "user", content: "x" }] }) as unknown as Entry;
-	const marker = { id: 12, conversationId: 9, kind: "pi.compaction", head: 9, data: {} } as unknown as Entry;
-	const view = [marker, plain(9), plain(10), plain(11), plain(13)];
-	expect(historyPage(view, 12)).toEqual({ entries: [], more: false });
-	expect(historyPage(view, 13).entries.map((e) => e.id)).toEqual([12, 9, 10, 11]);
-	expect(viewHead({ type: "snapshot", entries: view } as never)).toBe(12);
-	expect(viewHead({ type: "snapshot", entries: [plain(1)] } as never)).toBeUndefined();
-});
-
-it("reads a page from storage as it would be cut from the whole view, and reads no further than the page", async () => {
-	// Stored: 1..40, compacted twice (markers 21 with head 11, and 41 with head 25); and a chat never compacted.
-	const text = (id: number) => ({ ...user(id), model: [{ role: "user", content: "x".repeat(200) }] });
-	const stored = [...Array.from({ length: 20 }, (_, i) => text(i + 1)), { ...text(21), head: 11 }, ...Array.from({ length: 19 }, (_, i) => text(i + 22)), { ...text(41), head: 25 }, text(42), text(43)] as any[];
-	for (const [marker, all] of [[stored[40], stored], [undefined, stored.filter((entry) => entry.head === undefined)]] as const) {
-		let asked = 0;
-		const conversation = {
-			entries: async (query: { minEntryId?: number; maxEntryId?: number }, limit: number, cursor: number | undefined) => {
-				const matching = all.filter((entry) => entry.id <= (query.maxEntryId ?? Infinity) && entry.id >= (query.minEntryId ?? 0)).toReversed();
-				const from = cursor ?? 0;
-				asked += Math.min(limit, matching.length - from);
-				return { items: matching.slice(from, from + limit), next: from + limit < matching.length ? from + limit : undefined };
-			},
-		};
-		// The view a snapshot holds: the marker, then what is not a marker from its head on.
-		const view = marker === undefined ? all : [marker, ...all.filter((entry) => entry.head === undefined && entry.id >= marker.head)];
-		for (const limit of [1, 300, 1000, HISTORY_PAGE_BYTES]) {
-			for (let before = 0; before <= 45; before++) {
-				expect(await readHistoryPage(conversation as never, marker, before, limit), `before ${before}, limit ${limit}`).toEqual(historyPage(view, before, limit));
-			}
+it("pages through a compacted chat's whole transcript, each compaction in its place, and reads no further than the page", async () => {
+	// 1..43, compacted twice: at 21 (keeping from 11) and at 41 (keeping from 25).
+	const all = Array.from({ length: 43 }, (_, i) => ({ ...plain(i + 1, 200), ...(i + 1 === 21 && { head: 11 }), ...(i + 1 === 41 && { head: 25 }) }) as unknown as Entry);
+	for (const limit of [1, 300, 1000, HISTORY_PAGE_BYTES]) {
+		for (let before = 0; before <= 45; before++) {
+			const page = await readHistoryPage(store(all).conversation, before, limit);
+			const older = idsOf(all).filter((id) => id < before);
+			expect(idsOf(page.entries), `before ${before}, limit ${limit}`).toEqual(older.slice(older.length - page.entries.length));
+			expect(page.entries.length > 0, `before ${before}, limit ${limit}`).toBe(older.length > 0);
+			expect(page.more, `before ${before}, limit ${limit}`).toBe(page.entries.length < older.length);
 		}
-		// A small page of a long chat costs one read of storage, not the chat.
-		asked = 0;
-		const long = { entries: (query: never, limit: number, cursor: never) => conversation.entries(query, Math.min(limit, 5), cursor) };
-		expect((await readHistoryPage(long as never, marker, 43, 300)).more).toBe(true);
-		expect(asked).toBeLessThanOrEqual(5);
 	}
+	// A small page of a long chat costs one read of storage, not the chat.
+	const { conversation, read } = store(all, 5);
+	expect((await readHistoryPage(conversation, 43, 300)).more).toBe(true);
+	expect(read).toEqual({ pages: 1, entries: 5 });
 });
 
-it("buildBoundedSnapshot fires onPartial from the window before backfill, bounds storage reads, and respects compaction markers and stale()", async () => {
-	const plain = (id: number, size = 400) => ({ id, conversationId: 9, kind: "pi.user", model: [{ role: "user", content: "x".repeat(size) }] }) as unknown as Entry;
+it("buildBoundedSnapshot fires onPartial from the window before backfill, bounds storage reads, and respects stale()", async () => {
 	const baseSnapshot = (entries: Entry[], extra: { tail?: number; before?: number } = {}) =>
 		({
 			type: "snapshot" as const,
@@ -119,104 +114,49 @@ it("buildBoundedSnapshot fires onPartial from the window before backfill, bounds
 			usage: {} as never,
 		});
 
-	// 1. Long uncompacted chat: 500 entries in storage, window holds 491..500 (`before: 490`).
+	// 1. Long chat: 500 entries in storage, window holds 491..500 (`before: 490`), a compaction among them.
 	// `onPartial` must fire BEFORE any storage page is read, and backfill stops once `maxBytes` is reached.
-	const all500 = Array.from({ length: 500 }, (_, i) => plain(i + 1, 400));
-	const events: string[] = [];
-	let pagesRead = 0;
-	const pagedStore = (items: Entry[], pageSize = 20) =>
-		({
-			id: 9 as never,
-			entries: async (query: { minEntryId?: number; maxEntryId?: number }, _limit: number, cursor: number | undefined) => {
-				pagesRead++;
-				events.push(`read:${pagesRead}`);
-				const matching = items.filter((e) => (e.id as unknown as number) <= ((query.maxEntryId as unknown as number) ?? Infinity) && (e.id as unknown as number) >= ((query.minEntryId as unknown as number) ?? 0)).toReversed();
-				const from = cursor ?? 0;
-				return { items: matching.slice(from, from + pageSize), next: from + pageSize < matching.length ? from + pageSize : undefined };
-			},
-		}) as unknown as Parameters<typeof buildBoundedSnapshot>[0];
-	const partials: { ids: number[]; truncated: number; head?: number }[] = [];
-	const built = await buildBoundedSnapshot(pagedStore(all500), baseSnapshot(all500.slice(490), { tail: 500, before: 490 }), {
-		headMarker: async () => undefined,
+	const all500 = Array.from({ length: 500 }, (_, i) => ({ ...plain(i + 1), ...(i + 1 === 488 && { head: 480 }) }) as unknown as Entry);
+	const long = store(all500, 20);
+	const partials: { ids: number[]; truncated: number; pages: number }[] = [];
+	const built = await buildBoundedSnapshot(long.conversation, baseSnapshot(all500.slice(490), { tail: 500, before: 490 }), {
 		parts: true,
 		maxBytes: 12_000,
 		firstBytes: 2_000,
-		onPartial: (frame) => {
-			events.push("partial");
-			partials.push({ ids: frame.snapshot.entries.map((e) => e.id as unknown as number), truncated: frame.truncated, head: frame.head });
-		},
+		onPartial: (frame) => partials.push({ ids: idsOf(frame.snapshot.entries), truncated: frame.truncated, pages: long.read.pages }),
 	});
 	expect(built).toBeDefined();
-	expect(events[0]).toBe("partial"); // partial sent BEFORE backfill reads
 	expect(partials).toHaveLength(1);
+	expect(partials[0]!.pages).toBe(0); // partial sent BEFORE backfill reads
 	expect(partials[0]!.ids.at(-1)).toBe(500);
 	expect(partials[0]!.truncated).toBeGreaterThan(0);
 	// Stopped well before reading all 500 entries (500 / 20 = 25 pages).
-	expect(pagesRead).toBeLessThan(5);
+	expect(long.read.pages).toBeLessThan(5);
 	expect(built!.truncated).toBeGreaterThan(0);
-	expect(built!.snapshot.entries.at(-1)!.id).toBe(500);
+	// The newest entries without a gap, past the compaction (488) and what it summarizes too.
+	const kept = idsOf(built!.snapshot.entries);
+	expect(kept[0]).toBeLessThan(480);
+	expect(kept).toEqual(idsOf(all500).slice(kept[0]! - 1));
 	expect("tail" in built!.snapshot).toBe(false);
 	expect("before" in built!.snapshot).toBe(false);
 
-	// 2. Compacted chat with marker inside window: zero calls to headMarker, marker prepended when not truncated.
-	const marker = { id: 50, conversationId: 9, kind: "pi.compaction", head: 48, data: { summary: "sum" } } as unknown as Entry;
-	let headCalls = 0;
-	const inWindow = await buildBoundedSnapshot(pagedStore([]), baseSnapshot([marker, plain(48, 50), plain(49, 50), plain(51, 50)], { tail: 51 }), {
-		headMarker: async () => {
-			headCalls++;
-			return undefined;
-		},
-		maxBytes: 20_000,
-	});
-	expect(headCalls).toBe(0);
-	expect(inWindow!.head).toBe(50);
-	expect(inWindow!.truncated).toBe(0);
-	expect(inWindow!.snapshot.entries.map((e) => e.id)).toEqual([50, 48, 49, 51]);
-
-	// 3. Compacted chat with marker outside window: calls headMarker(id, tail), stops at marker.head, omits marker when truncated.
-	const outsideMarker = { id: 400, conversationId: 9, kind: "pi.compaction", head: 390, data: { summary: "sum" } } as unknown as Entry;
-	let markerMaxArg: unknown;
-	pagesRead = 0;
-	const truncatedCompacted = await buildBoundedSnapshot(
-		pagedStore([...all500.slice(0, 399), outsideMarker, ...all500.slice(400)]),
-		baseSnapshot(all500.slice(490), { tail: 500, before: 490 }),
-		{
-			headMarker: async (_id, maxId) => {
-				markerMaxArg = maxId;
-				return outsideMarker;
-			},
-			maxBytes: 8_000,
-		},
-	);
-	expect(markerMaxArg).toBe(500);
-	expect(truncatedCompacted!.head).toBe(400);
-	expect(truncatedCompacted!.truncated).toBeGreaterThan(0);
-	expect(truncatedCompacted!.snapshot.entries[0]!.id).not.toBe(400);
-
-	// 4. Oversized newest entry is still kept (never drops to 0 entries).
+	// 2. Oversized newest entry is still kept (never drops to 0 entries).
 	const huge = plain(1, 5_000);
-	const oversized = await buildBoundedSnapshot(pagedStore([huge]), baseSnapshot([huge], { tail: 1 }), {
-		headMarker: async () => undefined,
-		maxBytes: 1_000,
-	});
+	const oversized = await buildBoundedSnapshot(store([huge]).conversation, baseSnapshot([huge], { tail: 1 }), { maxBytes: 1_000 });
 	expect(oversized!.snapshot.entries.map((e) => e.id)).toEqual([1]);
 
-	// 5. `stale()` returning true aborts backfill and returns undefined.
+	// 3. `stale()` returning true aborts backfill and returns undefined.
 	let checks = 0;
-	const aborted = await buildBoundedSnapshot(pagedStore(all500, 5), baseSnapshot(all500.slice(495), { tail: 500, before: 495 }), {
-		headMarker: async () => undefined,
+	const aborted = await buildBoundedSnapshot(store(all500, 5).conversation, baseSnapshot(all500.slice(495), { tail: 500, before: 495 }), {
 		stale: () => ++checks >= 2,
 		maxBytes: 100_000,
 	});
 	expect(aborted).toBeUndefined();
 
-	// 6. Window already fills >= maxBytes with 0 in-window drops while `raw.before` exists: skips backfill AND still sets truncated > 0.
-	pagesRead = 0;
-	const fullWindow = await buildBoundedSnapshot(pagedStore(all500), baseSnapshot([plain(500, 2_000)], { tail: 500, before: 499 }), {
-		headMarker: async () => undefined,
-		maxBytes: 1_000,
-	});
-	expect(pagesRead).toBe(0);
+	// 4. Window already fills >= maxBytes with 0 in-window drops while `raw.before` exists: skips backfill AND still sets truncated > 0.
+	const unread = store(all500);
+	const fullWindow = await buildBoundedSnapshot(unread.conversation, baseSnapshot([plain(500, 2_000)], { tail: 500, before: 499 }), { maxBytes: 1_000 });
+	expect(unread.read.pages).toBe(0);
 	expect(fullWindow!.snapshot.entries.map((e) => e.id)).toEqual([500]);
 	expect(fullWindow!.truncated).toBeGreaterThan(0);
 });

@@ -296,12 +296,12 @@ it("offers the short model list this deployment can serve, keeping the current m
 	// The short list only, never every model a provider lists; no Anthropic key here, so no Claude. OpenAI's API and
 	// Google's Gemini API are the Worker's own keys, not the Mac: no fallbacks, no sign-in.
 	expect(snapshot.choices).toEqual([
-		{ value: "openai/gpt-6.1-sol", label: "GPT-6.1 Sol", contextWindow: 272_000, thinkingLevels: ["low", "medium", "high", "xhigh", "max"], viaMac: true, fallbacks: ["DeepSeek V4.1 Flash"] },
-		{ value: "openai/gpt-6-luna", label: "GPT-6 Luna", contextWindow: 272_000, thinkingLevels: ["off", "low", "medium", "high", "xhigh", "max"], viaMac: true, fallbacks: ["DeepSeek V4.1 Flash"] },
-		{ value: "openai-api/gpt-6-luna", label: "GPT-6 Luna (API)", contextWindow: 128_000, thinkingLevels: ["off"], viaMac: false },
-		{ value: "google/gemini-4-neon", label: "Gemini 4 Neon", contextWindow: 128_000, thinkingLevels: ["off"], viaMac: false },
-		{ value: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro", contextWindow: 128_000, thinkingLevels: ["off"], viaMac: false },
-		{ value: "deepseek/deepseek-flash", label: "DeepSeek V4.1 Flash", contextWindow: 128_000, thinkingLevels: ["off"], viaMac: false },
+		{ value: "openai/gpt-6.1-sol", label: "GPT-6.1 Sol", contextWindow: 272_000, compactsAt: 190_400, thinkingLevels: ["low", "medium", "high", "xhigh", "max"], viaMac: true, fallbacks: ["DeepSeek V4.1 Flash"] },
+		{ value: "openai/gpt-6-luna", label: "GPT-6 Luna", contextWindow: 272_000, compactsAt: 190_400, thinkingLevels: ["off", "low", "medium", "high", "xhigh", "max"], viaMac: true, fallbacks: ["DeepSeek V4.1 Flash"] },
+		{ value: "openai-api/gpt-6-luna", label: "GPT-6 Luna (API)", contextWindow: 128_000, compactsAt: 89_600, thinkingLevels: ["off"], viaMac: false },
+		{ value: "google/gemini-4-neon", label: "Gemini 4 Neon", contextWindow: 128_000, compactsAt: 89_600, thinkingLevels: ["off"], viaMac: false },
+		{ value: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro", contextWindow: 128_000, compactsAt: 89_600, thinkingLevels: ["off"], viaMac: false },
+		{ value: "deepseek/deepseek-flash", label: "DeepSeek V4.1 Flash", contextWindow: 128_000, compactsAt: 89_600, thinkingLevels: ["off"], viaMac: false },
 	]);
 	const state = reduce(emptyState(), snapshot);
 	expect(state.choices).toHaveLength(6);
@@ -805,7 +805,7 @@ describe("conversations", () => {
 	it("cleans up the stream when snapshot loading throws during attach so a retry attaches cleanly", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("clients-attach-error-cleanup"));
 		const thread = await newThread(stub);
-		// Inject one failure in headMarker when attaching `thread` (triggered when `before` is set or via mocked conversation).
+		// Inject one failure when attaching `thread`: in its backfill's read (when `before` is set), and after streams.set.
 		await inside(stub, (instance) => {
 			const hub = instance.clients;
 			const origResolve = hub.resolve;
@@ -823,15 +823,6 @@ describe("conversations", () => {
 					});
 				}
 				return conv;
-			};
-			const origHead = hub.headMarker;
-			let headFailed = false;
-			hub.headMarker = async (id: number, maxEntryId?: number) => {
-				if (id === thread && !headFailed) {
-					headFailed = true;
-					throw new Error("boom in headMarker");
-				}
-				return origHead(id, maxEntryId);
 			};
 			// Force attach to fail after streams.set by having describe() throw once on `thread`.
 			const origDescribe = hub.describe;

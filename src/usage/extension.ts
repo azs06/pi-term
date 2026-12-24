@@ -1,7 +1,7 @@
 import type { FactoryMeter } from "./factory.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Context } from "@earendil-works/chord/context";
-import { type ConversationId, defineExtension, GenerationTask, type HookApi, hook, ProviderDoc } from "@earendil-works/pi-durable";
+import { CompactionTask, type ConversationId, defineExtension, GenerationTask, type HookApi, hook, ProviderDoc } from "@earendil-works/pi-durable";
 import { callFrom, type UsageLedger } from "./ledger.ts";
 
 /**
@@ -61,6 +61,13 @@ export function usageExtension(
 						// Keeping score must never fail a reply.
 						console.warn(`usage not recorded: ${String(error)}`);
 					}
+				},
+			}),
+			// A compaction asks the model too, often before its run's first request (its answer: src/agent-do.ts recordCompaction).
+			hook(CompactionTask, {
+				beforeCompact: async (_compaction, api, context) => {
+					await noteSession(api, context);
+					return undefined;
 				},
 			}),
 		],

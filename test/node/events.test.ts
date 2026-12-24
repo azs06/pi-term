@@ -1,35 +1,9 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { applyImmutable } from "@earendil-works/chord/delta";
-import type { Conversation, EntryRecord } from "@earendil-works/pi-durable";
 import { expect, it, vi } from "vitest";
 // @ts-expect-error -- the app's reducer is plain JS
 import { emptyState, reduce } from "../../public/app/state.js";
-import { activeEntries, type AgentEvent, type AgentEventStream, MAX_PENDING, watchEvents } from "../../src/conversations/events.ts";
-
-/** A conversation whose history is these entries, paged newest first as `Conversation.entries()` pages it. */
-function history(entries: { id: number; head?: number }[], pageSize = 2): Conversation {
-	const records = entries.map((entry) => ({ ...entry, conversationId: 1, kind: entry.head === undefined ? "pi.user" : "pi.compaction" })) as unknown as EntryRecord[];
-	return {
-		entries: async (query: { maxEntryId?: number }, _limit: number, cursor: number | undefined) => {
-			const newestFirst = records.filter((entry) => query.maxEntryId === undefined || (entry.id as unknown as number) <= query.maxEntryId).toReversed();
-			const from = cursor ?? 0;
-			const items = newestFirst.slice(from, from + pageSize);
-			return { items, next: from + pageSize < newestFirst.length ? from + pageSize : undefined };
-		},
-	} as unknown as Conversation;
-}
-
-const ids = (entries: EntryRecord[]) => entries.map((entry) => entry.id);
-
-it("reads the active transcript as pi-durable 1.0's view held it: the newest head marker, then the entries from its head", async () => {
-	// 1..4, a compaction at 5 keeping from 3, 6, a second compaction at 7 keeping from 4, then 8 and 9.
-	const conversation = history([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5, head: 3 }, { id: 6 }, { id: 7, head: 4 }, { id: 8 }, { id: 9 }]);
-	expect(ids(await activeEntries(conversation, 9 as never, BACKGROUND_CONTEXT))).toEqual([7, 4, 6, 8, 9]);
-	// Up to an earlier entry: the marker before it.
-	expect(ids(await activeEntries(conversation, 6 as never, BACKGROUND_CONTEXT))).toEqual([5, 3, 4, 6]);
-	expect(ids(await activeEntries(history([{ id: 1 }, { id: 2 }, { id: 3 }]), 3 as never, BACKGROUND_CONTEXT))).toEqual([1, 2, 3]);
-	expect(await activeEntries(history([]), undefined, BACKGROUND_CONTEXT)).toEqual([]);
-});
+import { type AgentEvent, type AgentEventStream, MAX_PENDING, watchEvents } from "../../src/conversations/events.ts";
 
 type Ops = Parameters<typeof applyImmutable>[1];
 const CONVERSATION = { id: 1 };
@@ -277,10 +251,10 @@ it("does not scan conversation.entries() on attach or overflow resnapshot, and p
 	};
 	const stream = await watchEvents(harness as never, 1 as never, BACKGROUND_CONTEXT);
 	expect(entryReads).toBe(0);
-	// In-window compaction marker leads, summarized entries (< 103) are excluded, and `before` (100 < 103) is cleared.
-	expect(stream.snapshot.entries.map((e) => e.id)).toEqual([105, 103, 104, 106]);
+	// The window as it is: a compaction is one entry of it, in its place, and what it summarizes stays to be read.
+	expect(stream.snapshot.entries.map((e) => e.id)).toEqual([101, 102, 103, 104, 105, 106]);
 	expect(stream.snapshot.tail).toBe(106);
-	expect(stream.snapshot.before).toBeUndefined();
+	expect(stream.snapshot.before).toBe(100);
 
 	// Overflow resnapshot also uses view.entries directly with zero storage reads.
 	const heard = busyListener(stream);

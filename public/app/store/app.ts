@@ -34,6 +34,8 @@ export type ConvView = {
 	/** The server holds entries before the oldest here: its snapshot left them out (state.js readEarlier reads them). */
 	earlier: boolean;
 	busy: boolean;
+	/** The run is waiting while the older part of its context is summarized (src/conversations/compaction.ts). */
+	compacting: boolean;
 	focusId: number;
 	focus: Focus;
 	summaries: Summary[];
@@ -152,6 +154,7 @@ export function emptyView(state: State = emptyState()): ConvView {
 		hasItems: false,
 		earlier: false,
 		busy: state.busy,
+		compacting: false,
 		focusId: state.focusId ?? MAIN_CONVERSATION,
 		focus: state.focus,
 		summaries: state.summaries,

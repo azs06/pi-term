@@ -202,18 +202,47 @@ it("keeps older entries read since across a snapshot of the same chat, and says 
 	expect(other.entries.map((e: { id: number }) => e.id)).toEqual([60]);
 });
 
-it("keeps a compacted chat's head marker in front of the history read, across a reconnect", async () => {
+it("shows a compaction in its place, with the messages it summarizes still above it, across a reconnect", async () => {
 	// @ts-expect-error plain JS module shared with the browser
-	const { readEarlier } = await import("../../public/app/state.js");
-	const entry = (id: number, head?: number) => ({ id, conversationId: 1, kind: head === undefined ? "pi.user" : "pi.compaction", ...(head === undefined ? {} : { head }), model: [] });
-	const frame = (ids: number[]) => ({ type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: ids.map((id) => entry(id)), agent: {} }, truncated: 10 });
-	const state = reduce(emptyState(), frame([50, 51]));
-	readEarlier(state, 1, { entries: [entry(900, 40), entry(40), entry(45)], more: false });
-	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([900, 40, 45, 50, 51]);
+	const { readEarlier, transcript } = await import("../../public/app/state.js");
+	const said = (id: number) => ({ id, conversationId: 1, kind: "pi.user", model: [{ role: "user", content: `m${id}` }] });
+	// The summary (52) is what the model reads in place of everything before 51.
+	const compaction = { id: 52, conversationId: 1, kind: "pi.compaction", head: 51, model: [{ role: "user", content: [{ type: "text", text: "The conversation history before this point was compacted" }] }] };
+	const frame = (entries: object[]) => ({ type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries, agent: {} }, truncated: 10 });
+	const shows = (state: unknown) => transcript(state).map((item: { text: string }) => item.text);
+	const state = reduce(emptyState(), frame([said(50), said(51)]));
+	reduce(state, { type: "events", conversationId: 1, events: [{ type: "message_end", entry: compaction }, { type: "message_end", entry: said(53) }] });
+	expect(shows(state)).toEqual(["m50", "m51", "Older context summarized", "m53"]);
+	readEarlier(state, 1, { entries: [said(40), said(45)], more: false }, 50);
+	reduce(state, frame([said(51), compaction, said(53), said(54)]));
+	expect(shows(state)).toEqual(["m40", "m45", "m50", "m51", "Older context summarized", "m53", "m54"]);
 	expect(state.earlier).toBe(false);
-	reduce(state, frame([50, 51, 52]));
-	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([900, 40, 45, 50, 51, 52]);
-	expect(state.earlier).toBe(false);
+});
+
+it("knows while a run waits for its context to be compacted, also when it opens the chat then", () => {
+	const events = (...list: object[]) => ({ type: "events", conversationId: 1, events: list });
+	const state = reduce(emptyState(), snapshot(1, "hi"));
+	expect(state.compacting).toEqual([]);
+	reduce(state, events({ type: "compaction_start", taskId: 7, reason: "threshold", blocking: true }));
+	expect(state.compacting).toEqual([7]);
+	expect(state.notices).toEqual([]);
+	reduce(state, events({ type: "compaction_end", taskId: 7, reason: "threshold" }));
+	expect(state.compacting).toEqual([]);
+	reduce(state, { type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: [], agent: {}, run: { inputs: [] }, compactions: [{ taskId: 9, trigger: "threshold", reason: "threshold", blocking: true, attempt: 1 }] }, truncated: 0 });
+	expect(state.compacting).toEqual([9]);
+});
+
+it("says once that a compaction failed: the run that waited for it ends with its words", () => {
+	const state = reduce(emptyState(), snapshot(1, "hi"));
+	reduce(state, {
+		type: "events",
+		conversationId: 1,
+		events: [
+			{ type: "task_failed", taskId: 7, kind: "pi.compaction", message: "Summarization failed: overloaded" },
+			{ type: "submission", record: { id: 3, status: "unanswered", reason: "model_error", detail: "Compaction failed: Summarization failed: overloaded" } },
+		],
+	});
+	expect(state.notices.map((n: { text: string }) => n.text)).toEqual(["Compaction failed: Summarization failed: overloaded"]);
 });
 
 it("drops the history held when a snapshot no longer joins onto it, so no gap shows", async () => {
@@ -243,30 +272,6 @@ it("drops a page asked before a reconnect's snapshot moved the chat's oldest ent
 	// Asked from where the chat starts now, it joins.
 	readEarlier(state, 1, { entries: [entry(80), entry(89)], more: true }, 90);
 	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([80, 89, 90, 91]);
-});
-
-it("drops what was read before a newer compaction, even when the snapshot still overlaps it", async () => {
-	// @ts-expect-error plain JS module shared with the browser
-	const { readEarlier } = await import("../../public/app/state.js");
-	const entry = (id: number) => ({ id, conversationId: 1, kind: "pi.user", model: [] });
-	const frame = (ids: number[], head?: number) => ({ type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: ids.map(entry), agent: {} }, truncated: 40, ...(head === undefined ? {} : { head }) });
-	const state = reduce(emptyState(), frame([75, 76, 77]));
-	readEarlier(state, 1, { entries: [entry(1), entry(70), entry(74)], more: false }, 75);
-	expect(state.earlier).toBe(false);
-	// The same view again (a reconnect): what was read stays.
-	reduce(state, frame([75, 76, 77, 78]));
-	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([1, 70, 74, 75, 76, 77, 78]);
-	// A compaction to a head at 70 (its marker 99 trimmed off): what is held before goes, and the server has the rest.
-	reduce(state, frame([75, 76, 77, 78, 99 + 1], 99));
-	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([75, 76, 77, 78, 100]);
-	expect(state.earlier).toBe(true);
-	expect(state.headId).toBe(99);
-});
-
-it("keeps a compaction's head marker first as live entries come in", () => {
-	const state = reduce(emptyState(), { type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: [{ id: 95, conversationId: 1, kind: "pi.compaction", head: 70 }, { id: 70, conversationId: 1, kind: "pi.user", model: [] }, { id: 94, conversationId: 1, kind: "pi.user", model: [] }], agent: {} }, truncated: 0, head: 95 });
-	reduce(state, { type: "events", conversationId: 1, events: [{ type: "entry_appended", entry: { id: 96, conversationId: 1, kind: "pi.user", model: [] } }] });
-	expect(state.entries.map((e: { id: number }) => e.id)).toEqual([95, 70, 94, 96]);
 });
 
 it("previews live words across blocks with the same whitespace and ellipsis rules as settled messages", () => {
