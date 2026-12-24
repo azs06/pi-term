@@ -2,7 +2,7 @@ import { GrantRefused } from "./broker.ts";
 import { type GrantRecord, MAX_SECRET_CHARS, PluginGrants } from "./grants.ts";
 import type { IntegrationUse } from "../agents/scouts.ts";
 import type { PluginHost } from "./host.ts";
-import type { Plugin, PluginStatus, SecretRef, SettingField, ToolSetting } from "./types.ts";
+import { lacksScopes, type Plugin, type PluginStatus, type SecretRef, type SettingField, type ToolSetting } from "./types.ts";
 
 /**
  * Settings → Connectors' built-in integrations, for the app only (the agent has no way to change any of it):
@@ -252,6 +252,8 @@ export function pluginView(plugin: Plugin, deps: PluginRoutesDeps, env: (name: s
 		problem: record.connected ? (record.problem ?? null) : open === undefined ? null : (problemOf(open) ?? null),
 		// Writing turned on since signing in without it: the write scopes come with the next sign-in.
 		writesNeedSignIn: plugin.auth.kind === "oauth2" && record.connected && wantsWrites(plugin, host) && record.writes !== true,
+		// What a tool left on can't do under this sign-in: it asks for a scope added since.
+		signInAgainFor: record.connected ? plugin.tools.flatMap((tool) => (host.setting(tool.name) !== "off" && lacksScopes(tool.needs, record.scopes) ? [tool.needs!.to] : [])) : [],
 		missing: supported ? missingSecrets(plugin, env) : [],
 		setup:
 			plugin.auth.kind === "oauth2"

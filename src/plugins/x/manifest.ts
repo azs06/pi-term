@@ -3,8 +3,8 @@ import { type Item, type Plugin, type Precheck, pluginTool, pluginWatch, type To
 import { API, byId, clamp, getJson, handlesIn, hasLink, ID, itemsOf, LINK_POST_USD, OWNED_READ_USD, POST_FIELDS, POST_READ_USD, POST_USD, postUrl, REPLY_USD, rateHeaders, unescape, type XPage, type XPost, XError, type XUser } from "./api.ts";
 
 /**
- * X, as the user's own account: their mentions, a post with the replies under it, and search; and, once the user allows
- * posting, a post or a reply each time they approve it. Every request is billed by the post (an estimate of each feeds
+ * X, as the user's own account: their mentions and bookmarks, a post with the replies under it, and search; and, once
+ * the user allows posting, a post or a reply each time they approve it. Every request is billed by the post (an estimate of each feeds
  * the meter and the daily spend stop, $1 by default), so reads are narrow and capped. The sign-in asks for the reading
  * scopes, and for tweet.write only once posting is allowed.
  */
@@ -13,6 +13,23 @@ import { API, byId, clamp, getJson, handlesIn, hasLink, ID, itemsOf, LINK_POST_U
 const X_MAX = 100;
 const MENTIONS_MIN = 5;
 const SEARCH_MIN = 10;
+/**
+ * Bookmarks asked of X in one request at most, and unless told. X takes 100, but with 100 its pages have been reported to
+ * stop early with no next_token (devcommunity.x.com/t/257339; 90 worked).
+ */
+const BOOKMARKS_MAX = 90;
+const BOOKMARKS_DEFAULT = 20;
+/**
+ * Characters of bookmarks (counted as JSON, a little longer than as framed) one result holds, under the host's
+ * RESULT_CHARS: past that the host would cut posts out of the middle, billed and then paged past.
+ */
+const BOOKMARKS_CHARS = 24_000;
+/**
+ * A pagination token of ours, for posts already read (and billed) that didn't fit, kept for a day:
+ * `more:<key>`, then `:<X's token of the page they are from>` (none for the first), to read it again once they are gone.
+ */
+const HELD = "more:";
+const HELD_MS = 24 * 3_600_000;
 /** Most posts a search reads unless Settings say otherwise. */
 export const SEARCH_DEFAULT = 10;
 /** Mentions a watch's first look gives (what is there now); pages of X_MAX a later look reads at most. */
@@ -39,10 +56,10 @@ function me(ctx: ToolCtx): string {
 const query = (params: Record<string, string>) => new URLSearchParams({ ...params, ...POST_FIELDS });
 
 /**
- * A mention's estimated price: an Owned Read ($0.001) only when the signed-in account owns the developer app the
+ * The estimated price of a post of the account's own data (a mention, a bookmark): an Owned Read ($0.001) only when the signed-in account owns the developer app the
  * client id is from, which pi-term can't see, so only once Settings say so; else what any other post costs.
  */
-const mentionUsd = (settings: Readonly<Record<string, unknown>>) => (settings.ownsApp === true ? OWNED_READ_USD : POST_READ_USD);
+const ownedUsd = (settings: Readonly<Record<string, unknown>>) => (settings.ownsApp === true ? OWNED_READ_USD : POST_READ_USD);
 
 const mentions = pluginTool({
 	name: "x_mentions",
@@ -58,6 +75,81 @@ const mentions = pluginTool({
 			const page = await getJson<XPage>(ctx, `${API}/users/${me(ctx)}/mentions?${query(params)}`);
 			const items = itemsOf(page);
 			return { items, ...(items.length === 0 ? { text: "No mentions." } : {}) };
+		}),
+});
+
+/** Bookmarks read from X, not all of them shown yet, and where X's next page starts. */
+type Held = { readonly items: readonly Item[]; readonly next?: string };
+
+/** An author's handle as an item names it, lowercased; undefined when X didn't say who they are. */
+const handleOf = (item: Item) => (item.author?.startsWith("@") === true ? item.author.slice(1).toLowerCase() : undefined);
+
+/**
+ * A page of the user's bookmarks. X has no search or filter over them, so `from` is applied here, to posts already read
+ * and billed. What doesn't fit in one result is kept and given by the next call, from the cache: nothing is read twice.
+ */
+const bookmarks = pluginTool({
+	name: "x_bookmarks",
+	description: `The user's own bookmarked posts on X, newest bookmarks first, each with its author, when, its text in full, its counts and links. X can't search or filter bookmarks: go through them page by page with pagination_token (its API reaches only about the newest 800). Each post read is billed: about $${POST_READ_USD}, or $${OWNED_READ_USD} when the user's account owns the X app (X's listed price, though $${POST_READ_USD} has been reported even then). Reads only.`,
+	parameters: Type.Object({
+		limit: Type.Optional(Type.Integer({ description: `How many bookmarks to read from X (1-${BOOKMARKS_MAX}, default ${BOOKMARKS_DEFAULT}), each billed`, minimum: 1, maximum: BOOKMARKS_MAX })),
+		pagination_token: Type.Optional(Type.String({ description: "To go on: the token the last x_bookmarks result gave", pattern: `^(${HELD}[A-Za-z0-9-]{1,64}(:[A-Za-z0-9_=-]{1,200})?|[A-Za-z0-9_=-]{1,200})$` })),
+		from: Type.Optional(Type.String({ description: "Show only this author's posts (@handle). Filtered here after reading, so the posts left out are billed too", pattern: "^@?[A-Za-z0-9_]{1,15}$" })),
+	}),
+	effect: "read",
+	needs: { scopes: ["bookmark.read"], to: "read your bookmarks" },
+	execute: (args, ctx) =>
+		answered(async () => {
+			const owner = me(ctx);
+			const key = (held: string) => `bookmarks:${owner}:${held}`;
+			const token = args.pagination_token;
+			const kept = token?.startsWith(HELD) === true;
+			// X's token of the page these are from.
+			const [heldKey, origin] = kept ? token!.slice(HELD.length).split(":") : [undefined, token];
+			const said: string[] = [];
+			let read: Held;
+			if (kept) {
+				const held = ctx.cache.get<Held>(key(heldKey!));
+				if (held === undefined) return { refused: `those bookmarks aren't held any more (a day at most): call x_bookmarks ${origin === undefined ? "without pagination_token" : `with pagination_token "${origin}"`} to read their page again (billed again if on another day)` };
+				read = held;
+			} else {
+				const params = new URLSearchParams({ ...POST_FIELDS, "tweet.fields": `${POST_FIELDS["tweet.fields"]},entities`, max_results: String(clamp(args.limit, 1, BOOKMARKS_MAX, BOOKMARKS_DEFAULT)), ...(token === undefined ? {} : { pagination_token: token }) });
+				const page = await getJson<XPage>(ctx, `${API}/users/${owner}/bookmarks?${params}`);
+				read = { items: itemsOf(page), ...(page.meta?.next_token === undefined ? {} : { next: page.meta.next_token }) };
+				// What X couldn't give is said, so a page with holes, or none at all, doesn't pass for the whole of it.
+				const error = page.errors?.[0];
+				if (error !== undefined) {
+					const why = String(error.detail ?? error.title ?? error.message ?? "no reason given").slice(0, 200);
+					if (read.items.length === 0 && read.next === undefined) return { refused: `X gave no bookmarks, with an error: ${why}` };
+					said.push(`X reported ${page.errors!.length} error${page.errors!.length === 1 ? "" : "s"} with this page, so something may be missing from it: ${why}`);
+				}
+			}
+			const from = args.from?.replace(/^@/, "").toLowerCase();
+			const items: Item[] = [];
+			let size = 0;
+			let rest: readonly Item[] = [];
+			for (const [index, item] of read.items.entries()) {
+				// One whose author X didn't name may be theirs: it is shown, and said to be unknown.
+				if (from !== undefined && (handleOf(item) ?? from) !== from) continue;
+				size += JSON.stringify(item).length;
+				if (items.length > 0 && size > BOOKMARKS_CHARS) {
+					rest = read.items.slice(index);
+					break;
+				}
+				items.push(item);
+			}
+			if (from !== undefined && !kept) said.push(`${read.items.length} bookmarks read from X (all billed), ${read.items.filter((item) => handleOf(item) === from).length} of them by @${from}.`);
+			else if (from !== undefined && items.length === 0) said.push(`None of the rest are by @${from}.`);
+			if (from !== undefined && items.some((item) => handleOf(item) === undefined)) said.push(`X didn't name the author of some shown here, so they may not be @${from}'s.`);
+			const again = from === undefined ? "" : ` and the same from (@${from})`;
+			if (rest.length > 0) {
+				const held = crypto.randomUUID();
+				const more = `${HELD}${held}${origin === undefined ? "" : `:${origin}`}`;
+				ctx.cache.put(key(held), { items: rest, ...(read.next === undefined ? {} : { next: read.next }) } satisfies Held, HELD_MS);
+				said.push(`More of the bookmarks already read didn't fit here: call x_bookmarks with pagination_token "${more}"${again} for them (nothing more is billed).`);
+			} else if (read.next !== undefined) said.push(`Older bookmarks: call x_bookmarks with pagination_token "${read.next}"${again}.`);
+			else said.push("That is the last of the bookmarks X gives (its API reaches only about the newest 800).");
+			return { items, text: said.join("\n"), ...(kept ? {} : { billed: read.items.length }) };
 		}),
 });
 
@@ -305,13 +397,14 @@ const newMentions = pluginWatch({
 export const x: Plugin = {
 	id: "x",
 	displayName: "X",
-	summary: "your mentions, posts and the replies under them, search, and posts you approve",
-	tagline: "Read your mentions and search posts. Posts only when you approve each one.",
+	summary: "your mentions and bookmarks, posts and the replies under them, search, and posts you approve",
+	tagline: "Read your mentions and bookmarks, and search posts. Posts only when you approve each one.",
 	links: ["x.com", "twitter.com"],
 	endpoints: [
 		{ host: "api.x.com", method: "GET", path: "/2/users/me", effect: "read" },
 		// The account's own id only, so `{me}` and nobody else's: an Owned Read when that account owns the app too.
-		{ host: "api.x.com", method: "GET", path: "/2/users/{me}/mentions", effect: "read", cost: ({ items, settings }) => items * mentionUsd(settings) },
+		{ host: "api.x.com", method: "GET", path: "/2/users/{me}/mentions", effect: "read", cost: ({ items, settings }) => items * ownedUsd(settings) },
+		{ host: "api.x.com", method: "GET", path: "/2/users/{me}/bookmarks", effect: "read", cost: ({ items, settings }) => items * ownedUsd(settings) },
 		{ host: "api.x.com", method: "GET", path: "/2/tweets", effect: "read", cost: ({ items }) => items * POST_READ_USD },
 		{ host: "api.x.com", method: "GET", path: "/2/tweets/search/recent", effect: "read", cost: ({ items }) => items * POST_READ_USD },
 		// Priced by x_post itself: a link, a reply or neither.
@@ -328,7 +421,7 @@ export const x: Plugin = {
 		clientSecret: { env: "X_CLIENT_SECRET", setting: "clientSecret" },
 		clientAuth: "basic",
 		// tweet.write only once posting is allowed (the writes setting), with the sign-in after that.
-		scopes: { read: ["tweet.read", "users.read", "offline.access"], write: ["tweet.write"] },
+		scopes: { read: ["tweet.read", "users.read", "bookmark.read", "offline.access"], write: ["tweet.write"] },
 		// X's refresh tokens are single-use: each renewal spends the old one.
 		rotatingRefresh: true,
 	},
@@ -344,7 +437,7 @@ export const x: Plugin = {
 		ownsApp: {
 			type: "boolean",
 			label: "The account I sign in with made this X app",
-			help: `X then charges $${OWNED_READ_USD} a mention instead of $${POST_READ_USD}`,
+			help: `X then charges $${OWNED_READ_USD} a mention or bookmark instead of $${POST_READ_USD}`,
 			ask: "Did you create this X app with {handle}?",
 			default: false,
 		},
@@ -357,7 +450,7 @@ export const x: Plugin = {
 		signIn: "Under User authentication settings choose Read and write and Web App, then paste:",
 		spendLimit: "https://console.x.com",
 	},
-	tools: [mentions, lookup, search, post],
+	tools: [mentions, bookmarks, lookup, search, post],
 	watches: [newMentions],
 	async status(ctx) {
 		const response = await ctx.http(`${API}/users/me`);

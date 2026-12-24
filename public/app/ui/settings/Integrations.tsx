@@ -514,9 +514,14 @@ function SettingsCards({ plugin, answer }: { plugin: Plugin; answer: PluginsAnsw
 					<Line words={`${plugin.label}'s sign-in ran out.`} tone="fault">
 						<SignInButton plugin={plugin} label="Sign in again" />
 					</Line>
+				) : plugin.writesNeedSignIn ? (
+					<Line words="Posting is allowed, but this sign-in can't post yet." tone="warn">
+						<SignInButton plugin={plugin} label="Sign in again" />
+					</Line>
 				) : (
-					plugin.writesNeedSignIn && (
-						<Line words="Posting is allowed, but this sign-in can't post yet." tone="warn">
+					plugin.signInAgainFor !== undefined &&
+					plugin.signInAgainFor.length > 0 && (
+						<Line words={`Sign in again to let ${mainLabel()} ${plugin.signInAgainFor.join(" and ")}.`} tone="warn">
 							<SignInButton plugin={plugin} label="Sign in again" />
 						</Line>
 					)

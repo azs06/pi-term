@@ -553,7 +553,7 @@ export const x: Plugin = {
 };
 ```
 
-- **Left out of v1:** the home timeline (decision 4), likes, follows, quotes, DMs and bookmarks. Bookmarks are documented at $0.001 but one user observed $0.005. ([staff 2026-04-20](https://devcommunity.x.com/t/263311))
+- **Left out of v1:** the home timeline (decision 4), likes, follows, quotes, DMs and bookmarks. Bookmarks are documented at $0.001 but one user observed $0.005. ([staff 2026-04-20](https://devcommunity.x.com/t/263311)) **Added since (2026-12):** reading bookmarks, as `x_bookmarks`, with `bookmark.read` asked at sign-in ([integrations](../integrations.md#integrations)); adding and removing them stay left out.
 
 ### Reddit
 
@@ -710,7 +710,7 @@ PRs 1-2 can ship this week. HN (PR 4) is the first visible result. X reads (PR 7
    Default: (b). Move to (c) only on a yes to question 7.
 2. **Where do X and Reddit tokens live, and which X auth?**
    - **Root DO KV sealed under `CONNECTORS_KEY` (default)**, a separate Worker, or Worker secrets.
-   - X auth: **OAuth 2.0 PKCE with `offline.access` (default)**, or OAuth 1.0a owner tokens. The X brief recommends the opposite: owner tokens for posting, mentions and timeline. They have no refresh cycle, so the lost-rotation failure in section 10 can't happen, and v1's scope (mentions, search, post) needs nothing that is OAuth 2 only; bookmarks are left out. PKCE is still the default because it gives scope-limited read-only access in v1, write scope added only on opt-in, and revocation from Settings, at the cost of that rotation risk. Owner tokens are a long-lived full credential. If you pick them, they go in sealed Settings fields, not Worker secrets, so regenerating them needs no redeploy.
+   - X auth: **OAuth 2.0 PKCE with `offline.access` (default)**, or OAuth 1.0a owner tokens. The X brief recommends the opposite: owner tokens for posting, mentions and timeline. They have no refresh cycle, so the lost-rotation failure in section 10 can't happen, and v1's scope (mentions, search, post) needs nothing that is OAuth 2 only; bookmarks were left out of v1 (added since, and they rely on OAuth 2's `bookmark.read`). PKCE is still the default because it gives scope-limited read-only access in v1, write scope added only on opt-in, and revocation from Settings, at the cost of that rotation risk. Owner tokens are a long-lived full credential. If you pick them, they go in sealed Settings fields, not Worker secrets, so regenerating them needs no redeploy.
 3. **Read-only v1, or posting in v1?**
    - **Reads first, posting one PR later, off by default behind "Allow posting" (default).**
    - Posting in the first X PR.

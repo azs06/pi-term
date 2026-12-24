@@ -9,7 +9,7 @@ import { checkHost } from "../ticker/isolate.ts";
 import { readCapped } from "../web/extension.ts";
 import type { ReadSource } from "../agents/reports.ts";
 import { TokenTurns } from "./broker.ts";
-import type { CardLead, Endpoint, Item, Plugin, PluginCall, PluginEventData, PluginStatus, PluginTool, Precheck, Quote, SecretRef, ToolCtx, ToolOutput, ToolSetting, Watch } from "./types.ts";
+import { type CardLead, type Endpoint, type Item, lacksScopes, type Plugin, type PluginCall, type PluginEventData, type PluginStatus, type PluginTool, type Precheck, type Quote, type SecretRef, type ToolCtx, type ToolOutput, type ToolSetting, type Watch } from "./types.ts";
 
 /**
  * The plugin host: each plugin (types.ts) becomes an ordinary extension named by its id, whose tools run the plugin's
@@ -214,9 +214,10 @@ export type PluginHostDeps = {
 	readonly watchWoken?: (conversationId: string) => Promise<boolean>;
 	/**
 	 * A plugin's sign-in while it is connected (grants.ts): its generation, which every sign-in and sign-out moves on,
-	 * the account it names, and whether it was given the write scopes. A write is held to the one it was approved under.
+	 * the account it names, whether it was given the write scopes, and every scope it asked for. A write is held to the
+	 * one it was approved under.
 	 */
-	readonly signIn?: (plugin: Plugin) => { readonly generation: number; readonly id?: string; readonly handle?: string; readonly writes?: boolean } | undefined;
+	readonly signIn?: (plugin: Plugin) => { readonly generation: number; readonly id?: string; readonly handle?: string; readonly writes?: boolean; readonly scopes?: readonly string[] } | undefined;
 	/** The sign-in (`PluginCall.binding`) the user approved a tool task's call under, by the task's id (src/approvals/approvals.ts). */
 	readonly approvedAs?: (taskId: string) => string | undefined;
 	/**
@@ -500,6 +501,13 @@ export class PluginHost {
 		const live = plugin.auth.kind === "none" ? undefined : this.deps.signIn?.(plugin);
 		if (live !== undefined && live.id === undefined) return `${plugin.displayName} hasn't said which account is signed in, so no card could name it: the user presses Check under Settings → Connectors → ${plugin.displayName}`;
 		return undefined;
+	}
+
+	/** Why a tool can't run under the sign-in now: it needs a scope that sign-in didn't ask for. */
+	private scopeMissing(plugin: Plugin, tool: PluginTool): string | undefined {
+		const live = tool.needs === undefined ? undefined : this.deps.signIn?.(plugin);
+		if (live === undefined || !lacksScopes(tool.needs, live.scopes)) return undefined;
+		return `this ${plugin.displayName} sign-in can't ${tool.needs!.to.replace(/\byour\b/, "the user's")}: the user signs in to ${plugin.displayName} again under Settings → Connectors → ${plugin.displayName}`;
 	}
 
 	private binding(plugin: Plugin): string | undefined {
@@ -931,6 +939,9 @@ export class PluginHost {
 					if (!this.added(plugin.id)) return error(`${tool.name} can't run: ${plugin.displayName} isn't added: the user adds it in Settings → Connectors.`);
 					const setting = this.setting(tool.name);
 					if (setting === "off") return error(`${tool.name} is turned off in Settings.`);
+					// Signed in before the scope it needs was asked for: said so, not sent to be answered with a 403.
+					const missing = this.scopeMissing(plugin, tool);
+					if (missing !== undefined) return error(`${tool.name} can't run: ${missing}.`);
 					// Set to ask first, with nobody to ask (approvals off, as `writes` says): it would run unasked, so it doesn't.
 					if (setting === "ask" && !this.deps.writes) return error(`${tool.name} is set to ask first, and approvals are off here, so it can't run.`);
 					if (tool.effect === "write" && this.deps.chatOf(api.conversationId as ConversationId) === "temp") {
@@ -977,7 +988,7 @@ export class PluginHost {
 						output = await this.paidTurn(plugin, async () => {
 							try {
 								const done = await tool.execute(args, ctx);
-								cost = this.costOf(plugin, tool, args, done.refused === undefined ? (done.items ?? []).length : 0, state.hits, state.writes);
+								cost = this.costOf(plugin, tool, args, done.refused === undefined ? (done.billed ?? done.items?.length ?? 0) : 0, state.hits, state.writes);
 								this.charge(plugin, cost);
 								return done;
 							} catch (thrown) {

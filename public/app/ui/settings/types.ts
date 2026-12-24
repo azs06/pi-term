@@ -65,6 +65,8 @@ export type Plugin = {
 	writes: boolean;
 	problem: { reason?: string; sunset?: string } | null;
 	writesNeedSignIn: boolean;
+	/** What this sign-in can't do yet ("read your bookmarks"): another sign-in adds it. */
+	signInAgainFor?: string[];
 	missing: string[];
 	setup: {
 		callback?: string;

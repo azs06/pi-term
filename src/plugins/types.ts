@@ -107,7 +107,13 @@ export interface ToolCtx {
 }
 
 /** What a tool's code gives back: items or text (framed by the host as other people's words), or why it refused. */
-export type ToolOutput = { readonly items?: readonly Item[]; readonly text?: string; readonly refused?: string };
+export type ToolOutput = {
+	readonly items?: readonly Item[];
+	readonly text?: string;
+	readonly refused?: string;
+	/** Items the provider was asked for and billed, when that isn't how many are given back (a local filter): for the estimate. */
+	readonly billed?: number;
+};
 
 export interface PluginTool<A extends TSchema = TSchema> {
 	/** Starts with "<plugin id>_". */
@@ -121,6 +127,12 @@ export interface PluginTool<A extends TSchema = TSchema> {
 	 * put something private into a query unseen.
 	 */
 	readonly sendsText?: boolean;
+	/**
+	 * OAuth scopes it needs that an earlier sign-in may not have asked for (each one of the sign-in's read scopes): until
+	 * the user signs in again it is refused before any request, and Settings says so. `to`: what they let it do ("read
+	 * your bookmarks"), for both.
+	 */
+	readonly needs?: { readonly scopes: readonly string[]; readonly to: string };
 	/** Requests to write endpoints one approved call may make (default 1). */
 	readonly writes?: number;
 	/**
@@ -177,6 +189,9 @@ export type CardLead = {
 	readonly notes?: readonly string[];
 	readonly change?: string;
 };
+
+/** Whether a sign-in that asked for `asked` (unset: one from before they were kept) can't run a tool that `needs` more. */
+export const lacksScopes = (needs: PluginTool["needs"], asked: readonly string[] | undefined): boolean => needs !== undefined && !needs.scopes.every((scope) => asked?.includes(scope));
 
 /** Types a tool: its arguments from `parameters`, as pi-durable's `defineTool` does. */
 export function pluginTool<A extends TSchema>(tool: PluginTool<A>): PluginTool {
