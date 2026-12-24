@@ -1085,6 +1085,30 @@ function googleWithHelium(): ReturnType<typeof googleProvider> {
 	};
 }
 
+/**
+ * Gemini 3.8 Flash and 3.6 Flash cost twice as much from January 1, 2027 (Google's price page, read 2026-12-24): per
+ * million tokens $1.50 in, $7.50 out and $0.15 cached, from $0.75, $3.75 and $0.075. Google names the day only: taken as
+ * midnight Pacific time, when its daily limits reset.
+ */
+const FLASH_IDS: ReadonlySet<string> = new Set(["gemini-3.8-flash", "gemini-3.6-flash"]);
+const FLASH_INPUT_2026 = 0.75;
+const FLASH_COST_2027 = { input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 0 };
+const FLASH_2027_AT = Date.UTC(2027, 0, 1, 8);
+
+/**
+ * Google's provider with that price from that day on, also in an instance that was running before it. Only in place of
+ * the old price, which the bundled pi-ai catalog has: once a newer catalog has another, the catalog's holds.
+ */
+export function withFlashPrice(provider: ReturnType<typeof googleProvider>): ReturnType<typeof googleProvider> {
+	const priced = <T extends { readonly id: string; readonly cost: { readonly input: number } }>(models: readonly T[]): readonly T[] =>
+		Date.now() < FLASH_2027_AT ? models : models.map((each) => (FLASH_IDS.has(each.id) && each.cost.input === FLASH_INPUT_2026 ? { ...each, cost: FLASH_COST_2027 } : each));
+	return {
+		...provider,
+		getModels: () => priced(provider.getModels()),
+		getAllModels: () => priced(provider.getAllModels?.() ?? provider.getModels()),
+	};
+}
+
 /** Builds the model registry. Tests replace it to run on the faux provider. */
 export let createAgentDeps = (env: Env): AgentDeps => {
 	const models = createModels({
@@ -1100,7 +1124,7 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	// OpenAI with the user's API key (Worker secret), billed to their OpenAI credit; apart from the Mac's ChatGPT login.
 	if (env.OPENAI_API_KEY) models.setProvider(openaiApiProvider());
 	// Gemini with the user's API key (Worker secret), billed to their Google AI credit; offered only once the key is set.
-	if (env.GEMINI_API_KEY?.trim()) models.setProvider(googleWithHelium());
+	if (env.GEMINI_API_KEY?.trim()) models.setProvider(withFlashPrice(googleWithHelium()));
 	// Mistral with the user's API key (Worker secret), billed to their Mistral API credit; offered only once the key is set.
 	if (env.MISTRAL_API_KEY?.trim()) models.setProvider(mistralWithV5());
 	// Open models through the user's OpenCode Go subscription (Worker secret), out of its allowance; pi-ai sends each
