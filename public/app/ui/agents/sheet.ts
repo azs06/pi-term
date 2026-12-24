@@ -173,9 +173,12 @@ export const grantsQuery = (id: string) =>
 		retryOnMount: false,
 	});
 
-/** The models offered (the picker's list), the agent's own kept when it isn't on it or its sign-in on the Mac is broken. */
-export function agentModels(choices: State["choices"], picked: string, record: Agent | undefined): [value: string, label: string, title?: string][] {
-	const options = modelOptions(choices, picked);
+/**
+ * The models offered (the picker's list, `own` when the form gives the agent one), the agent's model kept when it isn't
+ * on it or its sign-in on the Mac is broken.
+ */
+export function agentModels(choices: State["choices"], picked: string, record: Agent | undefined, own?: readonly string[] | null): [value: string, label: string, title?: string][] {
+	const options = modelOptions(choices, picked, own);
 	// The agent's saved model stays offered while another is picked, so the pick can be taken back.
 	const saved = record?.model ? `${record.model.provider}/${record.model.modelId}` : "";
 	if (saved && !options.some((option) => option.value === saved)) options.push(...modelOptions(choices, saved).filter((option) => option.value === saved));

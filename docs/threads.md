@@ -541,6 +541,7 @@ CREATE TABLE IF NOT EXISTS pt_agents (
 	brief_at INTEGER,
 	notes TEXT NOT NULL DEFAULT '',     -- the agent's own notes, ≤ 8,000 chars (§18.4)
 	model TEXT NOT NULL,                -- "provider/id", checked against the registry
+	picker_models TEXT,                 -- JSON list of "provider/id" its picker offers, or NULL for the list in Settings (§18.3)
 	thinking_level TEXT,
 	when_mac_sleeps TEXT NOT NULL DEFAULT 'fallback',  -- 'fallback' | 'wait' (§18.15, 4)
 	share_user_md INTEGER NOT NULL DEFAULT 1,           -- "Share my USER.md" (§18.15, 3)
@@ -570,7 +571,7 @@ CREATE TABLE IF NOT EXISTS pt_agents (
 ### 18.2 Creation
 
 **By the user: the New agent form.** It has the §17 fields: name, what it's for, preferred model, when it runs, tools, and an optional brief from Main. Caps sit behind a "Limits" disclosure with the defaults: $0.50 a day and 24 unattended runs a day (§18.15, 7).
-- `POST /agents {name, avatar?, purpose, model, thinkingLevel?, whenMacSleeps?, extensions, tools?, connectors?, schedule?, dailyUsd?, runsPerDay?, briefFromMain?: boolean, requestId}` and a WS `create-agent` with the same body. Only `briefFromMain: true` asks Main for a brief; omitted or false, none is asked. The server validates the model against the registry, the extensions against `AGENT_EXTENSIONS`, the connectors against the configured servers, and the caps against hard ceilings (`AGENT_MAX_DAILY_USD = 5`, `AGENT_MAX_RUNS = 200`). Either cap may be `null`, no limit (§18.3), which the ceilings don't apply to; an omitted one gets the default. It never trusts the tool or cap list beyond those checks.
+- `POST /agents {name, avatar?, purpose, model, pickerModels?, thinkingLevel?, whenMacSleeps?, extensions, tools?, connectors?, schedule?, dailyUsd?, runsPerDay?, briefFromMain?: boolean, requestId}` and a WS `create-agent` with the same body. Only `briefFromMain: true` asks Main for a brief; omitted or false, none is asked. The server validates the model against the registry, the extensions against `AGENT_EXTENSIONS`, the connectors against the configured servers, and the caps against hard ceilings (`AGENT_MAX_DAILY_USD = 5`, `AGENT_MAX_RUNS = 200`). Either cap may be `null`, no limit (§18.3), which the ceilings don't apply to; an omitted one gets the default. It never trusts the tool or cap list beyond those checks.
 - In one transaction it `createConversation({ownership: ownerless, agent: agentFor(record)})`, inserts the `pt_conversations` row (`kind='agent'`, `agent_id`) and the `pt_agents` row, and broadcasts `summaries`. A `requestId` sent again returns the same agent, as for threads.
 - A user-created agent needs no further approval: the form *is* the user's approval. A schedule chosen on the form is created already confirmed (`Jobs.create` with `confirmed: true`, skipping the code).
 - "Brief from Main" ticked: after creation the server submits a framed input to root (§18.4). The agent is usable straight away, and the brief arrives when Main answers.
@@ -583,7 +584,7 @@ CREATE TABLE IF NOT EXISTS pt_agents (
 
 ### 18.3 Model, tools, schedule and caps
 
-**Model.** It is the agent's preferred model, changed from settings or the agent's model pill. It goes through `configure` as today (clients.ts:387-388), and also writes `pt_agents.model` so a restart's re-apply keeps it. The picker is `modelChoices()` (agent-do.ts:2450-2460), with its `viaMac` labels. When the model is relayed through the Mac and the Mac sleeps, `when_mac_sleeps` decides what happens (§18.15, 4):
+**Model.** It is the agent's preferred model, changed from settings or the agent's model pill. It goes through `configure` as today (clients.ts:387-388), and also writes `pt_agents.model` so a restart's re-apply keeps it. The picker is `modelChoices()` (agent-do.ts:2450-2460), with its `viaMac` labels, less the models turned off in Settings → Models, or only the agent's own list (`pickerModels`, "Models to pick from" in its form), which may have ones that are off there (docs/models.md). A list never changes the model an agent is on, and Main can't propose one. When the model is relayed through the Mac and the Mac sleeps, `when_mac_sleeps` decides what happens (§18.15, 4):
 - `fallback`, the default: today's relay chain (agent-do.ts:734-752), billed and counted against the agent's cap;
 - `wait`, chosen per agent: an unattended run (tick or agent message) is held up to 6h, as `machine:"mac"` jobs are, then skipped with a line in the agent's chat; a user turn falls back.
 

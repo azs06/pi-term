@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { settingsHash } from "../../state.js";
+import { modelsOn, settingsHash } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import type { Theme } from "../../store/app.ts";
-import { useApp, useTab } from "../../store/hooks.ts";
+import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { setTheme } from "../../store/persist.ts";
 import { themeShortcutLabel } from "../sidebar/ThemeToggle.tsx";
 import { qk, queryClient } from "../../store/queries.ts";
@@ -13,7 +13,7 @@ import { askToConfirm } from "../common/confirm.ts";
 import { LEGEND, pausedMeans, STATE_TONE, STATE_WORDS } from "../common/dots.ts";
 import { useMainName } from "../agents/main.ts";
 import { Icon, StatusDot } from "../common/Icon.tsx";
-import { BRANCH_ICON, CHEVRON_RIGHT_ICON, LOCK_ICON, MOON_ICON, PLUG_ICON, SKILLS_ICON, SUN_ICON } from "../common/icons.ts";
+import { BRANCH_ICON, CHEVRON_RIGHT_ICON, LOCK_ICON, MODEL_ICON, MOON_ICON, PLUG_ICON, SKILLS_ICON, SUN_ICON } from "../common/icons.ts";
 import { AlertsRow } from "../pages/AlertsSection.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { ExperimentalRow } from "../sidebar/Experimental.tsx";
@@ -26,6 +26,7 @@ import { EventsSection } from "./Events.tsx";
 import { DeploySection } from "./Deploys.tsx";
 import { MachinesSection } from "./Machines.tsx";
 import { DevicesSection } from "./Devices.tsx";
+import { ModelsSection } from "./Models.tsx";
 import { IntegrationPage, IntegrationsGroup, IntegrationsProvider, reloadIntegrations } from "./Integrations.tsx";
 import { RowTile } from "./RowTile.tsx";
 import { SkillsSection } from "./SkillsSection.tsx";
@@ -35,6 +36,7 @@ import { useSettingsAt } from "./where.ts";
 /** The sections the tabs pick between (a built-in connector's page is Connectors'; the token is a phone's only). */
 const SECTIONS: [SettingsSection, string][] = [
 	["general", "General"],
+	["models", "Models"],
 	["skills", "Skills"],
 	["connectors", "Connectors"],
 	["approvals", "Git"],
@@ -63,6 +65,7 @@ export function SettingsPage() {
 	const plugins = useQuery(pluginsQuery(ready));
 	const connectors = useQuery(connectorsQuery(ready));
 	const skillsRes = useQuery(skillsQuery(ready));
+	const models = useConv((c) => (c.choices.length > 0 ? `${modelsOn(c.choices).length} of ${c.choices.length}` : ""));
 	const count = connectors.data?.servers.length ?? 0;
 	const skillCount = skillsRes.data?.skills.length ?? 0;
 	const plugin = section === "integration" ? plugins.data?.plugins.find((each) => each.id === shownPlugin) : undefined;
@@ -209,6 +212,14 @@ export function SettingsPage() {
 									Agent
 								</h2>
 								<div id="settings-agent" className="settings-card">
+									<button type="button" className="setting setting-link" data-page="models" onClick={() => goTo(settingsHash("models"))}>
+										<RowTile icon={MODEL_ICON} />
+										<span className="setting-text">Models</span>
+										<span id="settings-models-count" className="setting-value">
+											{models}
+										</span>
+										{CHEVRON}
+									</button>
 									<button type="button" className="setting setting-link" data-page="skills" onClick={() => goTo(settingsHash("skills"))}>
 										<RowTile icon={SKILLS_ICON} />
 										<span className="setting-text">Skills</span>
@@ -298,6 +309,7 @@ export function SettingsPage() {
 							</div>
 						</section>
 					</aside>
+					<ModelsSection />
 					{/* Shown once the list names one: a build with none looks as if there were no such group */}
 					<SkillsSection open={ready} />
 					<IntegrationsGroup />

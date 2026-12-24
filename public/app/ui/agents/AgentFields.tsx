@@ -17,6 +17,7 @@ import {
 	DAY_LETTERS,
 	dollars,
 	extensionLabel,
+	modelsOn,
 	normalizeThinkingLevel,
 	providerImageInfo,
 	settingsHash,
@@ -152,6 +153,57 @@ function ImageGenField({ sheet }: { sheet: Sheet }) {
 			{errors.imageGen && (
 				<small className="agent-error" role="alert">
 					{errors.imageGen}
+				</small>
+			)}
+		</div>
+	);
+}
+
+/** Which models its pickers offer (its chat's, and Model above): the ones on in Settings, or its own, a chip each. */
+function ModelListField({ sheet }: { sheet: Sheet }) {
+	const { fields, errors, key } = sheet;
+	const choices = useConv((c) => c.choices);
+	const own = fields.pickerModels;
+	const inSettings = modelsOn(choices).map((choice) => choice.value);
+	// In the server's order.
+	const pick = (values: readonly string[]) => setField(key, "pickerModels", choices.map((choice) => choice.value).filter((value) => values.includes(value)));
+	return (
+		<div className="agent-field" data-field="pickerModels">
+			<div className="agent-field-head">
+				<span id={`agent-model-list-label-${key}`} className="agent-field-label">
+					Models to pick from
+				</span>
+				<button type="button" className="link-button agent-field-action" onClick={() => goTo(settingsHash("models"))}>
+					Manage models
+				</button>
+			</div>
+			<div className="segmented" role="group" aria-labelledby={`agent-model-list-label-${key}`}>
+				<button type="button" aria-pressed={!own} onClick={() => setField(key, "pickerModels", null)}>
+					Same as Settings
+				</button>
+				{/* A new list starts as what its picker offers now: the ones on in Settings, and the model it is on */}
+				<button type="button" aria-pressed={Boolean(own)} onClick={() => own ?? pick(sheet.record?.pickerModels ?? [...inSettings, fields.model])}>
+					Its own
+				</button>
+			</div>
+			{own ? (
+				<>
+					{/* tabIndex: a save refused for having none comes here (sheet.ts focusOn) */}
+					<div className="agent-chips" role="group" aria-label="Its own models" aria-invalid={errors.pickerModels ? "true" : undefined} tabIndex={-1}>
+						{choices.map(({ value, label }) => (
+							<button key={value} type="button" className="agent-chip" aria-pressed={own.includes(value)} onClick={() => pick(own.includes(value) ? own.filter((each) => each !== value) : [...own, value])}>
+								{label}
+							</button>
+						))}
+					</div>
+					<small>Its model picker offers only the ones selected here, whatever is turned on in Settings.</small>
+				</>
+			) : (
+				<small>{`Its model picker offers the ${inSettings.length} ${inSettings.length === 1 ? "model" : "models"} turned on in Settings.`}</small>
+			)}
+			{errors.pickerModels && (
+				<small className="agent-error" role="alert">
+					{errors.pickerModels}
 				</small>
 			)}
 		</div>
@@ -820,10 +872,11 @@ function RunsSection({ sheet }: { sheet: Sheet }) {
 	return (
 		<Section id="agent-sec-runs" title="Model & schedule">
 			<Field label="Model" error={errors.model} hint={settings ? "Synced with the model picker in chat." : undefined}>
-				<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record)} />
+				<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record, fields.pickerModels)} />
 			</Field>
 			<ReasoningField sheet={sheet} />
 			<ImageGenField sheet={sheet} />
+			<ModelListField sheet={sheet} />
 			<RunsField sheet={sheet} />
 			<fieldset className="agent-field agent-daily">
 				<legend className="agent-field-label">Daily limits</legend>

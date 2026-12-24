@@ -83,6 +83,8 @@ export function useFitModel(ref: RefObject<HTMLSelectElement | null>): void {
 
 export function ModelPicker() {
 	const { agent, choices: offered, runners, machine } = useConv(useShallow((c) => ({ agent: c.agent, choices: c.choices, runners: c.runners, machine: c.machine })));
+	// In an agent's chat, the agent's own list of models, if it has one.
+	const own = useConv((c) => c.summaries.find((row) => row.id === c.focusId)?.agent?.pickerModels);
 	const connected = useConnected();
 	const reset = useApp((s) => s.session.pickerReset);
 	const settled = useSettledSession().status !== "";
@@ -90,14 +92,14 @@ export function ModelPicker() {
 
 	const model = agent?.model as { provider: string; modelId: string } | undefined;
 	const current = model ? `${model.provider}/${model.modelId}` : "";
-	// The server's short list, without models whose sign-in on the Mac is broken; the current model stays selectable
-	// even when it isn't on it, or is one of those. Who answers the chosen model now: through the Mac, or a fallback
-	// while it can't (it changes as the Mac comes and goes).
+	// The models that are on (Settings → Models, or the agent's own), without those whose sign-in on the Mac is broken;
+	// the current model stays selectable even when it isn't on the list, or is one of those. Who answers the chosen model
+	// now: through the Mac, or a fallback while it can't (it changes as the Mac comes and goes).
 	const { list, path, signature } = useMemo(() => {
-		const choices = pickerChoices(offered, current);
+		const choices = pickerChoices(offered, current, own);
 		const path = answerPath({ agent, choices: offered, runners, machine });
 		return { list: options(choices, current, path, machine?.relay, runners), path, signature: pickerSignature(choices, current, path, machine?.relay) };
-	}, [offered, current, agent, runners, machine]);
+	}, [offered, current, own, agent, runners, machine]);
 
 	// Drawn again (a changed list, model or path, or a model the server refused): the select shows the chat's own model,
 	// and a pick not yet taken up is dropped. Set here, not as `value`, so a chat with no model yet shows none picked

@@ -137,6 +137,8 @@ export type ModelChoice = {
 	 * Absent until a Mac new enough to say has connected. The app hides a choice whose sign-in isn't `ok`.
 	 */
 	readonly signIn?: SignIn;
+	/** Turned off in Settings → Models: the pickers leave it out, but an agent's own list (`pickerModels`) may have it. */
+	readonly off?: boolean;
 };
 
 /**

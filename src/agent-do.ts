@@ -298,6 +298,8 @@ const NOTES_TIDY_MS = 90_000;
 export const ADVISOR_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-opus-5-6" };
 const ADVISOR_MODEL_KV_KEY = "advisor-model";
 const ADVISOR_CONV_PREFIX = "advisor-conv:";
+/** The models turned off in Settings → Models, by `provider/modelId`: kept as what is off, so one a new build adds is on. */
+const MODELS_OFF_KV_KEY = "models-off";
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -2928,6 +2930,11 @@ export class AgentDO extends DurableObject<Env> {
 					return Response.json(this.advisorModelView());
 				}
 			}
+			// Settings → Models: every model this deployment has, `off` on those the pickers leave out. PATCH turns some on or off.
+			if (url.pathname === "/models" && (request.method === "GET" || request.method === "PATCH")) {
+				if (request.method === "PATCH") this.switchModels(((await request.json().catch(() => undefined)) as { models?: unknown } | null | undefined)?.models);
+				return Response.json({ models: this.modelChoices() });
+			}
 			// Main's grants; an agent's own are `/agents/<id>/grants` (agentsRoute).
 			if (url.pathname === "/approval-grants") {
 				if (request.method === "GET") return Response.json({ grants: this.approvals.grants() });
@@ -3051,7 +3058,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The user's dedicated agents (docs/threads.md §18.2): `GET /agents` lists them, `GET /agents/<id>` reads one,
-	 * `POST /agents {name, avatar?, color?, face?, purpose, model, thinkingLevel?, imageGen?, whenMacSleeps?, shareUserMd?, extensions, tools?,
+	 * `POST /agents {name, avatar?, color?, face?, purpose, model, pickerModels?, thinkingLevel?, imageGen?, whenMacSleeps?, shareUserMd?, extensions, tools?,
 	 * connectors?, dailyUsd?, runsPerDay?, briefFromMain?, brief?, requestId?}` makes one, `PATCH /agents/<id>` edits one
 	 * (any of those fields but `briefFromMain`, and `notes`/`notesBefore`, `brief`/`briefBefore` and `paused`; a limit of
 	 * null is none; a brief is stored as the user's, dated, as `set_brief` stores Main's), `POST /agents/<id>/brief
@@ -3814,6 +3821,7 @@ export class AgentDO extends DurableObject<Env> {
 			skills: [...current, slug],
 			tools: record.tools,
 			connectors: record.connectors,
+			pickerModels: record.pickerModels,
 			thinkingLevel: record.thinkingLevel,
 			pausedReason: record.pausedReason,
 		});
@@ -4739,6 +4747,7 @@ export class AgentDO extends DurableObject<Env> {
 			plugins: this.plugins?.ids() ?? [],
 			held: except !== undefined && this.agentScout(this.agents.get(except)),
 			hasModel: (model: ModelRef) => this.registry?.getModel(model.provider, model.modelId) !== undefined,
+			pickerModels: () => this.modelChoices().map((choice) => choice.value),
 			connectors: () => this.mcpServers().map((server) => server.name),
 			skills: () => [
 				...new Set([
@@ -4985,6 +4994,7 @@ export class AgentDO extends DurableObject<Env> {
 						skills: current.skills,
 						tools: current.tools,
 						connectors: current.connectors,
+						pickerModels: current.pickerModels,
 						thinkingLevel: modelGone ? undefined : current.thinkingLevel,
 						...(modelGone ? { model: this.defaultModel, status: "paused" as const, pausedReason: "failures" as const } : { pausedReason: current.pausedReason }),
 					});
@@ -7873,6 +7883,8 @@ export class AgentDO extends DurableObject<Env> {
 				...(agent.pausedReason === undefined ? {} : { pausedReason: agent.pausedReason }),
 				dailyUsd: agent.dailyUsd,
 				runsPerDay: agent.runsPerDay,
+				// What its chat's model picker offers, when it has a list of its own.
+				...(agent.pickerModels === undefined ? {} : { pickerModels: agent.pickerModels }),
 				// When Main last set its brief: an open settings sheet reads the agent again when it changes.
 				...(agent.briefAt === undefined ? {} : { briefAt: agent.briefAt }),
 				// The composer's "Over today's limit · runs only when you send" (docs/threads.md §18.3), and the day so far.
@@ -9126,18 +9138,46 @@ export class AgentDO extends DurableObject<Env> {
 		const defaultRef = this.defaultAdvisorModel ?? null;
 		const effective = stored ?? defaultRef;
 		const available = effective !== null && this.registry?.getModel(effective.provider, effective.modelId) !== undefined;
+		const current = effective === null ? undefined : `${effective.provider}/${effective.modelId}`;
+		const off = this.modelsOff();
 		return {
 			model: effective,
 			custom: stored !== undefined,
 			defaultModel: defaultRef,
 			available,
-			choices: this.advisorModelChoices(),
+			// As every picker: without the models turned off, but for the one it is on, and its default, which is how to reset it.
+			choices: this.advisorModelChoices().filter((choice) => !off.has(choice.value) || choice.value === current || choice.isDefault),
 		};
+	}
+
+	private modelsOff(): ReadonlySet<string> {
+		return new Set(this.ctx.storage.kv.get<string[]>(MODELS_OFF_KV_KEY) ?? []);
+	}
+
+	/**
+	 * Turn models on or off for the pickers, `{"<provider>/<modelId>": on}`. The ones not named stay as they are, so two
+	 * devices' switches don't undo each other. Only what is offered changes: a chat, agent or fallback on one turned off
+	 * keeps it. Every open app is sent the list again.
+	 */
+	private switchModels(changes: unknown): void {
+		if (changes === null || typeof changes !== "object" || Array.isArray(changes)) throw new BadRequest('models must be {"provider/modelId": true or false}');
+		const offered = this.modelChoices().map((choice) => choice.value);
+		const off = new Set(this.modelsOff());
+		for (const [value, on] of Object.entries(changes)) {
+			if (!offered.includes(value)) throw new BadRequest(`unknown model ${value}`);
+			if (typeof on !== "boolean") throw new BadRequest(`${value} must be true (on) or false (off)`);
+			if (on) off.delete(value);
+			else off.add(value);
+		}
+		if (offered.every((value) => off.has(value))) throw new BadRequest("at least one model must stay on");
+		this.ctx.storage.kv.put(MODELS_OFF_KV_KEY, [...off]);
+		this.clients.broadcastRunners();
 	}
 
 	/**
 	 * The app's model picker: MODEL_CHOICES this deployment can serve, with what answers for a relayed one while no
-	 * machine can, and its provider's sign-in as the machines last reported it (`relaySignIns`).
+	 * machine can, its provider's sign-in as the machines last reported it (`relaySignIns`), and `off` on one turned off
+	 * in Settings, which the app leaves out itself (a chat on it still shows its name, and an agent's own list may have it).
 	 */
 	private modelChoices(): ModelChoice[] {
 		const relayed = new Set(RELAYED_PROVIDERS.map((p) => p.providerId));
@@ -9145,6 +9185,7 @@ export class AgentDO extends DurableObject<Env> {
 		// A stored hello never holds `unknown` (keepUnknown resolved it); this only narrows the type.
 		const signInOf = (signIn: SignInReport | undefined) => signIn !== undefined && signIn.state !== "unknown" && { signIn };
 		const label = (ref: ModelRef) => MODEL_CHOICES.find((c) => c.provider === ref.provider && c.modelId === ref.modelId)?.label ?? ref.modelId;
+		const off = this.modelsOff();
 		const fallbacks = this.fallbackModels.filter((ref) => this.registry?.getModel(ref.provider, ref.modelId) !== undefined).map(label);
 		return MODEL_CHOICES.flatMap((choice) => {
 			const model = this.registry?.getModel(choice.provider, choice.modelId);
@@ -9158,6 +9199,7 @@ export class AgentDO extends DurableObject<Env> {
 				viaMac: relayed.has(choice.provider),
 				...(relayed.has(choice.provider) && { fallbacks }),
 				...(relayed.has(choice.provider) && signInOf(signIns?.[choice.provider])),
+				...(off.has(`${choice.provider}/${choice.modelId}`) && { off: true }),
 			}];
 		});
 	}

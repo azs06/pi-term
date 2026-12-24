@@ -18,6 +18,8 @@ export type Agent = AgentRecord & {
 	face?: string;
 	purpose?: string;
 	model?: Model;
+	/** The models its picker offers; none for the list in Settings. */
+	pickerModels?: string[];
 	thinkingLevel?: string;
 	imageGen?: boolean;
 	extensions: string[];
@@ -95,9 +97,11 @@ export function syncAgentSummary(record: AgentRecord): void {
 				...("lastRun" in fresh ? { lastRun: fresh.lastRun } : {}),
 				...("briefAt" in fresh ? { briefAt: fresh.briefAt } : {}),
 			};
-			// Server omits cleared optional fields (`face`, `pausedReason`) rather than sending null/undefined.
+			// Server omits cleared optional fields (`face`, `pickerModels`, `pausedReason`) rather than sending null/undefined.
 			if (fresh.face !== undefined) nextAgent.face = fresh.face;
 			else delete nextAgent.face;
+			if (fresh.pickerModels !== undefined) nextAgent.pickerModels = fresh.pickerModels;
+			else delete nextAgent.pickerModels;
 			if (paused && fresh.pausedReason !== undefined) nextAgent.pausedReason = fresh.pausedReason;
 			else delete nextAgent.pausedReason;
 			return { ...row, title: nextAgent.name, agent: nextAgent };
