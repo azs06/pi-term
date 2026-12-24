@@ -176,6 +176,9 @@ export class LivePrinter {
 			case "auto_retry_start":
 				this.line(dim(`(retrying: ${event.errorMessage})`));
 				break;
+			case "compaction_start":
+				this.line(dim("(compacting older context…)"));
+				break;
 			case "submission":
 				if (event.record?.status === "unanswered") this.line(red(event.record.detail ?? `not answered (${event.record.reason})`));
 				break;

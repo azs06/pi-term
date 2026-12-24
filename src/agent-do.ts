@@ -24,6 +24,7 @@ import {
 	hook,
 	LiveDoc,
 	type ModelRef,
+	ProviderDoc,
 	ROOT_CONVERSATION_ID,
 	section,
 	type Submission,
@@ -151,7 +152,8 @@ import { type ConversationRow, type ConversationSummary, Conversations, LAST_PRE
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
-import { type AnsweredRun, KEEP_RECENT_TOKENS, ThreadWatchers } from "./conversations/watchers.ts";
+import { AUTO_COMPACT, compactionByModel, compactsAt } from "./conversations/compaction.ts";
+import { type AnsweredRun, ThreadWatchers } from "./conversations/watchers.ts";
 import { parseLocal, REMINDER_KIND, Reminders, REMINDERS_KEY } from "./reminders/reminders.ts";
 import { tickerExtension } from "./ticker/extension.ts";
 import { ownHosts, runExtract } from "./ticker/isolate.ts";
@@ -1196,16 +1198,14 @@ type AgentSpec = {
 
 export class AgentDO extends DurableObject<Env> {
 	private harness!: Harness;
-	/** The harness's storage, for the reads the harness has no method for (a chat's newest head marker). */
-	private store!: Awaited<ReturnType<typeof openDurableObjectStorage>>;
 	private root!: Conversation;
 	/** Live runner connections by id. Rebuilt lazily from hibernated sockets after a wake. */
 	private readonly links = new Map<string, RunnerLink>();
 	/**
 	 * Conversations by their provider session (pi-durable's `options.sessionId`, all a relayed request carries), as every
 	 * conversation's requests name them (the usage extension's hooks): the relay orders machines by the chat's. Kept in
-	 * memory only, since the hooks run before every request, a resumed one included; pi-durable's compaction, which
-	 * calls the model with no hook, is the one request that may find none after a restart, and starts at the primary.
+	 * memory only, since the hooks run before every request, a resumed one included; only a compaction that a restart cut
+	 * off while it waited for its summary asks again with no hook, may find none, and starts at the primary.
 	 */
 	private readonly relaySessions = new Map<string, ConversationId>();
 	private readonly tokens: RunnerTokens;
@@ -1405,7 +1405,6 @@ export class AgentDO extends DurableObject<Env> {
 			(id) => this.conversationFor(id),
 			() => this.runnerStatuses(),
 			() => this.modelChoices(),
-			(id, maxEntryId) => this.store.findLatestHeadMarker(id, maxEntryId, context),
 		);
 		this.devices = new Devices(ctx.storage.kv);
 		this.clients.onDevice = (id, kind, autoLabel) => this.devices.touch(id, kind, autoLabel);
@@ -1717,6 +1716,7 @@ export class AgentDO extends DurableObject<Env> {
 					// Every tool of these: a helper the agent waits for is made under its task, and would otherwise keep the
 					// agent's allowlist (names of the agent's extensions, so the helper's web tools would all be filtered out).
 					tools: null,
+					compaction: AUTO_COMPACT,
 					extensions: [
 						...(withMachine ? [CodingTools] : []),
 						webTools,
@@ -2116,6 +2116,7 @@ export class AgentDO extends DurableObject<Env> {
 					extensions: [...picked.flatMap((each) => (spec.session === true && each.extension === machine ? [machine, projectTools] : [each.extension])), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), ...(spec.temp === true ? [this.tempNotice] : []), today],
 					// An agent's change says it outright, so an edit that drops its allowlist clears the stored one.
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
+					compaction: AUTO_COMPACT,
 				};
 			};
 			// A job's run gets no memory or scheduling, hosted apps (never sharing them), the user's agents to list and read, and
@@ -2146,8 +2147,6 @@ export class AgentDO extends DurableObject<Env> {
 					],
 				});
 			};
-			// Made after the harness: until then, pi-durable's default.
-			const keepRecentTokens = () => this.threads?.keepRecentTokens() ?? KEEP_RECENT_TOKENS;
 			// Main's extensions, the harness's default selection (only the main chat goes by it): `mainChat`, with the
 			// integrations Main holds (`mainPlugins`) after where the web is, as an agent's come. With none, `mainChat` itself.
 			const mainExtensions = () => {
@@ -2157,7 +2156,7 @@ export class AgentDO extends DurableObject<Env> {
 				return [...mainChat.slice(0, at), ...plugins, ...mainChat.slice(at)];
 			};
 			// pi-durable's compaction calls the model itself (`completeSimple`, which nothing else of the harness calls), past
-			// the usage hook and the transcript: an agent's is recorded here, so its daily limit counts it (§18.11).
+			// the usage hook and the transcript: it is recorded here, so an agent's daily limit counts it too (§18.11).
 			// Advisor child conversations also have their output tokens capped per call (`advisorMaxTokens`) so any model
 			// selected in Settings stays within `ADVISOR_CAP_USD` without capping regular chats using the same model.
 			const harnessModels = new Proxy(models, {
@@ -2179,17 +2178,16 @@ export class AgentDO extends DurableObject<Env> {
 					return typeof value === "function" ? value.bind(target) : value;
 				},
 			});
-			this.store = await openDurableObjectStorage(ctx.storage);
 			this.harness = await Harness.open(
-				this.store,
+				await openDurableObjectStorage(ctx.storage),
 				{
 					models: harnessModels,
 					registry,
-					// OptChat's view replaces compaction: each turn sends the view, not the transcript. Conversations that
-						// don't choose their own extensions (the main chat) get everything but a job run's. Threads compact by
-						// hand, keeping what fits their model's window (read at each compaction).
-						// Main's list is read each turn: the integrations it holds join it while they are added and used by Main.
-						settings: { compaction: { enabled: false, get keepRecentTokens() { return keepRecentTokens(); } }, get extensions() { return mainExtensions(); } },
+					// OptChat's view replaces compaction in the main chat: each turn sends the view, not the transcript. Compaction
+					// is off but for the conversations whose agent turns it on, at the limit of their model (AUTO_COMPACT).
+					// Conversations that don't choose their own extensions (the main chat) get everything but a job run's. Main's
+					// list is read each turn: the integrations it holds join it while they are added and used by Main.
+					settings: { compaction: { enabled: false, modelOverrides: compactionByModel(models.getModels()) }, get extensions() { return mainExtensions(); } },
 					// The conversation's folder if it has one; otherwise a guess (for prompts read before any tool runs) until
 					// the machine is chosen, whose own starting folder then applies: the machines grant different folders.
 					env: ({ conversationId, cwd }) => {
@@ -2289,7 +2287,7 @@ export class AgentDO extends DurableObject<Env> {
 				harness: () => this.harness,
 				root: () => this.root,
 				target: (deliverTo) => this.deliveryTarget(deliverTo),
-				// Its report starts a run in the thread: followed like a message the user sent (push, index, compaction).
+				// Its report starts a run in the thread: followed like a message the user sent (push, index).
 				delivered: (deliverTo) => this.submitted(deliverTo as unknown as ConversationId),
 				// An agent's report is gated by its limits and pause, and waits for the Mac if it is set to (src/agents/caps.ts).
 				report: async (into, deliverTo, report, helper) => {
@@ -2396,12 +2394,7 @@ export class AgentDO extends DurableObject<Env> {
 					await this.pushAnswer(conversationId, text, run, tagged);
 				},
 				reconcile: (conversation) => this.reconcileUsage(conversation),
-				recordCall: (reply, conversationId) => {
-					const chat = this.chatSource(conversationId) ?? { source: "thread" as const };
-					const call = callFrom(reply, chat.source, Date.now(), viaMac);
-					if (call !== undefined) this.usage.record({ ...call, conversationId, ...("agentId" in chat ? { agentId: chat.agentId } : {}) });
-				},
-				notice: (conversationId, message) => this.clients.broadcastNotice(message, conversationId),
+				recordCall: (reply, conversationId) => this.recordCall(reply, conversationId),
 			});
 			this.reminders = new Reminders({
 				kv: ctx.storage.kv,
@@ -2455,11 +2448,11 @@ export class AgentDO extends DurableObject<Env> {
 			});
 			// Threads that were working when the instance before stopped, or whose run ended before it handled the end:
 			// followed before anything resumes the harness's tasks, so no run ends unseen. The ends they hold are handled
-			// once the main chat's watcher is attached too (a compaction resumes every task, the main chat's with them).
+			// once the main chat's watcher is attached too (handling one can resume every task, the main chat's with them).
 			// Deleted chats' work left running (a crash between hiding one and stopping its run) is stopped first, so none
 			// of it resumes. Agents whose last edit wasn't configured onto their conversation, or whose extensions or model
 			// this deploy no longer has (docs/threads.md §18.1, §18.12): configured again before anything of theirs runs.
-			// Threads, temporary chats and coding sessions too, when this deploy changed their set (a new extension, code review).
+			// Threads, temporary chats and coding sessions too, when this deploy changed what one is made with (code review, compaction).
 			const bootStart = Date.now();
 			const mark = () => Date.now();
 			const t0 = mark();
@@ -2967,7 +2960,7 @@ export class AgentDO extends DurableObject<Env> {
 				}
 				return fail("not found", 404);
 			}
-			// The page of a chat's history before an entry: what its snapshot left out (src/clients.ts historyPage).
+			// The page of a chat's history before an entry: what its snapshot left out (src/clients.ts readHistoryPage).
 			const history = /^\/(\d+)\/entries$/.exec(rest);
 			if (history) {
 				if (request.method !== "GET") return fail("not found", 404);
@@ -4877,10 +4870,10 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * A thread's, a temporary chat's and a coding session's extensions are written when it is made (`agentFor`), so one
-	 * made before a deploy that changed their set (code review, docs/threads.md §20) would never have what came after. Each
-	 * live one whose stored set differs from what one of its kind would be made with now gets the new set; its model and
-	 * thinking level stay its own. A temporary chat being kept is left to its keep, which takes its notice off.
+	 * A thread's, a temporary chat's and a coding session's extensions, and that it compacts, are written when it is made
+	 * (`agentFor`), so one made before a deploy that changed them (code review, docs/threads.md §20) would never have what
+	 * came after. Each live one that differs from what one of its kind would be made with now gets the new set; its model
+	 * and thinking level stay its own. A temporary chat being kept is left to its keep, which takes its notice off.
 	 */
 	private async reapplyChats(): Promise<void> {
 		const keeping = new Set(this.conversations.keepingIds());
@@ -4891,9 +4884,9 @@ export class AgentDO extends DurableObject<Env> {
 				const stored = await this.harness.snapshot(AgentDoc, id, context);
 				if (stored?.model === undefined) continue;
 				const wanted = this.agentFor({ model: stored.model, temp: chat.kind === "temp", session: chat.kind === "session" }).extensions as readonly Extension[];
-				if (Array.isArray(stored.extensions) && stored.extensions.join("\n") === wanted.map((extension) => extension.name).join("\n")) continue;
+				if (Array.isArray(stored.extensions) && stored.extensions.join("\n") === wanted.map((extension) => extension.name).join("\n") && stored.compaction?.enabled === true) continue;
 				const conversation = await this.harness.conversation(id, context);
-				await conversation?.configure({ extensions: wanted }, context);
+				await conversation?.configure({ extensions: wanted, compaction: AUTO_COMPACT }, context);
 			} catch (error) {
 				console.error(`chat ${chat.id} not configured: ${String(error)}`);
 			}
@@ -4983,7 +4976,8 @@ export class AgentDO extends DurableObject<Env> {
 					(tools !== undefined && (!Array.isArray(stored?.tools) || stored.tools.join("\n") !== tools.join("\n"))) ||
 					stored.model?.provider !== current.model.provider ||
 					stored.model?.modelId !== current.model.modelId ||
-					stored.thinkingLevel !== current.thinkingLevel;
+					stored.thinkingLevel !== current.thinkingLevel ||
+					stored.compaction?.enabled !== true;
 				if (current.appliedRev < current.rev || differs) await this.applyAgent(current);
 			} catch (error) {
 				console.error(`agent ${record.id} not configured: ${String(error)}`);
@@ -7814,17 +7808,26 @@ export class AgentDO extends DurableObject<Env> {
 		};
 	}
 
+	/** A call past the usage hook (a chat's title, a compaction) into the ledger, as its conversation's other calls are. */
+	private recordCall(reply: Answered, conversationId: ConversationId): void {
+		const chat = this.chatSource(conversationId) ?? { source: "side" as const };
+		const call = callFrom(reply, chat.source, Date.now(), viaMac);
+		if (call !== undefined) this.usage.record({ ...call, conversationId, ...("agentId" in chat ? { agentId: chat.agentId } : {}) });
+	}
+
 	/**
-	 * A compaction's call, from its provider session: an agent's goes into the ledger against the agent. Any other
-	 * conversation's stays out, as before (the main chat doesn't compact; a thread's is in its UsageDoc only).
+	 * A compaction's call, which has only its provider session to say whose it is. That is looked up among the compactions
+	 * in progress (this one is until its answer is in), not in `relaySessions`, which one resumed after a restart may not
+	 * be in.
 	 */
 	private async recordCompaction(reply: Answered, sessionId: string | undefined): Promise<void> {
-		const conversationId = sessionId === undefined ? undefined : await this.agentCaps.conversationOfSession(sessionId);
-		const agentId = conversationId === undefined ? undefined : this.conversations.agentOf(conversationId);
-		if (conversationId === undefined || agentId === undefined) return;
-		this.factoryMeter?.incomplete(conversationId);
-		const call = callFrom(reply, "agent", Date.now(), viaMac);
-		if (call !== undefined) this.usage.record({ ...call, conversationId, agentId });
+		if (sessionId === undefined) return;
+		for (const { record } of (await this.harness.inspect(context)).tasks) {
+			if (record.kind !== "pi.compaction" || (await this.harness.snapshot(ProviderDoc, record.conversationId, context))?.sessionId !== sessionId) continue;
+			this.factoryMeter?.incomplete(record.conversationId);
+			this.recordCall(reply, record.conversationId);
+			return;
+		}
 	}
 
 	private async agentSummary(conversationId: number): Promise<ConversationSummary | undefined> {
@@ -7945,7 +7948,7 @@ export class AgentDO extends DurableObject<Env> {
 		const asked = await this.harness.conversation(Number(approval.conversationId) as ConversationId, context);
 		if (asked === undefined) throw new Error("the chat that asked for it is gone");
 		await asked.submit({ type: "input", content, requestId: `approval:${approval.id}` }, context);
-		// A thread's watcher stopped when its last run ended; this run needs one for its push, index and compaction.
+		// A thread's watcher stopped when its last run ended; this run needs one for its push and index.
 		await this.submitted(asked.id);
 	}
 
@@ -9126,6 +9129,7 @@ export class AgentDO extends DurableObject<Env> {
 				value: `${choice.provider}/${choice.modelId}`,
 				label: choice.label,
 				contextWindow: model.contextWindow,
+				compactsAt: compactsAt(model.contextWindow),
 				thinkingLevels: getSupportedThinkingLevels(model),
 				viaMac: relayed.has(choice.provider),
 				...(relayed.has(choice.provider) && { fallbacks }),

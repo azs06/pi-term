@@ -129,7 +129,7 @@ export type ConversationRow = {
 	/** Being kept as a chat ("Keep it as a chat"), with steps of that left to do: a retry or the next start finishes it. */
 	readonly keeping: boolean;
 	readonly indexedTo: number;
-	/** The last entry of the last run whose end was handled in full (answer pushed, title, compaction, reconcile). */
+	/** The last entry of the last run whose end was handled in full (answer pushed, title, reconcile). */
 	readonly handledTo: number;
 	readonly reconciledTo: number;
 	readonly agentId?: string;
@@ -921,8 +921,8 @@ export class Conversations {
 
 	/**
 	 * Whether a thread has user or assistant words past the last run end handled in full: a run whose end nobody
-	 * handled, or whose handling a restart cut short (other entries, such as a compaction's summary or a reaction, land
-	 * after a run's end without one).
+	 * handled, or whose handling a restart cut short (other entries, such as a reaction, land after a run's end without
+	 * one).
 	 */
 	async unhandled(conversation: Conversation): Promise<boolean> {
 		const row = this.live(conversation.id as unknown as number);

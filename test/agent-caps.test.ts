@@ -378,6 +378,36 @@ describe("when the Mac sleeps", () => {
 		await until(async () => (await inside(stub, (_instance, state) => Array.from(state.storage.kv.list({ prefix: `agent-run:${id}:` })).length)) === 0);
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`agent-failures:${id}`))).toBeUndefined();
 	});
+
+	it("compacts as the run that needs it would ask: the agent's own waits for the Mac, the user's falls back", async () => {
+		const stub = agent("caps-wait-compaction");
+		const { id, conversationId } = await make(stub, { model: CODEX, whenMacSleeps: "wait" });
+		claude.setResponses([fauxAssistantMessage("Claude, for the user.")]);
+		expect((await ask(stub, conversationId, "hi")).status).toBe("done");
+		await inside(stub, async (instance) => {
+			instance.relayServes = () => true;
+			// Over the limit from here on: each run compacts before its first request.
+			const conversation = await instance.harness.conversation(conversationId, BACKGROUND_CONTEXT);
+			const { contextWindow } = instance.registry.getModel(CODEX.provider, CODEX.modelId);
+			await conversation.configure({ compaction: { enabled: true, modelOverrides: { [`${CODEX.provider}/${CODEX.modelId}`]: { reserveTokens: contextWindow - 1, keepRecentTokens: 1 } } } }, BACKGROUND_CONTEXT);
+		});
+		const kinds = () =>
+			inside(stub, async (instance) => {
+				const page = await (await instance.harness.conversation(conversationId, BACKGROUND_CONTEXT)).entries({}, 50, undefined, BACKGROUND_CONTEXT);
+				return (page.items as { kind: string }[]).map((entry) => entry.kind);
+			});
+		// The run before was the user's, which falls back; this one is the agent's own.
+		claude.setResponses([fauxAssistantMessage("## Goal\nMust not summarize.")]);
+		expect(await deliver(stub, id, 1)).toBe("submitted");
+		await settle(stub);
+		expect(await kinds()).not.toContain("pi.compaction");
+		await until(async () => (await inside(stub, (_instance, state) => Array.from(state.storage.kv.list({ prefix: `agent-run:${id}:` })).length)) === 0);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`agent-failures:${id}`))).toBeUndefined();
+		// And the other way: after the agent's own, the user's.
+		claude.setResponses([fauxAssistantMessage("## Goal\nA summary."), fauxAssistantMessage("Claude again.")]);
+		expect((await ask(stub, conversationId, "anything new?")).status).toBe("done");
+		expect(await kinds()).toContain("pi.compaction");
+	});
 });
 
 describe("Main and threads", () => {
@@ -689,16 +719,13 @@ describe("review fixes", () => {
 				const reply = await complete(...args);
 				return { ...reply, usage: { ...reply.usage, cost: { ...reply.usage.cost, total: 0.6 } } };
 			};
-			const keep = { tokens: 1 };
-			inner.threads.keeping.add(keep);
 			try {
-				// As after a restart: the sessions seen are gone, so the agent's is looked up from its ProviderDoc.
-				inner.agentCaps.sessions.clear();
 				const conversation = await inner.harness.conversation(conversationId, BACKGROUND_CONTEXT);
+				// Keep next to nothing word for word, so these few short messages are worth a compaction.
+				await conversation.configure({ compaction: { enabled: true, modelOverrides: { "faux/chat": { keepRecentTokens: 1 } } } }, BACKGROUND_CONTEXT);
 				const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
 				await inner.harness.waitForTask(task, BACKGROUND_CONTEXT);
 			} finally {
-				inner.threads.keeping.delete(keep);
 				delete models.completeSimple;
 			}
 		});

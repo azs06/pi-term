@@ -196,6 +196,7 @@ export function ChatSyncing() {
  */
 function Working() {
 	const run = useRun();
+	const compacting = useConv((c) => c.compacting);
 	const writing = useLiveConv((c) => {
 		const last = c.items.get(c.ids.at(-1) ?? "");
 		return last?.kind === "assistant" && last.live;
@@ -204,7 +205,7 @@ function Working() {
 	return (
 		<li className="item working">
 			<StatusDot tone={RUN_TONE.working} />
-			<span className="live-label">{writing ? "Writing" : RUN_WORDS.working}</span>
+			<span className="live-label">{compacting ? "Compacting older context" : writing ? "Writing" : RUN_WORDS.working}</span>
 		</li>
 	);
 }
@@ -358,7 +359,7 @@ function useTail(all: readonly string[], epoch: number, scroller: { ref: RefObje
 	const asking = reading.current;
 	// The server's page has come in above the rows that were first.
 	const landed = same && asking !== undefined && asking.epoch === epoch && all.length > 0 && all[0] !== asking.first;
-	// A snapshot after compaction can replace the entire cached window. A pixel offset into
+	// A snapshot after much was said meanwhile can replace the entire cached window. A pixel offset into
 	// unrelated rows is meaningless, so reopen at the newest message if the anchor was lost.
 	const lost = settling && kept.current.expanded && !!kept.current.anchor && !all.includes(kept.current.anchor);
 	const expanded = !!resume || landed || (same && kept.current.expanded && !lost);

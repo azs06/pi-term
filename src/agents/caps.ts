@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
-import { type ConversationId, defineExtension, GenerationTask, type Harness, type HookApi, hook, LiveDoc, type ModelRef, ProviderDoc, ToolTask } from "@earendil-works/pi-durable";
+import { CompactionTask, type ConversationId, defineExtension, GenerationTask, type Harness, type HookApi, hook, LiveDoc, type ModelRef, ProviderDoc, ToolTask } from "@earendil-works/pi-durable";
 import { type AgentEvent } from "../conversations/events.ts";
 import { localDay, zonedTime } from "../jobs/schedule.ts";
 import { WAITS_FOR_MAC } from "../runner/relay-provider.ts";
@@ -183,7 +183,7 @@ export type CapsDeps = {
 	 */
 	readonly relayed: (model: ModelRef) => boolean;
 	readonly relayServes: (model: ModelRef) => boolean;
-	/** A run was started in an agent's chat: follow it (push, index, compaction, and these caps' watch). */
+	/** A run was started in an agent's chat: follow it (push, index, and these caps' watch). */
 	readonly started: (conversationId: ConversationId) => Promise<void>;
 	/** An agent's pause or day changed: the sidebar's rows. */
 	readonly changed: () => void;
@@ -198,7 +198,6 @@ export class AgentCaps {
 	private readonly stopping = new Set<string>();
 	/** Whether the request of a provider session (`options.sessionId`) waits for the Mac (`relayWaits`). */
 	private readonly waiting = new Map<string, boolean>();
-	private readonly sessions = new Map<string, ConversationId>();
 
 	constructor(private readonly deps: CapsDeps) {}
 
@@ -789,26 +788,7 @@ export class AgentCaps {
 		// Made at a conversation's first request, after this hook: that one request falls back (the default).
 		const session = (await api.snapshot(ProviderDoc, api.conversationId, ctx))?.sessionId;
 		if (session === undefined) return;
-		this.sessions.set(session, api.conversationId);
 		this.waiting.set(session, record.whenMacSleeps === "wait" && (await this.unattendedRun(api.conversationId, ctx)));
-	}
-
-	/**
-	 * The agent conversation whose provider session this is; none for any other. pi-durable's compaction calls the model
-	 * itself, with only the session to say whose it is (src/agent-do.ts records an agent's in the ledger, §18.11).
-	 */
-	async conversationOfSession(sessionId: string): Promise<ConversationId | undefined> {
-		const known = this.sessions.get(sessionId);
-		if (known !== undefined) return known;
-		// Not seen since this instance started (a compaction resumed after a restart): the agents' sessions are looked up.
-		for (const record of this.deps.agents.list()) {
-			const conversationId = record.conversationId as unknown as ConversationId;
-			const session = (await this.deps.harness().snapshot(ProviderDoc, conversationId, context))?.sessionId;
-			if (session === undefined) continue;
-			this.sessions.set(session, conversationId);
-			if (session === sessionId) return conversationId;
-		}
-		return undefined;
 	}
 
 	/** For `relayProvider` (`RelayTarget.waits`): this request is an agent's set to wait, in a run it started on its own. */
@@ -844,6 +824,13 @@ export class AgentCaps {
 						});
 						// Only once its task is signalled: the throw then ends the invocation (before that, it would be reported, and the request made).
 						if (stopped !== undefined) throw new Error(`Stopped before the request: ${stopped}.`);
+						await this.noteSession(api, ctx).catch((error: unknown) => console.warn(`agent caps: ${String(error)}`));
+						return undefined;
+					},
+				}),
+				// A compaction asks the model too, often before its run's first request: it waits, or not, as that run does.
+				hook(CompactionTask, {
+					beforeCompact: async (_compaction, api, ctx) => {
 						await this.noteSession(api, ctx).catch((error: unknown) => console.warn(`agent caps: ${String(error)}`));
 						return undefined;
 					},

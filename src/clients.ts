@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import { type Conversation, type ConversationId, type EntryId, type Harness, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { type AgentEvent, type AgentEventStream, type SnapshotEvent, watchEvents } from "./conversations/events.ts";
 import type { AgentInput, AgentRecord } from "./agents/agents.ts";
 import type { ConversationSummary } from "./conversations/conversations.ts";
@@ -124,6 +124,8 @@ export type ModelChoice = {
 	readonly value: string;
 	readonly label: string;
 	readonly contextWindow?: number;
+	/** The context past which a chat on it is compacted (src/conversations/compaction.ts); Main's never is. */
+	readonly compactsAt?: number;
 	/** Reasoning levels this model supports (pi-ai `getSupportedThinkingLevels`), in ascending order. */
 	readonly thinkingLevels?: readonly string[];
 	/** Runs through the Mac's own login (a ChatGPT subscription), with a fallback while it sleeps. */
@@ -178,8 +180,6 @@ export type ServerToClient =
 			readonly conversationId: number;
 			readonly snapshot: AgentEvent & { type: "snapshot" };
 			readonly truncated: number;
-			/** The view's head marker (viewHead), also when trimmed off: none for a chat never compacted. */
-			readonly head?: number;
 			/** Only the newest entries, sent first so the chat draws without waiting on the rest: the whole snapshot follows. */
 			readonly partial?: true;
 			readonly runners: readonly RunnerStatus[];
@@ -386,51 +386,24 @@ export function lightEvents(events: readonly AgentEvent[]): readonly AgentEvent[
 /** The most bytes of entries one page of a chat's history (GET /conversations/<id>/entries) carries. */
 export const HISTORY_PAGE_BYTES = 256 * 1024;
 
-/**
- * A page of a chat's history: the entries before entry `before` (newest first, up to `limit` bytes, at least one),
- * oldest first as clients keep them, light (lightEntry), and whether older ones are left. `entries` are the chat's as
- * a snapshot has them, oldest first. A snapshot past MAX_SNAPSHOT_BYTES leaves its oldest entries out; the app reads
- * them from here as the reader goes back.
- */
-export function historyPage(all: readonly Entry[], before: number, limit = HISTORY_PAGE_BYTES): { entries: Entry[]; more: boolean } {
-	// A compacted chat's view starts with its head marker (a summary of what came before, its id newer than the entries
-	// after it), then the entries from its head in id order: the marker comes last, with the page that reaches the start.
-	const marker = all[0]?.head !== undefined ? all[0] : undefined;
-	// Before the marker itself is before the view's start: nothing.
-	if (marker !== undefined && (marker.id as unknown as number) === before) return { entries: [], more: false };
-	const entries = marker === undefined ? all : all.slice(1);
-	let end = entries.findIndex((entry) => (entry.id as unknown as number) >= before);
-	if (end < 0) end = entries.length;
-	let from = end;
-	let size = 0;
-	while (from > 0) {
-		const next = lightEntry(entries[from - 1]!);
-		const length = bytes(next) + 1;
-		if (from < end && size + length > limit) break;
-		size += length;
-		from--;
-	}
-	const page = entries.slice(from, end).map(lightEntry);
-	return { entries: from === 0 && marker !== undefined ? [lightEntry(marker), ...page] : page, more: from > 0 };
-}
+const HISTORY_READ = 100;
 
 /**
- * The same page as `historyPage` gives of the chat's whole view, read from storage without the rest of the view: only
- * the page's own entries, newest first from the one before `before`, and one more to know that older ones are left.
- * `marker` is the chat's newest head marker (none: the chat was never compacted); the view starts at its head.
+ * A page of a chat's history: the entries before entry `before` (newest first, up to `limit` bytes, at least one),
+ * oldest first as clients keep them, light (lightEntry), and whether older ones are left. A snapshot past
+ * MAX_SNAPSHOT_BYTES leaves its oldest entries out; the app reads them from here as the reader goes back. The whole
+ * transcript's, a compaction being one entry of it: what the model has only in summary, the user can still read. Only
+ * the page's own entries are read from storage, and one more to know that older ones are left.
  */
-export async function readHistoryPage(conversation: Pick<Conversation, "entries">, marker: Entry | undefined, before: number, limit = HISTORY_PAGE_BYTES): Promise<{ entries: Entry[]; more: boolean }> {
-	if (marker !== undefined && (marker.id as unknown as number) === before) return { entries: [], more: false };
+export async function readHistoryPage(conversation: Pick<Conversation, "entries">, before: number, limit = HISTORY_PAGE_BYTES): Promise<{ entries: Entry[]; more: boolean }> {
 	const newestFirst: Entry[] = [];
 	let size = 0;
 	let more = false;
 	let cursor: Parameters<Conversation["entries"]>[2];
 	if (before > 1) {
 		scan: do {
-			const read = await conversation.entries({ maxEntryId: (before - 1) as never, ...(marker?.head === undefined ? {} : { minEntryId: marker.head }) }, HISTORY_READ, cursor, context);
+			const read = await conversation.entries({ maxEntryId: (before - 1) as never }, HISTORY_READ, cursor, context);
 			for (const entry of read.items) {
-				// Head markers are not the view's entries: the newest goes first, an older one's range is in the view itself.
-				if (entry.head !== undefined) continue;
 				const next = lightEntry(entry);
 				const length = bytes(next) + 1;
 				if (newestFirst.length > 0 && size + length > limit) {
@@ -443,19 +416,7 @@ export async function readHistoryPage(conversation: Pick<Conversation, "entries"
 			cursor = read.next;
 		} while (cursor !== undefined);
 	}
-	const page = newestFirst.reverse();
-	return { entries: !more && marker !== undefined ? [lightEntry(marker), ...page] : page, more };
-}
-
-const HISTORY_READ = 100;
-
-/**
- * The compaction a snapshot's view starts from: its head marker's id, or none. Sent with every snapshot, also when the
- * marker itself was trimmed off, so a client holding older entries read before a newer compaction knows to drop them.
- */
-export function viewHead(snapshot: AgentEvent & { type: "snapshot" }): number | undefined {
-	const first = snapshot.entries[0];
-	return first?.head !== undefined ? (first.id as unknown as number) : undefined;
+	return { entries: newestFirst.reverse(), more };
 }
 
 function wireSnapshot(snapshot: SnapshotEvent, entries: readonly Entry[]): SnapshotEvent {
@@ -464,10 +425,9 @@ function wireSnapshot(snapshot: SnapshotEvent, entries: readonly Entry[]): Snaps
 }
 
 export type BoundedSnapshotOptions = {
-	readonly headMarker: (id: ConversationId, maxEntryId?: EntryId) => Promise<Entry | undefined>;
 	readonly parts?: boolean;
 	readonly stale?: () => boolean;
-	readonly onPartial?: (frame: { snapshot: SnapshotEvent; truncated: number; head?: number }) => void;
+	readonly onPartial?: (frame: { snapshot: SnapshotEvent; truncated: number }) => void;
 	readonly maxBytes?: number;
 	readonly firstBytes?: number;
 };
@@ -478,40 +438,19 @@ export type BoundedSnapshotOptions = {
  * or requires storage backfill, `onPartial` is invoked immediately from the window before any backfill read.
  */
 export async function buildBoundedSnapshot(
-	conversation: Pick<Conversation, "id" | "entries">,
+	conversation: Pick<Conversation, "entries">,
 	raw: SnapshotEvent,
-	options: BoundedSnapshotOptions,
-): Promise<{ snapshot: SnapshotEvent; truncated: number; head?: number; pages: number; markerMs: number; backfillMs: number } | undefined> {
-	const { headMarker, parts = false, stale = () => false, onPartial, maxBytes = MAX_SNAPSHOT_BYTES, firstBytes = FIRST_SNAPSHOT_BYTES } = options;
-	const tail = raw.tail ?? raw.entries.at(-1)?.id;
-	const markerStart = Date.now();
-	let marker: Entry | undefined;
-	for (let i = raw.entries.length - 1; i >= 0; i--) {
-		if (raw.entries[i]!.head !== undefined) {
-			marker = raw.entries[i];
-			break;
-		}
-	}
-	if (marker === undefined && raw.before !== undefined && tail !== undefined) {
-		marker = await headMarker(conversation.id, tail);
-		if (stale()) return undefined;
-	}
-	const markerMs = Date.now() - markerStart;
-	const head = marker === undefined ? undefined : (marker.id as unknown as number);
-	const minId = marker?.head as unknown as number | undefined;
-	const windowActive: Entry[] = [];
-	for (const entry of raw.entries) {
-		if (entry.head === undefined && (minId === undefined || (entry.id as unknown as number) >= minId)) {
-			windowActive.push(lightEntry(entry));
-		}
-	}
+	options: BoundedSnapshotOptions = {},
+): Promise<{ snapshot: SnapshotEvent; truncated: number; pages: number; backfillMs: number } | undefined> {
+	const { parts = false, stale = () => false, onPartial, maxBytes = MAX_SNAPSHOT_BYTES, firstBytes = FIRST_SNAPSHOT_BYTES } = options;
+	const window = raw.entries.map(lightEntry);
 	const envelope = bytes(wireSnapshot(raw, []));
 	const keptReversed: Entry[] = [];
 	const keptSizesReversed: number[] = [];
 	let totalBytes = envelope;
 	let windowDropped = 0;
-	for (let i = windowActive.length - 1; i >= 0; i--) {
-		const entry = windowActive[i]!;
+	for (let i = window.length - 1; i >= 0; i--) {
+		const entry = window[i]!;
 		const size = bytes(entry) + 1;
 		if (keptReversed.length > 0 && totalBytes + size > maxBytes) {
 			windowDropped = i + 1;
@@ -522,8 +461,7 @@ export async function buildBoundedSnapshot(
 		keptSizesReversed.push(size);
 	}
 	const windowTruncated = windowDropped > 0;
-	const beforeId = raw.before as unknown as number | undefined;
-	const hasBeforeWindow = beforeId !== undefined && (minId === undefined || beforeId >= minId);
+	const hasBeforeWindow = raw.before !== undefined;
 
 	// Tail-first partial frame straight from the window, before any backfill read from storage.
 	if (parts && onPartial !== undefined && keptReversed.length > 0) {
@@ -539,7 +477,7 @@ export async function buildBoundedSnapshot(
 		if (partialOmittedInWindow > 0 || (!windowTruncated && hasBeforeWindow)) {
 			const partialEntries = keptReversed.slice(0, partCount).reverse();
 			const partialTruncated = hasBeforeWindow ? Math.max(1, partialOmittedInWindow) : partialOmittedInWindow;
-			onPartial({ snapshot: wireSnapshot(raw, partialEntries), truncated: partialTruncated, head });
+			onPartial({ snapshot: wireSnapshot(raw, partialEntries), truncated: partialTruncated });
 		}
 	}
 
@@ -553,16 +491,10 @@ export async function buildBoundedSnapshot(
 			let cursor: Parameters<Conversation["entries"]>[2];
 			scan: do {
 				if (stale()) return undefined;
-				const read = await conversation.entries(
-					{ maxEntryId: raw.before, ...(marker?.head === undefined ? {} : { minEntryId: marker.head }) },
-					HISTORY_READ,
-					cursor,
-					context,
-				);
+				const read = await conversation.entries({ maxEntryId: raw.before }, HISTORY_READ, cursor, context);
 				pages++;
 				if (stale()) return undefined;
 				for (const entry of read.items) {
-					if (entry.head !== undefined) continue;
 					const next = lightEntry(entry);
 					const length = bytes(next) + 1;
 					if (keptReversed.length > 0 && totalBytes + length > maxBytes) {
@@ -578,15 +510,8 @@ export async function buildBoundedSnapshot(
 	}
 	const backfillMs = Date.now() - backfillStart;
 
-	const finalEntries = keptReversed.reverse();
-	if (!windowTruncated && !more && marker !== undefined) {
-		const lightMarker = lightEntry(marker);
-		const markerLength = bytes(lightMarker) + 1;
-		if (finalEntries.length === 0 || totalBytes + markerLength <= maxBytes) finalEntries.unshift(lightMarker);
-		else more = true;
-	}
 	const truncated = windowTruncated ? windowDropped + (hasBeforeWindow ? 1 : 0) : more ? 1 : 0;
-	return { snapshot: wireSnapshot(raw, finalEntries), truncated, head, pages, markerMs, backfillMs };
+	return { snapshot: wireSnapshot(raw, keptReversed.reverse()), truncated, pages, backfillMs };
 }
 
 /**
@@ -630,8 +555,6 @@ export class ClientHub {
 		private readonly resolve: (id: ConversationId) => Promise<Conversation>,
 		private readonly runners: () => RunnerStatus[],
 		private readonly choices: () => ModelChoice[] = () => [],
-		/** The conversation's newest head marker up to `maxEntryId` (the compaction its view starts from), or none. */
-		private readonly headMarker: (id: ConversationId, maxEntryId?: EntryId) => Promise<Entry | undefined> = async () => undefined,
 	) {
 		this.drafts = new Drafts(ctx.storage.kv);
 	}
@@ -947,8 +870,8 @@ export class ClientHub {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "renamed", conversationId, kind: "session", title });
 	}
 
-	broadcastNotice(message: string, conversationId?: ConversationId): void {
-		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) if (conversationId === undefined || focusOf(socket) === conversationId) send(socket, { type: "notice", message });
+	broadcastNotice(message: string): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "notice", message });
 	}
 
 	/** Set by the AgentDO. */
@@ -1244,13 +1167,12 @@ export class ClientHub {
 	}
 
 	/**
-	 * GET /conversations/<id>/entries?before=<entry>: the page of a chat's history before an entry (historyPage), for a
-	 * chat whose snapshot left its oldest entries out. Any chat a client may open (the main chat's id is 1). Only the
-	 * page is read (readHistoryPage), not the chat's whole view as a snapshot is: the same entries, so the page joins on.
+	 * GET /conversations/<id>/entries?before=<entry>: the page of a chat's history before an entry (readHistoryPage), for
+	 * a chat whose snapshot left its oldest entries out. Any chat a client may open (the main chat's id is 1).
 	 */
 	async history(id: number, before: number): Promise<{ entries: Entry[]; more: boolean }> {
 		const conversation = await this.resolve(id as unknown as ConversationId);
-		return readHistoryPage(conversation, await this.headMarker(conversation.id), before);
+		return readHistoryPage(conversation, before);
 	}
 
 	private unwatch(socket: WebSocket): void {
@@ -1340,13 +1262,12 @@ export class ClientHub {
 			};
 			let partialSentAt: number | undefined;
 			const built = await buildBoundedSnapshot(conversation, attached.snapshot, {
-				headMarker: this.headMarker,
 				parts: takesParts(socket),
 				stale: () => stale() || this.streams.get(socket) !== attached,
-				onPartial: ({ snapshot, truncated, head }) => {
+				onPartial: ({ snapshot, truncated }) => {
 					announceNow();
 					partialSentAt = Date.now() - startedAt;
-					send(socket, { type: "snapshot", conversationId, snapshot, truncated, ...(head === undefined ? {} : { head }), partial: true, runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
+					send(socket, { type: "snapshot", conversationId, snapshot, truncated, partial: true, runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
 				},
 			});
 			if (built === undefined || stale() || this.streams.get(socket) !== attached) {
@@ -1356,10 +1277,10 @@ export class ClientHub {
 				return;
 			}
 			announceNow();
-			send(socket, { type: "snapshot", conversationId, snapshot: built.snapshot, truncated: built.truncated, ...(built.head === undefined ? {} : { head: built.head }), runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
+			send(socket, { type: "snapshot", conversationId, snapshot: built.snapshot, truncated: built.truncated, runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
 			const totalMs = Date.now() - startedAt;
 			if (totalMs >= 150) {
-				console.log(`[attach] c=${conversationId} total=${totalMs}ms observe=${observeMs}ms marker=${built.markerMs}ms backfill=${built.backfillMs}ms pages=${built.pages} entries=${built.snapshot.entries.length}${partialSentAt === undefined ? "" : ` partial=${partialSentAt}ms`}`);
+				console.log(`[attach] c=${conversationId} total=${totalMs}ms observe=${observeMs}ms backfill=${built.backfillMs}ms pages=${built.pages} entries=${built.snapshot.entries.length}${partialSentAt === undefined ? "" : ` partial=${partialSentAt}ms`}`);
 			}
 			// Each chat's own cards, on every attach (an `open` too): the app drops the last chat's when it switches.
 			send(socket, { type: "tickers", conversationId, tickers: this.tickers(conversation.id), now: Date.now() });
@@ -1386,12 +1307,11 @@ export class ClientHub {
 				if (restart >= 0) {
 					const restarted = events[restart] as SnapshotEvent;
 					const rebuilt = await buildBoundedSnapshot(conversation, restarted, {
-						headMarker: this.headMarker,
 						parts: false,
 						stale: () => stale() || this.streams.get(socket) !== attached,
 					});
 					if (rebuilt === undefined || stale() || this.streams.get(socket) !== attached) return;
-					send(socket, { type: "snapshot", conversationId, snapshot: rebuilt.snapshot, truncated: rebuilt.truncated, ...(rebuilt.head === undefined ? {} : { head: rebuilt.head }), runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
+					send(socket, { type: "snapshot", conversationId, snapshot: rebuilt.snapshot, truncated: rebuilt.truncated, runners: this.runners(), choices: this.choices(), plugins: this.plugins() });
 				}
 				const rest = events.slice(restart + 1);
 				if (rest.length > 0 && !stale() && this.streams.get(socket) === attached) send(socket, { type: "events", conversationId, events: lightEvents(rest) });

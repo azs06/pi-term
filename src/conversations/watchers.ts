@@ -1,6 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
-import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import { type Conversation, type ConversationId, type Harness, LiveDoc, type ModelRef } from "@earendil-works/pi-durable";
 import { type AgentEvent, type AgentEventStream, watchEvents } from "./events.ts";
 import { type Conversations, plainText, shortTitle } from "./conversations.ts";
@@ -12,29 +11,13 @@ import { type Conversations, plainText, shortTitle } from "./conversations.ts";
  * never handled; it stops once the thread is idle after a run.
  *
  * At each run's end: the chat moves up the list, its words go into the search corpus, a new chat gets a title (the
- * first message at once, then a few words from the job model), a long one is compacted, calls the live hook missed are
- * reconciled, and the answer is pushed (`onAnswer`). Each run's end is bounded by the run's last entry, so a run that
- * starts meanwhile has none of its words taken for the one that ended. `handled_to` records the last run end whose work
- * was all done (or started, for a compaction, which the harness resumes itself): a thread with words past it had a run
- * end that nobody saw or that a restart cut short, and the answer pushed is the last one past it.
+ * first message at once, then a few words from the job model), calls the live hook missed are reconciled, and the answer
+ * is pushed (`onAnswer`). Each run's end is bounded by the run's last entry, so a run that starts meanwhile has none of
+ * its words taken for the one that ended. `handled_to` records the last run end whose work was all done: a thread with
+ * words past it had a run end that nobody saw or that a restart cut short, and the answer pushed is the last one past it.
  */
 
 const context = BACKGROUND_CONTEXT;
-
-/** Room kept for the answer and the next message: a thread is compacted once its context is above this... */
-export const COMPACT_RESERVE_TOKENS = 48_000;
-/** ...or above this share of the window, whichever is lower. */
-export const COMPACT_SHARE = 0.7;
-/** What a compaction keeps word for word, at most (pi-durable's default)... */
-export const KEEP_RECENT_TOKENS = 20_000;
-/** ...and at most this share of the window, so a small model's compaction has something to summarize. */
-export const KEEP_SHARE = 0.25;
-
-export function compactionThreshold(contextWindow: number): number {
-	const share = COMPACT_SHARE * contextWindow;
-	// A window smaller than the reserve itself (a small local model) would compact after every run: use the share alone.
-	return contextWindow > COMPACT_RESERVE_TOKENS ? Math.min(contextWindow - COMPACT_RESERVE_TOKENS, share) : share;
-}
 
 const TITLE_PROMPT =
 	"You name chats. Reply with a title for the chat below: 3 to 6 words, in the language of the chat, plain text, no quotes, no final period. Reply with the title only.";
@@ -66,22 +49,16 @@ export type ThreadWatchersDeps = {
 	/** Read the thread's transcript for calls the usage hook missed. */
 	readonly reconcile: (conversation: Conversation) => Promise<void>;
 	readonly recordCall: (reply: AssistantMessage, conversationId: ConversationId) => void;
-	/** Tell whoever watches the thread something (a compaction after an overflow). */
-	readonly notice: (conversationId: ConversationId, message: string) => void;
 };
 
 export class ThreadWatchers {
 	private readonly streams = new Map<number, Promise<AgentEventStream | undefined>>();
-	/** Work in progress after runs (titles, compactions), for tests and an orderly wait. */
+	/** Work in progress after runs (titles), for tests and an orderly wait. */
 	private readonly pending = new Set<Promise<unknown>>();
 	/** Threads a watch was asked for while their stream was open: one that stops looks again, for a run started meanwhile. */
 	private readonly again = new Set<number>();
 	/** Each thread's run end being handled, so two never overlap (they would index and push the same answer). */
 	private readonly ending = new Map<number, Promise<void>>();
-	/** What each compaction in progress keeps word for word (`keepRecentTokens`). */
-	private readonly keeping = new Set<{ readonly tokens: number }>();
-	/** Threads with a compaction being started or in progress: never a second one beside it. */
-	private readonly compacting = new Set<number>();
 	/** Runs' ends wait on this: at startup, until every watcher (the main chat's too) is attached (`release`). */
 	private gate: Promise<void> = Promise.resolve();
 	private open: () => void = () => {};
@@ -92,25 +69,17 @@ export class ThreadWatchers {
 		return this.streams.has(id);
 	}
 
-	/** Resolves once runs' ends being handled, and what they started (titles, compactions), are done. */
+	/** Resolves once runs' ends being handled, and what they started (titles), are done. */
 	async settled(): Promise<void> {
 		while (this.pending.size > 0 || this.ending.size > 0) await Promise.allSettled([...this.pending, ...this.ending.values()]);
 	}
 
 	/**
-	 * Startup is over: every watcher is attached, so the runs' ends that `restore` found can be handled. Until then a
-	 * compaction they start would resume the harness's scheduler, and the main chat's tasks could end unseen.
+	 * Startup is over: every watcher is attached, so the runs' ends that `restore` found can be handled. Until then what
+	 * they start could resume the harness's scheduler, and the main chat's tasks could end unseen.
 	 */
 	release(): void {
 		this.open();
-	}
-
-	/**
-	 * The harness's `compaction.keepRecentTokens`, which is one setting for every conversation: the smallest that a
-	 * compaction in progress asked for. Only threads compact (it is off for the rest), so nothing else reads it.
-	 */
-	keepRecentTokens(): number {
-		return Math.min(KEEP_RECENT_TOKENS, ...[...this.keeping].map((keep) => keep.tokens));
 	}
 
 	private track(work: Promise<unknown>): void {
@@ -131,7 +100,6 @@ export class ThreadWatchers {
 		const busy = new Set<number>([...inspection.tasks.map((task) => task.record.conversationId as unknown as number), ...inspection.submissions.map((s) => s.conversationId as unknown as number)]);
 		const ids = this.deps.conversations.liveIds();
 		for (const id of ids) if (busy.has(id)) await this.watch(id);
-		for (const id of ids) if (busy.has(id)) await this.keepForResumed(id);
 		for (const id of ids) {
 			if (busy.has(id)) continue;
 			const conversation = await this.deps.harness().conversation(id as ConversationId, context);
@@ -223,8 +191,8 @@ export class ThreadWatchers {
 	}
 
 	/**
-	 * The run that ended at entry `upTo`: its words indexed, its answer pushed, then its title, compaction and reconcile,
-	 * and only once those are done (or failed) is it marked handled, so a restart in between handles it again.
+	 * The run that ended at entry `upTo`: its words indexed, its answer pushed, then its title and reconcile, and only
+	 * once those are done (or failed) is it marked handled, so a restart in between handles it again.
 	 */
 	private async handleEnd(conversation: Conversation, upTo: number, inputs?: readonly string[]): Promise<void> {
 		const id = conversation.id as unknown as number;
@@ -250,7 +218,7 @@ export class ThreadWatchers {
 			const first = this.deps.conversations.firstText(id, "user");
 			if (first !== undefined && this.deps.conversations.autoTitle(id, first)) work.push(this.nameChat(conversation, first));
 		}
-		work.push(this.compactIfLong(conversation), this.deps.reconcile(conversation));
+		work.push(this.deps.reconcile(conversation));
 		for (const result of await Promise.allSettled(work)) if (result.status === "rejected") console.warn(`thread ${id}: ${String(result.reason)}`);
 		this.deps.conversations.setHandledTo(id, upTo);
 		this.deps.conversations.changed();
@@ -285,106 +253,6 @@ export class ThreadWatchers {
 		if (reply.stopReason === "error") throw new Error(`no title: ${reply.errorMessage ?? "the model failed"}`);
 		const title = cleanTitle(reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n"));
 		if (title !== "" && this.deps.conversations.autoTitle(id, title)) this.deps.conversations.changed();
-	}
-
-	/**
-	 * Threads have no OptChat view, and the harness's own compaction is off for every conversation (the main chat's view
-	 * replaces it), so a thread is compacted by hand (docs/threads.md §6): after a run whose last request was near the
-	 * model's window, or one that overflowed it, which then tells the user to send again. Not again over a request a
-	 * compaction already followed (a run's end handled twice, after a restart), nor beside one being started or in
-	 * progress. Resolves once the compaction is started (the harness resumes it after a restart); it is waited for apart.
-	 */
-	private async compactIfLong(conversation: Conversation): Promise<void> {
-		const id = conversation.id as unknown as number;
-		if (this.compacting.has(id)) return;
-		this.compacting.add(id);
-		let started = false;
-		try {
-			started = await this.startCompaction(conversation);
-		} finally {
-			if (!started) this.compacting.delete(id);
-		}
-	}
-
-	/** `compactIfLong`'s check and start; true when a compaction started (its wait then clears `compacting`). */
-	private async startCompaction(conversation: Conversation): Promise<boolean> {
-		const harness = this.deps.harness();
-		if ((await harness.snapshot(LiveDoc, conversation.id, context))?.compactions?.length) return false;
-		const page = await conversation.entries({}, 20, undefined, context);
-		const last = page.items.findIndex((entry) => entry.kind === "pi.assistant");
-		const message = page.items[last]?.model?.[0] as AssistantMessage | undefined;
-		if (message === undefined || page.items.slice(0, last).some((entry) => entry.kind === "pi.compaction")) return false;
-		const window = await this.windowOf(conversation);
-		if (message.stopReason === "error" && isContextOverflow(message, window > 0 ? window : undefined)) {
-			await this.compact(conversation, window, () => this.deps.notice(conversation.id, "This chat was condensed to fit the model. Send your message again."));
-			return true;
-		}
-		const usage = message.usage;
-		const used = (usage?.input ?? 0) + (usage?.cacheRead ?? 0) + (usage?.cacheWrite ?? 0);
-		if (!(window > 0 && used > compactionThreshold(window))) return false;
-		await this.compact(conversation, window);
-		return true;
-	}
-
-	/** The context window of the thread's model; 0 when the registry doesn't know it. */
-	private async windowOf(conversation: Conversation): Promise<number> {
-		const agent = await conversation.agent(context);
-		const model = agent.model === undefined ? undefined : this.deps.models()?.getModel(agent.model.provider, agent.model.modelId);
-		return model?.contextWindow ?? 0;
-	}
-
-	/**
-	 * A compaction the instance before started is resumed by the harness, which reads `keepRecentTokens` when it picks
-	 * the cut: ask again for what fits this thread's window until it settles, as `compact` did when it started it.
-	 */
-	private async keepForResumed(id: number): Promise<void> {
-		const harness = this.deps.harness();
-		const compactions = (await harness.snapshot(LiveDoc, id as ConversationId, context))?.compactions ?? [];
-		if (!compactions.length) return;
-		const conversation = await harness.conversation(id as ConversationId, context);
-		if (conversation === undefined) return;
-		const window = await this.windowOf(conversation);
-		if (!(window > 0)) return;
-		this.compacting.add(id);
-		const keeps = compactions.map(() => ({ tokens: Math.floor(KEEP_SHARE * window) }));
-		for (const keep of keeps) this.keeping.add(keep);
-		// Waited for once startup is over (`release`): a wait resumes the harness's tasks, the main chat's with them.
-		this.track(
-			this.gate
-				.then(() => Promise.allSettled(compactions.map((compaction) => harness.waitForTask(compaction.taskId, context))))
-				.finally(() => {
-					for (const keep of keeps) this.keeping.delete(keep);
-					this.compacting.delete(id);
-				}),
-		);
-	}
-
-	/**
-	 * Start compacting the thread, keeping word for word what fits its window (`keepRecentTokens`); once started, it is
-	 * waited for apart (then `done`), and the thread leaves `compacting`.
-	 */
-	private async compact(conversation: Conversation, window: number, done?: () => void): Promise<void> {
-		const id = conversation.id as unknown as number;
-		const keep = { tokens: window > 0 ? Math.floor(KEEP_SHARE * window) : KEEP_RECENT_TOKENS };
-		this.keeping.add(keep);
-		let task: Awaited<ReturnType<Conversation["compact"]>>;
-		try {
-			task = await conversation.compact(undefined, context);
-		} catch (error) {
-			this.keeping.delete(keep);
-			throw error;
-		}
-		this.track(
-			(async () => {
-				try {
-					await this.deps.harness().waitForTask(task, context);
-					done?.();
-				} finally {
-					this.keeping.delete(keep);
-					this.compacting.delete(id);
-				}
-			})(),
-		);
 	}
 }
 

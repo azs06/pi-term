@@ -66,7 +66,8 @@ const Meter = memo(function Meter() {
 	const named = (id: string) => modelLabel({ choices }, id);
 	// Just the context closed; what the chat has cost shows when it opens. Before the first answer there's no context
 	// yet, so the cost stands in.
-	const capacity = m.contextWindow;
+	// Its ring fills up to where the chat is compacted; the main chat's, which never is, to its model's window.
+	const capacity = m.compactsAt ?? m.contextWindow;
 	const percent = m.context !== undefined && capacity !== undefined && capacity > 0 ? Math.min(100, (100 * m.context) / capacity) : undefined;
 	const summary = m.context !== undefined ? `context ${tokens(m.context)}` : `${money(m.total)} this chat`;
 	// Open, its list floats over the chat (and the approval cards): a tap anywhere else, or Escape, closes it.
@@ -97,7 +98,7 @@ const Meter = memo(function Meter() {
 				{percent !== undefined && m.context !== undefined ? <span className="context-count">{tokens(m.context)}</span> : summary}
 			</summary>
 			<ul id="meter-models" className="surface-raised">
-				{percent !== undefined && capacity !== undefined && <SpendRow label="context window" amount={`${Math.round(percent)}% of ${tokens(capacity)}`} />}
+				{percent !== undefined && capacity !== undefined && <SpendRow label={m.compactsAt === undefined ? "context window" : "context before it compacts"} amount={`${Math.round(percent)}% of ${tokens(capacity)}`} />}
 				<SpendRow label="this chat" amount={money(m.total)} />
 				{m.lastCost !== undefined && <SpendRow label="last answer" amount={money(m.lastCost)} />}
 				{m.models.map((x) => (
