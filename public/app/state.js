@@ -826,14 +826,14 @@ export function briefRequestFor(text) {
 }
 
 /**
- * A message from another agent or Main (src/agents/messages.ts `messageHeader`: "[Message from agent <name> (<id>), not
+ * A message from another agent, Main or an MCP client (src/agents/messages.ts `messageHeader`, `clientHeader`: "[Message from agent <name> (<id>), not
  * from the user · ref <ref>]" and its words): who sent it, its ref, and the words without the header. Undefined for any
  * other text, and for a header cut short.
  * @param {string} text
  * @returns {{ name: string, id: string, ref: string, text: string } | undefined}
  */
 export function agentMessageFor(text) {
-	const match = /^\[Message from agent (.+) \((main|a[a-z0-9]+)\), not from the user · ref ([^\]\s]+)\]/.exec(String(text ?? ""));
+	const match = /^\[Message from (?:agent|MCP client) (.+) \((main|a[a-z0-9]+|mcp-[0-9a-f]+)\), not from the user · ref ([^\]\s]+)\]/.exec(String(text ?? ""));
 	if (!match) return undefined;
 	return { name: match[1], id: match[2], ref: match[3], text: String(text).slice(match[0].length).replace(/^\s+/, "") };
 }
@@ -2979,6 +2979,7 @@ export function agentRunsBreakdown(agent, now = Date.now()) {
 		add(count("main"), `request from ${mainLabel()}`, `requests from ${mainLabel()}`);
 		add(count("agent"), "from another agent", "from other agents");
 		add(count("helper"), "helper report", "helper reports");
+		add(count("client"), "from an MCP client", "from MCP clients");
 		add(count("other"), "other", "other");
 	}
 	const left = typeof today?.runsLeft === "number" ? (today.runsLeft === 0 ? "None left today" : `${today.runsLeft} left today`) : "";
@@ -4081,3 +4082,23 @@ export function seenToSend(state, inSight, sent) {
 	if (!Number.isSafeInteger(newest) || newest <= (sent.get(inSight) ?? 0)) return undefined;
 	return { type: "seen", conversationId: inSight, entryId: newest };
 }
+
+/**
+ * What an MCP client may reach, in a line for its row in Settings: every agent, those picked by name, or nobody.
+ * @param {{ all: boolean, agents: string[], main: boolean }} client
+ * @param {{ id: string, name: string }[]} agents
+ * @param {string} [main]
+ */
+export function mcpReachText(client, agents, main = "Main") {
+	const names = client.all ? ["All agents"] : agents.filter((agent) => client.agents.includes(agent.id)).map((agent) => agent.name);
+	if (client.main) names.push(main);
+	if (names.length === 0) return "Reaches no agents yet";
+	return names.length > 4 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ").replace(/, ([^,]*)$/, " and $1");
+}
+
+/**
+ * The line that connects Claude Code to this PiTerm, in every project of the user's.
+ * @param {string} url
+ * @param {string} token
+ */
+export const claudeMcpCommand = (url, token) => `claude mcp add --scope user --transport http piterm ${url} --header "Authorization: Bearer ${token}"`;

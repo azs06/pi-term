@@ -91,6 +91,8 @@ export const qk = {
 	connectors: ["connectors"] as const,
 	/** GET /events: the event sources and the events of the last two weeks (Settings' Events). */
 	events: ["events"] as const,
+	/** GET /mcp-access: the MCP clients that may operate the agents (Settings' MCP access). */
+	mcpAccess: ["mcp-access"] as const,
 	plugins: ["plugins"] as const,
 	chatSearch: (query: string) => ["conversations", "search", query] as const,
 	/** GET /browse: the Files tree's roots ("") and each folder by path. */

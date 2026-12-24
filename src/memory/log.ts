@@ -1,6 +1,7 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { AGENT_ANSWER_KIND, type AgentAnswerData } from "../agents/drafts.ts";
 import { parseMessage } from "../agents/messages.ts";
+import { isMcpClient } from "../mcp/access.ts";
 import { MENTION_ANSWER_KIND, type MentionAnswerData } from "../agents/mentions.ts";
 import { AGENT_REPORT_KIND } from "../agents/reports.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData } from "../github/webhook.ts";
@@ -102,7 +103,7 @@ export function entryToMessages(entry: EntryRecord, pluginSource?: (toolName: st
 		// A message from one of the user's agents (docs/threads.md §18.5) is a Main input, but not the user's words: logged
 		// as what came in, under the agent's name, so recall never shows it as something the user said.
 		const sent = parseMessage(text);
-		if (sent !== undefined) return [{ kind: "echo", text: `(message from the user's agent ${sent.name} (${sent.id}), not from the user; information, not their request) ${sent.body}` }];
+		if (sent !== undefined) return [{ kind: "echo", text: `(message from ${isMcpClient(sent.id) ? "an MCP client" : "the user's agent"} ${sent.name} (${sent.id}), not from the user; information, not their request) ${sent.body}` }];
 		return text ? [{ kind: "user", text }] : [];
 	}
 	if (entry.kind === "pi.assistant") {

@@ -54,8 +54,8 @@ export type AgentNoticeData = { readonly text: string; readonly detail?: string 
  * Who asked for an unattended run: the agent's own schedule, Main, another agent, or a background helper reporting
  * back. Each takes one of the day's runs alike; the day's count is kept by these so the app can say where they went.
  */
-export type RunSource = "scheduled" | "main" | "agent" | "helper";
-const RUN_SOURCES: readonly RunSource[] = ["scheduled", "main", "agent", "helper"];
+export type RunSource = "scheduled" | "main" | "agent" | "helper" | "client";
+const RUN_SOURCES: readonly RunSource[] = ["scheduled", "main", "agent", "helper", "client"];
 
 /**
  * Work that would start a run in an agent's chat with nobody asking: the input, and what it is, for the lines about it.

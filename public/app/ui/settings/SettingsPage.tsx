@@ -24,6 +24,7 @@ import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
 import { EventsSection } from "./Events.tsx";
 import { DeploySection } from "./Deploys.tsx";
+import { McpAccessSection } from "./McpAccess.tsx";
 import { MachinesSection } from "./Machines.tsx";
 import { DevicesSection } from "./Devices.tsx";
 import { ModelsSection } from "./Models.tsx";
@@ -315,6 +316,7 @@ export function SettingsPage() {
 					<IntegrationsGroup />
 					<ConnectorsSection open={ready} />
 					<EventsSection open={ready} />
+					<McpAccessSection open={ready} />
 					<section id="integration-page" className="integration-page" data-page="integration">
 						{section === "integration" && shownPlugin !== undefined && <IntegrationPage key={shownPlugin} />}
 					</section>

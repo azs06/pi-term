@@ -29,6 +29,8 @@ This guide summarizes the primary client API. Internal routes are also used by t
 | `GET /approvals`; `POST /approvals/<id>` `{approve, always?}` | Outward actions waiting for your OK; approve or deny one (`always`: allow plain pushes from now on). |
 | `GET /approval-grants`; `DELETE /approval-grants?kind=push` | What you chose to always allow; revoke it. |
 | `GET /agents/<id>/grants`; `DELETE /agents/<id>/grants?kind=<kind>` | What you chose to always allow for one dedicated agent; revoke it. |
+| `GET /mcp-access`; `POST /mcp-access` `{name, all?, agents?, main?, can?: {message?, pause?, resume?}}`; `PATCH`, `DELETE /mcp-access/<id>` | The MCP clients that may operate your agents: list them; add one (the answer has its token, this once); change what it reaches and does; remove it. |
+| `POST /runner/mcp` | Where those clients connect ([integrations](integrations.md#piterm-as-an-mcp-server)), with their own token. |
 | `GET /github-ci`; `DELETE /github-ci?repo=owner/name` | Runtime repository CI approvals; list or revoke one. Legacy `GITHUB_CI_REPOS` entries are separate. |
 | `GET /branch-rules`; `PUT /branch-rules` `{repo, protect}`; `DELETE /branch-rules?repo=owner/name` | `{defaults, repos}`: the branches the agent may not push; set a repo's own patterns (up to 50, no spaces, `*` within one part of a name, `**` across `/`), or put it back on the defaults. A repo's default branch is always protected. |
 | `GET /push` | `{publicKey, devices}`: the VAPID key browsers subscribe with, and how many push subscriptions there are. |

@@ -60,7 +60,7 @@ import { deployStatusExtension } from "./deploy/status-tool.ts";
 
 const DEPLOY_CACHE_MS = 30_000;
 import { type AgentsReadDeps, agentsExtension, agentsReadExtension, setupLink } from "./agents/extension.ts";
-import { agentCommsExtension, AgentMessages, MESSAGE_PREFIX, type MessageRecord, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
+import { agentCommsExtension, AgentMessages, clientHeader, MESSAGE_PREFIX, type MessageRecord, messageHeader, REPORT_PREFIX } from "./agents/messages.ts";
 import { agentProfileExtension, askMainDeadlineKey, memoryReaderExtension, READER_TOOLS } from "./agents/profile.ts";
 import { MAIN_MENTION, MAX_MENTIONED_AGENTS, MENTION_ANSWER_CHARS, MENTION_ANSWER_KIND, MENTION_KEEP_MS, MENTION_PREFIX, type MentionAnswerData, mentionAnswerLine, MENTION_INPUT_PREFIX, type MentionInput, mentionHeader, type MentionRecord, mentionRefs } from "./agents/mentions.ts";
 import { AGENT_REPORT_KIND, type AgentReportData, type ReadSource, readSourcesOf, reportSources } from "./agents/reports.ts";
@@ -130,6 +130,8 @@ import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, MAX_FAILU
 import { type Approval, approvalNotice, approvalTiming, Approvals, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
+import { isMcpClient, MCP_PATH, McpAccess, McpAccessError, type McpClientRecord, mayReach } from "./mcp/access.ts";
+import { answerMcp, MCP_RECENT, type McpAnswer, type McpHost, McpRefusal } from "./mcp/server.ts";
 import { apiProblem, apiRequest, apiTools, ApiClient, connectorClient } from "./mcp/api.ts";
 import { type ApiSettings, McpClient, McpHttpError, McpRefused, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
 import { askOverrides, cachedTools, cacheTools, forgetServer, mcpDestructive, mcpExtension, mcpReadOnly, mcpSkipsApproval, setAskOverride } from "./mcp/extension.ts";
@@ -236,6 +238,10 @@ const scoutToldInputKey = (requestId: string) => `scout-told-input:${requestId}`
  */
 const agentScoutKey = (conversationId: number) => `agent-scout:${conversationId}`;
 type TelegramReply = { readonly conversationId: ConversationId; readonly requestId: string };
+
+/** Who a message between agents is from, by its sender's id. */
+const senderKind = (id: string): "main" | "agent" | "client" => (id === "main" ? "main" : isMcpClient(id) ? "client" : "agent");
+const CLIENT_BLOCKED = " Tell the user; or send it with defer: true to keep it for up to 24 hours, until the agent can take it.";
 
 /** A request the AgentDO refuses with a status of its own (not a 500), e.g. a `?conversation=` it doesn't know. */
 class BadRequest extends Error {
@@ -1246,6 +1252,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly drafts: AgentDrafts;
 	private readonly notesHistory: NotesHistory;
 	private readonly events: AgentEvents;
+	/** The MCP clients that may operate the agents (src/mcp/access.ts). */
+	private readonly mcpAccess: McpAccess;
 	private readonly health: AgentHealth;
 	/** Their daily limits, pauses and waits for the Mac (src/agents/caps.ts), once the harness's deps are known. */
 	private agentCaps!: AgentCaps;
@@ -1404,6 +1412,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.drafts = new AgentDrafts(ctx.storage.kv);
 		this.notesHistory = new NotesHistory(ctx.storage.kv);
 		this.events = new AgentEvents(ctx.storage.kv);
+		this.mcpAccess = new McpAccess(ctx.storage.kv);
 		this.health = new AgentHealth(ctx.storage.kv);
 		this.conversations = new Conversations({
 			storage: ctx.storage,
@@ -1860,6 +1869,7 @@ export class AgentDO extends DurableObject<Env> {
 			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, resultLimits, agentCapsTools, today] });
 			// Every agent's, outside the tools the user picks: its profile section, agent_notes and ask_main.
 			const profileTools = agentProfileExtension({
+				mcpClients: () => this.mcpAccess.list().length > 0,
 				harness: () => this.harness,
 				kv: ctx.storage.kv,
 				timeZone,
@@ -1988,6 +1998,7 @@ export class AgentDO extends DurableObject<Env> {
 				agentsExtension({
 					...agentReads,
 					isRoot: (conversationId) => conversationId === this.root.id,
+					mcpClients: () => this.mcpAccess.list().length > 0,
 					drafts: () => this.drafts.list(),
 					setBrief: (agentId, brief) => this.setBrief(agentId, brief),
 					message: (agent, text, ref, options) => this.sendMessage({ id: "main", name: "Main", conversationId: this.root.id }, agent.id, text, ref, undefined, options),
@@ -2796,6 +2807,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
 			if (url.pathname === "/connectors" || url.pathname.startsWith("/connectors/")) return await this.connectorsRoute(request, url);
 			if (url.pathname === "/handoffs" || url.pathname.startsWith("/handoffs/")) return await this.handoffsRoute(request, url);
+			if (url.pathname === "/mcp-access" || url.pathname.startsWith("/mcp-access/")) return await this.mcpAccessRoute(request, url);
 			if (url.pathname === "/events" || url.pathname.startsWith("/events/")) return await this.eventsRoute(request, url);
 			if (url.pathname === "/projects" || url.pathname.startsWith("/projects/")) return await this.projectsRoute(request, url);
 			if (url.pathname === "/connector-callback" && request.method === "GET") return await this.connectorCallback(url);
@@ -4040,7 +4052,7 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		// A rerun's message was admitted, so it may be in the receiver's chat already: its deliver dedupes, and a pause
 		// since would only say it wasn't sent.
-		const blocked = current !== undefined && admittedTo === undefined ? this.messageBlocked(current, from.id === "main") : undefined;
+		const blocked = current !== undefined && admittedTo === undefined ? this.messageBlocked(current, senderKind(from.id)) : undefined;
 		// Refused at send time unless the sender asked for it to wait: nothing is written in the receiver's chat.
 		if (blocked !== undefined && options.defer !== true) declined(blocked.why);
 		const admitted = await this.messages.admit({ requestId, from: from.id, fromName: from.name, to: current?.id ?? "main", toName: current?.name ?? "Main", conversationId: from.conversationId });
@@ -4085,15 +4097,15 @@ export class AgentDO extends DurableObject<Env> {
 	 * day's limit to start again (`limit`: by the limit that is reached, never as a pause someone could lift), or an
 	 * explicit resume (`paused`: a pause is never lifted for a message). Undefined when it can take one.
 	 */
-	private messageBlocked(current: AgentRecord, fromMain: boolean): { readonly wait: "limit" | "paused"; readonly why: string } | undefined {
+	private messageBlocked(current: AgentRecord, from: "main" | "agent" | "client"): { readonly wait: "limit" | "paused"; readonly why: string } | undefined {
 		const nothing = "Not sent, and nothing is in its chat:";
 		if (current.status === "paused" && current.pausedReason !== "cap") {
 			const onlyUser = current.pausedReason === "failures";
-			return { wait: "paused", why: `${nothing} ${current.name} is paused, so it takes no messages.${fromMain ? ` Resume it first${onlyUser ? " (only the user can, in its settings)" : ""}.` : " Don't send it again; say so in this chat if it matters."}` };
+			return { wait: "paused", why: `${nothing} ${current.name} is paused, so it takes no messages.${from === "main" ? ` Resume it first${onlyUser ? " (only the user can, in its settings)" : ""}.` : from === "client" ? CLIENT_BLOCKED : " Don't send it again; say so in this chat if it matters."}` };
 		}
 		const over = this.agentCaps.overWhy(current) ?? (current.status === "paused" ? `${current.name} has all but spent today's limit, so it takes no more until midnight.` : undefined);
 		if (over === undefined) return undefined;
-		return { wait: "limit", why: `${nothing} ${over}${fromMain ? " The user changes limits in its settings." : " Don't send it again today."}` };
+		return { wait: "limit", why: `${nothing} ${over}${from === "main" ? " The user changes limits in its settings." : from === "client" ? CLIENT_BLOCKED : " Don't send it again today."}` };
 	}
 
 	/** What the sender is told of a message kept for later: what it waits for, until when, and that nothing is delivered yet. */
@@ -4131,9 +4143,9 @@ export class AgentDO extends DurableObject<Env> {
 				continue;
 			}
 			const current = this.agentCaps.current(live);
-			const blocked = this.messageBlocked(current, handoff.from.id === "main");
+			const blocked = this.messageBlocked(current, senderKind(handoff.from.id));
 			if (blocked !== undefined) {
-				this.handoffs.move(handoff.id, "pending", { wait: blocked.wait, reason: blocked.why });
+				this.handoffs.move(handoff.id, "pending", { wait: blocked.wait, reason: isMcpClient(handoff.from.id) ? this.deferredText({ ...handoff, wait: blocked.wait }) : blocked.why });
 				continue;
 			}
 			await this.deliverHandoff(handoff, current).catch((error: unknown) => console.warn(`handoff ${handoff.id}: ${String(error)}`));
@@ -4159,13 +4171,197 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
+	/**
+	 * MCP clients the user connected (src/mcp/access.ts): `GET /mcp-access` lists them (never a token); `POST` adds one
+	 * and answers, this once, with its token; `PATCH /mcp-access/<id>` changes what it may reach and do, and `DELETE`
+	 * removes it. What it sent that waits for an agent it may no longer reach is cancelled.
+	 */
+	private async mcpAccessRoute(request: Request, url: URL): Promise<Response> {
+		const id = decodeURIComponent(url.pathname.slice("/mcp-access/".length));
+		const view = () => ({ clients: this.mcpAccess.views(), path: MCP_PATH });
+		const agents = new Set(this.agents.list().map((agent) => agent.id));
+		const body = async () => (await request.json().catch(() => undefined)) as unknown;
+		try {
+			if (id === "" && request.method === "GET") return Response.json(view());
+			if (id === "" && request.method === "POST") {
+				const { client, token } = await this.mcpAccess.add(await body(), agents);
+				return Response.json({ ...view(), added: { id: client.id, name: client.name, token } }, { status: 201 });
+			}
+			if (id !== "" && request.method === "PATCH") {
+				this.mcpAccess.update(id, await body(), agents);
+				this.dropUnreachable(id);
+				return Response.json(view());
+			}
+			if (id !== "" && request.method === "DELETE") {
+				if (!this.mcpAccess.remove(id)) return Response.json({ error: "unknown client" }, { status: 404 });
+				this.dropUnreachable(id);
+				return Response.json(view());
+			}
+			return Response.json({ error: "not found" }, { status: 404 });
+		} catch (error) {
+			if (error instanceof McpAccessError) return Response.json({ error: error.message }, { status: error.status });
+			throw error;
+		}
+	}
+
+	/** A client was removed, or may do less: what it sent that hasn't started, and that it couldn't send now, never does. */
+	private dropUnreachable(clientId: string): void {
+		const client = this.mcpAccess.get(clientId);
+		for (const handoff of this.handoffs.list()) {
+			if (handoff.from.id !== clientId || handoff.status !== "pending") continue;
+			if (client !== undefined && client.can.message && mayReach(client, handoff.to.id)) continue;
+			// One held for the Mac that was just admitted runs: its handoff follows it.
+			if (handoff.wait === "mac" && !this.agentCaps.drop(handoff.to.id, `${MESSAGE_PREFIX}${handoff.id}`)) continue;
+			this.handoffs.move(handoff.id, "cancelled", { reason: "The user took away this app's access before it was delivered." });
+		}
+	}
+
+	/** A POST to `MCP_PATH`, as the Worker got it (its route is public: the token is its credential). */
+	async mcpIn(token: string, version: string | null, raw: string): Promise<McpAnswer> {
+		const client = await this.mcpAccess.verify(token);
+		if (client === undefined) return { status: 401, body: { error: "unauthorized" } };
+		return await answerMcp(raw, version, client, this.mcpHost());
+	}
+
+	private mcpHost(): McpHost {
+		const agentOf = (id: string) => {
+			const agent = this.agents.live(id);
+			if (agent === undefined) throw new McpRefusal("That agent is no longer there.");
+			return this.agentCaps.current(agent);
+		};
+		const main = { id: "main", name: "Main", purpose: "The user's main agent, with their memory across conversations", status: "active" };
+		const approvals = (chat: number) => this.approvals.pending().filter((approval) => approval.conversationId === String(chat) && approval.decision === undefined).length;
+		const when = (at: number | undefined) => (at === undefined ? undefined : new Date(at).toISOString());
+		const summary = (id: string) => {
+			if (id === "main") return { ...main, approvalsWaiting: approvals(ROOT_CONVERSATION_ID as unknown as number) };
+			const agent = agentOf(id);
+			const today = this.agentCaps.today(agent);
+			return {
+				id: agent.id,
+				name: agent.name,
+				purpose: agent.purpose,
+				status: agent.status,
+				...(agent.status === "paused" ? { pausedBecause: agent.pausedReason === "cap" ? "today's limit" : agent.pausedReason === "failures" ? "its runs failed" : agent.pausedReason === "main" ? "Main paused it" : "the user paused it" } : {}),
+				today: { runs: today.runs, runsPerDay: agent.runsPerDay, spentUsd: Number(today.usd.toFixed(4)), dailyUsd: agent.dailyUsd, overLimit: today.overLimit },
+				approvalsWaiting: approvals(agent.conversationId),
+			};
+		};
+		const request = (handoff: AgentHandoff) => {
+			const waiting = handoff.status === "working" ? approvals(handoff.to.id === "main" ? (ROOT_CONVERSATION_ID as unknown as number) : (this.agents.live(handoff.to.id)?.conversationId ?? -1)) : 0;
+			return {
+				id: handoff.id,
+				agent: handoff.to.name,
+				status: handoff.status,
+				meaning: handoffWords(handoff),
+				sentAt: when(handoff.createdAt),
+				updatedAt: when(handoff.updatedAt),
+				...(handoff.reason === undefined ? {} : { reason: handoff.reason }),
+				...(waiting === 0 ? {} : { waitingForUser: `${handoff.to.name} has ${waiting} approval${waiting === 1 ? "" : "s"} waiting for the user in PiTerm.` }),
+			};
+		};
+		const answered = (handoff: AgentHandoff) => ({ ...request(handoff), ...(handoff.status !== "completed" ? {} : { answer: handoff.result ?? "Its answer is in its chat in PiTerm." }) });
+		return {
+			targets: () => [main, ...this.agents.list()],
+			summary,
+			detail: (id) => {
+				if (id === "main") return summary(id);
+				const agent = agentOf(id);
+				const health = this.agentHealth(agent);
+				const sources = this.eventSources();
+				return {
+					...summary(id),
+					model: `${agent.model.provider}/${agent.model.modelId}`,
+					schedule: runsInWords(this.scheduleOf(id)),
+					wakesOn: this.events.triggers(id).map((trigger) => ({ event: trigger.type, from: sources.find((source) => source.id === trigger.source)?.name ?? trigger.source, does: trigger.note })),
+					lastWeek: { state: health.text, completedRuns: health.runs.completed, failedRuns: health.runs.failed, spentUsd: Number(health.spendUsd.toFixed(4)) },
+					recentResults: this.health
+						.outcomes(id)
+						.slice(-5)
+						.reverse()
+						.map((outcome) => ({ at: when(outcome.at), result: outcome.result, sources: outcome.sources, ...(outcome.note === undefined ? {} : { note: outcome.note }) })),
+					inItsWay: health.dependencies.map((dependency) => dependency.text),
+				};
+			},
+			send: async (client, to, text, defer) => answered(await this.sendFromClient(client, to, text, defer)),
+			request: async (client, id, waitMs) => {
+				const own = () => {
+					// Read each time: its access may be taken away while this waits.
+					const now = this.mcpAccess.get(client.id);
+					const handoff = this.handoffs.get(id);
+					return now === undefined || handoff === undefined || handoff.from.id !== client.id || !mayReach(now, handoff.to.id) ? undefined : handoff;
+				};
+				const until = Date.now() + waitMs;
+				for (;;) {
+					const handoff = own();
+					if (handoff === undefined) return undefined;
+					const shown = answered(handoff);
+					// Over, or waiting on something no short wait brings (a limit, a resume, the Mac, the user): said at once.
+					if (handoffSettled(handoff.status) || handoff.wait !== undefined || "waitingForUser" in shown || Date.now() >= until) return shown;
+					await new Promise((resolve) => setTimeout(resolve, Math.min(500, Math.max(0, until - Date.now()))));
+				}
+			},
+			requests: (client) =>
+				this.handoffs
+					.list()
+					.filter((handoff) => handoff.from.id === client.id && mayReach(client, handoff.to.id))
+					.slice(-MCP_RECENT)
+					.reverse()
+					.map(request),
+			pause: (id, paused) => {
+				try {
+					// The user's own pause, by way of their app.
+					return this.pauseByMain(agentOf(id), paused, "user");
+				} catch (error) {
+					throw error instanceof AgentInputError ? new McpRefusal(error.message) : error;
+				}
+			},
+		};
+	}
+
+	/**
+	 * A message from an MCP client (src/mcp/server.ts), as `sendMessage` sends an agent's: a handoff, the pair and chain
+	 * limits, the receiver's pause and daily limits. It is always marked as other people's words (`scoutToldInputKey`):
+	 * what that app read is unknown here, so everything outward in the run asks the user and no standing grant applies.
+	 */
+	private async sendFromClient(client: McpClientRecord, to: string, text: string, defer: boolean): Promise<AgentHandoff> {
+		const live = to === "main" ? undefined : this.agents.live(to);
+		if (to !== "main" && live === undefined) throw new McpRefusal("That agent is no longer there.");
+		const current = live === undefined ? undefined : this.agentCaps.current(live);
+		const ref = `${client.id}:${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+		const requestId = `${MESSAGE_PREFIX}${ref}`;
+		const receiver = { id: current?.id ?? "main", name: current?.name ?? "Main" };
+		const blocked = current === undefined ? undefined : this.messageBlocked(current, "client");
+		// Refused before anything is kept: the client is told why, and nothing is in the agent's chat.
+		if (blocked !== undefined && !defer) throw new McpRefusal(blocked.why);
+		const admitted = await this.messages.admit({ requestId, from: client.id, fromName: client.name, to: receiver.id, toName: receiver.name });
+		if ("refused" in admitted) throw new McpRefusal(admitted.refused);
+		// Its access may have been taken away while that was awaited.
+		const now = this.mcpAccess.get(client.id);
+		if (now === undefined || !now.can.message || !mayReach(now, receiver.id)) throw new McpRefusal("Not sent: the user took away this app's access.");
+		const handoff = this.handoffs.open({ id: ref, from: { id: client.id, name: client.name }, to: receiver, text, defer, untrusted: true });
+		if (blocked !== undefined) {
+			const waiting = this.handoffs.move(ref, "pending", { wait: blocked.wait, reason: this.deferredText({ ...handoff, wait: blocked.wait }) }) ?? handoff;
+			await this.alarmBy(Math.min(waiting.deadline, blocked.wait === "limit" ? this.agentCaps.nextMidnight() : Number.POSITIVE_INFINITY));
+			return waiting;
+		}
+		if (current !== undefined) await this.deliverHandoff(handoff, current);
+		else {
+			this.ctx.storage.kv.put(scoutToldInputKey(requestId), ROOT_CONVERSATION_ID as unknown as number);
+			const submission = await this.root.submit({ type: "input", content: `${clientHeader(client.name, client.id, ref)}\n\n${text}`, requestId, whenBusy: "followUp" }, context);
+			this.handoffs.move(ref, "accepted", { reached: true, submissionId: String(submission.id) });
+			await this.submitted(this.root.id);
+		}
+		return this.handoffs.get(ref) ?? handoff;
+	}
+
 	/** A handoff's message into its receiver's chat, as unattended work under its limits (`handoffOutcome` follows it). */
 	private async deliverHandoff(handoff: AgentHandoff, current: AgentRecord): Promise<void> {
 		const requestId = `${MESSAGE_PREFIX}${handoff.id}`;
 		// As it was when sent: the run it starts asks for everything outward if the sender's run held outside words.
 		if (handoff.untrusted === true) this.ctx.storage.kv.put(scoutToldInputKey(requestId), current.conversationId as unknown as number);
-		const content = `${messageHeader(handoff.from.name, handoff.from.id, handoff.id)}\n\n${handoff.text}`;
-		await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${handoff.from.name}`, source: handoff.from.id === "main" ? "main" : "agent" });
+		const kind = senderKind(handoff.from.id);
+		const content = `${(kind === "client" ? clientHeader : messageHeader)(handoff.from.name, handoff.from.id, handoff.id)}\n\n${handoff.text}`;
+		await this.agentCaps.deliver(current, { content, requestId, what: `a message from ${handoff.from.name}`, source: kind });
 	}
 
 	/** A pending handoff past its deadline: expired, and what waited for the Mac under it dropped, so it never starts. */
@@ -4218,13 +4414,13 @@ export class AgentDO extends DurableObject<Env> {
 		const live = handoff.to.id === "main" ? undefined : this.agents.live(handoff.to.id);
 		if (handoff.to.id === "main" || live === undefined) throw new AgentInputError(`${handoff.to.name} is no longer there.`);
 		const current = this.agentCaps.current(live);
-		const blocked = this.messageBlocked(current, handoff.from.id === "main");
+		const blocked = this.messageBlocked(current, senderKind(handoff.from.id));
 		if (blocked !== undefined) {
 			this.handoffs.move(id, "pending");
 			return this.handoffs.move(id, "declined", { reached: false, reason: blocked.why }) ?? handoff;
 		}
 		const requestId = `${MESSAGE_PREFIX}${id}`;
-		const admitted = await this.messages.admit({ requestId, from: handoff.from.id, fromName: handoff.from.name, to: current.id, toName: current.name, conversationId: handoff.origin as unknown as ConversationId });
+		const admitted = await this.messages.admit({ requestId, from: handoff.from.id, fromName: handoff.from.name, to: current.id, toName: current.name, ...(handoff.origin === undefined ? {} : { conversationId: handoff.origin as unknown as ConversationId }) });
 		if ("refused" in admitted) {
 			this.handoffs.move(id, "pending");
 			return this.handoffs.move(id, "declined", { reached: false, reason: admitted.refused }) ?? handoff;
@@ -4562,11 +4758,11 @@ export class AgentDO extends DurableObject<Env> {
 	 * the user's or Main's, but not a limit's (it lifts by itself at midnight, or when the user raises the limit) or
 	 * failed runs' (only the user clears those, §18.3).
 	 */
-	private pauseByMain(agent: AgentRecord, paused: boolean): string {
+	private pauseByMain(agent: AgentRecord, paused: boolean, by: "main" | "user" = "main"): string {
 		const current = this.agentCaps.current(agent);
 		if (paused) {
 			if (current.status === "paused" && current.pausedReason !== "cap") return `${agent.name} is paused already.`;
-			this.agents.setPause(agent.id, "paused", "main");
+			this.agents.setPause(agent.id, "paused", by === "main" ? "main" : undefined);
 			this.clients.broadcastSummaries();
 			return `Paused ${agent.name}: it starts nothing on its own until it is resumed. The user can still chat with it.`;
 		}
@@ -4951,6 +5147,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.agentCaps.forget(id);
 		this.notesHistory.forget(id);
 		this.events.forgetAgent(id);
+		this.mcpAccess.forget(id);
 		this.health.forget(id);
 		this.messages.forget(id);
 		this.handoffs.forget(id);
