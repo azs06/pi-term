@@ -817,7 +817,6 @@ it("after a failed first start, a chat with nothing on the cloud machine uses th
 
 it("after a failed start, cloud_machine start asks the user; Approve starts once, clears the mark, and the run goes on there", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-approved"));
-	cloudTiming.startMs = 200;
 	startError = "no capacity";
 	let release!: () => void;
 	const held = new Promise<void>((resolve) => (release = resolve));
@@ -1041,7 +1040,6 @@ it("a rerun's approval written before the parked card's time was kept is not rea
 
 it("an approved wake is spent only once its start is asked of the Box: one that ends before (a restart, say) is made by the call run again", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-wake-unspent"));
-	cloudTiming.startMs = 100;
 	await mark(stub, 60_000, "no capacity");
 	// Minting the start's credential is cut short, as a restart while it awaits would: the Box's start is never called.
 	await run(stub, (instance) => {

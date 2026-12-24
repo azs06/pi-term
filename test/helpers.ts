@@ -28,10 +28,14 @@ export async function waitForRunner(stub: DurableObjectStub, hostname: string): 
 	throw new Error(`runner ${hostname} never said hello`);
 }
 
+/**
+ * Wait until the app counts this machine as gone. While its connection closes it can still be listed as online, with no
+ * hostname: /runners reads that off the open socket, and the test pool tells the app of the close only a moment later.
+ */
 export async function waitForRunnerGone(stub: DurableObjectStub, hostname: string): Promise<void> {
 	for (let attempt = 0; attempt < 100; attempt++) {
 		const runners = (await (await stub.fetch("https://agent/runners")).json()) as { hostname?: string; online?: boolean }[];
-		if (!runners.some((runner) => runner.hostname === hostname && runner.online)) return;
+		if (!runners.some((runner) => runner.online && (runner.hostname ?? hostname) === hostname)) return;
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
 	throw new Error(`runner ${hostname} never went away`);

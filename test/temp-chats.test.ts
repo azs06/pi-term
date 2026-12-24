@@ -45,6 +45,22 @@ const settle = (stub: DurableObjectStub) =>
 
 const row = (stub: DurableObjectStub, id: number) => inside(stub, (instance) => instance.conversations.row(id));
 
+/**
+ * The object's alarm, run once by hand. It is set an hour off first, never due now: one due now may fire by itself before
+ * it is run here, and then runs twice, or is still running when the test looks at what it did. `before` changes what the
+ * alarm is to find in the same step as that, so no alarm of the object's own (it sets one a second off while work is in
+ * flight) comes between the two.
+ */
+async function fire(stub: DurableObjectStub, before?: (instance: any, state: DurableObjectState) => void) {
+	await inside(stub, (instance, state) => {
+		before?.(instance, state);
+		return state.storage.setAlarm(Date.now() + 3_600_000);
+	});
+	expect(await runDurableObjectAlarm(stub)).toBe(true);
+}
+/** Puts a temporary chat's deadline in the past, and runs the alarm that looks at it. */
+const pastDeadline = (stub: DurableObjectStub, id: number) => fire(stub, (_instance, state) => state.storage.sql.exec("UPDATE pt_conversations SET expires_at = ? WHERE id = ?", Date.now() - 1, id));
+
 /** Send a message to a conversation over HTTP and wait for its run, and what its end does. */
 async function ask(stub: DurableObjectStub, id: number | undefined, text: string) {
 	const submitted = await call(stub, `/submit${id === undefined ? "" : `?conversation=${id}`}`, "POST", { text });
@@ -203,9 +219,7 @@ describe("a temporary chat", () => {
 		expect((await row(stub, temp)).unwatchedAt).toBeUndefined();
 
 		// A deadline gone by while a client shows it ends nothing: it is in use.
-		await inside(stub, (_instance, state) => state.storage.sql.exec("UPDATE pt_conversations SET expires_at = ? WHERE id = ?", Date.now() - 1, temp));
-		await inside(stub, (instance) => instance.alarmBy(Date.now()));
-		await runDurableObjectAlarm(stub);
+		await pastDeadline(stub, temp);
 		expect(await row(stub, temp)).toMatchObject({ kind: "temp" });
 		expect((await row(stub, temp)).deletedAt).toBeUndefined();
 		expect((await row(stub, temp)).expiresAt).toBeGreaterThan(Date.now() + TEMP_TTL_MS - 60_000);
@@ -214,9 +228,7 @@ describe("a temporary chat", () => {
 		back.send({ type: "open", conversation: "main", requestId: "m1" });
 		await back.next((m) => m.type === "opened" && m.requestId === "m1");
 		await until(async () => (await row(stub, temp)).expiresAt <= Date.now() + TEMP_GRACE_MS, "the grace period starts again");
-		await inside(stub, (_instance, state) => state.storage.sql.exec("UPDATE pt_conversations SET expires_at = ? WHERE id = ?", Date.now() - 1, temp));
-		await inside(stub, (instance) => instance.alarmBy(Date.now()));
-		await runDurableObjectAlarm(stub);
+		await pastDeadline(stub, temp);
 		expect(await row(stub, temp)).toMatchObject({ deletedAt: expect.any(Number) });
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(PURGE_PENDING_KEY))).toEqual([temp]);
 	});
@@ -246,10 +258,10 @@ describe("a temporary chat", () => {
 		await ask(stub, temp.id, "remember nothing");
 		// Nobody showed either (made over HTTP): their deadline is the day. A day goes by.
 		expect((await row(stub, temp.id)).expiresAt).toBeGreaterThan(Date.now() + TEMP_TTL_MS - 60_000);
-		await inside(stub, (_instance, state) => state.storage.sql.exec("UPDATE pt_conversations SET expires_at = ? WHERE id = ?", Date.now() - 1, temp.id));
-		expect(await inside(stub, (instance) => instance.nextDue())).toBeLessThanOrEqual(Date.now());
-		await inside(stub, (instance) => instance.alarmBy(Date.now()));
-		await runDurableObjectAlarm(stub);
+		await fire(stub, (instance, state) => {
+			state.storage.sql.exec("UPDATE pt_conversations SET expires_at = ? WHERE id = ?", Date.now() - 1, temp.id);
+			expect(instance.nextDue()).toBeLessThanOrEqual(Date.now());
+		});
 		expect(await row(stub, temp.id)).toMatchObject({ deletedAt: expect.any(Number) });
 		expect((await row(stub, other.id)).deletedAt).toBeUndefined();
 
@@ -718,28 +730,16 @@ describe("the purge", () => {
 			instance.restarts = 0;
 			instance.restartWhenIdle = () => void instance.restarts++;
 		});
-		/**
-		 * The alarm, run once by hand. It is set an hour off first, never due now: one due now may fire by itself before
-		 * it is run here, and then runs twice. `before` changes what the alarm is to find in the same step as that, so no
-		 * alarm of the object's own (it sets one a second off while work is in flight) comes between the two.
-		 */
-		const fire = async (before?: (instance: any, state: DurableObjectState) => void) => {
-			await inside(stub, (instance, state) => {
-				before?.(instance, state);
-				return state.storage.setAlarm(Date.now() + 3_600_000);
-			});
-			expect(await runDurableObjectAlarm(stub)).toBe(true);
-		};
 		const due = await inside(stub, (instance) => instance.purgeDue());
 		expect(due).toBeGreaterThan(Date.now() + 11 * 3_600_000);
-		await fire();
+		await fire(stub);
 		expect(await inside(stub, (instance) => instance.restarts)).toBe(0);
 
 		// Half a day, but a client is connected: it looks again in an hour.
 		await inside(stub, (_instance, state) => state.storage.kv.put(PURGE_SINCE_KEY, Date.now() - 13 * 3_600_000));
 		const client = await openClient(stub);
 		await client.next((m) => m.type === "snapshot");
-		await fire();
+		await fire(stub);
 		expect(await inside(stub, (instance) => instance.restarts)).toBe(0);
 		expect(await inside(stub, (instance) => instance.purgeDue())).toBeGreaterThan(Date.now() + 50 * 60_000);
 
@@ -747,7 +747,7 @@ describe("the purge", () => {
 		await inside(stub, (_instance, state) => state.storage.kv.put(PURGE_SINCE_KEY, Date.now() - 23.5 * 3_600_000));
 		expect(await inside(stub, (instance) => instance.purgeDue())).toBeLessThanOrEqual(Date.now() + 30 * 60_000);
 		// ...and restarts with the client connected, once nothing is in flight anywhere.
-		await fire((_instance, state) => {
+		await fire(stub, (_instance, state) => {
 			state.storage.kv.put(PURGE_SINCE_KEY, Date.now() - 25 * 3_600_000);
 			state.storage.kv.delete("purge-checked");
 			state.storage.sql.exec("INSERT INTO submissions (id, conversation_id, request_id, status, record) VALUES (?, 1, NULL, 'queued', '{}')", 999_999);
@@ -755,11 +755,11 @@ describe("the purge", () => {
 		expect(await inside(stub, (instance) => instance.restarts)).toBe(0);
 		// The look just made doesn't put the next off an hour, past the day. (At least once: past the day every alarm
 		// asks, an alarm of the object's own as well as this one, and the object's restart is what ends that.)
-		await fire((_instance, state) => state.storage.sql.exec("DELETE FROM submissions WHERE id = ?", 999_999));
+		await fire(stub, (_instance, state) => state.storage.sql.exec("DELETE FROM submissions WHERE id = ?", 999_999));
 		expect(await inside(stub, (instance) => instance.restarts)).toBeGreaterThanOrEqual(1);
 
 		// Within the day, a client connected holds it back; none, and it restarts.
-		await fire((instance, state) => {
+		await fire(stub, (instance, state) => {
 			state.storage.kv.put(PURGE_SINCE_KEY, Date.now() - 13 * 3_600_000);
 			state.storage.kv.delete("purge-checked");
 			instance.restarts = 0;
@@ -768,7 +768,7 @@ describe("the purge", () => {
 		client.socket.close(1000, "bye");
 		await until(async () => inside(stub, (_instance, state) => state.getWebSockets("client").length === 0), "the client is gone");
 		// The look just made (the client still connected) isn't what holds this one back: only the hour since it would.
-		await fire((_instance, state) => state.storage.kv.delete("purge-checked"));
+		await fire(stub, (_instance, state) => state.storage.kv.delete("purge-checked"));
 		expect(await inside(stub, (instance) => instance.restarts)).toBeGreaterThanOrEqual(1);
 	});
 });

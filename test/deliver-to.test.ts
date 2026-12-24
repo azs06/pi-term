@@ -275,9 +275,9 @@ describe("deliverTo", () => {
 		await inside(stub, async (_instance, state) => {
 			const list = state.storage.kv.get<object[]>(REMINDERS_KEY) ?? [];
 			state.storage.kv.put(REMINDERS_KEY, [...list, { id: "rlate", text: "Too late", at: Date.now() - 1, createdAt: Date.now(), deliverTo: thread }]);
-			await state.storage.setAlarm(Date.now());
+			await state.storage.setAlarm(Date.now() + 3_600_000); // never due now: it could fire by itself first, and still be running below
 		});
-		await runDurableObjectAlarm(stub);
+		expect(await runDurableObjectAlarm(stub)).toBe(true);
 		expect((await entries(stub, undefined, REMINDER_KIND)).map((e) => e.data.text)).toEqual([]);
 		expect((await pushes(stub)).filter((p) => p.title === "Reminder")).toEqual([]);
 
