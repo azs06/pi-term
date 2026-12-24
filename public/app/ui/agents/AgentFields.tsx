@@ -199,7 +199,7 @@ function ModelListField({ sheet }: { sheet: Sheet }) {
 					<small>Its model picker offers only the ones selected here, whatever is turned on in Settings.</small>
 				</>
 			) : (
-				<small>{`Its model picker offers the ${inSettings.length} ${inSettings.length === 1 ? "model" : "models"} turned on in Settings.`}</small>
+				<small>Its model picker offers the models turned on in Settings.</small>
 			)}
 			{errors.pickerModels && (
 				<small className="agent-error" role="alert">
