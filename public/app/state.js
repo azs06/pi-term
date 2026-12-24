@@ -1224,9 +1224,39 @@ const DELIVERY_WORDS = { waiting: "Waiting", started: "Started a run", held: "Wa
  * @param {{ agentName: string, status: string, reason?: string }} delivery
  */
 export function eventDeliveryLine(delivery) {
+	return `${delivery.agentName}: ${eventStatusLine(delivery)}`;
+}
+
+/** The same without the agent's name, for the agent's own page. */
+export function eventStatusLine(delivery) {
 	const words = DELIVERY_WORDS[delivery.status] ?? delivery.status;
 	const reason = delivery.reason && !delivery.reason.startsWith(delivery.agentName) ? `${delivery.reason[0].toUpperCase()}${delivery.reason.slice(1)}` : delivery.reason;
-	return reason ? `${delivery.agentName}: ${words}. ${reason}.` : `${delivery.agentName}: ${words}`;
+	return reason ? `${words}. ${reason}.` : words;
+}
+
+const TRIGGER_TYPE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/**
+ * What is wrong with an agent's triggers as typed, by field (`trigger-0-type`, `trigger-1-note`), before the server is
+ * asked (src/agents/events.ts checkTriggers): none when they can be saved.
+ * @param {readonly { source: string, type: string, note: string }[]} triggers
+ * @param {readonly { id: string }[]} sources
+ * @returns {Record<string, string>}
+ */
+export function triggerErrors(triggers, sources) {
+	/** @type {Record<string, string>} */
+	const errors = {};
+	const seen = new Set();
+	triggers.forEach(({ source, type, note }, index) => {
+		const event = `${source}:${type}`;
+		if (!sources.some((each) => each.id === source)) errors[`trigger-${index}-type`] = "Its source is no longer connected. Pick another, or remove this trigger.";
+		else if (type === "") errors[`trigger-${index}-type`] = "Name the event, as its source sends it.";
+		else if (!TRIGGER_TYPE.test(type)) errors[`trigger-${index}-type`] = "Use lowercase letters, digits and . _ - (at most 64).";
+		else if (seen.has(event)) errors[`trigger-${index}-type`] = "Another trigger is already on this event.";
+		seen.add(event);
+		if (note.trim() === "") errors[`trigger-${index}-note`] = "Say what it should do.";
+	});
+	return errors;
 }
 
 /**
@@ -2021,6 +2051,7 @@ const FIELD_WORDS = {
 	whenMacSleeps: "what it does when the Mac sleeps",
 	shareUserMd: "sharing your preferences",
 	briefFromMain: "Main's brief",
+	triggers: "what wakes it",
 };
 
 /**
@@ -2958,7 +2989,7 @@ export function agentToday(agent) {
 }
 
 /** What counts toward an agent's daily runs, under the limit's field and the day's count. */
-export const AGENT_RUNS_NOTE = "Scheduled checks and requests from Main or other agents count toward this limit. Your direct messages do not.";
+export const AGENT_RUNS_NOTE = "Scheduled checks, events and requests from Main or other agents count toward these. Your own messages don't count as runs.";
 
 /**
  * Where today's autonomous runs went, by who asked ("1 scheduled check · 1 request from Main · 1 from another agent"),

@@ -133,14 +133,14 @@ export function AgentPage() {
 		if (back?.isConnected && lost && !back.closest("[inert]") && back.checkVisibility?.() !== false) back.focus({ preventScroll: true });
 	}, [shown]);
 	// Back at its top: another opening, or the other tab (unless jumping to a specific Configure section, which moves
-	// focus to its heading/legend so keyboard and screen-reader users don't lose their place).
+	// focus to its heading so keyboard and screen-reader users don't lose their place).
 	useLayoutEffect(() => {
 		const id = scrollToSection.current;
 		scrollToSection.current = undefined;
 		if (id) {
 			const targetEl = form.current?.querySelector<HTMLElement>(`#${id}`);
 			if (targetEl) {
-				const heading = targetEl.querySelector<HTMLElement>("h2.agent-section[tabindex], legend.agent-field-label[tabindex]");
+				const heading = targetEl.querySelector<HTMLElement>("h2.agent-section[tabindex]");
 				const focusTarget = heading ?? targetEl;
 				focusTarget.focus?.({ preventScroll: true });
 				const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;

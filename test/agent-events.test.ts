@@ -285,6 +285,48 @@ describe("the events store", () => {
 	});
 });
 
+describe("an agent's triggers, as its settings show them", () => {
+	it("lists only its own events, and the types each source has sent", async () => {
+		const stub = agent("events-view");
+		const { id: sourceId, send } = await source(stub);
+		const manager = await make(stub, "Manager");
+		const other = await make(stub, "Other");
+		await call(stub, `/agents/${manager.id}`, "PATCH", { paused: true });
+		await call(stub, `/agents/${manager.id}/triggers`, "PUT", { triggers: [trigger(sourceId)] });
+		await send(paid);
+		await send({ ...paid, id: "ref_1", type: "customer.refunded" });
+		const mine = (await call(stub, `/agents/${manager.id}/triggers`)).body;
+		expect(mine.types).toEqual({ [sourceId]: expect.arrayContaining(["customer.paid", "customer.refunded"]) });
+		expect(mine.events.map((each: any) => [each.type, each.deliveries.map((d: any) => d.agentName)])).toEqual([["customer.paid", ["Manager"]]]);
+		expect((await call(stub, `/agents/${other.id}/triggers`)).body.events).toEqual([]);
+	});
+
+	it("tests a saved trigger with one run that says nothing happened, and refuses while the agent can't run", async () => {
+		const stub = agent("events-test");
+		const { id: sourceId } = await source(stub);
+		const manager = await make(stub, "Manager");
+		const test = (type = "customer.paid") => call(stub, `/agents/${manager.id}/triggers/test`, "POST", { source: sourceId, type });
+		expect((await test()).status).toBe(404);
+		await call(stub, `/agents/${manager.id}/triggers`, "PUT", { triggers: [trigger(sourceId)] });
+		await call(stub, `/agents/${manager.id}`, "PATCH", { paused: true });
+		const refused = await test();
+		expect([refused.status, refused.body.error]).toEqual([409, "Manager is paused: resume it to test a trigger"]);
+		expect((await call(stub, `/agents/${manager.id}/triggers`)).body.events).toEqual([]);
+
+		await call(stub, `/agents/${manager.id}`, "PATCH", { paused: false });
+		faux.setResponses([fauxAssistantMessage("I would evaluate it.")]);
+		const sent = await test();
+		expect(sent.status).toBe(200);
+		expect(sent.body.events[0].deliveries[0].status).toBe("started");
+		// The source sent nothing: neither a type it is known for, nor its last event.
+		expect(sent.body.types).toEqual({});
+		expect(sent.body.sources.find((each: any) => each.id === sourceId).lastAt).toBeUndefined();
+		await settle(stub);
+		expect(await entries(stub, manager.conversationId)).toContain("Nothing happened at Factory");
+		expect((await call(stub, `/agents/${manager.id}`)).body.today.runs).toBe(1);
+	});
+});
+
 describe("GitHub's news as events", () => {
 	it("wakes an agent with a trigger on a failed check of the agent's own branch", async () => {
 		const stub = agent("events-github");

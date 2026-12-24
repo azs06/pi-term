@@ -132,8 +132,8 @@
 							<label style="display: flex; gap: var(--space-2); align-items: center"><input type="radio" name="r2" disabled /> Cloud</label>
 						</div>
 						<div class="agent-form" style="margin-top: var(--space-4)">
-							<div class="agent-runs-choice"><input type="radio" name="sg-runs" value="day" id="sg-runs-day" checked /><label for="sg-runs-day">Every day</label></div>
-							<div class="agent-runs-choice"><input type="radio" name="sg-runs" value="hours" id="sg-runs-hours" /><label for="sg-runs-hours">Every few hours</label></div>
+							<label class="agent-check"><input type="radio" name="sg-runs" value="day" checked /><span>Every day</span></label>
+							<label class="agent-check"><input type="radio" name="sg-runs" value="hours" /><span>Every few hours</span></label>
 						</div>
 					</div>
 				</div>
@@ -204,6 +204,33 @@
 							</div>
 						</div>
 					</div>
+				</div>
+			</div>
+		</section>
+
+		<section class="sg-section">
+			<h2>Event triggers</h2>
+			<p>What wakes an agent: an event and what to do about it, a row each. A row opens in place to edit it; the page's Save saves it. <span style="font: var(--type-caption)">agents/AgentTriggers.tsx</span></p>
+			<div class="sg-example" data-sg-id="event-triggers">
+				<div class="sg-stage">
+					<div class="page-view agent-page"><form class="agent-form" onsubmit="return false">
+						<ul class="agent-trigger-list">
+							<li class="agent-trigger">
+								<button type="button" class="agent-trigger-head" aria-expanded="false"><svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2.5 10h3l2-5 3 10 2.5-7 1.5 2h3"/></svg><span class="agent-trigger-words"><span>customer.paid <small>Factory</small></span><small class="agent-trigger-note">Evaluate the experiment against its criteria.</small></span><svg class="icon agent-trigger-chev" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+							</li>
+							<li class="agent-trigger" data-open>
+								<button type="button" class="agent-trigger-head" aria-expanded="true"><svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2.5 10h3l2-5 3 10 2.5-7 1.5 2h3"/></svg><span class="agent-trigger-words"><span>customer.refunded <small>Factory</small></span></span><svg class="icon agent-trigger-chev" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg></button>
+								<div class="agent-trigger-body">
+									<div class="agent-trigger-when">
+										<label class="agent-field"><span class="agent-field-label">From</span><select><option>Factory</option></select></label>
+										<label class="agent-field"><span class="agent-field-label">When</span><input type="text" value="customer.refunded" /></label>
+									</div>
+									<label class="agent-field"><span class="agent-field-label">What it should do</span><textarea rows="2">Find out why and tell me.</textarea></label>
+									<div class="agent-trigger-foot"><button type="button" class="ghost">Send test</button><small>Starts one run that says what it would do.</small><button type="button" class="ghost danger">Remove</button></div>
+								</div>
+							</li>
+						</ul>
+					</form></div>
 				</div>
 			</div>
 		</section>

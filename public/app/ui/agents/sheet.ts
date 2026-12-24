@@ -16,6 +16,7 @@ import {
 	agentTextConflict,
 	clampThinkingLevelForModel,
 	rebaseFields,
+	triggerErrors,
 	mainFormFields,
 	mainLabel,
 	mainName,
@@ -30,12 +31,14 @@ import { toast } from "../../lib/toast.ts";
 import type { AgentSheetTarget } from "../../store/app.ts";
 import { goToChat, pickerModel } from "../../store/chat.ts";
 import { current } from "../../store/conversation.ts";
-import { agentsQuery, api, type ApiError, queryClient } from "../../store/queries.ts";
+import { agentsQuery, api, type ApiError, qk, queryClient } from "../../store/queries.ts";
 import { goTo } from "../../store/route.ts";
 import type { Approval, State } from "../../store/types.ts";
+import type { AgentTrigger, TriggersAnswer } from "../settings/types.ts";
 import { type Agent, agentsChanged, dropRecord, grantsKey, putRecord, recordOf, syncAgentSummary, words } from "./agents.ts";
 
-export type Fields = ReturnType<typeof agentFormFields>;
+/** `triggers`: what wakes it, once read (readTriggers): kept apart from its record on the server, one form with it here. */
+export type Fields = ReturnType<typeof agentFormFields> & { triggers?: AgentTrigger[] };
 /** Main's proposal (an `agent` approval card): what it proposes, and the code its card is answered by. */
 export type Proposal = Approval & { code: string; agent?: Partial<Agent> & { brief?: string; connectors?: string[] } };
 export type Grant = { kind: string; label?: string; at?: number };
@@ -72,6 +75,8 @@ export type Sheet = {
 	/** Its record is gone (GET /agents/<id> said 404): deleted, or never there. */
 	gone?: boolean;
 	briefOpen?: boolean;
+	/** Its event triggers as the server has them, with the sources there are and its last events; "failed" when they couldn't be read. */
+	events?: TriggersAnswer | "failed";
 	/** Set when changing the model in the form clamped a previously chosen reasoning level to fit the new model. */
 	clampedThinking?: { from: string; to: string; model: string };
 	/** Stashed provider imageGen value when temporarily switching away to another model provider in the same edit. */
@@ -275,6 +280,7 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 	// section, not "Nothing yet." (which would hide a grant still in force).
 	if (sheet.id !== undefined) queryClient.removeQueries({ queryKey: grantsKey(sheet.id), exact: true });
 	sheetStore.setState({ sheet });
+	if (sheet.id !== undefined) void readTriggers(key, sheet.id);
 	try {
 		if (sheet.mode === "settings" && sheet.id !== undefined) {
 			const id = sheet.id;
@@ -293,6 +299,35 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 		else change(key, { errors: { form: `Couldn't load the agent: ${words(error)}` } });
 	}
 	change(key, { busy: false });
+}
+
+const triggersPath = (id: string, rest = "") => `/agents/${encodeURIComponent(id)}/triggers${rest}`;
+const sameTriggers = (a: Fields | undefined, b: Fields | undefined) => JSON.stringify(a?.triggers) === JSON.stringify(b?.triggers);
+
+/** Its triggers as the server has them now: what they start from, and the fields too unless changed from `since`. */
+function takeTriggers(sheet: Sheet, read: TriggersAnswer, since: Fields | undefined = sheet.pristine): Partial<Sheet> {
+	return {
+		events: read,
+		pristine: { ...(sheet.pristine ?? sheet.fields), triggers: read.triggers },
+		...(sameTriggers(sheet.fields, since) ? { fields: { ...sheet.fields, triggers: read.triggers } } : {}),
+	};
+}
+
+export async function readTriggers(key: number, id: string): Promise<void> {
+	try {
+		const read = await api<TriggersAnswer>(triggersPath(id));
+		// An older server, which doesn't know the route, answers without them: then there is nothing to show.
+		if (Array.isArray(read?.triggers) && Array.isArray(read?.sources)) change(key, (sheet) => takeTriggers(sheet, read));
+	} catch {
+		change(key, { events: "failed" });
+	}
+}
+
+/** "Send test": an event made up for one saved trigger. The answer lists it with what became of it. */
+export async function testTrigger(key: number, id: string, { source, type }: AgentTrigger): Promise<void> {
+	const read = await api<TriggersAnswer>(triggersPath(id, "/test"), { method: "POST", body: JSON.stringify({ source, type }) });
+	change(key, (sheet) => takeTriggers(sheet, read));
+	void queryClient.invalidateQueries({ queryKey: qk.events });
 }
 
 export function closeSheet(): void {
@@ -416,6 +451,11 @@ function saved(key: number, sent: Fields, record: Agent): void {
 		const fresh = fieldsOf({ id: now.id, record });
 		const fields = { ...fresh };
 		for (const field of Object.keys(now.fields) as (keyof Fields)[]) if (JSON.stringify(now.fields[field]) !== JSON.stringify(sent[field])) (fields as Record<string, unknown>)[field] = now.fields[field];
+		// Not in the record: they are saved on their own, before it (submitSheet).
+		if (now.pristine?.triggers) {
+			fresh.triggers = now.pristine.triggers;
+			fields.triggers = now.fields.triggers;
+		}
 		return { busy: false, record, fields, pristine: fresh, theirs: undefined, clampedThinking: undefined, stashedImageGen: undefined, errors: {} };
 	});
 }
@@ -460,19 +500,36 @@ export async function submitSheet(): Promise<void> {
 	if (!sheet || sheet.busy) return;
 	const { key } = sheet;
 	if (sheet.id === MAIN_ID) return await submitMain(sheet);
-	const { errors, body } = agentPayload(sheet.fields);
-	if (!body) {
+	const { errors: wrong, body } = agentPayload(sheet.fields);
+	const triggers = sameTriggers(sheet.fields, sheet.pristine) ? undefined : sheet.fields.triggers;
+	const triggersWrong = triggers === undefined ? {} : triggerErrors(triggers, typeof sheet.events === "object" ? sheet.events.sources : []);
+	const errors = { ...wrong, ...triggersWrong };
+	if (!body || Object.keys(triggersWrong).length > 0) {
 		change(key, { errors, ...(errors.avatar || errors.face ? { picking: true } : {}), ...focusOn("[aria-invalid='true']") });
 		return;
 	}
 	change(key, { errors, busy: true });
 	const settings = sheet.mode === "settings";
+	if (triggers !== undefined && sheet.id !== undefined) {
+		try {
+			const read = await api<TriggersAnswer>(triggersPath(sheet.id), { method: "PUT", body: JSON.stringify({ triggers }) });
+			change(key, (now) => takeTriggers(now, read, sheet.fields));
+			void queryClient.invalidateQueries({ queryKey: qk.events });
+		} catch (error) {
+			if (!isOpen(key)) return toast("error", `Couldn't save what wakes the agent: ${words(error)}`);
+			return void change(key, { busy: false, errors: { triggers: `Couldn't save: ${words(error)}` } });
+		}
+	}
 	// Main's proposal's brief, sent back as Main wrote it: Main's (its card answered or gone, the form a plain create now).
 	if (!settings && sheet.proposalBrief !== undefined && typeof body.brief === "string" && body.brief !== "" && body.brief === sheet.proposalBrief.trim()) body.briefBy = "main";
 	try {
 		// Settings sends only what was changed here (state.js agentChanges): the rest stays as the server has it now.
 		const changes = settings ? agentChanges(sheet.record, body, sheet.pristine) : undefined;
-		if (changes && Object.keys(changes).length === 0) return void saved(key, sheet.fields, sheet.record as Agent);
+		if (changes && Object.keys(changes).length === 0) {
+			saved(key, sheet.fields, sheet.record as Agent);
+			if (triggers !== undefined) toast("success", "Saved.");
+			return;
+		}
 		// Main's proposal is answered by its card's route, which makes the agent with Main's brief (docs/threads.md §18.2).
 		const record = settings
 			? await api<Agent>(`/agents/${encodeURIComponent(sheet.id ?? "")}`, { method: "PATCH", body: JSON.stringify(changes) })
