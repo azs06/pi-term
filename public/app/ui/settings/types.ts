@@ -198,7 +198,8 @@ export type EventDelivery = { agentId: string; agentName: string; status: string
 export type EventRecord = { key: string; source: string; sourceName: string; id: string; type: string; subject?: string; text: string; url?: string; at: number; expiresAt: number; deliveries: EventDelivery[] };
 export type EventsAnswer = { sources: EventSourceView[]; events: EventRecord[]; path: string; added?: { id: string; name: string; secret: string } };
 export type AgentTrigger = { source: string; type: string; note: string };
-export type TriggersAnswer = { triggers: AgentTrigger[]; sources: EventSourceView[] };
+/** `types`: what each source has sent lately, by its id. `events`: the last ones that were for this agent. */
+export type TriggersAnswer = { triggers: AgentTrigger[]; sources: EventSourceView[]; types?: Record<string, string[]>; events?: EventRecord[] };
 export type McpClientAccess = { all: boolean; agents: string[]; main: boolean; can: { message: boolean; pause: boolean; resume: boolean } };
 export type McpClientView = McpClientAccess & { id: string; name: string; createdAt: number; lastAt?: number };
 export type McpAccessAnswer = { clients: McpClientView[]; path: string; added?: { id: string; name: string; token: string } };

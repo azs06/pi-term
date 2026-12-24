@@ -49,10 +49,40 @@
 	gap: var(--space-4);
 	min-width: 0;
 }
-.agent-sec > .agent-section {
+/* What it is told and may do, beside what it runs on; one column where the page is narrower */
+.agent-config {
+	container: agent-config / inline-size;
+	min-width: 0;
+}
+.agent-config-grid,
+.agent-config-col {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	align-content: start;
+	gap: var(--section-gap);
+}
+@container agent-config (min-width: 880px) {
+	.agent-config-grid {
+		grid-template-columns: minmax(0, 1fr) var(--size-360);
+	}
+}
+.agent-sec-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-1) var(--space-3);
+}
+.agent-sec-head > .agent-section {
 	font: var(--type-title-2);
 	letter-spacing: var(--tracking-title);
+}
+.agent-sec-head > :is(small, p) {
 	margin: 0;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.agent-sec-head > p {
+	flex-basis: 100%;
 }
 .agent-field-head {
 	display: flex;
@@ -132,6 +162,7 @@
 	margin: 0;
 }
 .agent-field small,
+.agent-trigger small,
 .agent-limits-note {
 	font: var(--type-small);
 	color: var(--color-text-muted);
@@ -151,10 +182,6 @@
 }
 .agent-form select {
 	background: var(--color-input);
-}
-.agent-sec > .agent-field > :is(input[type="text"], select),
-.agent-runs .agent-field > :is(input[type="text"], select) {
-	max-width: var(--size-420);
 }
 .agent-form textarea {
 	max-height: none;
@@ -247,49 +274,36 @@
 	margin: 0;
 	accent-color: var(--color-text);
 }
+/* A second setting in a card, under a rule: its events after its schedule, its skills after the brief */
+.agent-triggers {
+	gap: var(--space-2);
+	padding-top: var(--space-4);
+	border-top: 1px solid var(--color-border-subtle);
+}
 .agent-runs {
-	margin: 0;
-	padding: 0;
-	border: 0;
 	gap: var(--space-2);
 }
-.agent-runs > legend {
-	padding: 0;
-	margin-bottom: var(--space-1);
-}
-.agent-runs-choice {
+.agent-runs-when {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: var(--space-2) var(--space-2);
-	min-height: var(--control-h-md);
+	gap: var(--space-2);
 	font: var(--type-body);
 }
-.agent-runs-choice input[type="radio"] {
-	flex: none;
-	width: var(--size-18);
-	height: var(--size-18);
-	margin: 0;
-	accent-color: var(--color-text);
-}
-.agent-runs-choice > label {
-	cursor: pointer;
-}
-.agent-form .agent-runs-choice .agent-runs-count {
+.agent-form .agent-runs-when .agent-runs-count {
 	width: var(--size-64);
 }
-.agent-form .agent-runs-choice select {
+.agent-form .agent-runs-when select {
 	width: auto;
 }
-.agent-form .agent-runs-choice .agent-runs-time {
+.agent-form .agent-runs-when .agent-runs-time {
 	width: auto;
-	min-width: 10.5em;
+	min-width: 9.5em;
 }
 .agent-days {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--space-1-5);
-	padding-left: var(--space-6);
 }
 .agent-form .agent-day {
 	width: var(--control-h-md);
@@ -299,31 +313,12 @@
 	justify-content: center;
 }
 .agent-runs .agent-field {
-	margin-top: var(--space-1);
-}
-.agent-runs-summary {
-	display: grid;
-	gap: var(--space-0-5);
-}
-.agent-runs-summary small {
-	font: var(--type-small);
-	color: var(--color-text-muted);
-}
-.agent-daily {
-	margin: 0;
-	padding: 0;
-	border: 0;
-	gap: var(--space-2);
-}
-.agent-daily > legend {
-	padding: 0;
-	margin-bottom: var(--space-1);
+	margin-top: var(--space-2);
 }
 .agent-limit-grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: var(--space-3);
-	max-width: var(--size-420);
 }
 .agent-nolimit {
 	min-height: var(--size-28);
@@ -598,6 +593,7 @@
 }
 .agent-grants {
 	gap: var(--space-2);
+	font: var(--type-body);
 }
 .agent-grant {
 	display: flex;
@@ -1978,24 +1974,141 @@ a.setup-chip:hover {
 	gap: var(--space-1);
 	padding-left: var(--space-6);
 }
-.agent-triggers {
-	display: grid;
-	gap: var(--space-2);
+.agent-triggers > .agent-field-head {
+	align-items: center;
+	justify-content: space-between;
 }
-.agent-trigger {
-	display: grid;
+/* The label's line stays as tall as its words */
+.agent-form .agent-trigger-add {
+	margin-block: calc(-1 * var(--space-2));
+	margin-right: calc(-1 * var(--space-2));
+}
+.agent-trigger-setup {
+	justify-self: start;
+}
+.agent-trigger-starts {
+	margin-top: var(--space-1);
+}
+.agent-form .agent-trigger-starts > .agent-chip {
+	display: inline-flex;
+	align-items: center;
 	gap: var(--space-1-5);
+}
+.agent-trigger-list {
+	margin: var(--space-1) 0 0;
+	padding: 0;
+	list-style: none;
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
+}
+.agent-trigger + .agent-trigger {
+	border-top: 1px solid var(--color-border-subtle);
+}
+.agent-trigger-head {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	width: 100%;
+	min-height: var(--size-52);
+	padding: var(--space-2) var(--space-3);
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--color-text);
+	font: var(--type-label);
+	text-align: left;
+}
+.agent-trigger-head:focus-visible {
+	outline-offset: -2px;
+}
+@media (hover: hover) {
+	.agent-trigger-head:hover {
+		background: var(--color-tint-subtle);
+	}
+}
+.agent-trigger-head > .icon {
+	flex: none;
+	color: var(--color-text-muted);
+}
+.agent-trigger-words {
+	display: grid;
+	flex: 1;
+	gap: var(--space-0-5);
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.agent-trigger-note {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.agent-trigger-chev {
+	transition: rotate var(--duration-base) var(--ease-standard);
+}
+.agent-trigger[data-open] .agent-trigger-chev {
+	rotate: 180deg;
+}
+.agent-trigger-body {
+	display: grid;
+	gap: var(--space-3);
+	padding: var(--space-1) var(--space-3) var(--space-3);
 }
 .agent-trigger-when {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
-	align-items: center;
-	gap: var(--space-2);
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+	gap: var(--space-3);
 }
-.agent-trigger-save {
+.agent-trigger-foot {
 	display: flex;
-	justify-content: flex-end;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2) var(--space-3);
+}
+.agent-trigger-foot > small {
+	flex: 1;
+	min-width: 0;
+}
+.agent-events {
+	display: grid;
 	gap: var(--space-2);
+	margin-top: var(--space-2);
+}
+.agent-events > ul {
+	display: grid;
+	gap: var(--space-3);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.agent-events li {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 0 var(--space-3);
+}
+.agent-event-title {
+	overflow: hidden;
+	font: var(--type-body);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.agent-event-time {
+	align-self: center;
+}
+.agent-event-state {
+	grid-column: 1 / -1;
+}
+@media (max-width: 640px) {
+	.agent-trigger-when {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.agent-trigger-foot > small {
+		flex-basis: 100%;
+		order: 1;
+	}
+	.agent-trigger-foot > .danger {
+		margin-left: auto;
+	}
 }
 
 /* An agent's last week, on its profile (ui/agents/AgentHealth.tsx). */

@@ -149,6 +149,21 @@ export function parseEvent(raw: string, now: number): EventInput {
 	};
 }
 
+const TEST_PREFIX = "test:";
+/** A trigger's last events, as its agent's settings list them. */
+const EVENTS_PER_AGENT = 20;
+
+/** The event "Send test" in an agent's settings makes: it says nothing happened, so its run acts on nothing. */
+export function testEvent(type: string, sourceName: string, now: number): EventInput {
+	return {
+		id: `${TEST_PREFIX}${crypto.randomUUID()}`,
+		type,
+		subject: "Test event",
+		text: `This is a test the user sent from the agent's settings. Nothing happened at ${sourceName}: there is nothing to check or act on. Say in a line or two what you would do if this were real, then stop.`,
+		expiresAt: now + 15 * 60_000,
+	};
+}
+
 /** An agent's triggers as given, or why they can't be kept. `sources`: the ids there are. */
 export function checkTriggers(input: unknown, sources: ReadonlySet<string>): AgentTrigger[] {
 	if (!Array.isArray(input)) throw new EventError("triggers must be a list");
@@ -274,6 +289,27 @@ export class AgentEvents {
 		return Array.from(this.kv.list<EventRecord>({ prefix: EVENT_PREFIX }), ([, record]) => record).sort((a, b) => b.at - a.at);
 	}
 
+	/** The last events that were for this agent, newest first, each with its own delivery only. */
+	listFor(agentId: string): EventRecord[] {
+		return this.list()
+			.flatMap((record) => {
+				const deliveries = record.deliveries.filter((delivery) => delivery.agentId === agentId);
+				return deliveries.length === 0 ? [] : [{ ...record, deliveries }];
+			})
+			.slice(0, EVENTS_PER_AGENT);
+	}
+
+	/** The types each source has sent lately, by its id: what a trigger on it can be offered. Tests aren't sent by it. */
+	typesSeen(): Record<string, string[]> {
+		const seen: Record<string, string[]> = {};
+		for (const { source, type, id } of this.list()) {
+			if (id.startsWith(TEST_PREFIX)) continue;
+			const types = (seen[source] ??= []);
+			if (!types.includes(type)) types.push(type);
+		}
+		return seen;
+	}
+
 	/**
 	 * Take an event in: the record, and whether it is new. One with an id its source sent before is that event again
 	 * (`fresh` false), whatever else the delivery says. `agents`: who it is for, by name.
@@ -301,7 +337,7 @@ export class AgentEvents {
 		this.kv.put(`${EVENT_PREFIX}${key}`, record);
 		this.kv.put(`${SEEN_PREFIX}${key}`, at);
 		const stored = this.source(source.id);
-		if (stored !== undefined) this.kv.put(sourceKey(source.id), { ...stored, lastAt: at });
+		if (stored !== undefined && !input.id.startsWith(TEST_PREFIX)) this.kv.put(sourceKey(source.id), { ...stored, lastAt: at });
 		this.prune();
 		return { record, fresh: true };
 	}

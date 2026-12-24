@@ -141,7 +141,7 @@ import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { draftKey } from "./drafts.ts";
 import { finishTidy, forgetInNotes, NotesHistory, notesNear, type NotesBy, TIDY_PROMPT, TidyError, tidyRequest } from "./agents/notes.ts";
-import { AgentEvents, checkTriggers, eventContent, EventError, type EventInput, EVENT_DEFAULT_MINUTES, EVENT_RETRY_MS, EVENT_TEXT_CHARS, EVENT_TRIES, eventRequestId, forgetInEvents, GITHUB_SOURCE, parseEvent } from "./agents/events.ts";
+import { AgentEvents, checkTriggers, eventContent, EventError, type EventInput, EVENT_DEFAULT_MINUTES, EVENT_RETRY_MS, EVENT_TEXT_CHARS, EVENT_TRIES, eventRequestId, forgetInEvents, GITHUB_SOURCE, testEvent, parseEvent } from "./agents/events.ts";
 import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEALTH_MS } from "./agents/health.ts";
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
@@ -3101,6 +3101,11 @@ export class AgentDO extends DurableObject<Env> {
 			if (notesAt > 0 && (rest.length === notesAt + "/notes".length || rest[notesAt + "/notes".length] === "/")) {
 				return await this.agentNotesRoute(request, decodeURIComponent(rest.slice(1, notesAt)), rest.slice(notesAt + "/notes".length));
 			}
+			if (rest.endsWith("/triggers/test")) {
+				const agentId = decodeURIComponent(rest.slice(1, -"/triggers/test".length));
+				if (request.method !== "POST") return fail("not found", 404);
+				return await this.testTrigger(agentId, (await request.json().catch(() => ({}))) as { source?: unknown; type?: unknown });
+			}
 			if (rest.endsWith("/triggers")) {
 				const agentId = decodeURIComponent(rest.slice(1, -"/triggers".length));
 				if (this.agents.live(agentId) === undefined) return fail("unknown agent", 404);
@@ -3113,7 +3118,7 @@ export class AgentDO extends DurableObject<Env> {
 						throw error;
 					}
 				} else if (request.method !== "GET") return fail("not found", 404);
-				return Response.json({ triggers: this.events.triggers(agentId), sources: this.eventSources() });
+				return Response.json(this.triggersView(agentId));
 			}
 			if (rest.endsWith("/health")) {
 				const record = this.agents.live(decodeURIComponent(rest.slice(1, -"/health".length)));
@@ -3293,6 +3298,38 @@ export class AgentDO extends DurableObject<Env> {
 			if (error instanceof EventError) return { status: error.status, body: { error: error.message } };
 			throw error;
 		}
+	}
+
+	/** An agent's triggers as its settings show them: the sources there are, the types each has sent, and its last events. */
+	private triggersView(agentId: string) {
+		return { triggers: this.events.triggers(agentId), sources: this.eventSources(), types: this.events.typesSeen(), events: this.events.listFor(agentId) };
+	}
+
+	/**
+	 * `POST /agents/<id>/triggers/test {source, type}`: a made-up event for this one agent, through the same delivery as
+	 * a real one, so the user sees its trigger work. Its run counts as any event's does. Refused while the agent is
+	 * paused or over its limit: a test that waited would start a run long after it was asked for.
+	 */
+	private async testTrigger(agentId: string, body: { source?: unknown; type?: unknown }): Promise<Response> {
+		const fail = (error: string, status: number) => Response.json({ error }, { status });
+		const agent = this.agents.live(agentId);
+		if (agent === undefined) return fail("unknown agent", 404);
+		const source = this.eventSources().find((each) => each.id === body.source);
+		const trigger = source === undefined || typeof body.type !== "string" ? undefined : this.events.trigger(agentId, source.id, body.type);
+		if (source === undefined || trigger === undefined) return fail("save the trigger before testing it", 404);
+		const current = this.agentCaps.current(agent);
+		if (current.status === "paused" && current.pausedReason !== "cap") return fail(`${current.name} is paused: resume it to test a trigger`, 409);
+		if (current.status === "paused" || this.agentCaps.today(current).overLimit) return fail(`${current.name} is over today's limit`, 409);
+		try {
+			const { record } = this.events.take(source, testEvent(trigger.type, source.name, Date.now()), [{ id: agent.id, name: agent.name }]);
+			if (record !== undefined) await this.deliverEvent(record.key, agentId);
+		} catch (error) {
+			if (error instanceof EventError) return fail(error.message, error.status);
+			throw error;
+		}
+		const due = this.events.nextDue();
+		if (due !== undefined) await this.alarmBy(due);
+		return Response.json(this.triggersView(agentId));
 	}
 
 	/** An event from a source that was checked (a signature, or pi-term's own): kept once, then tried for each agent with a trigger. */
