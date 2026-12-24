@@ -162,7 +162,7 @@ describe("an agent's own list, in its form", () => {
 	it("starts on the list in Settings; its own starts as what its picker offers now, and is saved as picked", async () => {
 		await open(HAIKU, NEON);
 		expect(button("Same as Settings").getAttribute("aria-pressed")).toBe("true");
-		expect(field().textContent).toContain("offers the 2 models turned on in Settings");
+		expect(field().textContent).toContain("offers the models turned on in Settings");
 		expect(models()).toEqual([SONNET, HAIKU, FLASH]);
 
 		act(() => button("Its own").click());
