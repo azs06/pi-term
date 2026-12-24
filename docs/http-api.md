@@ -9,6 +9,7 @@ This guide summarizes the primary client API. Internal routes are also used by t
 | `GET /context` | The model context of the next request. |
 | `GET /inspect` | Unfinished tasks and submissions. |
 | `POST /configure` `{model?: {provider, modelId}, thinkingLevel?}` | Change the root conversation's model, e.g. `{"provider":"openai","modelId":"gpt-6.1-sol"}`. |
+| `GET /models`; `PATCH /models` `{models: {"<provider>/<modelId>": true \| false}}` | The models this deployment has, `{models: [{value, label, off?, …}]}`; turn some on or off for the pickers ([models](models.md#which-models-the-pickers-offer)). The ones not named stay as they are; at least one stays on. |
 | `GET /conversations?limit=&cursor=`; `GET /conversations?q=` | The threads, pinned first then most recent, `{conversations: [{id, kind, title, model, thinkingLevel, updatedAt, pinned, busy}], next?}`; with `q`, matches in their words `{results: [{conversationId, title, entryId, snippet, at}]}`. |
 | `POST /conversations` `{kind: "thread", model?, thinkingLevel?}` | Start a thread (on the main chat's model unless given). Returns it. |
 | `PATCH /conversations/<id>` `{title?, pinned?}`; `DELETE /conversations/<id>` | Rename or pin a thread; delete one (hidden at once, purged later). |
