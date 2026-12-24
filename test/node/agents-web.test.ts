@@ -141,7 +141,7 @@ describe("an agent's bar and composer", () => {
 		// A server that sends no breakdown yet: nothing is said.
 		expect(agentRunsBreakdown(agent("a", { today: day(0.1, 1, false) }), now)).toEqual({ sources: "", left: "", reset: "" });
 		expect(agentRunsBreakdown(undefined, now)).toEqual({ sources: "", left: "", reset: "" });
-		expect(AGENT_RUNS_NOTE).toBe("Scheduled checks and requests from Main or other agents count toward this limit. Your direct messages do not.");
+		expect(AGENT_RUNS_NOTE).toBe("Scheduled checks, events and requests from Main or other agents count toward these. Your own messages don't count as runs.");
 	});
 
 	it("tells the user which daily limit an agent reached, or paused, and clears once raised", () => {

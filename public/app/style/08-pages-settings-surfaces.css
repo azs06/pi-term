@@ -105,6 +105,7 @@
 	gap: var(--section-gap);
 }
 .agent-sec {
+	scroll-margin-top: var(--space-5);
 	padding: var(--card-pad-y) var(--card-pad-x);
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-subtle);
@@ -1461,7 +1462,7 @@
 .agent-form input[type="time"],
 .agent-form textarea,
 .agent-form select {
-	background: var(--color-fill);
+	background: var(--color-input);
 	border: 1px solid var(--color-border-strong);
 	transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
 }
@@ -1481,16 +1482,10 @@
 	border-color: var(--color-focus);
 }
 
-.agent-sec,
-#agent-sec-schedule {
-	scroll-margin-top: var(--space-5);
-}
-.agent-sec > .agent-section[tabindex="-1"]:focus:not(:focus-visible),
-#agent-sec-schedule > legend[tabindex="-1"]:focus:not(:focus-visible) {
+.agent-section[tabindex="-1"]:focus:not(:focus-visible) {
 	outline: none;
 }
-.agent-sec > .agent-section[tabindex="-1"]:focus-visible,
-#agent-sec-schedule > legend[tabindex="-1"]:focus-visible {
+.agent-section[tabindex="-1"]:focus-visible {
 	outline: var(--focus-ring-width) solid var(--color-focus);
 	outline-offset: var(--space-1);
 	border-radius: var(--radius-xs);
@@ -1574,7 +1569,7 @@
 	margin: 0;
 	width: 100%;
 	padding: var(--space-1-5) var(--space-2);
-	background: var(--color-fill);
+	background: var(--color-input);
 	border-color: var(--color-border-strong);
 }
 @media (hover: hover) {
@@ -1825,12 +1820,12 @@
 	border-color: var(--color-accent-border);
 	color: var(--color-accent);
 }
+/* Up to seven levels: in rows of three, all in sight, rather than scrolled sideways */
 .agent-reasoning {
-	scrollbar-width: none;
-	overflow-x: auto;
-}
-.agent-reasoning > button {
-	flex: none;
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	width: 100%;
+	max-width: var(--size-360);
 }
 .agent-glance-chev {
 	flex: none;

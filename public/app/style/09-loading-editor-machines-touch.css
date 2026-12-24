@@ -251,8 +251,21 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 		background-color var(--duration-fast) var(--ease-standard),
 		box-shadow var(--duration-base) var(--ease-standard);
 }
+/* In a card among other fields it is a field too: a field's ground, one quiet toolbar, and no foot */
 .agent-form .md-editor {
-	background: var(--color-fill);
+	border-color: var(--color-border);
+	background: var(--color-input);
+	box-shadow: none;
+}
+.agent-form .md-editor:focus-within {
+	border-color: var(--color-focus);
+}
+.agent-form .md-editor-bar {
+	padding: var(--space-1-5) var(--space-2);
+	background: transparent;
+}
+.agent-form .md-editor-foot {
+	display: none;
 }
 @media (hover: hover) {
 	.md-editor:hover:not([data-disabled]) {

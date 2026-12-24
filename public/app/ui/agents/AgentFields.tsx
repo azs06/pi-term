@@ -241,48 +241,28 @@ function LimitField({ sheet, label, field, noField, placeholder, inputMode }: { 
 }
 
 /**
- * `meta` and `action` sit on its label's line (who set the brief, Ask Main), `before` between that line and the box
- * (text written meanwhile on the server).
+ * A Markdown field under its section's heading, which names it (`label` is the same words for a screen reader).
+ * `before`: text written meanwhile on the server. `preview`: opens as it reads, a tap on the pencil from editing.
  */
-function LongText({ sheet, field, label, limit, rows, placeholder, hint, meta, action, before }: { sheet: Sheet; field: "purpose" | "brief" | "notes"; label: string; limit: number; rows: number; placeholder?: string; hint?: ReactNode; meta?: ReactNode; action?: ReactNode; before?: ReactNode }) {
+function LongText({ sheet, field, label, limit, rows, placeholder, before, preview = false }: { sheet: Sheet; field: "brief" | "notes"; label: string; limit: number; rows: number; placeholder?: string; before?: ReactNode; preview?: boolean }) {
 	const value = String(sheet.fields[field] ?? "");
 	const error = sheet.errors[field];
 	const count = textCount(value, limit);
-	const id = `agent-${field}`;
 	return (
 		<div className="agent-field">
-			<div className="agent-field-head">
-				<label className="agent-field-label" htmlFor={id}>
-					{label}
-				</label>
-				{meta && <small>{meta}</small>}
-				{action}
-			</div>
-			{hint && <small>{hint}</small>}
 			{before}
-			{field === "purpose" ? (
-				<textarea
-					id={id}
-					className="agent-long"
-					data-field={field}
-					rows={rows}
-					placeholder={placeholder}
-					value={value}
-					aria-invalid={error ? "true" : undefined}
-					onChange={(event) => setField(sheet.key, field, event.target.value)}
-				/>
-			) : (
-				<MarkdownEditor
-					id={id}
-					className="agent-long"
-					data-field={field}
-					rows={rows}
-					placeholder={placeholder}
-					value={value}
-					aria-invalid={error ? "true" : undefined}
-					onChange={(event) => setField(sheet.key, field, event.target.value)}
-				/>
-			)}
+			<MarkdownEditor
+				id={`agent-${field}`}
+				className="agent-long"
+				data-field={field}
+				aria-label={label}
+				rows={rows}
+				placeholder={placeholder}
+				initialMode={preview ? "preview" : "write"}
+				value={value}
+				aria-invalid={error ? "true" : undefined}
+				onChange={(event) => setField(sheet.key, field, event.target.value)}
+			/>
 			{error && (
 				<small className="agent-error" role="alert">
 					{error}
@@ -299,31 +279,35 @@ function LongText({ sheet, field, label, limit, rows, placeholder, hint, meta, a
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-/** "When it runs": `schedule: null` (the default) runs it only when messaged. */
+const RUNS: [value: string, label: string][] = [
+	["message", "Manual"],
+	["every", "Interval"],
+	["daily", "Daily"],
+];
+
+/** Its schedule: `schedule: null` (the default) runs it only when messaged. Only the chosen kind's fields are drawn. */
 function RunsField({ sheet }: { sheet: Sheet }) {
 	const { fields, errors, key } = sheet;
-	const off = (value: string) => fields.runs !== value;
-	const choice = (value: string, label: string, extra?: ReactNode) => (
-		<div className="agent-runs-choice">
-			<input type="radio" name="agent-runs" value={value} id={`agent-runs-${value}`} checked={fields.runs === value} onChange={() => setField(key, "runs", value)} />
-			<label htmlFor={`agent-runs-${value}`}>{label}</label>
-			{extra}
-		</div>
-	);
 	// An integration's watch has no text to show: the field stays empty, says what it watches, and keeps it unless filled.
 	const plugin = fields.watchPlugin;
 	const help = plugin ? `Watches ${plugin.plugin} (${plugin.watch}). Enter a URL or API path to replace it.` : "URL or GitHub API path. Minimum interval: 15 min with a watch, 1 hr without.";
 	return (
-		<fieldset id="agent-sec-schedule" className="agent-field agent-runs">
-			<legend className="agent-field-label" tabIndex={-1}>
+		<div className="agent-field agent-runs">
+			<span id={`agent-runs-label-${key}`} className="agent-field-label">
 				Schedule
-			</legend>
-			{choice("message", "Manual only")}
-			{choice(
-				"every",
-				"Every",
-				<>
-					<TextInput sheet={sheet} field="everyCount" inputMode="numeric" maxLength={5} disabled={off("every")} className="agent-runs-count" aria-label="How often" />
+			</span>
+			<div className="segmented" role="group" aria-labelledby={`agent-runs-label-${key}`}>
+				{RUNS.map(([value, label]) => (
+					<button key={value} type="button" aria-pressed={fields.runs === value} onClick={() => setField(key, "runs", value)}>
+						{label}
+					</button>
+				))}
+			</div>
+			{fields.runs === "message" && <small>Runs when you or another agent messages it.</small>}
+			{fields.runs === "every" && (
+				<div className="agent-runs-when">
+					<span>Every</span>
+					<TextInput sheet={sheet} field="everyCount" invalid={Boolean(errors.schedule)} inputMode="numeric" maxLength={5} className="agent-runs-count" aria-label="How often" />
 					<Select
 						sheet={sheet}
 						field="everyUnit"
@@ -331,26 +315,28 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 							["hours", "hours"],
 							["minutes", "minutes"],
 						]}
-						disabled={off("every")}
 						aria-label="Hours or minutes"
 					/>
-				</>,
+				</div>
 			)}
-			{choice("daily", "Every day at", <TextInput sheet={sheet} field="dailyAt" type="time" disabled={off("daily")} className="agent-runs-time" aria-label="Time of day" />)}
 			{fields.runs === "daily" && (
-				<div className="agent-days" role="group" aria-label="Days">
-					{DAY_LETTERS.map((letter, day) => (
-						<button
-							key={day}
-							type="button"
-							className="agent-chip agent-day"
-							aria-label={DAY_NAMES[day]}
-							aria-pressed={fields.days.includes(day)}
-							onClick={() => setField(key, "days", fields.days.includes(day) ? fields.days.filter((each: number) => each !== day) : [...fields.days, day].sort((a, b) => a - b))}
-						>
-							{letter}
-						</button>
-					))}
+				<div className="agent-runs-when">
+					<span>At</span>
+					<TextInput sheet={sheet} field="dailyAt" type="time" invalid={Boolean(errors.schedule)} className="agent-runs-time" aria-label="Time of day" />
+					<div className="agent-days" role="group" aria-label="Days">
+						{DAY_LETTERS.map((letter, day) => (
+							<button
+								key={day}
+								type="button"
+								className="agent-chip agent-day"
+								aria-label={DAY_NAMES[day]}
+								aria-pressed={fields.days.includes(day)}
+								onClick={() => setField(key, "days", fields.days.includes(day) ? fields.days.filter((each: number) => each !== day) : [...fields.days, day].sort((a, b) => a - b))}
+							>
+								{letter}
+							</button>
+						))}
+					</div>
 				</div>
 			)}
 			{errors.schedule && (
@@ -364,17 +350,23 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 					<TextInput sheet={sheet} field="watch" invalid={Boolean(errors.gate)} placeholder="https://… or /repos/o/r/issues" autoComplete="off" inputMode="url" spellCheck={false} />
 				</Field>
 			)}
-		</fieldset>
+		</div>
 	);
 }
 
 
-function Section({ id, title, className, children }: { id?: string; title: string; className?: string; children: ReactNode }) {
+/** `meta` and `action` sit on its heading's line (who set the brief, Ask Main), `hint` under it. */
+function Section({ id, title, meta, action, hint, children }: { id?: string; title: string; meta?: ReactNode; action?: ReactNode; hint?: ReactNode; children: ReactNode }) {
 	return (
-		<section id={id} className={className ? `agent-sec ${className}` : "agent-sec"}>
-			<h2 className="agent-section" tabIndex={-1}>
-				{title}
-			</h2>
+		<section id={id} className="agent-sec">
+			<div className="agent-sec-head">
+				<h2 className="agent-section" tabIndex={-1}>
+					{title}
+				</h2>
+				{meta && <small>{meta}</small>}
+				{action}
+				{hint && <p>{hint}</p>}
+			</div>
 			{children}
 		</section>
 	);
@@ -464,6 +456,7 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 	const runPct = hasRunLimit ? (maxRuns > 0 ? Math.min(100, Math.round((ranCount / maxRuns) * 100)) : 100) : 0;
 	const usePips = hasRunLimit && maxRuns > 0 && maxRuns <= 12;
 	const showRunBar = hasRunLimit && (maxRuns > 12 || maxRuns === 0);
+	const wakes = sheet.pristine?.triggers?.length ?? 0;
 
 	return (
 		<div className="agent-group">
@@ -528,8 +521,9 @@ function TodaySection({ sheet, onEditSchedule }: { sheet: Sheet; onEditSchedule?
 						)}
 					</div>
 					<div className="agent-metric-schedule">{runs.text}</div>
-					{(runs.next || runs.last) && (
+					{(runs.next || runs.last || wakes > 0) && (
 						<div className="agent-metric-foot">
+							{wakes > 0 && <div>{`Also wakes on ${wakes} ${wakes === 1 ? "event" : "events"}`}</div>}
 							{runs.next && <div>{runs.next}</div>}
 							{runs.last && <div>{runs.last}</div>}
 						</div>
@@ -670,22 +664,34 @@ function SheetMarkdown({ text, open, toggle }: { text: string; open: boolean | u
 	);
 }
 
-function BriefField({ sheet }: { sheet: Sheet }) {
+/** Its brief, with what else it is told: the user's USER.md, and its skills. */
+function BriefSection({ sheet }: { sheet: Sheet }) {
 	const { fields, key, record } = sheet;
 	const main = useMainName();
 	const [asking, setAsking] = useState(false);
+	const rest = (
+		<>
+			<label className="setting agent-share">
+				<span className="setting-text">
+					<span>Share USER.md</span>
+					<small>What you've told PiTerm about yourself and how you like things done.</small>
+				</span>
+				<input type="checkbox" className="switch" role="switch" checked={Boolean(fields.shareUserMd)} onChange={(event) => setField(key, "shareUserMd", event.target.checked)} />
+			</label>
+			<SkillsField sheet={sheet} />
+		</>
+	);
 	if (record?.fixedBrief)
 		return (
-			<div className="agent-field">
-				<span className="agent-field-label">Brief</span>
-				<small>Managed by PiTerm for this integration (read-only).</small>
-				<SheetMarkdown text={record.fixedBrief} open={sheet.briefOpen} toggle={() => change(key, (s) => ({ briefOpen: !s.briefOpen }))} />
-			</div>
+			<Section id="agent-sec-knows" title="Brief" hint="PiTerm wrote this one for the integration, so it can't be edited.">
+				<div className="agent-field">
+					<SheetMarkdown text={record.fixedBrief} open={sheet.briefOpen} toggle={() => change(key, (s) => ({ briefOpen: !s.briefOpen }))} />
+				</div>
+				{rest}
+			</Section>
 		);
-	if (fields.brief === undefined) return null;
 	const fresh = fields.briefFromMain !== undefined;
-	const settings = sheet.mode === "settings";
-	const head = settings && record ? agentBriefHead(record) : undefined;
+	const head = sheet.mode === "settings" && record ? agentBriefHead(record) : undefined;
 	const ask = async () => {
 		setAsking(true);
 		try {
@@ -696,35 +702,40 @@ function BriefField({ sheet }: { sheet: Sheet }) {
 			setAsking(false);
 		}
 	};
-	const hint = sheet.proposal ? `${main}'s proposed brief. Edit before creating if needed.` : fresh ? undefined : `Included on every turn (Markdown). Write your own or ask ${main}.`;
 	return (
-		<>
-			<LongText
-				sheet={sheet}
-				field="brief"
-				label="Brief"
-				limit={AGENT_LIMITS.brief}
-				rows={fresh ? 3 : 5}
-				placeholder={fresh ? `Instructions in Markdown, or ask ${main} to draft it.` : head?.asked ? `${main} is writing it…` : undefined}
-				hint={hint}
-				meta={head?.line}
-				action={
-					head && (
-						<button type="button" className="link-button agent-field-action" disabled={sheet.busy || head.asked || asking} onClick={() => void ask()}>
-							{head.asked ? `Asked ${main}…` : record?.brief ? `Ask ${main} to rewrite` : `Ask ${main} for one`}
-						</button>
-					)
-				}
-				before={sheet.theirs?.brief !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.brief || "(It was cleared.)"}</span>}
-			/>
+		<Section
+			id="agent-sec-knows"
+			title="Brief"
+			meta={head?.line}
+			action={
+				head && (
+					<button type="button" className="link-button agent-field-action" disabled={sheet.busy || head.asked || asking} onClick={() => void ask()}>
+						{head.asked ? `Asked ${main}…` : record?.brief ? `Ask ${main} to rewrite` : `Ask ${main} for one`}
+					</button>
+				)
+			}
+			hint={sheet.proposal ? `${main} proposed this. Edit it before creating the agent if you like.` : "What it should do and how. It reads this at the start of every turn."}
+		>
+			{fields.brief !== undefined && (
+				<LongText
+					sheet={sheet}
+					field="brief"
+					label="Brief"
+					limit={AGENT_LIMITS.brief}
+					rows={fresh ? 3 : 5}
+					placeholder={fresh ? `Write its instructions, or let ${main} draft them.` : head?.asked ? `${main} is writing it…` : undefined}
+					before={sheet.theirs?.brief !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.brief || "(It was cleared.)"}</span>}
+				/>
+			)}
 			{/* The New agent form: Main is asked for a brief once the agent is made (docs/threads.md §18.4) only when this is ticked and none is typed. */}
-			{fresh && fields.brief.trim() === "" && (
+			{fresh && fields.brief?.trim() === "" && (
 				<label className="agent-check">
 					<input type="checkbox" checked={fields.briefFromMain === true} onChange={(event) => setField(key, "briefFromMain", event.target.checked)} />
 					<span>{`Have ${main} draft an initial brief`}</span>
 				</label>
 			)}
-		</>
+			{rest}
+		</Section>
 	);
 }
 
@@ -833,80 +844,93 @@ function SkillsField({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-function KnowsSection({ sheet }: { sheet: Sheet }) {
-	const { fields, key } = sheet;
+/** The agent's own notes (settings only): they open as they read, since the agent writes them and the user mostly looks. */
+function NotesSection({ sheet }: { sheet: Sheet }) {
+	if (sheet.fields.notes === undefined) return null;
 	return (
-		<Section id="agent-sec-knows" title="Knowledge & brief">
-			<BriefField sheet={sheet} />
-			{fields.notes !== undefined && (
-				<LongText
-					sheet={sheet}
-					field="notes"
-					label="Agent notes"
-					limit={AGENT_LIMITS.notes}
-					rows={4}
-					hint="Notes the agent keeps as it works. Edit or clear anything outdated."
-					placeholder="None yet."
-					before={sheet.theirs?.notes !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.notes || "(It cleared them.)"}</span>}
-				/>
-			)}
-			{fields.notes !== undefined && sheet.mode === "settings" && <AgentNotesUpkeep sheet={sheet} />}
-			<label className="setting agent-share">
-				<span className="setting-text">
-					<span>Share USER.md</span>
-					<small>Include your USER.md instructions with this agent's brief.</small>
-				</span>
-				<input type="checkbox" className="switch" role="switch" checked={Boolean(fields.shareUserMd)} onChange={(event) => setField(key, "shareUserMd", event.target.checked)} />
-			</label>
-			<SkillsField sheet={sheet} />
+		<Section title="Notes" hint="What it has learned and wants to remember. It keeps these itself; correct anything that's wrong.">
+			<LongText
+				key={sheet.record?.notes === undefined ? "unread" : "read"}
+				sheet={sheet}
+				field="notes"
+				label="Notes"
+				limit={AGENT_LIMITS.notes}
+				rows={4}
+				placeholder="None yet."
+				preview={Boolean(sheet.record?.notes?.trim())}
+				before={sheet.theirs?.notes !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.notes || "(It cleared them.)"}</span>}
+			/>
+			{sheet.mode === "settings" && <AgentNotesUpkeep sheet={sheet} />}
 		</Section>
 	);
 }
 
-function RunsSection({ sheet }: { sheet: Sheet }) {
-	const { fields, errors, key } = sheet;
-	const settings = sheet.mode === "settings";
+function WhenSection({ sheet }: { sheet: Sheet }) {
+	return (
+		<Section id="agent-sec-schedule" title="When it runs">
+			<RunsField sheet={sheet} />
+			{sheet.mode === "settings" && sheet.id !== undefined && <AgentTriggers sheet={sheet} id={sheet.id} />}
+		</Section>
+	);
+}
+
+function ModelSection({ sheet }: { sheet: Sheet }) {
+	const { fields, errors } = sheet;
 	// The open page's models follow the Mac's sign-ins as they change (a runners update), as the top bar's picker does.
 	const choices = useConv((c) => c.choices);
 	const several = useConv((c) => severalMachines(c.runners));
 	return (
-		<Section id="agent-sec-runs" title="Model & schedule">
-			<Field label="Model" error={errors.model} hint={settings ? "Synced with the model picker in chat." : undefined}>
+		<Section id="agent-sec-runs" title="Model">
+			<Field label="Model" error={errors.model} hint={sheet.mode === "settings" ? "The same one its chat's picker sets." : undefined}>
 				<Select sheet={sheet} field="model" invalid={Boolean(errors.model)} options={agentModels(choices, fields.model, sheet.record, fields.pickerModels)} />
 			</Field>
 			<ReasoningField sheet={sheet} />
 			<ImageGenField sheet={sheet} />
+			<Field label={several ? "While your machines sleep" : "While your Mac sleeps"} error={errors.whenMacSleeps} hint={several ? "For models that run through one of your machines." : "For models that run through your Mac."}>
+				<Select
+					sheet={sheet}
+					field="whenMacSleeps"
+					invalid={Boolean(errors.whenMacSleeps)}
+					options={[
+						["fallback", "Use a paid model"],
+						["wait", several ? "Wait for one to wake" : "Wait for it to wake"],
+					]}
+				/>
+			</Field>
 			<ModelListField sheet={sheet} />
-			<RunsField sheet={sheet} />
-			<fieldset className="agent-field agent-daily">
-				<legend className="agent-field-label">Daily limits</legend>
-				<div className="agent-limit-grid">
-					<LimitField sheet={sheet} label="Daily spend" field="dailyUsd" noField="noDailyLimit" placeholder="$0.50" inputMode="decimal" />
-					<LimitField sheet={sheet} label="Daily runs" field="runsPerDay" noField="noRunLimit" placeholder="24" inputMode="numeric" />
-				</div>
-				<small className="agent-limits-note">{AGENT_RUNS_NOTE}</small>
-			</fieldset>
-			<fieldset className="agent-field agent-runs">
-				<legend className="agent-field-label">Offline fallback</legend>
-				{(
-					[
-						["fallback", "Use paid model"],
-						["wait", several ? "Wait for a machine to wake" : "Wait for Mac to wake"],
-					] as const
-				).map(([value, label]) => (
-					<div key={value} className="agent-runs-choice">
-						<input type="radio" name="agent-sleeps" value={value} id={`agent-sleeps-${value}`} checked={fields.whenMacSleeps === value} onChange={() => setField(key, "whenMacSleeps", value)} />
-						<label htmlFor={`agent-sleeps-${value}`}>{label}</label>
-					</div>
-				))}
-				{errors.whenMacSleeps && (
-					<small className="agent-error" role="alert">
-						{errors.whenMacSleeps}
-					</small>
-				)}
-			</fieldset>
-			{settings && sheet.id !== undefined && <AgentTriggers id={sheet.id} />}
 		</Section>
+	);
+}
+
+function LimitsSection({ sheet }: { sheet: Sheet }) {
+	return (
+		<Section title="Daily limits">
+			<div className="agent-limit-grid">
+				<LimitField sheet={sheet} label="Spend" field="dailyUsd" noField="noDailyLimit" placeholder="$0.50" inputMode="decimal" />
+				<LimitField sheet={sheet} label="Runs" field="runsPerDay" noField="noRunLimit" placeholder="24" inputMode="numeric" />
+			</div>
+			<small className="agent-limits-note">{AGENT_RUNS_NOTE}</small>
+		</Section>
+	);
+}
+
+/** What it is told and may do, beside what it runs on: two columns where there is room, else one after the other. */
+function Sections({ sheet }: { sheet: Sheet }) {
+	return (
+		<div className="agent-config">
+			<div className="agent-config-grid">
+				<div className="agent-config-col">
+					<BriefSection sheet={sheet} />
+					<NotesSection sheet={sheet} />
+					<WhenSection sheet={sheet} />
+					<MayDoSection sheet={sheet} />
+				</div>
+				<div className="agent-config-col">
+					<ModelSection sheet={sheet} />
+					<LimitsSection sheet={sheet} />
+				</div>
+			</div>
+		</div>
 	);
 }
 
@@ -1036,9 +1060,7 @@ export function ProfileTab({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenCon
 export function ConfigureTab({ sheet }: { sheet: Sheet }) {
 	return (
 		<>
-			<KnowsSection sheet={sheet} />
-			<RunsSection sheet={sheet} />
-			<MayDoSection sheet={sheet} />
+			<Sections sheet={sheet} />
 			<FormError sheet={sheet} />
 		</>
 	);
@@ -1049,9 +1071,7 @@ export function NewAgentForm({ sheet, foot, onCancel }: { sheet: Sheet; foot: bo
 	return (
 		<>
 			<HeroIdentitySection sheet={sheet} />
-			<KnowsSection sheet={sheet} />
-			<RunsSection sheet={sheet} />
-			<MayDoSection sheet={sheet} />
+			<Sections sheet={sheet} />
 			<FormError sheet={sheet} />
 			{foot && (
 				<div className="agent-actions">
