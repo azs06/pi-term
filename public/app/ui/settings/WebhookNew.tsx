@@ -67,12 +67,14 @@ export function WebhookUrl({ added }: { added: AddedWebhook }) {
 			<p>{`Paste this URL into ${added.name}. Anyone who has it can send to it, so keep it private. It isn't shown again, but you can make a new one.`}</p>
 			<CopyRow label="URL" value={url} />
 			<CopyRow label="Try it" value={`curl -X POST ${url} -H 'content-type: application/json' -d '{"event":"test"}'`} />
-			<details className="connector-tools webhook-signed">
-				<summary>For your own code: sign each request instead</summary>
-				<CopyRow label="Signed URL" value={signed} />
-				<CopyRow label="Secret" value={added.secret} />
-				<p>{EVENT_SIGNING_NOTE}</p>
-			</details>
+			{added.secret && (
+				<details className="connector-tools webhook-signed">
+					<summary>For your own code: sign each request instead</summary>
+					<CopyRow label="Signed URL" value={signed} />
+					<CopyRow label="Secret" value={added.secret} />
+					<p>{EVENT_SIGNING_NOTE}</p>
+				</details>
+			)}
 		</>
 	);
 }

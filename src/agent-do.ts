@@ -3265,7 +3265,8 @@ export class AgentDO extends DurableObject<Env> {
 			if (renew !== undefined && request.method === "POST") {
 				const source = this.events.renewUrl(decodeURIComponent(renew));
 				if (source === undefined) return Response.json({ error: "unknown webhook" }, { status: 404 });
-				return Response.json({ ...view(), added: { id: source.id, name: source.name, secret: source.secret, urlKey: source.urlKey } });
+				// Not its secret, which is as it was and was shown when it was made.
+				return Response.json({ ...view(), added: { id: source.id, name: source.name, urlKey: source.urlKey } });
 			}
 			if (rest.startsWith("/sources/") && request.method === "DELETE") {
 				const id = decodeURIComponent(rest.slice("/sources/".length));

@@ -252,18 +252,24 @@ function LongText({ sheet, field, label, limit, rows, placeholder, before, previ
 	const [open, setOpen] = useState<"write" | "preview">();
 	const long = sheet.mode === "settings" && agentTextFolds(value);
 	// A refused one opens, so Save can put focus on what is wrong; one typed in never folds under the caret.
+	const box = useRef<HTMLDivElement>(null);
+	/** Opened or folded by a press, whose button goes: focus moves to what took its place. */
+	const show = (next: "write" | "preview" | undefined) => {
+		setOpen(next);
+		requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(next === "write" ? "textarea" : next === "preview" ? '[role="tab"][aria-selected="true"]' : ".agent-fold-actions button")?.focus({ preventScroll: next !== undefined }));
+	};
 	const folded = long && open === undefined && !error && !before && value === String(sheet.pristine?.[field] ?? "");
 	return (
-		<div className="agent-field">
+		<div className="agent-field" ref={box}>
 			{before}
 			{folded ? (
 				<div className="agent-fold">
 					<div className="agent-fold-text body agent-markdown" inert dangerouslySetInnerHTML={{ __html: notesMarkdown(value) }} />
 					<div className="agent-fold-actions">
-						<button type="button" className="link-button" aria-expanded={false} aria-label={`Show all of ${label.toLowerCase()}`} onClick={() => setOpen("preview")}>
+						<button type="button" className="link-button" aria-expanded={false} aria-label={`Show all of ${label.toLowerCase()}`} onClick={() => show("preview")}>
 							Show all
 						</button>
-						<button type="button" className="link-button" aria-label={`Edit ${label.toLowerCase()}`} onClick={() => setOpen("write")}>
+						<button type="button" className="link-button" aria-label={`Edit ${label.toLowerCase()}`} onClick={() => show("write")}>
 							Edit
 						</button>
 					</div>
@@ -296,7 +302,7 @@ function LongText({ sheet, field, label, limit, rows, placeholder, before, previ
 				</small>
 			)}
 			{long && open !== undefined && value === String(sheet.pristine?.[field] ?? "") && (
-				<button type="button" className="link-button agent-text-more" aria-expanded={true} aria-label={`Show less of ${label.toLowerCase()}`} onClick={() => setOpen(undefined)}>
+				<button type="button" className="link-button agent-text-more" aria-expanded={true} aria-label={`Show less of ${label.toLowerCase()}`} onClick={() => show(undefined)}>
 					Show less
 				</button>
 			)}
@@ -380,7 +386,8 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 								checked={watching}
 								onChange={(event) => {
 									setWatching(event.target.checked);
-									if (!event.target.checked) setField(key, "watch", "");
+									// What was wrong with it goes with it.
+									if (!event.target.checked) change(key, ({ fields: now, errors: { gate: _gate, ...others } }) => ({ fields: { ...now, watch: "" }, errors: others }));
 								}}
 							/>
 							<span>Only when a page has changed</span>

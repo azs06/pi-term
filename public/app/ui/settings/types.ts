@@ -197,8 +197,8 @@ export type EventSourceView = { id: string; name: string; createdAt: number; las
 export type EventDelivery = { agentId: string; agentName: string; status: string; reason?: string; tries: number; updatedAt: number };
 export type EventRecord = { key: string; source: string; sourceName: string; id: string; type: string; subject?: string; text: string; url?: string; at: number; expiresAt: number; deliveries: EventDelivery[] };
 export type EventsAnswer = { sources: EventSourceView[]; events: EventRecord[]; path: string; added?: Omit<AddedWebhook, "path"> };
-/** A webhook as it is made, or given another URL: what its URL ends in, and the secret for one that signs. `path`: what its URL starts with. */
-export type AddedWebhook = { id: string; name: string; secret: string; urlKey: string; path: string };
+/** A webhook as it is made, or given another URL: what its URL ends in, and as it is made the secret for one that signs. `path`: what its URL starts with. */
+export type AddedWebhook = { id: string; name: string; secret?: string; urlKey: string; path: string };
 export type AgentTrigger = { source: string; type: string; note: string };
 /** `types`: what each source has sent lately, by its id. `events`: the last ones that were for this agent. */
 export type TriggersAnswer = { triggers: AgentTrigger[]; sources: EventSourceView[]; types?: Record<string, string[]>; events?: EventRecord[] };

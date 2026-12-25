@@ -206,6 +206,21 @@ describe("an agent's event triggers, on its page", () => {
 		expect(brief().querySelector("textarea")).toBeTruthy();
 	});
 
+	it("unticks a watch that was refused, with what was wrong", async () => {
+		await show();
+		act(() => {
+			setField(sheet().key, "runs", "daily");
+			setField(sheet().key, "watch", "nope");
+			sheetStore.setState({ sheet: { ...sheet(), errors: { gate: "Not a URL." } } });
+		});
+		const box = () => host.querySelector<HTMLInputElement>('.agent-runs input[type="checkbox"]')!;
+		expect(box().checked).toBe(true);
+		click(box());
+		expect(box().checked).toBe(false);
+		expect(sheet().fields.watch).toBe("");
+		expect(host.querySelector(".agent-runs .agent-error")).toBeNull();
+	});
+
 	it("turns connectors on with the first one ticked, and off with the last", async () => {
 		queryClient.setQueryData(agentsQuery.queryKey, { agents: [record], offered: ["web", "connectors"], plugins: [], connectors: ["todo"] } as never);
 		await show();

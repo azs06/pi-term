@@ -429,7 +429,8 @@ describe("in the AgentDO", () => {
 			expect(await checked(1, "post_message", "e1")).toBeUndefined();
 			expect((await checked(inbox.conversationId, "post_message", "e2"))?.block).toContain("still waits in the app");
 			expect(await checked(inbox.conversationId, "history", "e3")).toBeUndefined();
-			await inside(stub, (_instance, state) => state.storage.kv.put(`approval-grant:${inbox.id}:mcp:slack:post_message`, { kind: "mcp:slack:post_message", at: 1 }));
+			// Added in its settings, as a card's "Always" would.
+			expect((await call(stub, `/agents/${inbox.id}/grants`, "PUT", { kind: "mcp:slack:post_message" })).status).toBe(200);
 			expect(await checked(inbox.conversationId, "post_message", "e4")).toBeUndefined();
 			expect((await call(stub, `/agents/${inbox.id}/grants?kind=${encodeURIComponent("mcp:slack:post_message")}`, "DELETE")).status).toBe(200);
 			expect((await checked(inbox.conversationId, "post_message", "e5"))?.block).toContain("still waits in the app");

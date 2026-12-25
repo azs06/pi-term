@@ -263,9 +263,8 @@ export default {
 			// A webhook's URL ends in its private part, which is its credential; without one the delivery is signed.
 			if (!/^src_[0-9a-f]{12}$/.test(source) || (urlKey !== undefined && !/^[0-9a-f]{48}$/.test(urlKey)) || more.length > 0) return Response.json({ error: "unauthorized" }, { status: 401 });
 			const most = urlKey === undefined ? EVENT_MAX_BODY : HOOK_MAX_BODY;
-			if (Number(request.headers.get("content-length") ?? "0") > most) return Response.json({ error: "the body is too large" }, { status: 413 });
-			const raw = await request.text();
-			if (raw.length > most) return Response.json({ error: "the body is too large" }, { status: 413 });
+			const raw = await readCapped(request, most);
+			if (raw === undefined) return Response.json({ error: "the body is too large" }, { status: 413 });
 			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as EventsListener;
 			if (urlKey !== undefined) {
 				const headers = Object.fromEntries(["content-type", ...HOOK_ID_HEADERS, ...HOOK_TYPE_HEADERS].flatMap((name) => (request.headers.has(name) ? [[name, request.headers.get(name)!.slice(0, 300)]] : [])));
