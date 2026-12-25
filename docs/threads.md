@@ -674,6 +674,8 @@ Main → agent messages are the same tool, and they count as hop 1 of a new chai
 
 **Agent → Main lands in Main's memory.** A message to Main is a Main input, so memory/log.ts:40 would log it as the user's words. log.ts recognises the `[Message from agent …]` header and logs the line as from-agent (a new `LogKind`), so `recall` never shows another agent's text as something the user said. This is the one way agents write into Main's memory, and only by messaging Main on purpose.
 
+**From outside.** An MCP client the user connected sends an agent messages through the same handoffs, limits and delivery (`sendFromClient`), headed as an MCP client's and always marked untrusted: docs/integrations.md, "PiTerm as an MCP server".
+
 ### 18.6 Agents, jobs and reminders
 
 **Decision** (the user's, §18.15, 5): a scheduled agent is a **job row whose target is the agent**. Plain jobs stay for stateless, cheap checks. Jobs and agents don't merge.

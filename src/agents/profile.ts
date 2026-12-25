@@ -1,3 +1,4 @@
+import { CLIENT_NOTE } from "./messages.ts";
 import type { Context } from "@earendil-works/chord/context";
 import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, GenerationTask, type Harness, hook, section } from "@earendil-works/pi-durable";
 import { watchEvents } from "../conversations/events.ts";
@@ -91,6 +92,8 @@ export type AgentProfileDeps = {
 	readonly setNotes: (agentId: string, notes: string) => void;
 	/** What the agent says of the run it is in (`run_outcome`), kept for its health (src/agents/health.ts). */
 	readonly said?: (agentId: string, outcome: { readonly result: RunResult; readonly sources: SourcesState; readonly note?: string }) => void;
+	/** Whether an MCP client is connected (src/mcp/access.ts): what its messages are is said only then. */
+	readonly mcpClients?: () => boolean;
 	/** Whether the agent is a scout (`isScout`): it has no ask_main. */
 	readonly scout?: (agent: AgentRecord) => boolean;
 	/** pi-term's brief for a scout it made (src/agents/scouts.ts), read as the section is; undefined for any other agent. */
@@ -238,7 +241,9 @@ export function agentProfileExtension(deps: AgentProfileDeps) {
 		sections: [
 			section("agent_profile", ({ conversationId }) => {
 				const agent = deps.agentOf(conversationId);
-				return agent === undefined ? undefined : agentProfileText(agent, deps.timeZone, deps.scout?.(agent) === true, deps.fixedBrief?.(agent));
+				if (agent === undefined) return undefined;
+				const text = agentProfileText(agent, deps.timeZone, deps.scout?.(agent) === true, deps.fixedBrief?.(agent));
+				return deps.mcpClients?.() === true ? `${text}\n${CLIENT_NOTE}` : text;
 			}),
 		],
 	});

@@ -200,6 +200,10 @@ export type EventsAnswer = { sources: EventSourceView[]; events: EventRecord[]; 
 export type AgentTrigger = { source: string; type: string; note: string };
 /** `types`: what each source has sent lately, by its id. `events`: the last ones that were for this agent. */
 export type TriggersAnswer = { triggers: AgentTrigger[]; sources: EventSourceView[]; types?: Record<string, string[]>; events?: EventRecord[] };
+export type McpClientAccess = { all: boolean; agents: string[]; main: boolean; can: { message: boolean; pause: boolean; resume: boolean } };
+export type McpClientView = McpClientAccess & { id: string; name: string; createdAt: number; lastAt?: number };
+export type McpAccessAnswer = { clients: McpClientView[]; path: string; added?: { id: string; name: string; token: string } };
+export const mcpAccessQuery = (open: boolean) => queryOptions({ queryKey: qk.mcpAccess, queryFn: () => api<McpAccessAnswer>("/mcp-access"), enabled: open });
 export const eventsQuery = (open: boolean) => queryOptions({ queryKey: qk.events, queryFn: () => api<EventsAnswer>("/events"), enabled: open });
 export const connectorsQuery = (open: boolean) => queryOptions({ queryKey: qk.connectors, queryFn: () => api<ConnectorsAnswer>("/connectors"), enabled: open });
 export const pluginsQuery = (open: boolean) => queryOptions({ queryKey: qk.plugins, queryFn: () => api<PluginsAnswer>("/plugins"), enabled: open });

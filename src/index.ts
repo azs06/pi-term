@@ -11,6 +11,8 @@ import type { CiRepository } from "./approvals/approvals.ts";
 import { appAccounts } from "./github/app.ts";
 import { type CiRequest, type CiReview, covers, gitRoute, proxyGit } from "./github/git-proxy.ts";
 import { artifactsGitRoute, gitScope, type LentRemote, proxyArtifactsGit } from "./artifacts/git-proxy.ts";
+import { MCP_MAX_BODY, MCP_PATH, MCP_TOKEN } from "./mcp/access.ts";
+import type { McpAnswer } from "./mcp/server.ts";
 import { GIT_RUN_HEADER } from "./runner/protocol.ts";
 import { machineRefusal, readCapped } from "./runner/pairing.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
@@ -151,6 +153,7 @@ type GitHubLender = {
 /** A runner's git request to an Artifacts repo: the AgentDO verifies the runner, then lends a token for that request. */
 type ArtifactsLender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write", run?: string): Promise<LentRemote> };
 type EventsListener = { eventIn(source: string, timestamp: string | null, signature: string | null, raw: string): Promise<{ status: number; body: unknown }> };
+type McpListener = { mcpIn(token: string, version: string | null, raw: string): Promise<McpAnswer> };
 type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
 /** What the Worker asks of the AgentDO for a signed webhook delivery: whether its branch is the agent's, then its news recorded (Today; a session's chat). */
 type GitHubListener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void>; agentBranch(repo: string, branch: string): Promise<boolean> };
@@ -162,7 +165,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/models", "/advisor-model", "/cloud-usage"]);
+const AGENT_PATHS = new Set(["/events", "/mcp-access", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/models", "/advisor-model", "/cloud-usage"]);
 
 /**
  * The AgentDO a request names with `?agent=` (default "root"). Before any credential check (`checked` false: the paths
@@ -269,6 +272,24 @@ export default {
 			return Response.json(answer.body, { status: answer.status });
 		}
 
+		// An MCP client operating the agents (src/mcp/server.ts). Under the /runner bypass too: public, so only a small POST
+		// with something shaped like a token reaches the root object, which checks it. No browser page may call it.
+		if (url.pathname === MCP_PATH) {
+			const origin = request.headers.get("origin");
+			if (origin !== null && origin !== url.origin) return Response.json({ error: "not from a web page" }, { status: 403 });
+			// It keeps no session and sends nothing unasked, so there is no stream to open and nothing to delete.
+			if (request.method !== "POST") return new Response("POST only\n", { status: 405, headers: { allow: "POST" } });
+			const unauthorized = () => Response.json({ error: "unauthorized" }, { status: 401, headers: { "www-authenticate": "Bearer" } });
+			const token = request.headers.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];
+			if (token === undefined || !MCP_TOKEN.test(token)) return unauthorized();
+			const raw = await readCapped(request, MCP_MAX_BODY);
+			if (raw === undefined) return Response.json({ error: "the body is too large" }, { status: 413 });
+			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as McpListener;
+			const answer = await stub.mcpIn(token, request.headers.get("mcp-protocol-version"), raw);
+			if (answer.status === 401) return unauthorized();
+			return answer.body === undefined ? new Response(null, { status: answer.status }) : Response.json(answer.body, { status: answer.status });
+		}
+
 		// GitHub's webhook deliveries (Access bypasses this path): the signature, checked here, is their credential.
 		if (url.pathname === "/github/webhook") {
 			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as GitHubListener;
@@ -321,7 +342,7 @@ export default {
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
-			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/");
+			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/mcp-access/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/");
 		if (!isData && !accessConfigured(env)) return shellResponse(await env.ASSETS.fetch(request), url);
 
 		const identity = await authorizeClient(request, env);
@@ -331,7 +352,7 @@ export default {
 			return receiveAttachment(request, env.FILES);
 		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null, formerUrls: formerUrls(env) });
-		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/")) return agent(identity);
+		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/mcp-access/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/")) return agent(identity);
 		if (url.pathname.startsWith("/files/") && request.method === "DELETE") {
 			const id = sharedFileId(url.pathname);
 			if (id === undefined || env.FILES === undefined) return Response.json({ error: "not found" }, { status: 404 });

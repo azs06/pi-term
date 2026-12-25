@@ -20,20 +20,21 @@
  *
  * This store only keeps the records and guards their order; `AgentDO` does the delivering. Records are kept a week.
  */
+import { isMcpClient } from "../mcp/access.ts";
 
 export type HandoffStatus = "pending" | "accepted" | "working" | "completed" | "failed" | "declined" | "cancelled" | "expired";
 export type HandoffWait = "limit" | "paused" | "mac";
 export type HandoffParty = { readonly id: string; readonly name: string };
 
 export type Handoff = {
-	/** The sending tool call's ref, `<conversation>:<call>`. */
+	/** The sending tool call's ref, `<conversation>:<call>`; an MCP client's, `<client>:<random>`. */
 	readonly id: string;
 	readonly from: HandoffParty;
 	readonly to: HandoffParty;
 	/** The original request, as the sender wrote it. */
 	readonly text: string;
-	/** The conversation it was sent from. */
-	readonly origin: number;
+	/** The conversation it was sent from; none for an MCP client's. */
+	readonly origin?: number;
 	readonly createdAt: number;
 	readonly updatedAt: number;
 	/** Pending past this, it expires instead of being delivered. */
@@ -64,6 +65,8 @@ export const HANDOFF_WAIT_MS = 24 * 60 * 60_000;
 export const HANDOFF_KEEP_MS = 7 * 24 * 60 * 60_000;
 const MAX_HANDOFFS = 300;
 export const HANDOFF_RESULT_CHARS = 400;
+/** An MCP client reads the answer from its handoff, having no chat to read it in: kept longer. */
+export const CLIENT_RESULT_CHARS = 12_000;
 
 const TERMINAL: readonly HandoffStatus[] = ["completed", "failed", "declined", "cancelled", "expired"];
 export const handoffSettled = (status: HandoffStatus) => TERMINAL.includes(status);
@@ -111,14 +114,15 @@ export class Handoffs {
 
 	/** As the app is sent them. */
 	views(): HandoffView[] {
-		return this.list().map(({ text: _text, untrusted: _untrusted, submissionId: _submission, origin: _origin, ...view }) => view);
+		// An MCP client's are its own to ask for (src/mcp/server.ts): no card shows them.
+		return this.list().filter((handoff) => !isMcpClient(handoff.from.id)).map(({ text: _text, untrusted: _untrusted, submissionId: _submission, origin: _origin, ...view }) => view);
 	}
 
 	/**
 	 * The handoff of a message being sent: made `pending` now, or, for a call that ran before (a rerun after a restart),
 	 * the one it made then, unchanged.
 	 */
-	open(message: { readonly id: string; readonly from: HandoffParty; readonly to: HandoffParty; readonly text: string; readonly origin: number; readonly defer?: boolean; readonly untrusted?: boolean }): Handoff {
+	open(message: { readonly id: string; readonly from: HandoffParty; readonly to: HandoffParty; readonly text: string; readonly origin?: number; readonly defer?: boolean; readonly untrusted?: boolean }): Handoff {
 		const known = this.get(message.id);
 		if (known !== undefined) return known;
 		this.prune();
@@ -128,7 +132,7 @@ export class Handoffs {
 			from: message.from,
 			to: message.to,
 			text: message.text,
-			origin: message.origin,
+			...(message.origin === undefined ? {} : { origin: message.origin }),
 			createdAt: now,
 			updatedAt: now,
 			deadline: now + HANDOFF_WAIT_MS,
@@ -152,6 +156,7 @@ export class Handoffs {
 		if (known === undefined || !NEXT[known.status].includes(status)) return undefined;
 		const { wait: _wait, reason: _reason, ...kept } = known;
 		const result = more.result?.trim();
+		const most = isMcpClient(known.from.id) ? CLIENT_RESULT_CHARS : HANDOFF_RESULT_CHARS;
 		const next: Handoff = {
 			...kept,
 			status,
@@ -160,7 +165,7 @@ export class Handoffs {
 			...(more.deadline === undefined ? {} : { deadline: more.deadline }),
 			...(more.wait === undefined ? {} : { wait: more.wait }),
 			...(more.reason === undefined ? {} : { reason: more.reason }),
-			...(result === undefined || result === "" ? {} : { result: result.length > HANDOFF_RESULT_CHARS ? `${result.slice(0, HANDOFF_RESULT_CHARS - 1)}…` : result }),
+			...(result === undefined || result === "" ? {} : { result: result.length > most ? `${result.slice(0, most - 1)}…` : result }),
 			...(more.submissionId === undefined ? {} : { submissionId: more.submissionId }),
 		};
 		if (JSON.stringify(next) === JSON.stringify({ ...known, updatedAt: next.updatedAt })) return known;
