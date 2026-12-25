@@ -5,15 +5,16 @@
 import { queryOptions } from "@tanstack/react-query";
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
-import { endSavedEdit, mainModel, projectHash, sessionHash, sessionModel, sessionRequest, sessionStartBody, sessionTaskKey, sessionTaskTooLong, sizeLabel, type trashSession } from "../../state.js";
+import { askStartBody, chatHash, endSavedEdit, mainModel, projectHash, sessionHash, sessionModel, sessionRequest, sessionStartBody, sessionTaskKey, sessionTaskTooLong, sizeLabel, type trashSession } from "../../state.js";
 import { saveBlob } from "../../lib/save.ts";
 import { MAX_ATTACHMENT_BYTES } from "../../lib/files.ts";
 import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
+import { chatAsked } from "../../store/handed.ts";
 import { current, notify } from "../../store/conversation.ts";
 import { api, authHeaders, qk, queryClient, refreshSideListsNow } from "../../store/queries.ts";
 import { applyRoute } from "../../store/route.ts";
-import { type FileListing, listedProjects, type Project, type PullRequest, type Session, type TrashListing } from "../../store/projects.ts";
+import { type FileListing, listedProjects, type Project, type ProjectChat, type PullRequest, type Session, type TrashListing } from "../../store/projects.ts";
 import type { Attachment, Photo } from "../../store/types.ts";
 import { MAX_PHOTO_CHARS, MAX_PHOTOS, shrink, submitText, uploadAttachment } from "../composer/compose.ts";
 
@@ -46,6 +47,13 @@ export const sessionsQuery = (id: string) =>
 		queryFn: async (): Promise<Session[]> => (await api<{ sessions?: Session[] }>(`/projects/${id}/sessions`)).sessions ?? [],
 	});
 
+/** Each GitHub project's full list of chats (GET /projects/:id/chats), as sessionsQuery. */
+export const chatsQuery = (id: string) =>
+	queryOptions({
+		queryKey: qk.project(id, "chats"),
+		queryFn: async (): Promise<ProjectChat[]> => (await api<{ chats?: ProjectChat[] }>(`/projects/${id}/chats`)).chats ?? [],
+	});
+
 export type ProjectPrs = { openCount: number; more: boolean; live: boolean; prs: PullRequest[] };
 
 export const projectPrsQuery = (id: string) =>
@@ -76,6 +84,12 @@ export function failed(error: unknown): void {
 	notify("error", errorText(error));
 }
 
+/** To the project's page, its task box focused (the sidebar's Ask). */
+export function askAbout(id: string): void {
+	local.setState({ askFocus: id });
+	goToProject(id);
+}
+
 type TrashSession = ReturnType<typeof trashSession>;
 export type Shown = { url: string; name: string; type: string; seq: number; revoke: boolean; onSave?: (content: string) => Promise<void> };
 
@@ -85,6 +99,9 @@ export type Shown = { url: string; name: string; type: string; seq: number; revo
  * while the photos one message carries allow; neither is never kept.
  */
 export type SessionFile = { key: number; name: string; file?: Attachment; photo?: Photo };
+
+/** What a project's task box starts: a chat that reads the repo through GitHub, or a coding session. */
+export type Start = "ask" | "session";
 
 type Local = {
 	/** id → instructions being typed (kept across refreshes, and a visit to another project). */
@@ -98,7 +115,7 @@ type Local = {
 	/** id → how many picks of files for its task are still going up: its Start waits for them. */
 	sessionAttaching: Record<string, number>;
 	/**
-	 * id → why its last New session didn't start, shown under its task box until the task changes or a start is tried
+	 * id → that its last start failed, and why, shown under its task box until the task changes or a start is tried
 	 * again. Here, not in the box: the box is drawn anew when the screen crosses the narrow layout's width (in the card,
 	 * or at the page's foot), and a start that fails after that must still be said.
 	 */
@@ -109,7 +126,10 @@ type Local = {
 	 * a few sessions in a row on one model shouldn't each need it picked again (the task, used up, is cleared).
 	 */
 	sessionModels: Record<string, string>;
-	starting: Record<string, true>;
+	/** id → what its task box is starting now. */
+	starting: Record<string, Start>;
+	/** The project whose task box takes the focus as its page shows (askAbout). */
+	askFocus?: string;
 	/**
 	 * Recently deleted's opening while it is open (state.js trashSession): a Restore's failure is said in it (its notice
 	 * would be behind it). Changed in place by settleRestore; `trashSeq` is bumped when it is.
@@ -186,7 +206,7 @@ export function dropSessionFile(id: string, key: number): void {
  * model is the one in effect, not the one sent: Main's by name when none is sent, so Main moving to another model
  * between the tries is a change, and a pick that Main has moved onto (no longer sent) is not.
  */
-const sessionRequests = new Map<string, { task: string; model: string; requestId: string }>();
+const sessionRequests: Record<Start, Map<string, { task: string; model: string; requestId: string }>> = { ask: new Map(), session: new Map() };
 
 /**
  * The model a new session in project `id` is asked for (state.js sessionModel): its pick, checked against the models
@@ -205,11 +225,21 @@ function pickedModel(id: string): string {
  * its chat. The task names each file that uploaded (the composer's line, which the session's attachment tool reads) and
  * carries the pictures' shrunk copies. Why it didn't start, if it didn't.
  */
-export async function startSession(project: Project, task: string): Promise<string | undefined> {
+export function startSession(project: Project, task: string): Promise<string | undefined> {
+	return start(project, task, "session");
+}
+
+/** The same for a question: a chat about the project (POST /projects/:id/chats), which starts no machine. */
+export function askProject(project: Project, question: string): Promise<string | undefined> {
+	return start(project, question, "ask");
+}
+
+async function start(project: Project, task: string, kind: Start): Promise<string | undefined> {
 	const { id } = project;
+	const ask = kind === "ask";
 	if (local.getState().starting[id]) return undefined;
 	const failedFor = (why: string) => {
-		local.setState((s) => ({ sessionErrors: withKey(s.sessionErrors, id, why) }));
+		local.setState((s) => ({ sessionErrors: withKey(s.sessionErrors, id, `The ${ask ? "chat" : "session"} didn't start: ${why}`) }));
 		return why;
 	};
 	clearSessionError(id);
@@ -222,25 +252,34 @@ export async function startSession(project: Project, task: string): Promise<stri
 	);
 	const long = sessionTaskTooLong(text, files.filter((item) => item.file).length);
 	if (long !== undefined) return failedFor(long);
-	local.setState((s) => ({ starting: { ...s.starting, [id]: true } }));
+	local.setState((s) => ({ starting: { ...s.starting, [id]: kind } }));
 	// The same task on the same model tried again keeps its requestId; a changed one is a new start.
 	const model = pickedModel(id);
-	const request = sessionRequest(sessionRequests.get(id), sessionTaskKey(text, photos), model || mainModel(current().summaries), () => crypto.randomUUID());
-	sessionRequests.set(id, request);
+	const request = sessionRequest(sessionRequests[kind].get(id), sessionTaskKey(text, photos), model || mainModel(current().summaries), () => crypto.randomUUID());
+	sessionRequests[kind].set(id, request);
 	const hash = projectHash(id);
 	try {
-		const body = await api<{ session: { conversationId: number } }>(`/projects/${id}/sessions`, { method: "POST", body: JSON.stringify(sessionStartBody(text, request.requestId, model, photos)) });
-		sessionRequests.delete(id);
+		const post = <T>(part: string, body: unknown) => api<T>(`/projects/${id}/${part}`, { method: "POST", body: JSON.stringify(body) });
+		const chatOf = async () => {
+			const { id: made } = (await post<{ conversation: { id: number } }>("chats", askStartBody(text, request.requestId, model, photos))).conversation;
+			chatAsked(made);
+			return chatHash(made);
+		};
+		const chat = ask
+			? await chatOf()
+			: sessionHash((await post<{ session: { conversationId: number } }>("sessions", sessionStartBody(text, request.requestId, model, photos))).session.conversationId);
+		sessionRequests[kind].delete(id);
 		// The task and its files are used up; the model stays picked (Local.sessionModels).
 		local.setState((s) => ({ sessionDrafts: withKey(s.sessionDrafts, id, undefined), sessionFiles: withKey(s.sessionFiles, id, undefined) }));
-		await Promise.all([refetchProjects(), queryClient.fetchQuery({ ...sessionsQuery(id), staleTime: 0 }).catch(() => undefined)]);
+		const listed: Promise<unknown> = ask ? queryClient.fetchQuery({ ...chatsQuery(id), staleTime: 0 }) : queryClient.fetchQuery({ ...sessionsQuery(id), staleTime: 0 });
+		await Promise.all([refetchProjects(), listed.catch(() => undefined)]);
 		// Its chat, unless the user went elsewhere meanwhile: then it is only listed.
-		if (location.hash === hash) location.hash = sessionHash(body.session.conversationId);
+		if (location.hash === hash) location.hash = chat;
 		return undefined;
 	} catch (error) {
 		const why = errorText(error);
 		// The page says it under the box; a toast only when the user has gone elsewhere and wouldn't see it.
-		if (location.hash !== hash) toast("error", `The session didn't start in ${project.name}: ${why}`);
+		if (location.hash !== hash) toast("error", `The ${ask ? "chat" : "session"} didn't start in ${project.name}: ${why}`);
 		return failedFor(why);
 	} finally {
 		local.setState((s) => ({ starting: withKey(s.starting, id, undefined) }));

@@ -8,7 +8,7 @@ import { MEDIA, mediaQuery, useMediaQuery } from "../../lib/media.ts";
 import { usePasteFiles } from "../../lib/paste.ts";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
-import { ago, MAIN_CONVERSATION, mainLabel, mainModel, projectHash, sessionHash, sessionModel, sessionModelOptions, sizeLabel } from "../../state.js";
+import { ago, MAIN_CONVERSATION, mainLabel, mainModel, sessionHash, sessionModel, sessionModelOptions, sizeLabel } from "../../state.js";
 import { goToChat } from "../../store/chat.ts";
 import { current } from "../../store/conversation.ts";
 import { useApp, useConv, useShallow, useTab } from "../../store/hooks.ts";
@@ -22,11 +22,11 @@ import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { fitModel, useFitModel } from "../composer/ModelPicker.tsx";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { addSessionFiles, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
+import { addSessionFiles, askProject, chatsQuery, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
-import { type LiveSessionCtx, liveProjectSessions, sessionRunTone, sessionRunWords } from "./sessionState.ts";
+import { type LiveSession, type LiveSessionCtx, liveProjectChats, liveProjectSessions, rowHash, rowName, sessionRunTone, sessionRunWords, startedFrom } from "./sessionState.ts";
 import { ProjectIconPicker } from "./ProjectIconPicker.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { useMainName } from "../agents/main.ts";
@@ -94,7 +94,7 @@ export function ProjectPage() {
 			<ProjectGrid key={projectShown ?? ""} project={project} hidden={loading} />
 			{narrow && project?.kind === "github" && !loading && (
 				<SessionDock>
-					<NewSession key={project.id} project={project} docked />
+					<TaskBox key={project.id} project={project} />
 				</SessionDock>
 			)}
 		</section>
@@ -239,8 +239,8 @@ function Facts({ project }: { project: Project | undefined }) {
 }
 
 function OpenButton({ project }: { project: Project | undefined }) {
-	// A GitHub project's work goes into coding sessions, not Main's chat: its button starts one instead.
-	if (project?.kind === "github") return <NewSessionButton project={project} />;
+	// A GitHub project isn't opened in Main's chat: its page's task box starts a chat about it, or a coding session.
+	if (project?.kind === "github") return null;
 	const open = project?.open ?? false;
 	const run = () => (project ? api(`/projects/${project.id}/${project.open ? "close" : "open"}`, { method: "POST" }) : Promise.resolve(false));
 	const openThere = async () => {
@@ -269,27 +269,6 @@ function OpenButton({ project }: { project: Project | undefined }) {
 	);
 }
 
-/**
- * Never resumes one: a session is one branch, and the list's rows resume theirs. A failure is a notice, since the box
- * (where the arrow's failure is said) may be scrolled away.
- */
-function NewSessionButton({ project }: { project: Project }) {
-	const wide = useMediaQuery(MEDIA.wide);
-	const starting = useLocal((s) => Boolean(s.starting[project.id]));
-	// The task's files still going up: it waits for them, as the box's arrow does.
-	const attaching = useLocal((s) => Boolean(s.sessionAttaching[project.id]));
-	const start = async () => {
-		const why = await startSession(project, local.getState().sessionDrafts[project.id] ?? "");
-		// Off the page, startSession said it already.
-		if (why && location.hash === projectHash(project.id)) toast("error", `The session didn't start: ${why}`);
-	};
-	return (
-		<button type="button" id="project-open" className="primary project-open-button" hidden={!wide} title={`Start a coding session in ${project.name}`} aria-label={starting ? "Starting the session…" : `New coding session in ${project.name}`} disabled={starting || attaching} aria-busy={starting || undefined} onClick={() => void start()}>
-			{starting ? "Starting…" : "New session"}
-		</button>
-	);
-}
-
 function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden: boolean }) {
 	const [folds, setFolds] = useState<ReadonlySet<Fold>>(() => new Set());
 	const [notesAll, setNotesAll] = useState(false);
@@ -308,6 +287,8 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 	const { data: listed } = useQuery({ ...filesQuery(id), enabled: folder });
 	const { data: trashed } = useQuery({ ...trashQuery(id), enabled: folder });
 	const sessionsList = useQuery({ ...sessionsQuery(id), enabled: github });
+	// Narrow (max-width: 719px, the stylesheet's own words): the task box is at the page's foot instead.
+	const narrow = useMediaQuery(MEDIA.narrow);
 	const trashCount = Array.isArray(trashed) ? String(trashed.length) : "";
 	const editingInstructions = useLocal((s) => s.editing[id] !== undefined);
 	const files = (
@@ -323,6 +304,12 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 	return (
 		<div id="project-grid" className="project-grid" hidden={hidden}>
 			<div className="project-col">
+				{project && github && !narrow && (
+					<section id="project-task" className="project-task" aria-label="Ask or describe a change">
+						<TaskBox project={project} />
+					</section>
+				)}
+				{project && github && <Chats project={project} sessions={sessionsList.data ?? project.sessions ?? []} />}
 				<section id="project-sessions" className="project-card" aria-label="Coding sessions" hidden={!github}>
 					{project && github && <Sessions project={project} full={sessionsList.data} failed={sessionsList.isError} retry={() => void sessionsList.refetch()} />}
 				</section>
@@ -374,7 +361,7 @@ function SessionModel({ project }: { project: Project }) {
 	return (
 		<label className="model session-model" hidden={options.length < 2} title={options.find((option) => option.value === value)?.title ?? ""}>
 			<select
-				aria-label={`Model for a new coding session in ${project.name}`}
+				aria-label={`Model for a new chat or coding session in ${project.name}`}
 				ref={ref}
 				value={value}
 				onChange={(event) => {
@@ -403,7 +390,7 @@ const settled = (session: Session) => session.prState === "merged" || session.pr
 const orderSessions = (sessions: readonly Session[]) => [...sessions.filter((each) => !settled(each)), ...sessions.filter(settled)];
 
 /**
- * The foot of a narrow project page, holding New session. Its height is the page's `--session-dock`, which the page
+ * The foot of a narrow project page, holding its task box. Its height is the page's `--session-dock`, which the page
  * keeps clear at its foot when it scrolls something into view (a control focused by Tab is not left under the dock).
  */
 function SessionDock({ children }: { children: ReactNode }) {
@@ -428,12 +415,16 @@ function SessionDock({ children }: { children: ReactNode }) {
 	);
 }
 
-/** What is typed, picked and attached is the project's (data.ts `local`), so it is the same box wherever it is drawn */
-function NewSession({ project, docked = false }: { project: Project; docked?: boolean }) {
+/**
+ * One box for a question and for coding work, and two ways to send it: Ask (what Enter does) starts a chat that reads
+ * the repo through GitHub, Start coding a session, which needs a machine and a checkout. What is typed, picked and
+ * attached is the project's (data.ts `local`), so it is the same box wherever it is drawn.
+ */
+export function TaskBox({ project }: { project: Project }) {
 	const phone = useMediaQuery(MEDIA.phone);
 	const { id } = project;
 	const draft = useLocal((s) => s.sessionDrafts[id] ?? "");
-	const starting = useLocal((s) => Boolean(s.starting[id]));
+	const starting = useLocal((s) => s.starting[id]);
 	const files = useLocal((s) => s.sessionFiles[id]) ?? NO_FILES;
 	const attaching = useLocal((s) => Boolean(s.sessionAttaching[id]));
 	const picker = useRef<HTMLInputElement>(null);
@@ -444,21 +435,24 @@ function NewSession({ project, docked = false }: { project: Project; docked?: bo
 	};
 	usePasteFiles(task, (pasted) => {
 		// A start under way empties the files when it lands: one added now would go with them, unsent.
-		if (local.getState().starting[id]) toast("info", "The session is starting; paste again once it's done.");
+		if (local.getState().starting[id]) toast("info", "It is starting; paste again once it's done.");
 		else attach(pasted);
 	});
 	// Why the last start failed: the project's (data.ts), so it outlives this box being drawn in the other place.
 	const error = useLocal((s) => s.sessionErrors[id]);
-	// Docked, the task has the box's first line and + comes after it, as the stylesheet lays a narrow one out.
-	const narrow = docked;
-	const start = async () => {
-		await startSession(project, draft);
+	const busy = starting !== undefined || attaching;
+	const empty = draft.trim() === "" && files.length === 0;
+	const ask = () => {
+		// Nothing to ask yet: to the field, rather than a button that does nothing.
+		if (empty) task.current?.focus();
+		else void askProject(project, draft);
 	};
-	const addButton = (
-		<button type="button" className="round add session-add" aria-label={attaching ? "Adding the files…" : `Add files to the task`} title={attaching ? "Adding…" : "Add photos or files"} disabled={starting || attaching} aria-busy={attaching || undefined} onClick={() => picker.current?.click()}>
-			<Icon path={PLUS_ICON} size={20} />
-		</button>
-	);
+	const asked = useLocal((s) => s.askFocus === id);
+	useEffect(() => {
+		if (!asked) return;
+		local.setState({ askFocus: undefined });
+		task.current?.focus();
+	}, [asked]);
 	return (
 		<>
 			<div className="session-new">
@@ -466,7 +460,7 @@ function NewSession({ project, docked = false }: { project: Project; docked?: bo
 					{files.map((item) => (
 						<figure key={item.key} className={item.photo ? undefined : "file-chip"}>
 							{item.photo ? <img src={item.photo.url} alt={item.name} title={item.name} /> : <span>{`${item.name} · ${sizeLabel(item.file?.size ?? 0)}`}</span>}
-							<button type="button" title="Remove" aria-label={`Remove ${item.name}`} disabled={starting} onClick={() => dropSessionFile(id, item.key)}>
+							<button type="button" title="Remove" aria-label={`Remove ${item.name}`} disabled={starting !== undefined} onClick={() => dropSessionFile(id, item.key)}>
 								<Icon path={CLOSE_ICON} size={12} />
 							</button>
 						</figure>
@@ -485,16 +479,13 @@ function NewSession({ project, docked = false }: { project: Project; docked?: bo
 						attach(chosen);
 					}}
 				/>
-				{/* In the order they are seen, so Tab goes that way too: before the task on a wide screen; on a narrow one, where the
-				    task has the box's first line, after it, with the model and Start. */}
-				{!narrow && addButton}
 				<textarea
 					className="session-task"
 					ref={task}
 					rows={1}
-					placeholder="Describe a task (optional)"
+					placeholder="Ask a question, or describe a change"
 					data-id={id}
-					aria-label={`New coding session in ${project.name}: its task, optional`}
+					aria-label={`Ask about ${project.name}, or describe a change`}
 					aria-describedby={error ? `session-error-${id}` : undefined}
 					enterKeyHint={phone ? undefined : "go"}
 					value={draft}
@@ -504,42 +495,77 @@ function NewSession({ project, docked = false }: { project: Project; docked?: bo
 						if (error) clearSessionError(id);
 					}}
 					onKeyDown={(event) => {
-						// As the chat's composer: on a computer Enter starts and Shift+Enter is a new line; on a phone (no Shift) Enter is
-						// a new line and the arrow starts. Never while a word is composed (Safari's confirming Enter has keyCode 229 and
-						// isComposing false), and never an empty task by Enter: a stray key would make a branch and a chat (files alone
-					// are a task).
+						// As the chat's composer: on a computer Enter sends and Shift+Enter is a new line; on a phone (no Shift) Enter is a
+						// new line and the button sends. Never while a word is composed (Safari's confirming Enter has keyCode 229 and
+						// isComposing false).
 						if (event.key !== "Enter" || event.shiftKey || phone) return;
 						if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 						event.preventDefault();
-						if (!starting && !attaching && (draft.trim() !== "" || files.length > 0)) void start();
+						if (!starting && !attaching) ask();
 					}}
 				/>
-				{narrow && addButton}
-				<SessionModel project={project} />
-				<button type="button" className="round primary session-start" aria-label={starting ? "Starting the session…" : "Start the session"} title={starting ? "Starting…" : attaching ? "Adding the files…" : "Start a session"} disabled={starting || attaching} aria-busy={starting || undefined} onClick={() => void start()}>
-					<Icon path={SEND_ICON} size={20} />
-				</button>
+				<div className="session-actions">
+					<button type="button" className="round add session-add" aria-label={attaching ? "Adding the files…" : "Add files"} title={attaching ? "Adding…" : "Add photos or files"} disabled={busy} aria-busy={attaching || undefined} onClick={() => picker.current?.click()}>
+						<Icon path={PLUS_ICON} size={20} />
+					</button>
+					<SessionModel project={project} />
+					<button type="button" className="round primary session-send" aria-label={starting ? "Starting…" : "Send"} title={attaching ? "Adding the files…" : "Send: a question is answered, a change starts a coding session"} disabled={busy} aria-busy={starting !== undefined || undefined} onClick={ask}>
+						<Icon path={SEND_ICON} size={20} />
+					</button>
+				</div>
 			</div>
 			{error && (
 				<p id={`session-error-${id}`} className="project-error" role="alert">
-					The session didn't start: {error}
+					{error}
 				</p>
 			)}
 		</>
 	);
 }
-function Sessions({ project, full, failed, retry }: { project: Project; full: Project["sessions"]; failed: boolean; retry: () => void }) {
+
+const CHATS_SHOWN = 5;
+const CHATS_SHOWN_PHONE = 3;
+
+/** The project's chats (Ask), apart from its sessions, which have branches and pull requests. No card until there is one. */
+function Chats({ project, sessions }: { project: Project; sessions: NonNullable<Project["sessions"]> }) {
 	const now = useNow();
 	const [all, setAll] = useState(false);
-	const twoPanes = useMediaQuery(MEDIA.twoPanes);
-	const limit = twoPanes ? SESSIONS_SHOWN : SESSIONS_SHOWN_PHONE;
-	// Narrow (max-width: 719px, the stylesheet's own words): the task box is at the page's foot, not in this card.
-	const narrow = useMediaQuery(MEDIA.narrow);
-	// The agent's PRs as GET /git last listed them: an open one's checks and review, said on its session's row.
-	const { data: git } = useQuery(gitQuery);
-	const { repo: clone, ghProject } = lastGitFor(project, git);
-	const prs = clone?.prs ?? ghProject?.prs ?? [];
-	const liveCtx: LiveSessionCtx = useApp(
+	const limit = useMediaQuery(MEDIA.twoPanes) ? CHATS_SHOWN : CHATS_SHOWN_PHONE;
+	const { data: full } = useQuery(chatsQuery(project.id));
+	const chats = liveProjectChats(project.id, full ?? project.chats, useLiveCtx());
+	if (chats.length === 0) return null;
+	return (
+		<section id="project-chats" className="project-card" aria-label="Chats">
+			<CardHead title="Chats" count={String(chats.length)} />
+			<ul className="session-list" aria-label={`Chats about ${project.name}`}>
+				{(all ? chats : chats.slice(0, limit)).map((chat) => {
+					const when = ago(chat.updatedAt, now);
+					const started = startedFrom(chat.conversationId, sessions);
+					return (
+						<li key={chat.conversationId} className="session-item" data-run={chat.run}>
+							<a className="session-row" href={rowHash(chat)} title={rowName(chat)} aria-label={`${rowName(chat)}${chat.run ? `, ${sessionRunWords(chat.run)}` : ""}${started ? `, ${started}` : ""}, ${when}`}>
+								<span className="session-text">
+									<span className="session-title">{rowName(chat)}</span>
+									{started && <span className="session-started">{started}</span>}
+								</span>
+								<RowWhen run={chat.run} when={when} />
+							</a>
+						</li>
+					);
+				})}
+			</ul>
+			{chats.length > limit && (
+				<TextButton className="session-more" aria-expanded={all} onClick={() => setAll((was) => !was)}>
+					{all ? "Show fewer" : "Show all"}
+				</TextButton>
+			)}
+		</section>
+	);
+}
+
+/** What says which of a project's rows are working or waiting now. */
+function useLiveCtx(): LiveSessionCtx {
+	return useApp(
 		useShallow((s) => ({
 			summaries: s.conv.summaries,
 			approvals: s.conv.approvals,
@@ -548,13 +574,38 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 			busy: s.conv.busy,
 		})),
 	);
+}
+
+function RowWhen({ run, when }: { run: LiveSession["run"]; when: string }) {
+	return (
+		<span className="session-when">
+			{run && (
+				<span className="session-run-status" data-run={run}>
+					<StatusDot tone={sessionRunTone(run)} className="status-dot session-live-dot" />
+					<span>{sessionRunWords(run)}</span>
+				</span>
+			)}
+			<span className="session-when-time">{when}</span>
+		</span>
+	);
+}
+
+function Sessions({ project, full, failed, retry }: { project: Project; full: Project["sessions"]; failed: boolean; retry: () => void }) {
+	const now = useNow();
+	const [all, setAll] = useState(false);
+	const twoPanes = useMediaQuery(MEDIA.twoPanes);
+	const limit = twoPanes ? SESSIONS_SHOWN : SESSIONS_SHOWN_PHONE;
+	// The agent's PRs as GET /git last listed them: an open one's checks and review, said on its session's row.
+	const { data: git } = useQuery(gitQuery);
+	const { repo: clone, ghProject } = lastGitFor(project, git);
+	const prs = clone?.prs ?? ghProject?.prs ?? [];
+	const liveCtx = useLiveCtx();
 	const sessions = full ?? project.sessions ?? [];
 	const ordered = liveProjectSessions(project.id, orderSessions(sessions), liveCtx);
 	const shown = all ? ordered : ordered.slice(0, limit);
 	return (
 		<>
 			<CardHead title="Coding sessions" count={ordered.length ? String(ordered.length) : undefined} />
-			{!narrow && <NewSession project={project} />}
 			{ordered.length ? (
 				<ul className="session-list" aria-label={`Coding sessions in ${project.name}`}>
 					{shown.map((session) => {
@@ -606,15 +657,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 											</>
 										)}
 									</span>
-									<span className="session-when">
-										{run && (
-											<span className="session-run-status" data-run={run}>
-												<StatusDot tone={sessionRunTone(run)} className="status-dot session-live-dot" />
-												<span>{sessionRunWords(run)}</span>
-											</span>
-										)}
-										<span className="session-when-time">{when}</span>
-									</span>
+									<RowWhen run={run} when={when} />
 								</a>
 								<SessionPr repo={project.repo} pr={session.pr} state={session.prState} />
 							</li>
@@ -624,7 +667,7 @@ function Sessions({ project, full, failed, retry }: { project: Project; full: Pr
 			) : full !== undefined ? (
 				<div className="page-empty project-empty">
 					<EmptyIllustration kind="sessions" />
-					<p>No sessions yet. Each session gets its own chat, branch, and pull request.</p>
+					<p>No coding sessions yet. Each gets its own chat, branch, and pull request.</p>
 				</div>
 			) : !failed ? (
 				<p className="project-hint">Listing the sessions…</p>
@@ -657,7 +700,7 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 		if (session !== undefined && focus.current) field.current?.focus();
 		focus.current = false;
 	}, [session]);
-	const hint = <p className="project-hint">{project.kind === "github" ? "Sent with every turn of its coding sessions" : "Sent with every turn while the project is open"}</p>;
+	const hint = <p className="project-hint">{project.kind === "github" ? "Sent with every turn of its chats and coding sessions" : "Sent with every turn while the project is open"}</p>;
 	const toggle = <FoldToggle open={unfolded || session !== undefined} disabled={session !== undefined} title="Instructions" summary={saved ? "" : "none yet"} controls="project-instructions-body" onToggle={onFold} />;
 	if (session === undefined) {
 		return (
@@ -921,7 +964,7 @@ export function RepoCard({ project, open, onFold }: { project: Project; open: bo
 					<Icon path={FILE_ICON} />
 					<span>
 						{!context
-							? "Context is fetched when its first session starts."
+							? "Context is fetched when its first chat or session starts."
 							: context.error
 								? `Context could not be read: ${context.error}`
 								: `Context: ${context.files?.length ? context.files.join(", ") : "no CLAUDE.md, AGENTS.md or README"} · cached ${ago(context.cachedAt, now)}`}
@@ -1151,7 +1194,7 @@ function Notes({ project, all, unfolded, onFold, onAll, onEditing }: { project: 
 							The agent changed these notes since you opened them. Copy what you typed, Cancel to see its version, then Edit again.
 						</p>
 					) : (
-						<p className="project-hint">Markdown. The agent reads these every turn{project.kind === "github" ? " of its coding sessions" : " while the project is open"}, keeping your corrections when it rewrites them.</p>
+						<p className="project-hint">Markdown. The agent reads these every turn{project.kind === "github" ? " of its chats and coding sessions" : " while the project is open"}, keeping your corrections when it rewrites them.</p>
 					)}
 					<div ref={actions} className="project-edit-actions project-phone-edit">
 						<ProjectButton className="primary project-save" disabled={!notesDirty} run={saveNotes}>

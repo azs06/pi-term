@@ -246,7 +246,7 @@
 	field-sizing: content;
 }
 .session-task {
-	flex: 1;
+	flex: 1 0 100%;
 	min-width: 0;
 	font: var(--type-body);
 	color: var(--color-text);
@@ -259,11 +259,23 @@
 	background: transparent;
 	font-size: var(--font-size-14);
 }
-.session-start.round {
+/* Under the text: + and the model at the start, Send at the end */
+.session-actions {
+	flex: 1 0 100%;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+.session-actions .session-model {
+	flex: 0 1 auto;
+	min-width: 0;
+}
+.session-send.round {
 	flex: none;
 	width: var(--control-h-md);
 	height: var(--control-h-md);
-	box-shadow: var(--shadow-1), var(--shadow-highlight);
+	margin-left: auto;
 }
 .session-new {
 	display: flex;
@@ -301,9 +313,6 @@
 .session-new .session-tray[hidden] {
 	display: none;
 }
-.session-new .session-model {
-	max-width: 40%;
-}
 /* Over a page's selects' bordered look: .model draws its own chevron */
 .project-page .session-new .session-model select {
 	min-height: var(--control-h-md);
@@ -312,6 +321,8 @@
 	background: var(--color-tint-subtle);
 	border: 1px solid var(--color-border-faint);
 	border-radius: var(--radius-full);
+	max-width: 100%;
+	text-overflow: ellipsis;
 }
 .project-page .session-new .session-model select:hover {
 	background: var(--color-fill);
@@ -713,7 +724,6 @@ textarea.project-notes-field {
 		min-height: var(--touch-target);
 		padding-block: var(--space-3);
 	}
-	.session-start.round,
 	.session-add.round {
 		width: var(--touch-target);
 		height: var(--touch-target);
@@ -723,24 +733,11 @@ textarea.project-notes-field {
 		margin-top: 0;
 		padding: var(--space-3) var(--space-4) var(--space-0-5) var(--space-2);
 	}
+	/* In the page's own type, not the code one: more of the name shows beside the two buttons */
 	.project-page .session-new .session-model select {
 		min-height: var(--size-44);
-		max-width: 100%;
-		text-overflow: ellipsis;
-	}
-	/* Beside the model a phone's task has too little room, so the task takes the first line */
-	.session-new:has(.session-model:not([hidden])) {
-		flex-wrap: wrap;
-	}
-	.session-new:has(.session-model:not([hidden])) .session-task {
-		flex-basis: 100%;
-	}
-	/* Between + and Start on that line: a long model's name gives way (cut short) rather than push Start to a third. */
-	.session-new .session-model {
-		flex: 0 1 auto;
-		min-width: 0;
-		max-width: calc(100% - 2 * var(--size-44) - 2 * var(--size-6) - var(--size-4));
-		margin: 0 auto 0 var(--space-1);
+		font-family: inherit;
+		padding: 0 var(--space-5) 0 var(--space-2);
 	}
 }
 .sheet.project-sheet {

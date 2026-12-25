@@ -263,3 +263,32 @@
 .agent-skill-choice-body > small {
 	color: var(--color-text-muted);
 }
+
+/* No machine to have a folder on: no card */
+#project-local-folder:empty {
+	display: none;
+}
+
+/* The task box's Send at a finger's size, with room for the model beside it */
+@media (max-width: 719px) {
+	.session-send.round {
+		width: var(--size-44);
+		height: var(--size-44);
+	}
+	.session-actions {
+		gap: var(--space-1-5);
+	}
+}
+
+/* The chat a coding session was started from, beside its other chips (projects/Bar.tsx FromChatChip) */
+.from-chat-chip {
+	text-decoration: none;
+	min-width: 0;
+	max-width: min(100%, var(--size-240));
+}
+.from-chat-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}

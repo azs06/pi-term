@@ -2067,7 +2067,8 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	#project-sessions {
 		order: 1;
 	}
-	#project-instructions {
+	#project-instructions,
+	#project-local-folder {
 		order: 2;
 	}
 	.project-grid #project-notes {

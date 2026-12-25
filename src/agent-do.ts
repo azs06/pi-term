@@ -109,7 +109,7 @@ import { gitRunFor, gitRunKey, gitRunOwner } from "./runner/git-run.ts";
 import { type Decision, decideMachine, declined, effectivePref, fallbackTiming as routingTiming, homeMachine, type MachinePref, type RoutingInput, staysHome } from "./runner/routing.ts";
 import { repoDiff } from "./git-status.ts";
 import { CompareError, compareChanges, compareDiff } from "./github/compare.ts";
-import { appAccounts, type GitHubApp, gitHubAppFrom } from "./github/app.ts";
+import { appAccounts, evalGitHub, type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { Branches, repoKey, validPatterns } from "./github/branches.ts";
 import { githubExtension } from "./github/extension.ts";
 import type { CiRequest, CiReview } from "./github/git-proxy.ts";
@@ -165,6 +165,7 @@ import { PLUGIN_CALLBACK, pluginCallback, type PluginRoutesDeps, pluginsRoute } 
 import { loadable, PLUGINS } from "./plugins/registry.ts";
 import { type Plugin, PLUGIN_EVENT_KIND } from "./plugins/types.ts";
 import { PUSH_MS, TICKER_LINES_KEY, Tickers, TICKERS_KEY } from "./ticker/tickers.ts";
+import { askInput, attachmentReadsExtension, onlyFirstMessage, PROJECT_CHAT_EXTENSIONS, PROJECT_CHAT_WITHOUT, projectChatHeader, ProjectChats, sessionProposal } from "./projects/chats.ts";
 import { projectsExtension } from "./projects/extension.ts";
 import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/files.ts";
 import { fetchRepoContext } from "./projects/github.ts";
@@ -286,6 +287,8 @@ const SESSION_PHOTOS_SENT_PREFIX = "session-photos-sent:";
  * title), on `pi/session` until its first message names it (nameUnnamedSession).
  */
 const SESSION_UNNAMED_PREFIX = "session-unnamed:";
+/** The chat a project page's Ask made, by its requestId, and whether its question went in (`askProject`). */
+const ASK_REQUEST_PREFIX = "project-chat-request:";
 const BRANCH_PROMPT =
 	"You name git branches. Reply with a name for the coding task below: 2 to 5 lowercase English words joined by hyphens, saying what the work is (add-pricing-page, fix-login-redirect). Translate a task that isn't in English. No prefix, no quotes, nothing else.";
 /** The longest a session's start or first message waits for that name before the task's own first words are used. */
@@ -1222,6 +1225,8 @@ type AgentSpec = {
 	readonly temp?: boolean;
 	/** A coding session: a thread's tools, with its project's section and notes (docs/coding-sessions.md §4). */
 	readonly session?: boolean;
+	/** A chat about a GitHub project: only what runs without a machine, with the project's section (src/projects/chats.ts). */
+	readonly project?: boolean;
 	/** An agent held as a scout (`agentScout`), with an integration now or not. */
 	readonly scout?: boolean;
 };
@@ -1299,6 +1304,9 @@ export class AgentDO extends DurableObject<Env> {
 	/** The projects the user added (src/projects/); the open one is the main chat's. */
 	private readonly projects: Projects;
 	private readonly sessions: Sessions;
+	/** Which chats are about a project (src/projects/chats.ts), and the Asks being taken now, by requestId. */
+	private readonly projectChats: ProjectChats;
+	private readonly asking = new Map<string, Promise<number>>();
 	/** What happened to the agent's PRs and jobs, for Today and Main's `activity` tool (src/activity/activity.ts). */
 	private readonly activity: Activity;
 	/** Each session's checkout prepared on a machine, by `<session>:<runner>`, for the connection, directory, and mode it was prepared on. */
@@ -1424,8 +1432,11 @@ export class AgentDO extends DurableObject<Env> {
 			root: () => this.root,
 			models: () => this.registry,
 			agentFor: (kind, model, thinkingLevel) => this.agentFor({ model, thinkingLevel, temp: kind === "temp", session: kind === "session" }),
+			projectOf: (id) => this.projectChats.projectOf(id),
+			handedTo: (id) => this.projectChats.handedTo(id),
 		});
 		this.sessions = new Sessions(ctx.storage);
+		this.projectChats = new ProjectChats(ctx.storage);
 		this.activity = new Activity(ctx.storage);
 		this.conversations.changed = () => {
 			this.clients.broadcastConversations();
@@ -1457,6 +1468,8 @@ export class AgentDO extends DurableObject<Env> {
 			return device?.name ?? device?.autoLabel;
 		};
 		this.clients.onSubmitted = async (conversationId) => {
+			// A chat that only started a session is listed again once the user goes on in it.
+			if (this.projectChats.wrote(Number(conversationId))) this.conversations.changed();
 			await this.submitted(conversationId);
 			this.startEarly(conversationId);
 		};
@@ -1464,7 +1477,8 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.open = (target) => this.openConversation(target);
 		this.clients.describe = (id) => {
 			const row = id === ROOT_CONVERSATION_ID ? undefined : this.conversations.live(id as unknown as number);
-			return row === undefined ? { kind: "main", title: "" } : { kind: row.kind, title: row.title, ...(row.agentId === undefined ? {} : { agentId: row.agentId }) };
+			const project = row?.kind === "thread" ? this.projectChats.projectOf(row.id) : undefined;
+			return row === undefined ? { kind: "main", title: "" } : { kind: row.kind, title: row.title, ...(row.agentId === undefined ? {} : { agentId: row.agentId }), ...(project === undefined ? {} : { project }) };
 		};
 		this.clients.summaries = () => this.summaries();
 		this.clients.markSeen = (id, entryId) => this.conversations.markSeen(id, entryId);
@@ -1505,7 +1519,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
-			this.github = github ?? gitHubAppFrom(env);
+			this.github = github ?? evalGitHub(env.EVAL_WEB_URL, ctx.id.name ?? "root") ?? gitHubAppFrom(env);
 			this.registry = models;
 			this.defaultModel = model;
 			this.defaultAdvisorModel = advisorModel;
@@ -1541,6 +1555,13 @@ export class AgentDO extends DurableObject<Env> {
 				autoGithubPush: () => this.branches.policy().autoGithubPush,
 				// Settings' "run without approval" is Main's: an agent skips only what its server says is read-only.
 				skipsApproval: (server, tool, scope) => (scope === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
+				proposal: async (call, conversationId) => {
+					const project = this.chatProject(Number(conversationId) as ConversationId);
+					const proposal = project === undefined || project === "gone" ? undefined : sessionProposal(call, project, (id) => this.sessions.listing(id));
+					// The work the chat's first message asked for starts unasked, while nothing else has been read there.
+					if (proposal !== undefined && call.arguments.action === "start" && (await this.onlyFirstMessage(Number(conversationId) as ConversationId))) return undefined;
+					return proposal;
+				},
 				destructive: (server, tool) => mcpDestructive(ctx.storage.kv, server, tool),
 				apiCall: (server, tool, args) => this.apiCall(server, tool, args),
 				ownerEmail: () => this.ownerEmail(),
@@ -1655,6 +1676,7 @@ export class AgentDO extends DurableObject<Env> {
 							},
 							// A coding session opens its pull request and comments on it (docs/coding-sessions.md §4).
 							allowed: (conversationId, tool) => this.conversations.isSession(conversationId) || this.agentHasTool(conversationId, "github", tool),
+							readsOnly: (conversationId) => this.chatProject(conversationId) !== undefined,
 						});
 			// Self-deploy: only with GitHub, approvals on, and SELF_DEPLOY_REPO set (src/deploy/).
 			const deployTools = this.github === undefined || selfDeployRepo === undefined ? undefined : deployExtension(() => this.github, selfDeployRepo);
@@ -1900,14 +1922,17 @@ export class AgentDO extends DurableObject<Env> {
 			});
 			// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
 			const tickerTools = env.LOADER === undefined ? undefined : tickerExtension(() => this.tickers, timeZone, ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS, env.DEMOS_URL), Date.now, chatOf);
-			// The open project (the main chat's), or a coding session's project (docs/coding-sessions.md §4).
+			// The open project (the main chat's), or the project a coding session or a chat is about (docs/coding-sessions.md §4, §8).
 			const projectTools = projectsExtension({
 				projects: () => this.projects,
 				bucket: env.FILES,
 				hasCloud: () => this.cloud !== undefined,
 				sync: () => this.syncOpenFolder(),
 				pushDown: (path) => this.pushDownFile(path),
-				session: (conversationId) => this.sessionProject(conversationId),
+				session: (conversationId) => {
+					const about = this.chatProject(conversationId);
+					return about === undefined ? this.sessionProject(conversationId) : about === "gone" ? undefined : { project: about, header: projectChatHeader(about, approvals !== undefined) };
+				},
 			});
 			// Main's coding_session: coding work in a GitHub project goes into a session of its own (docs/coding-sessions.md §5).
 			const listed = (record: SessionRecord | undefined) => {
@@ -1916,10 +1941,14 @@ export class AgentDO extends DurableObject<Env> {
 			};
 			const sessionTools = codingSessionExtension({
 				projects: () => this.projects.list(),
-				// Main's task or message, from a run a scout's words started: the session's run it starts is bound so too.
-				start: async (project, body) => {
-					const told = await this.untrusted(String(ROOT_CONVERSATION_ID));
-					const started = await this.startSession(project, body, told, !told && (await this.attended(ROOT_CONVERSATION_ID)));
+				chatProject: (conversationId) => this.chatProject(conversationId),
+				// A task or message from a run a scout's words started: the session's run it starts is bound so too.
+				start: async (project, body, from) => {
+					const sole = from !== ROOT_CONVERSATION_ID && (await this.onlyFirstMessage(from));
+					const told = await this.untrusted(String(from));
+					const started = await this.startSession(project, body, told, !told && (await this.attended(from)));
+					if (from !== ROOT_CONVERSATION_ID) this.sessions.setFrom(started.session.conversationId, Number(from));
+					if (sole) this.handChat(from, started.session.conversationId);
 					return { session: started.session, resumed: started.resumed, title: started.conversation?.title ?? "" };
 				},
 				sessions: (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPrState(session) })),
@@ -1927,10 +1956,12 @@ export class AgentDO extends DurableObject<Env> {
 				find: (repo, by) => listed(by.pr !== undefined ? this.sessions.byPr(repo, by.pr) : by.branch !== undefined ? this.sessions.byBranch(repo, by.branch) : undefined),
 				pullRequest: (repo, number) => this.pullRequestHead(repo, number),
 				linkPr: (session, pr) => this.sessions.setPr(session.conversationId, pr),
-				send: async (session, text, requestId) => {
-					const told = await this.untrusted(String(ROOT_CONVERSATION_ID));
+				send: async (session, text, requestId, from) => {
+					const sole = from !== ROOT_CONVERSATION_ID && (await this.onlyFirstMessage(from));
+					const told = await this.untrusted(String(from));
 					await this.sendToSession(session, text, requestId, told);
-					if (!told && (await this.attended(ROOT_CONVERSATION_ID))) this.startEarly(session.conversationId as unknown as ConversationId);
+					if (!told && (await this.attended(from))) this.startEarly(session.conversationId as unknown as ConversationId);
+					if (sole) this.handChat(from, session.conversationId);
 				},
 				// What the sidebar lists under Projects, from what is kept: the machine's clones as its last GET /git saw them,
 				// and the repos of the agent's PRs. Nothing is asked of a machine for Main's prompt.
@@ -2122,10 +2153,22 @@ export class AgentDO extends DurableObject<Env> {
 				{ extension: remindTools },
 				...(tickerTools === undefined ? [] : [{ extension: tickerTools }]),
 			];
+			const attachmentReads = env.FILES === undefined ? undefined : attachmentReadsExtension(env.FILES);
+			if (attachmentReads !== undefined) registry.install(attachmentReads);
 			const known = agentExtensionNames(this.plugins.ids());
 			const offered = new Map(chatSet.filter((each) => each.with === undefined && known.includes(each.extension.name)).map((each) => [each.extension.name, each.extension]));
 			this.agentOffer = { extensions: new Set(offered.keys()), toolsOf: (name) => (offered.get(name)?.tools ?? []).map((tool) => tool.name) };
 			this.agentSpec = (spec) => {
+				if (spec.project === true) {
+					const extensions = [...chatSet.flatMap((each) => (PROJECT_CHAT_EXTENSIONS.has(each.extension.name) ? [each.extension] : [])), ...(attachmentReads === undefined ? [] : [attachmentReads]), projectTools, sessionTools, toolFailures, today];
+					return {
+						model: spec.model,
+						...(spec.thinkingLevel === undefined ? {} : { thinkingLevel: spec.thinkingLevel as ThinkingLevel }),
+						extensions,
+						tools: extensions.flatMap((extension) => ((extension as Extension).tools ?? []).filter((tool) => !PROJECT_CHAT_WITHOUT.has(tool.name))),
+						compaction: AUTO_COMPACT,
+					};
+				}
 				// A scout (an agent with an integration, or held as one: `agentScout`) has no ask_main: its tools are listed, even
 				// with no allowlist.
 				const scout = spec.extensions !== undefined && (spec.scout === true || this.scout(spec.extensions));
@@ -3955,7 +3998,7 @@ export class AgentDO extends DurableObject<Env> {
 			skills: allLive.filter((s) => s.shared),
 			legacy: this.legacySkills(),
 			canManage: !isTemp && !isChild,
-			hasMachine: true,
+			hasMachine: this.chatProject(conversationId) === undefined,
 		};
 	}
 
@@ -5069,10 +5112,14 @@ export class AgentDO extends DurableObject<Env> {
 				const id = chat.id as unknown as ConversationId;
 				const stored = await this.harness.snapshot(AgentDoc, id, context);
 				if (stored?.model === undefined) continue;
-				const wanted = this.agentFor({ model: stored.model, temp: chat.kind === "temp", session: chat.kind === "session" }).extensions as readonly Extension[];
-				if (Array.isArray(stored.extensions) && stored.extensions.join("\n") === wanted.map((extension) => extension.name).join("\n") && stored.compaction?.enabled === true) continue;
+				const made = this.agentFor({ model: stored.model, temp: chat.kind === "temp", session: chat.kind === "session", project: this.projectChats.projectOf(chat.id) !== undefined });
+				const wanted = made.extensions as readonly Extension[];
+				// Only a project's chat lists its tools.
+				const tools = made.tools as readonly { readonly name: string }[] | undefined;
+				const same = (kept: unknown, names: readonly { readonly name: string }[]) => Array.isArray(kept) && kept.join("\n") === names.map((each) => each.name).join("\n");
+				if (same(stored.extensions, wanted) && (tools === undefined || same(stored.tools, tools)) && stored.compaction?.enabled === true) continue;
 				const conversation = await this.harness.conversation(id, context);
-				await conversation?.configure({ extensions: wanted, compaction: AUTO_COMPACT }, context);
+				await conversation?.configure({ extensions: wanted, ...(made.tools === undefined ? {} : { tools: made.tools }), compaction: AUTO_COMPACT }, context);
 			} catch (error) {
 				console.error(`chat ${chat.id} not configured: ${String(error)}`);
 			}
@@ -7129,7 +7176,8 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private chatMachine(conversationId: ConversationId): ChatMachine | undefined {
 		const owner = this.machineOwner(conversationId);
-		if (owner === undefined) return undefined;
+		// A project's chat runs nothing on any.
+		if (owner === undefined || this.chatProject(conversationId) !== undefined) return undefined;
 		const input = this.routingInput(conversationId, false, undefined);
 		const decision = decideMachine(input);
 		const pref = effectivePref(input);
@@ -7821,6 +7869,7 @@ export class AgentDO extends DurableObject<Env> {
 				prefixesFor: (id) => [`approval-resume:${id}:`],
 				records: [
 					{ prefix: "session-request:", conversationOf: (id) => (typeof id === "number" ? id : undefined) },
+					{ prefix: ASK_REQUEST_PREFIX, conversationOf: (ask) => (ask as { id?: number } | undefined)?.id },
 					{ prefix: SESSION_PHOTOS_SENT_PREFIX, conversationOf: (id) => (typeof id === "number" ? id : undefined) },
 					{ prefix: SESSION_UNNAMED_PREFIX, conversationOf: (id) => (typeof id === "number" ? id : undefined) },
 					{ prefix: "helper-run:", conversationOf: (run) => (run as { conversationId?: number } | undefined)?.conversationId },
@@ -7839,6 +7888,7 @@ export class AgentDO extends DurableObject<Env> {
 				rows: [
 					{ table: "pt_agents", column: "conversation_id" },
 					{ table: "pt_sessions", column: "conversation_id" },
+					{ table: "pt_project_chats", column: "conversation_id" },
 				],
 			});
 			if (purged.length === 0) return;
@@ -9618,6 +9668,8 @@ export class AgentDO extends DurableObject<Env> {
 			},
 			sessions: async (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPrState(session) })),
 			startSession: (project, body) => this.startSession(project, body),
+			chats: (project) => this.projectChats.forProject(project.id),
+			ask: (project, body) => this.askProject(project, body),
 			askNotes: (project, requestId) => this.requestProjectNotes(project, requestId),
 			prs: (repo) => this.prs.list().filter((pr) => pr.repo.toLowerCase() === repo.toLowerCase()),
 			onLocalPathChanged: () => this.clients.broadcastMachines(),
@@ -9961,6 +10013,77 @@ export class AgentDO extends DurableObject<Env> {
 		if (told) this.ctx.storage.kv.put(scoutToldInputKey(requestId), session.conversationId);
 		await conversation.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
 		await this.submitted(id);
+	}
+
+	/** The project a chat is about (src/projects/chats.ts), "gone" once it was removed; none for any other conversation. */
+	private chatProject(conversationId: ConversationId): Project | "gone" | undefined {
+		const id = this.projectChats.projectOf(Number(conversationId));
+		return id === undefined ? undefined : (this.projects.get(id) ?? "gone");
+	}
+
+	/** A project's chat whose one message became a session's work: the session is listed in its place, and shown to who is on it. */
+	private handChat(chat: ConversationId, session: number): void {
+		this.projectChats.hand(Number(chat), session);
+		this.conversations.changed();
+	}
+
+	/** Whether a chat holds only the user's first message so far, with nothing read (src/projects/chats.ts onlyFirstMessage). */
+	private async onlyFirstMessage(id: ConversationId): Promise<boolean> {
+		const conversation = await this.harness.conversation(id, context);
+		if (conversation === undefined) return false;
+		const page = await conversation.entries({}, 50, undefined, context);
+		return onlyFirstMessage(page.items, page.next !== undefined);
+	}
+
+	/**
+	 * Ask about a GitHub project (its page's box): a chat of its own (src/projects/chats.ts), the question its first
+	 * message. The same requestId again is the same chat, asked once.
+	 */
+	private async askProject(project: Project, body: Record<string, unknown>): Promise<{ conversation: ConversationSummary }> {
+		const asked = askInput(body, [...THINKING_LEVELS, "off"]);
+		const photos = validPhotos(body.images);
+		if (asked.text === "" && photos.length === 0) throw new Error("Write a message first.");
+		let going = this.asking.get(asked.requestId);
+		if (going === undefined) {
+			going = this.takeAsk(project, asked, photos).finally(() => this.asking.delete(asked.requestId));
+			this.asking.set(asked.requestId, going);
+		}
+		const row = this.conversations.live(await going);
+		if (row === undefined) throw new Error("This chat was deleted.");
+		return { conversation: await this.conversations.summary(row) };
+	}
+
+	private async takeAsk(project: Project, asked: ReturnType<typeof askInput>, photos: readonly Photo[]): Promise<number> {
+		const kv = this.ctx.storage.kv;
+		const key = `${ASK_REQUEST_PREFIX}${asked.requestId}`;
+		const before = kv.get<{ id: number; sent?: true }>(key);
+		if (before?.sent) return before.id;
+		// Photos are made ready before the chat exists, so nothing sent from the app gets in before the question.
+		const content = photos.length === 0 ? asked.text : await this.photoContent(asked.text, photos, asked.model ?? ((await this.root.agent(context)).model as ModelRef | undefined));
+		// The repo's default branch and its CLAUDE.md/AGENTS.md/README, for the chat's prompt; without them it reads them itself.
+		if (project.context === undefined && this.github !== undefined) {
+			const fetched = await fetchRepoContext(this.github, project.repo!).catch(() => undefined);
+			if (fetched !== undefined) this.projects.setContext(project.id, fetched);
+		}
+		let id = before?.id;
+		if (id === undefined) {
+			const title = plainText(asked.text).split("\n").find((line) => line.trim() && !ATTACHED_LINE.test(line)) ?? "";
+			const made = await this.conversations.createSession(
+				(model, thinkingLevel) => this.agentFor({ model, thinkingLevel, project: true }),
+				(made) => {
+					this.projectChats.add(made, project.id);
+					kv.put(key, { id: made });
+				},
+				{ thread: true, title: title.slice(0, 60), model: asked.model, thinkingLevel: asked.thinkingLevel },
+			);
+			id = made.id;
+		}
+		const conversation = await this.harness.conversation(id as unknown as ConversationId, context);
+		if (conversation === undefined) throw new Error("This chat was deleted.");
+		await conversation.submit({ type: "input", content, requestId: `ask:${asked.requestId}`, whenBusy: "followUp" }, context);
+		kv.put(key, { id, sent: true });
+		await this.submitted(conversation.id);
+		return id;
 	}
 
 	/** A coding session's project and its section's opening lines (src/projects/extension.ts); none for any other conversation. */
@@ -11446,6 +11569,8 @@ export class AgentDO extends DurableObject<Env> {
 			if (asked?.push === false || tagged?.shown) return;
 			const row = this.conversations.live(conversationId as unknown as number);
 			if (row === undefined || this.clients.viewing(conversationId)) return;
+			// It only says a session was started, and that session pushes its own answer.
+			if (this.projectChats.handedTo(row.id) !== undefined) return;
 			// A temporary chat's push says only that it answered: nothing of it shows on a lock screen (docs/threads.md §9).
 			if (row.kind === "temp") return void (await this.push.notify({ title: "Your temporary chat answered", body: "", tag: `c${conversationId}:answer`, url: "/#temp" }, { skip: this.skipViewing() }));
 			const agent = row.kind === "agent" && row.agentId !== undefined ? this.agents.live(row.agentId) : undefined;

@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { qk, queryClient } from "../../public/app/store/queries.ts";
-import { addSessionFiles, clearSessionError, dropSessionFile, endEdit, endSaved, local, startEdit, startSession } from "../../public/app/ui/projects/data.ts";
+import { addSessionFiles, askProject, clearSessionError, dropSessionFile, endEdit, endSaved, local, startEdit, startSession } from "../../public/app/ui/projects/data.ts";
 import { commit } from "../../public/app/store/conversation.ts";
 import { gitQuery, type Projects, projectsQuery } from "../../public/app/store/projects.ts";
 import { FOLDER_ICON, GITHUB_ICON, projectIcon } from "../../public/app/ui/common/Icon.tsx";
 import { PROJECT_ICON_PATHS } from "../../public/app/ui/common/icons.ts";
 import { updateProjectAppearance } from "../../public/app/ui/projects/ProjectIconPicker.tsx";
-import { activeCountText, allActiveProjectSessions, highestRunState, liveProjectSessions, sessionRun, sidebarSessionsFor } from "../../public/app/ui/projects/sessionState.ts";
+import { activeCountText, allActiveProjectSessions, highestRunState, liveProjectChats, liveProjectRows, liveProjectSessions, rowHash, sessionRun, sidebarSessionsFor, startedFrom } from "../../public/app/ui/projects/sessionState.ts";
 import { changeStats, filesRepoHash } from "../../public/app/ui/projects/parts.tsx";
 import { treeStatus } from "../../public/app/ui/projects/trees.tsx";
 import { fileFacts, isBinaryBytes, projectFileType, textMode, viewerKind } from "../../public/app/ui/projects/viewing.ts";
@@ -218,6 +218,75 @@ describe("New session's model", () => {
 	});
 });
 
+describe("Ask", () => {
+	const project = { id: "g", kind: "github", name: "app", repo: "me/app" } as never;
+	const posts: { path: string; body: Record<string, unknown> }[] = [];
+	let failures = 0;
+	beforeEach(() => {
+		posts.length = 0;
+		failures = 0;
+		vi.stubGlobal("location", { hash: "#p/g" });
+		local.setState({ sessionDrafts: {}, sessionFiles: {}, sessionAttaching: {}, sessionErrors: {}, sessionModels: {}, starting: {} });
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (path: string, init: RequestInit = {}) => {
+				if (init.method !== "POST") return new Response(JSON.stringify(path.endsWith("/chats") ? { chats: [] } : path.endsWith("/sessions") ? { sessions: [] } : listing));
+				posts.push({ path, body: JSON.parse(String(init.body)) });
+				if (failures-- > 0) throw new TypeError("Failed to fetch");
+				return new Response(JSON.stringify({ conversation: { id: 9 }, session: { conversationId: 10 } }), { status: 201 });
+			}),
+		);
+	});
+
+	it("starts a chat with the question and goes to it, the draft used up", async () => {
+		local.setState({ sessionDrafts: { g: "Where is the port set?" } });
+		expect(await askProject(project, "Where is the port set?")).toBeUndefined();
+		expect(posts).toEqual([{ path: "/projects/g/chats", body: { text: "Where is the port set?", requestId: expect.any(String) } }]);
+		expect(location.hash).toBe("#c/9");
+		expect(local.getState().sessionDrafts.g).toBeUndefined();
+	});
+
+	it("retries as the same request, keeps the draft, and is never taken for the session the same words would start", async () => {
+		failures = 2;
+		local.setState({ sessionDrafts: { g: "Fix it" } });
+		expect(await askProject(project, "Fix it")).toBe("Failed to fetch");
+		expect(local.getState().sessionErrors.g).toBe("The chat didn't start: Failed to fetch");
+		expect(local.getState().sessionDrafts.g).toBe("Fix it");
+		await startSession(project, "Fix it");
+		await askProject(project, "Fix it");
+		expect(posts.map((post) => post.path)).toEqual(["/projects/g/chats", "/projects/g/sessions", "/projects/g/chats"]);
+		expect(posts[2].body.requestId).toBe(posts[0].body.requestId);
+		expect(posts[1].body.requestId).not.toBe(posts[0].body.requestId);
+	});
+
+	it("lists chats live beside sessions, each linking to its own kind of page", () => {
+		const ctx = {
+			summaries: [
+				{ id: 50, kind: "thread", title: "Drafts", project: "g", updatedAt: 30, pinned: false, busy: true },
+				{ id: 51, kind: "thread", title: "Not a project's", updatedAt: 40, pinned: false, busy: false },
+			],
+			approvals: [],
+			focusId: 1,
+			loadedFocus: 1,
+			busy: false,
+		} as never;
+		const listed = { id: "g", kind: "github", sessions: [{ conversationId: 40, branch: "pi/a", title: "A", updatedAt: 20 }], chats: [{ conversationId: 52, title: "Older", updatedAt: 10 }] } as never;
+		expect(liveProjectChats("g", [{ conversationId: 52, title: "Older", updatedAt: 10 }], ctx).map((row) => [row.title, row.run])).toEqual([["Drafts", "working"], ["Older", undefined]]);
+		expect(liveProjectRows(listed, ctx).map(rowHash)).toEqual(["#c/50", "#s/40", "#c/52"]);
+	});
+
+	it("leaves out a chat that only started a session, unless it waits on the user, and says what the others started", () => {
+		const ctx = { summaries: [{ id: 50, kind: "thread", title: "Fix it", project: "g", handed: 40, updatedAt: 30, pinned: false, busy: true }], approvals: [], focusId: 1, loadedFocus: 1, busy: false };
+		const listed = [{ conversationId: 50, title: "Fix it", updatedAt: 30 }];
+		expect(liveProjectChats("g", listed, ctx as never)).toEqual([]);
+		expect(liveProjectChats("g", listed, { ...ctx, approvals: [{ id: "a", conversationId: "50" }] } as never).map((row) => row.run)).toEqual(["waiting"]);
+		const session = (conversationId: number, title: string | undefined, updatedAt: number, fromChat?: number) => ({ conversationId, branch: "pi/a", title, updatedAt, fromChat });
+		expect(startedFrom(50, [session(40, "Fix it", 1)])).toBeUndefined();
+		expect(startedFrom(50, [session(40, "Fix it", 1, 50)])).toBe("Started: Fix it");
+		expect(startedFrom(50, [session(40, "Fix it", 1, 50), session(41, "Test it", 2, 50), session(42, "Other", 3, 9)])).toBe("Started: Test it and 1 more");
+	});
+});
+
 describe("New session's files", () => {
 	const project = { id: "g", kind: "github", name: "app", repo: "me/app" } as never;
 	const photo = { url: "data:image/jpeg;base64,QUJD", mimeType: "image/jpeg", data: "QUJD" };
@@ -316,13 +385,13 @@ describe("New session's files", () => {
 		const posts = server({ failures: 1 });
 		expect(await startSession(project, "Fix it")).toBe("Failed to fetch");
 		// In the store, not in the box that asked: that box may be gone (the screen crossed the narrow layout's width).
-		expect(local.getState().sessionErrors.g).toBe("Failed to fetch");
+		expect(local.getState().sessionErrors.g).toBe("The session didn't start: Failed to fetch");
 		clearSessionError("g");
 		expect(local.getState().sessionErrors.g).toBeUndefined();
 		// What is refused before anything is sent is said the same way; a start that works says nothing.
 		local.setState({ sessionAttaching: { g: 1 } });
 		await startSession(project, "Fix it");
-		expect(local.getState().sessionErrors.g).toBe("its files are still uploading.");
+		expect(local.getState().sessionErrors.g).toBe("The session didn't start: its files are still uploading.");
 		local.setState({ sessionAttaching: {} });
 		expect(await startSession(project, "Fix it")).toBeUndefined();
 		expect(local.getState().sessionErrors.g).toBeUndefined();

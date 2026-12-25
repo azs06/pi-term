@@ -127,8 +127,9 @@ secret.
 To stop using an organization, uninstall the App there, or take it out of `GITHUB_APP_ACCOUNTS`. A named account the
 App isn't installed on is refused, never read as another: `GET /github` shows it under `"missing"`.
 
-One limit: a search through the API (`github_api` with a `/search/…` path) names no account, so it runs as your own
-account's installation and finds no private repo of an organization. Reading a repo by its path works for both.
+A search through the API (`github_api` with a `/search/…` path) runs as the installation of the account its query names
+first (`repo:owner/name`, `org:` or `user:`), and as your own account's when it names none: such a search finds no private
+repo of an organization.
 
 ## Replacing or revoking access
 

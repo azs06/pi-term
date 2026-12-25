@@ -14,6 +14,7 @@ import { harnessErrors, modelsOf, renderTrajectory, tallyErrors, type Trajectory
 import { searchPages, startEvalWeb } from "../../evals/lib/web.ts";
 import { loadScenarios } from "../../evals/run.ts";
 import { denial, policyFrom, seatbeltProfile } from "../../runner/access.ts";
+import { evalGitHub } from "../../src/github/app.ts";
 import { evalWeb } from "../../src/web/extension.ts";
 
 // The scenarios put OUTSIDE's path in their turns and a setup writes there: a folder of this test's, never the user's.
@@ -244,6 +245,28 @@ describe("eval web", () => {
 		expect(await access.search!("top scorer", 3)).toEqual([{ title: "T", url: "https://x.example", description: "D" }]);
 		expect(await access.fetchPage("https://x.example")).toEqual({ markdown: "page", via: "eval" });
 		expect(asked[0]).toBe("http://127.0.0.1:9/search?agent=e001&q=top+scorer&limit=3");
+	});
+
+	it("serves a scenario's repo to its own agent, as GitHub answers", async () => {
+		const web = await startEvalWeb(0);
+		try {
+			web.setRepo("g001", { name: "me/app", files: { "README.md": "# app", "src/a.js": "export const port = 80;" } });
+			const app = evalGitHub(web.url, "g001")!;
+			const get = async (path: string) => (await app.api(path)).json() as Promise<any>;
+			expect((await get("/repos/me/app")).default_branch).toBe("main");
+			expect(await (await app.api("/repos/me/app/contents/src/a.js")).text()).toBe("export const port = 80;");
+			expect((await get("/repos/me/app/contents")).map((each: any) => [each.path, each.type])).toEqual([["src", "dir"], ["README.md", "file"]]);
+			expect((await get("/repos/me/app/git/trees/main?recursive=1")).tree).toHaveLength(2);
+			expect((await get("/search/code?q=port+repo:me/app")).items.map((each: any) => each.path)).toEqual(["src/a.js"]);
+			expect((await app.api("/repos/me/other")).status).toBe(404);
+			expect((await app.api("/repos/me/app/pulls", { method: "POST" })).status).toBe(403);
+			expect((await evalGitHub(web.url, "g002")!.api("/repos/me/app")).status).toBe(404);
+		} finally {
+			web.close();
+		}
+		expect(evalGitHub("https://evil.example", "g001")).toBeUndefined();
+		expect(evalGitHub("http://127.0.0.1:9", "root")).toBeUndefined();
+		expect(evalGitHub(undefined, "g001")).toBeUndefined();
 	});
 
 	it("follows no redirect off the loopback address", async () => {

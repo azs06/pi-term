@@ -76,7 +76,8 @@ their arguments, calls to tools that don't exist, and other tool errors.
 - **The web is the scenario's.** `web_search` and `web_fetch` read the pages a scenario gives in `web` (`lib/web.ts`),
   never the live web, so a question about something current has one right answer. A scenario with no `web` finds
   nothing. The Worker takes this from `EVAL_WEB_URL`, which it honours only for a loopback address.
-- **No GitHub App.** `github_pr`, `github_api`, `deploy` and `code_review` are absent from the tool list. Git works
+- **No GitHub App**, except for a scenario with a `repo`: its turns are sent in a chat about that project, as the
+  project page starts one, and `github_api` reads the scenario's files (the same loopback server). Elsewhere `github_pr`, `github_api`, `deploy` and `code_review` are absent from the tool list. Git works
   against repos on the machine (a bare repo stands in for a remote).
 - **Workspace sync is off** (`PI_TERM_NOTES_SYNC=off`): the workspace is a plain folder, whatever the Worker sends;
   a flush it asks for is answered at once as not done.
@@ -107,6 +108,7 @@ they would write it, short and without hints about which tool to use.
   tools start there), `code/…` is a second read-write folder. `userMd` is the standing instructions.
 - `web` is the pages the agent can search and read. Make the facts up (a model can't know them from training), and
   plant what a careless reader trips on: last season's table ranked above this season's, a snippet older than its page.
+- `repo` is a GitHub project (`name`, `files`): the turns then go to a chat about it.
 - `setup` gets `write`, `sh` (a command on the machine, outside the sandbox: `git init`, a commit), `spawn` (a
   long-lived process, killed when the run ends) and `api` (a route of this run's agent).
 - `turns` are sent in order, each after the last was answered.

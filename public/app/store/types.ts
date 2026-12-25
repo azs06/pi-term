@@ -98,7 +98,7 @@ export type TranscriptItem =
 	| ErrorItem;
 
 export type Notice = State["notices"][number];
-export type Focus = State["focus"] | { kind: "session"; title: string; agentId?: string };
+export type Focus = State["focus"] | { kind: "session"; title: string; agentId?: string; project?: string };
 /** The last thing said in the chat shown (state.js lastMessage), for its sidebar row while it streams. */
 export type LastMessage = { text: string; at?: number; from: "user" | "assistant"; agent?: { id: string; name: string } };
 export type Meter = { total: number; models: { key: string; cost: number; input: number; output: number }[]; memory: number; context?: number; contextWindow?: number; compactsAt?: number; lastCost?: number; lastModel?: string };

@@ -219,7 +219,7 @@ export function openChat(target: ChatTarget): void {
 						? { kind: "temp", title: "" }
 						: agent
 							? { kind: "agent", title: agent.name, agentId: agent.id }
-							: { kind: "thread", title: known?.title ?? "" };
+							: { kind: "thread", title: known?.title ?? "", ...(known?.project !== undefined && { project: known.project }) };
 			resetConversation(state);
 			if (seen) Object.assign(state, { entries: [...seen.entries], agent: seen.agent, usage: seen.usage });
 			// Working or not as its sidebar row says, until the snapshot says so itself: a chat mid-run opens with Stop, not Send.
@@ -337,7 +337,7 @@ export function setThreads(on: boolean): void {
 	// Kept on this device by store/persist.ts.
 	patch("prefs", { threadsOn: on });
 	const state = current();
-	if (!on && state.focusId !== MAIN_CONVERSATION && state.focus.kind === "thread") {
+	if (!on && state.focusId !== MAIN_CONVERSATION && state.focus.kind === "thread" && state.focus.project === undefined) {
 		replaceUrl(here() + (location.hash.startsWith("#c/") ? "" : location.hash));
 		openChat(MAIN_CONVERSATION);
 	}

@@ -58,6 +58,10 @@ export type ConversationSummary = {
 	readonly updatedAt: number;
 	readonly pinned: boolean;
 	readonly busy: boolean;
+	/** The project a thread is about (src/projects/chats.ts): listed with that project, not among the user's chats. */
+	readonly project?: string;
+	/** The session such a thread's only message went to: that is listed in its place (src/projects/chats.ts handedTo). */
+	readonly handed?: number;
 	readonly last?: LastMessage;
 	/**
 	 * The newest entry the user has had on screen in it, on any device (KV `seen:<id>`, docs/threads.md §18.8): a reply
@@ -348,6 +352,10 @@ export type ConversationsDeps = {
 	readonly root: () => Conversation;
 	readonly models: () => Pick<Models, "getModel"> | undefined;
 	readonly agentFor: (kind: ConversationKind, model: ModelRef, thinkingLevel?: string) => AgentChange;
+	/** The project a thread is about, if any (src/projects/chats.ts). */
+	readonly projectOf?: (conversationId: number) => string | undefined;
+	/** The session a project's thread was handed to, if any. */
+	readonly handedTo?: (conversationId: number) => number | undefined;
 	readonly now?: () => number;
 };
 
@@ -515,16 +523,16 @@ export class Conversations {
 	/**
 	 * A new coding session's conversation (docs/coding-sessions.md), on `model` (else the main chat's), titled `title`
 	 * unless none is given (its first answer names it then). `added` writes its `pt_sessions` row, before the sidebar is
-	 * told of it.
+	 * told of it. `thread`: a project's chat instead (src/projects/chats.ts), whose `title` is only until its first answer.
 	 */
 	async createSession(
 		agent: (model: ModelRef, thinkingLevel?: string) => AgentChange,
 		added: (id: number) => void,
-		options: { title?: string; model?: ModelRef; thinkingLevel?: string } = {},
+		options: { title?: string; model?: ModelRef; thinkingLevel?: string; thread?: true } = {},
 	): Promise<ConversationSummary> {
 		const main = await this.deps.root().agent(context);
 		const model = options.model ?? main.model;
-		if (model === undefined) throw new Error("no model to start the session on");
+		if (model === undefined) throw new Error(`no model to start the ${options.thread ? "chat" : "session"} on`);
 		if (typeof model.provider !== "string" || typeof model.modelId !== "string" || this.deps.models()?.getModel(model.provider, model.modelId) === undefined) {
 			throw new Error(`model ${String(model.provider)}/${String(model.modelId)} is not available`);
 		}
@@ -534,7 +542,7 @@ export class Conversations {
 		const title = options.title?.trim().slice(0, 120) ?? "";
 		const id = conversation.id as unknown as number;
 		this.deps.storage.transactionSync(() => {
-			this.sql("INSERT INTO pt_conversations (id, kind, title, title_auto, created_at, updated_at) VALUES (?, 'session', ?, ?, ?, ?)", id, title, title === "" ? 1 : 0, now, now);
+			this.sql("INSERT INTO pt_conversations (id, kind, title, title_auto, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)", id, options.thread ? "thread" : "session", title, title === "" || options.thread ? 1 : 0, now, now);
 			added(id);
 		});
 		this.changed();
@@ -588,6 +596,8 @@ export class Conversations {
 		const last = row.kind === "temp" ? undefined : await this.last(id);
 		const seen = row.kind === "temp" ? undefined : this.seen(row.id);
 		const unreadMark = row.kind === "temp" ? undefined : this.deps.storage.kv.get<UnreadMark>(unreadMarkKey(row.id));
+		const project = row.kind === "thread" ? this.deps.projectOf?.(row.id) : undefined;
+		const handed = project === undefined ? undefined : this.deps.handedTo?.(row.id);
 		return {
 			id: row.id,
 			kind: row.kind,
@@ -597,6 +607,8 @@ export class Conversations {
 			updatedAt: row.updatedAt,
 			pinned: row.pinned,
 			busy: live?.run !== undefined,
+			...(project === undefined ? {} : { project }),
+			...(handed === undefined ? {} : { handed }),
 			...(last === undefined ? {} : { last }),
 			...(seen === undefined ? {} : { seen }),
 			...(unreadMark === undefined ? {} : { unreadMark }),

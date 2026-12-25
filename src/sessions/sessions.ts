@@ -20,6 +20,8 @@ export type SessionRecord = {
 	readonly createdAt: number;
 	/** How its PR ended, kept here too: the tracked list (src/github/prs.ts) drops old PRs. */
 	readonly ended?: "merged" | "closed";
+	/** The project's chat its work came from (src/projects/chats.ts), if one proposed it. */
+	readonly fromChat?: number;
 };
 
 /** A session's row with its conversation's, for lists: newest activity first. */
@@ -34,13 +36,14 @@ CREATE TABLE IF NOT EXISTS pt_sessions (
 	base TEXT NOT NULL,
 	pr INTEGER,
 	created_at INTEGER NOT NULL,
-	pr_state TEXT
+	pr_state TEXT,
+	from_chat INTEGER
 );
 CREATE INDEX IF NOT EXISTS pt_sessions_branch ON pt_sessions (repo, branch);
 CREATE INDEX IF NOT EXISTS pt_sessions_project ON pt_sessions (project_id);
 `;
 
-type Row = { conversation_id: number; project_id: string; repo: string; branch: string; base: string; pr: number | null; created_at: number; pr_state: "merged" | "closed" | null };
+type Row = { conversation_id: number; project_id: string; repo: string; branch: string; base: string; pr: number | null; created_at: number; pr_state: "merged" | "closed" | null; from_chat: number | null };
 
 const fromRow = (row: Row): SessionRecord => ({
 	conversationId: row.conversation_id,
@@ -51,6 +54,7 @@ const fromRow = (row: Row): SessionRecord => ({
 	...(row.pr === null ? {} : { pr: row.pr }),
 	createdAt: row.created_at,
 	...(row.pr_state === null ? {} : { ended: row.pr_state }),
+	...(row.from_chat === null ? {} : { fromChat: row.from_chat }),
 });
 
 /** Live sessions only: a deleted one's row waits for the purge, and its branch is free again. */
@@ -84,6 +88,7 @@ export class Sessions {
 		storage.sql.exec(SCHEMA);
 		const columns = storage.sql.exec<{ name: string }>("PRAGMA table_info(pt_sessions)").toArray();
 		if (!columns.some((column) => column.name === "pr_state")) storage.sql.exec("ALTER TABLE pt_sessions ADD COLUMN pr_state TEXT");
+		if (!columns.some((column) => column.name === "from_chat")) storage.sql.exec("ALTER TABLE pt_sessions ADD COLUMN from_chat INTEGER");
 	}
 
 	private sql<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]) {
@@ -129,6 +134,11 @@ export class Sessions {
 	 */
 	setBranch(conversationId: number, branch: string): void {
 		this.sql("UPDATE pt_sessions SET branch = ? WHERE conversation_id = ?", branch, conversationId);
+	}
+
+	/** Which chat its work came from: the first one's to say so (a rerun of the start, or another chat's later task, changes nothing). */
+	setFrom(conversationId: number, chat: number): void {
+		this.sql("UPDATE pt_sessions SET from_chat = ? WHERE conversation_id = ? AND from_chat IS NULL", chat, conversationId);
 	}
 
 	/** A different PR than before starts over: the old one's end says nothing about it. */

@@ -1,6 +1,7 @@
 import { type ConversationId, defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { accountOf, type GitHubApp } from "./app.ts";
+import { LISTING_CHARS, repoRead, shownListing } from "./reads.ts";
 
 /**
  * The agent's GitHub tools. Git itself runs on the machine, through the Worker (git-proxy.ts); these run in the
@@ -41,15 +42,19 @@ const CommentParameters = Type.Object({
 });
 
 const ApiParameters = Type.Object({
-	path: Type.String({ description: "An api.github.com path with its query, e.g. /repos/owner/name/pulls/3/comments or /repos/owner/name/actions/jobs/123/logs", minLength: 2 }),
+	path: Type.String({ description: "An api.github.com path with its query, e.g. /repos/owner/name/contents/src/index.ts (a file's text, or a folder's list; ?ref= for another branch), /search/code?q=words+repo:owner/name, /repos/owner/name/pulls/3/comments or /repos/owner/name/actions/jobs/123/logs", minLength: 2 }),
 	offset: Type.Optional(Type.Integer({ description: "Character offset to continue a long answer from (default 0)", minimum: 0 })),
 });
+
+/** How any chat reads a repo: all a chat that only answers questions about one is told of GitHub (src/projects/chats.ts). */
+export const GITHUB_READ_TEXT =
+	"Read GitHub with github_api (GET only): it needs no machine and no clone, so answer a question about a repo with it. A file's text or a folder's list: /repos/<owner>/<repo>/contents/<path> (the default branch; ?ref=<branch or commit> for another). Every path: /repos/<owner>/<repo>/git/trees/<branch>?recursive=1. Code search (default branch only): /search/code?q=<words>+repo:<owner>/<repo>. Issues, pull requests, review comments, commits and CI results have their usual paths.";
 
 export const GITHUB_TEXT = [
 	"GitHub: you work on GitHub as the user's PiTerm GitHub App. git in your shell reaches github.com through PiTerm, which signs you in: clone, fetch, and push with plain https://github.com/<owner>/<repo> URLs. There is no token, gh login, or SSH key, so don't look for one.",
 	"Push any branch except protected ones (the default branch, main, master, dev, develop, release/* unless the user changed a repo's rules) and tags; deleting branches is refused. Name new branches pi/<topic> unless the user asks otherwise. Push with a named remote (git push -u origin <branch>, no --follow-tags) so it needs no approval; then open a PR with github_pr (from the main chat only: a scheduled job reports the pushed branch instead). To change a repo: work on a new branch, commit, push it, and open a pull request for the user to review and merge.",
 	"On the cloud machine, clone into ~/cloud/<owner>/<repo>. A repo the App is not installed on fails with \"not installed\": tell the user they can add it at https://github.com/settings/installations. A push to an unreviewed repo with GitHub Actions creates a repository approval in the app: tell the user to review its workflows and approve there, then retry the push after they approve. Approval is remembered until its workflow files change; no allowlist edit or deploy is needed. If denied, don't work around it or repeatedly retry.",
-	"Read issues, pull requests, review comments, and CI results with github_api (GET only).",
+	GITHUB_READ_TEXT,
 ].join("\n");
 
 const COMMENT_TEXT = "Comment on an issue or a pull request with github_comment; the user reads and approves each comment first.";
@@ -112,6 +117,8 @@ export function githubExtension(
 		 * dedicated agent whose record lists the tool (docs/threads.md §18.3). By default the main chat only.
 		 */
 		allowed?: (conversationId: ConversationId, tool: "github_pr" | "github_comment") => boolean;
+		/** Whether this conversation only reads GitHub (it has no shell, so nothing about git): a chat about a project. */
+		readsOnly?: (conversationId: ConversationId) => boolean;
 	} = { comments: false },
 ) {
 	const allowed = (conversationId: ConversationId, tool: "github_pr" | "github_comment") => conversationId === ROOT_CONVERSATION_ID || options.allowed?.(conversationId, tool) === true;
@@ -181,7 +188,7 @@ export function githubExtension(
 
 	const api = defineTool({
 		name: "github_api",
-		description: "Read from the GitHub API (GET only), as the PiTerm App: issues, pull requests, reviews and comments, check runs, workflow runs, job logs. Returns the response text.",
+		description: "Read from the GitHub API (GET only), as the PiTerm App: a repo's files, folders and code search, issues, pull requests, reviews and comments, check runs, workflow runs, job logs. Returns the response text.",
 		parameters: ApiParameters,
 		replay: "safe",
 		async execute(args, _api, context) {
@@ -190,7 +197,9 @@ export function githubExtension(
 			if (!args.path.startsWith("/") || args.path.startsWith("//")) return error("path must start with a single /, e.g. /repos/owner/name/issues");
 			// The account asked, carried along a renamed or moved repo's redirects (its new path, `/repositories/<id>`, names none).
 			let account = accountOf(args.path);
-			let response = await app.api(args.path, { signal: context.abortSignal });
+			const read = repoRead(args.path);
+			const accept = read?.accept === undefined ? {} : { accept: read.accept };
+			let response = await app.api(args.path, { signal: context.abortSignal, ...accept });
 			for (let hops = 0; response.status >= 300 && response.status < 400; hops++) {
 				const location = response.headers.get("location");
 				if (location === null || hops === MAX_REDIRECTS) break;
@@ -199,14 +208,20 @@ export function githubExtension(
 				// storage links, which must not receive it.
 				if (next.origin === API_ORIGIN) {
 					account = accountOf(next.pathname) ?? account;
-					response = await app.api(`${next.pathname}${next.search}`, { signal: context.abortSignal, ...(account === undefined ? {} : { account }) });
+					response = await app.api(`${next.pathname}${next.search}`, { signal: context.abortSignal, ...accept, ...(account === undefined ? {} : { account }) });
 				}
 				else if (next.protocol === "https:") response = await fetch(next, { signal: context.abortSignal });
 				else return error(`GitHub redirected to a non-https URL: ${next.origin}`);
 			}
 			if (!response.ok) return error(`GitHub answered ${response.status}: ${await message(response)}`);
 			const offset = args.offset ?? 0;
-			const { part, total } = await readWindow(response.body, offset, API_CHARS, API_SCAN_CHARS);
+			// A file asked for as its text comes with a media type of its own; a folder at that path still comes as JSON.
+			const lists = read !== undefined && (response.headers.get("content-type") ?? "").startsWith("application/json");
+			const whole = lists ? await readWindow(response.body, 0, LISTING_CHARS, 0) : undefined;
+			if (whole !== undefined && (whole.total === undefined || whole.total > LISTING_CHARS)) return error("That listing is too long to read whole: list one folder at a time (/repos/owner/name/contents/<folder>).");
+			const listing = whole === undefined ? undefined : shownListing(read!.kind, whole.part);
+			const { part, total } = listing === undefined ? await readWindow(response.body, offset, API_CHARS, API_SCAN_CHARS) : { part: listing.slice(offset, offset + API_CHARS), total: listing.length };
+			if (read?.kind === "contents" && part.includes("\u0000")) return error(`${args.path} is a binary file: it can't be read as text.`);
 			const next = offset + part.length;
 			const more =
 				total === undefined
@@ -220,7 +235,7 @@ export function githubExtension(
 
 	return defineExtension({
 		name: "github",
-		sections: [section("github", () => (options.comments ? `${GITHUB_TEXT}\n${COMMENT_TEXT}` : GITHUB_TEXT))],
+		sections: [section("github", ({ conversationId }) => (options.readsOnly?.(conversationId) === true ? GITHUB_READ_TEXT : options.comments ? `${GITHUB_TEXT}\n${COMMENT_TEXT}` : GITHUB_TEXT))],
 		tools: options.comments ? [pullRequest, comment, api] : [pullRequest, api],
 	});
 }

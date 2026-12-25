@@ -1,12 +1,14 @@
 import { type ConversationId, defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { repoKey } from "../github/branches.ts";
+import { namesProject } from "../projects/chats.ts";
 import type { Project } from "../projects/projects.ts";
 import { type SessionListing, type SessionRecord, validBranch } from "./sessions.ts";
 
 /**
- * Main's `coding_session` tool (docs/coding-sessions.md §5), root only: coding work in one of the user's GitHub projects
- * goes into a session of its own, not into Main's chat. `start` makes one (or finds the one already on that branch or
+ * The `coding_session` tool (docs/coding-sessions.md §5), Main's and a project's chat's (src/projects/chats.ts, §8: for its
+ * own project only, each start and message approved by the user first): coding work in one of the user's GitHub projects
+ * goes into a session of its own, not into that chat. `start` makes one (or finds the one already on that branch or
  * pull request) with the task as its first message; `continue` sends a message into one; `list` shows them.
  *
  * Each call is keyed by its tool call id: whichever way a rerun after a restart finds the session, the task goes in under
@@ -23,7 +25,7 @@ type Found = { readonly session: SessionListing; readonly prState?: string };
 export type CodingSessionDeps = {
 	readonly projects: () => readonly Project[];
 	/** Start (or resume, for a branch a live session has) a session: the route's body (src/agent-do.ts startSession). */
-	readonly start: (project: Project, body: Record<string, unknown>) => Promise<{ session: SessionRecord; resumed: boolean; title: string }>;
+	readonly start: (project: Project, body: Record<string, unknown>, from: ConversationId) => Promise<{ session: SessionRecord; resumed: boolean; title: string }>;
 	/** A project's live sessions, the most recently active first, with their PR's state when it is tracked. */
 	readonly sessions: (project: Project) => readonly (SessionListing & { readonly prState?: string })[];
 	readonly session: (id: number) => Found | undefined;
@@ -31,8 +33,10 @@ export type CodingSessionDeps = {
 	/** A pull request's head branch, the repo it is in (a fork's, for a PR from one), and state, from GitHub; none when it can't be read. */
 	readonly pullRequest: (repo: string, number: number) => Promise<{ readonly head: string; readonly headRepo: string; readonly state: "open" | "merged" | "closed" } | undefined>;
 	readonly linkPr: (session: SessionRecord, pr: number) => void;
-	/** Send Main's message into a session (keyed by `requestId`), and follow its run. */
-	readonly send: (session: SessionRecord, text: string, requestId: string) => Promise<void>;
+	/** Send a chat's message into a session (keyed by `requestId`), and follow its run. */
+	readonly send: (session: SessionRecord, text: string, requestId: string, from: ConversationId) => Promise<void>;
+	/** The project a project's chat is about, "gone" once it was removed; none for any other conversation. */
+	readonly chatProject: (conversationId: ConversationId) => Project | "gone" | undefined;
 	/** The repos (owner/name) the sidebar lists under Projects: clones on the machine as last listed, and repos with the agent's PRs. */
 	readonly sidebarRepos: () => readonly string[];
 	/** Add a GitHub project for a repo the pi-term App can reach (src/projects/routes.ts addGitHubProject), or why not. */
@@ -60,6 +64,7 @@ const Parameters = Type.Object({
 const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError } : {}) });
 
 const MAIN_PREFIX = "(Passed on by Main from the user's chat.)";
+const CHAT_PREFIX = "(Passed on from the user's chat about this project: they asked for it there, or approved it.)";
 
 /** The most repos Main's line on projects names, of each kind. */
 const LISTED_REPOS = 20;
@@ -132,11 +137,16 @@ export function codingSessionExtension(deps: CodingSessionDeps) {
 	const codingSession = defineTool({
 		name: "coding_session",
 		description:
-			"Coding work in a GitHub repo (fixing a bug, building a feature, reviewing or continuing a pull request) goes into a coding session, not this chat: a chat of its own on one branch, then its pull request, where the work and its history stay. start: make one with the task (or find the one already on that branch or PR: the task is sent there); continue: send a message into a session the user wants to go on with; list: a project's sessions, with branch and PR. The session works on its own and the user follows it in the app: after start or continue, tell the user in a line, with no need to repeat the task, and don't do the coding or the review here, even when another model (Codex, Claude) is asked to review a PR: the session runs it. Write the task in full: the session doesn't see this chat. For a repo that isn't one of the user's projects, start says to ask the user whether to add it: add_project once they say yes, decline once they say no. A review of a pull request goes into a session even though it changes nothing; other questions about code that need no changes stay here, as do folder projects and pull requests from a fork (start says so).",
+			"Coding work in a GitHub repo (fixing a bug, building a feature, reviewing or continuing a pull request) goes into a coding session, not this chat: a chat of its own on one branch, then its pull request, where the work and its history stay. start: make one with the task (or find the one already on that branch or PR: the task is sent there); continue: send a message into a session the user wants to go on with; list: a project's sessions, with branch and PR. The session works on its own and the user follows it in the app: after start or continue, tell the user in a line, with no need to repeat the task, and don't do the coding or the review here, even when another model (Codex, Claude) is asked to review a PR: the session runs it. Write the task in full: the session doesn't see this chat. For a repo that isn't one of the user's projects, start says to ask the user whether to add it: add_project once they say yes, decline once they say no. A review of a pull request goes into a session even though it changes nothing; a question about a repo's code stays here and is answered by reading it on GitHub (github_api), with no session, clone or machine; folder projects and pull requests from a fork stay here too (start says so).",
 		parameters: Parameters,
 		replay: "safe",
 		async execute(args, api) {
-			if (api.conversationId !== (ROOT_CONVERSATION_ID as ConversationId)) return out("Only the main chat starts coding sessions.", true);
+			const about = api.conversationId === ROOT_CONVERSATION_ID ? undefined : deps.chatProject(api.conversationId);
+			if (about === undefined && api.conversationId !== ROOT_CONVERSATION_ID) return out("Only the main chat, or a project's chat, starts coding sessions.", true);
+			if (about === "gone") return out("This chat's project was removed: the user adds it again to work on it.", true);
+			// A project's chat works on that project alone: another's sessions, and which repos are projects, are Main's.
+			if (about !== undefined && (args.action === "decline" || !namesProject(about, args.project?.trim() ?? ""))) return out(`This chat is about ${about.name} (${about.repo}) only: leave project out. Other projects are for the main chat.`, true);
+			const prefix = about === undefined ? MAIN_PREFIX : CHAT_PREFIX;
 			const requestId = `coding_session:${api.callId}`;
 			// The key startSession sends a task under for this requestId: the same on every path, so a rerun sends nothing twice.
 			const sendKey = `session-task:${requestId}`;
@@ -147,7 +157,7 @@ export function codingSessionExtension(deps: CodingSessionDeps) {
 				return out(`Noted: ${repo} stays out of the user's projects, and you won't be asked to add it again. Do the work in this chat.`);
 			}
 			if (args.action === "list") {
-				const project = projectOf(args.project);
+				const project = about ?? projectOf(args.project);
 				// A sidebar repo with no stored project yet has no sessions (a stored project of that name comes first).
 				if (typeof project === "string" && args.project !== undefined && sidebarRepo(args.project) !== undefined) return out("No coding sessions yet.");
 				const projects = typeof project === "string" ? deps.projects().filter((each) => each.kind === "github") : [project];
@@ -158,22 +168,22 @@ export function codingSessionExtension(deps: CodingSessionDeps) {
 			if (args.action === "continue") {
 				if (args.session === undefined || args.message === undefined || args.message.trim() === "") return out("continue needs session and message.", true);
 				const found = deps.session(args.session);
-				if (found === undefined) return out(`No live coding session ${args.session}: list shows them.`, true);
-				await deps.send(found.session, `${MAIN_PREFIX}\n\n${args.message.trim()}`, sendKey);
+				if (found === undefined || (about !== undefined && found.session.projectId !== about.id)) return out(`No live coding session ${args.session}: list shows them.`, true);
+				await deps.send(found.session, `${prefix}\n\n${args.message.trim()}`, sendKey, api.conversationId);
 				return out(`${named(found.session, found.session.title, found.prState)}: your message went in, and it is working on it.`);
 			}
 			if (args.task === undefined || args.task.trim() === "") return out("start needs the task, in full.", true);
 			const before = new Set(deps.projects().map((each) => each.id));
-			const project = await startProject(args.project, args.add_project === true);
+			const project = about ?? await startProject(args.project, args.add_project === true);
 			if (!("id" in project)) return out(project.text, project.isError);
 			const added = before.has(project.id) ? "" : ` (${project.repo} is now one of the user's projects.)`;
-			const task = `${MAIN_PREFIX}\n\n${args.task.trim()}`;
+			const task = `${prefix}\n\n${args.task.trim()}`;
 			let branch = args.branch?.trim() || undefined;
 			if (branch !== undefined && !validBranch(branch)) return out(`"${branch}" is not a branch name PiTerm can use.`, true);
 			if (args.pr !== undefined) {
 				const found = deps.find(project.repo!, { pr: args.pr });
 				if (found !== undefined && !finished(found.prState)) {
-					await deps.send(found.session, task, sendKey);
+					await deps.send(found.session, task, sendKey, api.conversationId);
 					return out(`${named(found.session, found.session.title, found.prState)} already works on PR #${args.pr}: the task went in there.`);
 				}
 				const pr = await deps.pullRequest(project.repo!, args.pr);
@@ -194,7 +204,7 @@ export function codingSessionExtension(deps: CodingSessionDeps) {
 			}
 			// Its title is the task's own first line, not the line saying Main passed it on.
 			const title = args.title?.trim() || args.task.trim().split("\n")[0].slice(0, 60).trim();
-			const started = await deps.start(project, { task, title, branch, requestId });
+			const started = await deps.start(project, { task, title, branch, requestId }, api.conversationId);
 			// Started for a pull request: linked to it now, not only once it opens one itself.
 			if (args.pr !== undefined && started.session.pr === undefined) deps.linkPr(started.session, args.pr);
 			const found = deps.session(started.session.conversationId);
@@ -218,7 +228,7 @@ export function codingSessionExtension(deps: CodingSessionDeps) {
 				const sidebar = deps.sidebarRepos().filter((repo) => !keys.has(repo.toLowerCase()) && !deps.declined().includes(repo.toLowerCase()));
 				const repos = [...stored, ...sidebar].slice(0, LISTED_REPOS);
 				return [
-					`Coding sessions: the user's GitHub projects are ${repos.join(", ") || "none yet"}. Coding work in one goes to coding_session. For coding in another GitHub repo (one the user names, one you'd clone, a checkout's remote), call coding_session start with project as owner/name first: it says whether to ask the user.`,
+					`Coding sessions: the user's GitHub projects are ${repos.join(", ") || "none yet"}. Coding work in one goes to coding_session. A question about a repo isn't coding work: answer it here by reading the repo with github_api, without a session, a machine or a clone. For coding in another GitHub repo (one the user names, one you'd clone, a checkout's remote), call coding_session start with project as owner/name first: it says whether to ask the user.`,
 					...(declined.length === 0 ? [] : [`Not projects, by the user's choice (work on them here): ${declined.join(", ")}.`]),
 				].join("\n");
 			}),

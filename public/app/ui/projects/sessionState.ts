@@ -1,5 +1,5 @@
-import { holdsChat } from "../../state.js";
-import type { Project, Session } from "../../store/projects.ts";
+import { chatHash, holdsChat, sessionHash } from "../../state.js";
+import type { Project, ProjectChat, Session } from "../../store/projects.ts";
 import type { Approval, Summary } from "../../store/types.ts";
 
 /** Live state of a coding session: waiting for user approval outranks working. */
@@ -13,7 +13,12 @@ export type LiveSessionCtx = {
 	readonly busy: boolean;
 };
 
-export type LiveSession = Session & { readonly run?: SessionRunState };
+/** `ask`: not a session but a chat about the project (its page's Ask), which has no branch. */
+export type LiveSession = Session & { readonly run?: SessionRunState; readonly ask?: true };
+
+/** Where a row's link goes, and what it is called while it has no title. */
+export const rowHash = (row: LiveSession): string => (row.ask ? chatHash(row.conversationId) : sessionHash(row.conversationId));
+export const rowName = (row: LiveSession): string => row.title || (row.ask ? "Untitled chat" : "Untitled session");
 
 export type ActiveProjectSession = LiveSession & {
 	readonly run: SessionRunState;
@@ -80,6 +85,41 @@ export function liveProjectSessions(projectId: string, listed: readonly Session[
 	return merged.sort((a, b) => rank(a.run) - rank(b.run));
 }
 
+/** A project's chats as rows, live as its sessions are: `listed`, with the title and time `summaries` has now, and any started since. */
+export function liveProjectChats(projectId: string, listed: readonly ProjectChat[] | undefined, ctx: LiveSessionCtx): LiveSession[] {
+	const rows = new Map<number, LiveSession>((listed ?? []).map((chat) => [chat.conversationId, { ...chat, branch: "", ask: true }]));
+	for (const row of ctx.summaries) {
+		if (row.kind !== "thread" || row.project !== projectId) continue;
+		// Its one message became a session's work: that session is listed instead, unless this waits on the user.
+		if (row.handed !== undefined && sessionRun(row.id, ctx) !== "waiting") {
+			rows.delete(row.id);
+			continue;
+		}
+		const known = rows.get(row.id);
+		rows.set(row.id, { conversationId: row.id, branch: "", ask: true, title: row.title || known?.title, updatedAt: Math.max(row.updatedAt, known?.updatedAt ?? 0) });
+	}
+	return [...rows.values()]
+		.map((row) => {
+			const run = sessionRun(row.conversationId, ctx);
+			return run ? { ...row, run } : row;
+		})
+		.sort((a, b) => rank(a.run) - rank(b.run) || b.updatedAt - a.updatedAt);
+}
+
+/** What a chat's row says it led to: the newest session started from it, and how many more. */
+export function startedFrom(chat: number, sessions: readonly Session[]): string | undefined {
+	const started = sessions.filter((session) => session.fromChat === chat).sort((a, b) => b.updatedAt - a.updatedAt);
+	if (started.length === 0) return undefined;
+	return `Started: ${started[0].title || "Untitled session"}${started.length > 1 ? ` and ${started.length - 1} more` : ""}`;
+}
+
+/** A project's sessions and chats in one list, as the sidebar has them: the active first, then the most recent. */
+export function liveProjectRows(project: Project, ctx: LiveSessionCtx): LiveSession[] {
+	const sessions = liveProjectSessions(project.id, project.sessions, ctx);
+	const chats = liveProjectChats(project.id, project.chats, ctx);
+	return chats.length === 0 ? sessions : [...sessions, ...chats].sort((a, b) => rank(a.run) - rank(b.run) || b.updatedAt - a.updatedAt);
+}
+
 /** Highest-priority active state across a list of sessions: waiting outranks working. */
 export function highestRunState(sessions: readonly { readonly run?: SessionRunState }[]): SessionRunState | undefined {
 	let working = false;
@@ -91,24 +131,24 @@ export function highestRunState(sessions: readonly { readonly run?: SessionRunSt
 }
 
 /**
- * Sessions shown under a project row in the sidebar:
+ * Sessions and chats shown under a project row in the sidebar:
  * - When folded: hidden (collapsing a project always collapses it).
  * - When unfolded: all active sessions first, then idle sessions up to `limit`.
  */
 export function sidebarSessionsFor(project: Project, ctx: LiveSessionCtx, folded: boolean, limit = 3): LiveSession[] {
 	if (folded) return [];
-	const all = liveProjectSessions(project.id, project.sessions, ctx);
+	const all = liveProjectRows(project, ctx);
 	const active = all.filter((session) => session.run !== undefined);
 	if (active.length >= limit) return active;
 	return [...active, ...all.filter((session) => session.run === undefined).slice(0, limit - active.length)];
 }
 
-/** All active coding sessions across every GitHub project, ordered waiting first, then working, then newest. */
+/** All active coding sessions and chats across every GitHub project, ordered waiting first, then working, then newest. */
 export function allActiveProjectSessions(projects: readonly Project[], ctx: LiveSessionCtx): ActiveProjectSession[] {
 	const active: ActiveProjectSession[] = [];
 	for (const project of projects) {
 		if (project.kind !== "github") continue;
-		for (const session of liveProjectSessions(project.id, project.sessions, ctx)) {
+		for (const session of liveProjectRows(project, ctx)) {
 			if (session.run === undefined) continue;
 			active.push({ ...session, run: session.run, projectId: project.id, projectName: project.name });
 		}

@@ -27,6 +27,10 @@ export type ProjectsRouteDeps = {
 	sessions(project: Project): Promise<unknown[]>;
 	/** Start a coding session in a GitHub project, its task (if any) its first message; throws with what was wrong. */
 	startSession(project: Project, body: Record<string, unknown>): Promise<unknown>;
+	/** The chats about a GitHub project (./chats.ts), the most recently active first. */
+	chats(project: Project): unknown[];
+	/** Ask about a GitHub project: a chat of its own, the question its first message; throws with what was wrong. */
+	ask(project: Project, body: Record<string, unknown>): Promise<unknown>;
 	/** Ask Main to bring the project's notes up to date (`requestId`: a retry of the same ask); the project as marked asked. */
 	askNotes(project: Project, requestId: string | undefined): Promise<Project>;
 	/** Tracked pull requests for `repo` (from webhook/agent KV), used to enrich live GitHub PRs with CI/review state. */
@@ -37,7 +41,7 @@ export type ProjectsRouteDeps = {
 
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
 
-/** A GitHub project's sessions listed with it (GET /projects); its page asks for them all (GET /projects/:id/sessions). */
+/** A GitHub project's sessions, and its chats, listed with it (GET /projects); its page asks for them all (GET /projects/:id/sessions, /chats). */
 export const MAX_LISTED_SESSIONS = 20;
 
 async function jsonBody(request: Request): Promise<Record<string, unknown> | undefined> {
@@ -83,7 +87,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			stamp: deps.machineStamp(),
 			...(project.kind === "folder" && bucket !== undefined && { listing: await projects.files(project.id) }),
 		});
-	const withSessions = async (project: Project) => ({ ...(await view(project)), ...(project.kind === "github" && { sessions: (await deps.sessions(project)).slice(0, MAX_LISTED_SESSIONS) }) });
+	const withSessions = async (project: Project) => ({ ...(await view(project)), ...(project.kind === "github" && { sessions: (await deps.sessions(project)).slice(0, MAX_LISTED_SESSIONS), chats: deps.chats(project).slice(0, MAX_LISTED_SESSIONS) }) });
 
 	if (id === undefined || id === "") {
 		if (request.method === "GET") {
@@ -208,7 +212,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 
 	if (part === "open" && sub === undefined) {
 		if (request.method !== "POST") return fail("Use POST here.", 405);
-		if (project.kind !== "folder") return fail("A GitHub project isn't opened in the chat: its work goes into coding sessions, started on its page.");
+		if (project.kind !== "folder") return fail("A GitHub project isn't opened in the chat: questions about it get chats of their own, and its work coding sessions, both started on its page.");
 		const opened = deps.open(project.id) ?? project;
 		return Response.json({ open: project.id, project: await view(opened) });
 	}
@@ -235,6 +239,21 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		if (body === undefined) return fail("Send a JSON object.");
 		try {
 			return Response.json(await deps.startSession(project, body), { status: 201 });
+		} catch (error) {
+			return fail(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	// Chats about it, which read the repo through GitHub: a folder's questions go to the chat that has it open.
+	if (part === "chats" && sub === undefined) {
+		if (project.kind !== "github") return fail("Chats of their own are for GitHub projects: a folder project is opened in the chat.");
+		if (request.method === "GET") return Response.json({ chats: deps.chats(project) });
+		if (request.method !== "POST") return fail("Use GET or POST here.", 405);
+		if (github === undefined) return fail("GitHub access is not set up on this deployment.", 503);
+		const body = await jsonBody(request);
+		if (body === undefined) return fail("Send a JSON object.");
+		try {
+			return Response.json(await deps.ask(project, body), { status: 201 });
 		} catch (error) {
 			return fail(error instanceof Error ? error.message : String(error));
 		}

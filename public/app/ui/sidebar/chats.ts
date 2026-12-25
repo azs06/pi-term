@@ -2,7 +2,7 @@
 import { createStore } from "zustand/vanilla";
 import { toast } from "../../lib/toast.ts";
 import { commit, current } from "../../store/conversation.ts";
-import { api, type ApiError } from "../../store/queries.ts";
+import { api, type ApiError, refreshSessionLists } from "../../store/queries.ts";
 import { applyRoute, here, replaceUrl } from "../../store/route.ts";
 import type { State } from "../../store/types.ts";
 
@@ -82,5 +82,8 @@ export async function deleteChat(chat: Pick<Chat, "id" | "title">): Promise<void
 		if ((error as ApiError).status === 404) return;
 		if (removed) commit((s) => void (s.conversations = [...s.conversations.slice(0, index), removed, ...s.conversations.slice(index)]));
 		toast("error", `Could not delete the chat: ${(error as Error).message ?? error}`);
+	} finally {
+		// A project's chat is listed with its project too.
+		refreshSessionLists();
 	}
 }

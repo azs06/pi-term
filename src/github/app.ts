@@ -71,11 +71,13 @@ export function appAccounts(value: string | undefined): { accounts?: Account[]; 
 const BY_ID = /^\/repositories\/\d+(?:[/?#]|$)/;
 
 /**
- * The account a GitHub API path is about (`/repos/<owner>/…`, `/orgs/<org>/…`, `/users/<login>/…`), lowercase;
- * undefined for any other path. A redirect's path (a renamed repo's is `/repositories/<id>`) names none: whoever
+ * The account a GitHub API path is about (`/repos/<owner>/…`, `/orgs/<org>/…`, `/users/<login>/…`, or a search's
+ * `repo:`, `org:` or `user:`, the first named), lowercase; undefined for any other path. A redirect's path (a renamed repo's is `/repositories/<id>`) names none: whoever
  * follows one passes the account of the path it started from.
  */
 export function accountOf(path: string): string | undefined {
+	const query = /^\/search\/[a-z]+\?([^#]*)/.exec(path)?.[1];
+	if (query !== undefined) return /(?:^|\s)(?:repo|org|user):([A-Za-z0-9_-]+)/.exec(new URLSearchParams(query).get("q") ?? "")?.[1]?.toLowerCase();
 	return path.match(/^\/(?:repos|orgs|users)\/([^/?#]+)/)?.[1]?.toLowerCase();
 }
 
@@ -327,6 +329,30 @@ export class GitHubApp {
 		// The user's own account, as `installation` picks it (it says so when the App isn't installed there).
 		return { ...(await this.installation()), repositories: accounts.reduce((sum, account) => sum + account.repositories, 0), accounts, ...(named && { named, missing }) };
 	}
+}
+
+/**
+ * The evals' GitHub (evals/lib/web.ts): a scenario's own repo, read from a server on this computer, for the agents whose
+ * scenario has one (`g…`). It reads only: every token and installation is refused. Undefined unless `base` is a loopback
+ * address, as `evalWeb` (src/web/extension.ts).
+ */
+export function evalGitHub(base: string | undefined, agent: string): GitHubApp | undefined {
+	if (base === undefined || !/^g\d+$/.test(agent) || !URL.canParse(base)) return undefined;
+	const url = new URL(base);
+	if (url.protocol !== "http:" || (url.hostname !== "127.0.0.1" && url.hostname !== "localhost")) return undefined;
+	const refuse = () => Promise.reject(new Error("the evals' GitHub only reads"));
+	const app = {
+		api: async (path: string, init: { method?: string; signal?: AbortSignal } = {}) => {
+			if ((init.method ?? "GET") !== "GET") return Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
+			return await fetch(`${url.origin}/github/${agent}${path}`, { signal: init.signal, redirect: "manual" });
+		},
+		jwt: refuse,
+		installations: refuse,
+		installation: refuse,
+		installationToken: refuse,
+		status: refuse,
+	};
+	return app as unknown as GitHubApp;
 }
 
 export function gitHubAppFrom(env: { GITHUB_APP_CLIENT_ID?: string; GITHUB_APP_PRIVATE_KEY?: string; GITHUB_APP_ACCOUNTS?: string }): GitHubApp | undefined {

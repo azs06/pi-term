@@ -86,7 +86,7 @@ export type OpenTarget = number | "main" | { readonly new: "thread" | "temp"; re
 
 export type FocusKind = "main" | "thread" | "temp" | "agent" | "session";
 
-export type Opened = { readonly conversation: Conversation; readonly kind: FocusKind; readonly title: string; readonly agentId?: string };
+export type Opened = { readonly conversation: Conversation; readonly kind: FocusKind; readonly title: string; readonly agentId?: string; /** The project a thread is about (src/projects/chats.ts). */ readonly project?: string };
 
 /**
  * Where the threads made for new-thread `open`s are kept by requestId, for how long (a client asks again only on
@@ -217,7 +217,7 @@ export type ServerToClient =
 	/** The live ticker cards (src/ticker/) of the chat shown (`conversationId`), on attach and whenever one changes; `now` is the server's clock, for "updated Xs ago". */
 	| { readonly type: "tickers"; readonly conversationId: number; readonly tickers: readonly unknown[]; readonly now: number }
 	/** The socket watches this conversation now (after `open`, `?c=`, or a fallback to the main chat); its snapshot follows. */
-	| { readonly type: "opened"; readonly conversationId: number; readonly kind: FocusKind; readonly title: string; readonly agentId?: string; readonly requestId?: string }
+	| { readonly type: "opened"; readonly conversationId: number; readonly kind: FocusKind; readonly title: string; readonly agentId?: string; readonly project?: string; readonly requestId?: string }
 	/** The agent a `create-agent` made (or had made already, for its requestId). */
 	| { readonly type: "agent_created"; readonly agent: AgentRecord; readonly requestId?: string }
 	/** The user's threads, as the sidebar lists them, on attach and whenever the list changes. */

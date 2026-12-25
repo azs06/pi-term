@@ -5,7 +5,7 @@ import { createStore } from "zustand/vanilla";
 import { chatHash, MAIN_CONVERSATION, newChatInBar, settingsHash, threadHeader } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
-import { projectsQuery } from "../../store/projects.ts";
+import { type Project, projectsQuery } from "../../store/projects.ts";
 import { app } from "../../store/app.ts";
 import { backToMain, type ChatRoute, goBack, useRoute } from "../../store/route.ts";
 import { sheetStore } from "../agents/sheet.ts";
@@ -19,7 +19,7 @@ import { ARTIFACTS_ICON, BACK_ICON, PLUS_ICON, PR_ICON } from "../common/icons.t
 import { drawerEls, PANEL_ICON, toggleSidebar } from "./drawer.tsx";
 import { type Chat, chatName, confirmDelete, patchChat } from "./chats.ts";
 import { goToProject } from "../projects/data.ts";
-import { useShownSession } from "../projects/Bar.tsx";
+import { useShownChatProject, useShownSession } from "../projects/Bar.tsx";
 import { openChanges } from "../../store/changes.ts";
 import { newChat } from "../../store/chat.ts";
 import { CHANGES_ICON } from "../changes/ChangesChip.tsx";
@@ -107,12 +107,15 @@ export function startRename(id: number): void {
 	renaming.setState({ id });
 }
 
+/** Named in the bar: a coding session and a project's chat (a thread is renamed on its row). */
+const renamable = (focus: { kind: string; project?: string }) => focus.kind === "session" || focus.project !== undefined;
+
 export function ChatTitle() {
 	const bare = useBareHeader();
 	const focus = useConv((c) => c.focus);
 	const focusId = useConv((c) => c.focusId);
 	const asked = useStore(renaming, (s) => s.id);
-	const editing = asked === focusId && bare && focus.kind === "session";
+	const editing = asked === focusId && bare && renamable(focus);
 	// Another chat shown: a rename asked for the one before is over (its field saved what was typed as it went).
 	useEffect(() => {
 		if (asked !== undefined && asked !== focusId) renaming.setState({ id: undefined });
@@ -156,8 +159,8 @@ function TitleField({ id, title }: { id: number; title: string }) {
 			className="chat-title-field"
 			defaultValue={title}
 			maxLength={120}
-			placeholder="Coding session"
-			aria-label="Session name"
+			placeholder="Name"
+			aria-label="Name"
 			onChange={(event) => void (draft.current = event.currentTarget.value)}
 			onKeyDown={(event) => {
 				// Enter that picks a candidate in an input method (Japanese, Chinese…) isn't a save.
@@ -195,7 +198,8 @@ export function ChatMore() {
 	const session = useShownSession();
 	const chat = useConv((c) => (bare ? c.conversations?.find((each) => each.id === c.focusId) : undefined));
 	// A coding session renames by its conversation, so Rename is there also when its project isn't listed (removed since).
-	const sessionId = useConv((c) => (bare && c.focus.kind === "session" ? c.focusId : undefined));
+	const sessionId = useConv((c) => (bare && renamable(c.focus) ? c.focusId : undefined));
+	const about = useShownChatProject();
 	const focusId = useConv((c) => c.focusId);
 	const temp = useConv((c) => c.focus.kind === "temp");
 	const { data: published } = useQuery({ ...publishedQuery(focusId), enabled: bare && !temp });
@@ -208,15 +212,16 @@ export function ChatMore() {
 			className="icon-button chat-more-bar"
 			aria-label="Chat menu"
 			aria-haspopup="menu"
-			title={session ? "Changes, pull request, project, rename" : sessionId !== undefined ? "Rename" : "Pin, mark as unread, delete"}
-			onClick={(event) => openChatMenu(chat, session, event.currentTarget.getBoundingClientRect(), sessionId, artifacts)}
+			title={session ? "Changes, pull request, project, rename" : about ? "Project, rename, delete" : sessionId !== undefined ? "Rename" : "Pin, mark as unread, delete"}
+			onClick={(event) => openChatMenu(chat, session, event.currentTarget.getBoundingClientRect(), sessionId, artifacts, about)}
 		>
 			<Icon path={MORE_ICON} size={20} />
 		</button>
 	);
 }
 
-function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShownSession>, at: Rect, sessionId?: number, artifacts?: number): void {
+function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShownSession>, at: Rect, sessionId?: number, artifacts?: number, about?: Project): void {
+	const project = session?.project ?? about;
 	const renameId = session?.session.conversationId ?? sessionId;
 	const unread = chat !== undefined && lastReply(chat.id) !== undefined && !(chatSummary(chat.id, summaryInputs(app.getState()), chat).unread > 0);
 	const pr = session?.session.pr;
@@ -232,12 +237,13 @@ function openChatMenu(chat: Chat | undefined, session: ReturnType<typeof useShow
 			{prUrl && <MenuRow icon={PR_ICON} label={`Open PR #${pr}`} onClick={act(() => void window.open(prUrl, "_blank", "noopener,noreferrer"))} />}
 			{/* In this menu's place: the list replaces it (one menu at a time). */}
 			{artifacts !== undefined && <MenuRow icon={ARTIFACTS_ICON} label="Artifacts from this chat" onClick={() => openMenu(<PublishedList conversationId={artifacts} mode="all" />, at)} />}
-			{session && <MenuRow icon={projectIcon(session.project)} label={`Open ${session.project.name}`} onClick={act(() => goToProject(session.project.id))} />}
+			{project && <MenuRow icon={projectIcon(project)} label={`Open ${project.name}`} onClick={act(() => goToProject(project.id))} />}
 			{renameId !== undefined && <MenuRow icon={PENCIL_ICON} label="Rename" onClick={act(() => startRename(renameId))} />}
 			{chat && (
 				<>
-					{(session || artifacts !== undefined) && <MenuSeparator />}
-					<MenuRow icon={PIN_ICON} label={chat.pinned ? "Unpin" : "Pin"} onClick={act(() => void patchChat(chat.id, { pinned: !chat.pinned }, chat.pinned ? "Unpinned." : "Pinned."))} />
+					{(project || artifacts !== undefined) && <MenuSeparator />}
+					{/* A project's chat is in no list a pin sorts. */}
+					{chat.project === undefined && <MenuRow icon={PIN_ICON} label={chat.pinned ? "Unpin" : "Pin"} onClick={act(() => void patchChat(chat.id, { pinned: !chat.pinned }, chat.pinned ? "Unpinned." : "Pinned."))} />}
 					{unread && <MenuRow icon={UNREAD_ICON} label="Mark as unread" onClick={act(() => void markAgentUnread({ id: chat.id }))} />}
 					<MenuSeparator />
 					<MenuRow icon={TRASH_ICON} label="Delete" className="danger" onClick={act(() => confirmDelete(chat))} />

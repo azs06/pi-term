@@ -720,7 +720,7 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	}
 }
 
-/* Too short for a foot of its own: New session goes back into the page's flow, where it can't cover its own controls */
+/* Too short for a foot of its own: the task box goes back into the page's flow, where it can't cover its own controls */
 @media (max-width: 719px) and (max-height: 520px) {
 	.session-dock {
 		position: static;
