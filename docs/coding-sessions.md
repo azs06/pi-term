@@ -9,7 +9,7 @@ all of that work's history in one place. Claude Code on the web and Grok's cloud
 
 | Question | Answer |
 |---|---|
-| What starts a session | Both. Main hands coding work off with a tool (`coding_session`) and leaves a card in its chat, and the project page has a **New session** button. |
+| What starts a session | Both. Main hands coding work off with a tool (`coding_session`) and leaves a card in its chat, and the project page has a **New session** button. (Since 2026-12-25 the page asks first: §8.) |
 | How much one covers | One per branch, which becomes one per PR once it is opened. Asking about the same PR again resumes its session. |
 | Where its code runs | The same rule as Main: the Mac when it is awake, otherwise the cloud machine. Not always the cloud. |
 | Open-project mode | Replaced. Opening a project shows its sessions; Main no longer goes into a project. |
@@ -105,7 +105,7 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 
 ## 5. Starting and resuming (PR 2)
 
-- **Main's `coding_session` tool** (root only, src/sessions/extension.ts):
+- **Main's `coding_session` tool** (src/sessions/extension.ts; Main's, and a project's chat's for its own project, §8):
   - `start {project, task, title?, branch?, pr?}`. The project is named by its name or repo, and must be a GitHub project.
     - With `pr`: the live session that opened it gets the task. Otherwise the PR's head branch is read from GitHub and a
       session is started (or resumed) on it. A merged or closed PR is refused.
@@ -117,7 +117,8 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   - `decline {project}`: the user said not to add this repo as a project (below).
 
   The description says when to use it: coding work in a GitHub repo, not this chat. It also says to tell the user in a
-  line and not do the work in Main.
+  line and not do the work in Main. A question about a repo is not coding work: Main reads it with `github_api` and starts
+  no session, machine or clone for it.
 - **A repo that isn't a stored project (§5.1).** Main coded the header fix for azs06/pi-term in its own chat: the repo was
   under Projects in the sidebar (a clone on the Mac), but that list comes from GET /git, not from the stored projects, so
   `coding_session` refused it, and nothing told Main to ask. Now:
@@ -148,35 +149,35 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 
 ## 6. App (PR 3)
 
-- **The project page** of a GitHub project has a **Coding sessions** card, first in its column. It lists every session:
-  title, then branch, PR (number and state) and how long ago it was active, each a link to its chat. Under the list is a
-  **New session** box: a task, files for it, the model, and Start, which opens the new session's chat. On a computer the bar's **New session**
-  button (where a folder has **Open in chat**) starts one the same way, with the box's task or none (2026-11-22). It
-  always starts a new session: resuming one is its row's job.
-- **The model** (2026-11-30) is a select in the box, before Start. Untouched it shows Main's model, read from Main's row
+- **The project page** of a GitHub project has a **Coding sessions** card. It lists every session:
+  title, then branch, PR (number and state) and how long ago it was active, each a link to its chat. The page also has a
+  task box: text, files for it, the model, and two ways to send it. **Ask** starts a chat (§8), **Start coding** a new
+  session, with the task or none; resuming one is its row's job. Since 2026-12-25 the box comes first on the page (on a
+  phone it is docked at the foot), and the bar's **New session** button is gone, as the box is always in reach.
+- **The model** (2026-11-30) is a select in the box, before the buttons. Untouched it shows Main's model, read from Main's row
   in the `summaries` frame (not the chat last shown), and the POST leaves `model` out, so the server starts the session
   on Main's model at Main's thinking level. A pick sends `model: {provider, modelId}`, and the session starts on that
-  model at its own default thinking level. The pick is kept per project in the page's local store, which the bar's
-  button reads too, so both send the same one. It stays after a start (the task is cleared), but not across a reload.
+  model at its own default thinking level. The pick is kept per project in the page's local store, which Ask and
+  Start coding both read, so both send the same one. It stays after a start (the task is cleared), but not across a reload.
   Before each start it is checked against the models offered then: one no longer offered is dropped, and one that is
-  Main's model by then is not sent. On a phone the task takes the box's first line, the model and Start the next. A
+  Main's model by then is not sent. On a phone the task takes the box's first line, +, the model and the two buttons the next. A
   retry reuses its requestId only for the same task on the same model in effect (Main's by name when none is sent, so
   Main changing model between the tries is a new request). The server answers 400 for a `model` that isn't
   `{provider, modelId}` (both text) or that its model registry doesn't have (it doesn't check the picker's list). In the
   session's chat, the composer's picker changes that session's model (`configure`).
-- **Files with the task** (2026-11-30). **+** in the box, before the task, picks any files; they show over the task (a
+- **Files with the task** (2026-11-30). **+** in the box, under the task, picks any files; they show over the task (a
   picture as it looks, any other file by name and size, each with Remove) until the session starts. Every file is
   uploaded as it is (`POST /files/upload`, the composer's attachments), pictures too: in a repo a logo or a screenshot
   is as often a file to commit as something to look at. The task then ends with the composer's line for each
   (`[Attached file "name" (size), id …]`), which the session's `attachment` tool reads to save the file onto its machine, wherever the task needs it. A picture
   also goes shrunk with the task for the model to see (`images` in the POST, checked and sent as a chat message's
   photos: four at most, described first for a model that can't see them); a fifth is only a file, and one that
-  couldn't be uploaded is still seen, with a notice. Start (the box's and the bar's) waits while files go up. Files or
+  couldn't be uploaded is still seen, with a notice. Ask and Start coding wait while files go up. Files or
   photos alone are a task: the session's title comes from the typed words only, so such a session is untitled, and
   its branch is named by the title model (§0). A start refused for its photos (400) makes no session. A new session's photos are made ready (described,
   for a model that can't see them) before the session exists, so no message sent into it gets in before its task; a
   request sent again waits for the first, or sends nothing once that has (KV `session-photos-sent:<requestId>`). The app
-  refuses a task over 60,000 characters with its files' lines before sending. On a narrow screen + comes after the task. A failed start keeps the files, and a retry is
+  refuses a task over 60,000 characters with its files' lines before sending. + sits under the task, before the model. A failed start keeps the files, and a retry is
   the same request only with the same files. Attachments are kept 30 days. No paste or drag-and-drop yet (the chat's
   composer has neither).
 - **The sidebar** lists a GitHub project's three latest sessions under its row: title, then the PR number (with its
@@ -210,3 +211,29 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 2. **Main's side**: `coding_session`, the `pt.session` card, forwarding, and webhook routing to sessions.
 3. **App**: the project page's sessions, sidebar rows, the session chip, and removing open-project mode for GitHub projects.
 4. **pt CLI**: `pt sessions`, `pt --chat <session>` (follow-up).
+
+## 8. Asking about a project (2026-12-25)
+
+A question about a repo ("can you read this file") used to need a session: a machine and a checkout, minutes before the
+first word. Now the project page's task box asks first, and a session is for a change or a run.
+
+- **What it is.** `POST /projects/:id/chats` starts an ordinary thread (`pt_conversations`, kind `thread`), and a row in
+  `pt_project_chats` binds it to its project (`src/projects/chats.ts`). It is not the old open-project mode: Main stays
+  as it is. Its turns carry the project's section (instructions, notes, the repo's cached context) under a header of its
+  own. GitHub projects only: a folder still opens in the main chat.
+- **Reading.** `github_api` at the default branch, as it is on GitHub now: a file comes as its text, a folder, a tree and
+  a code search as lines ([github-app.md](github-app.md)). GitHub's text stays marked as untrusted, as everywhere.
+  Nothing in the chat can start a machine: it has no shell, files, helpers, screenshots or Claude Code
+  (`PROJECT_CHAT_EXTENSIONS` lists what it has), and no `github_pr` or `github_comment`.
+- **Files with a question.** Pictures are seen as in any chat. A text file is read with `read_attachment`; other files are
+  refused in words, as there is no machine to open them on.
+- **From a question to a session.** When the user asks for a change or a run, the agent calls `coding_session` with the
+  work written out in full, since the session sees only that. It is allowed for the chat's own project alone, never
+  `add_project`. `start` and `continue` wait on an approval card that shows the repo and the whole task
+  (`sessionProposal`), because the repo's words are read in this chat and could ask for one; with approvals off, the
+  header tells the agent to ask in words. The session keeps the chat it came from (`from_chat`): it shows a chip back to
+  the chat, and the chat's card links to the session.
+- **In the app.** On a computer Enter asks, and only the button starts coding. The two keep separate requestIds, so a
+  retry of one is never taken for the other. The page lists **Chats** above **Coding sessions**; the sidebar lists both
+  under the project, a chat with a speech mark, and its flyout has **Ask about <project>**. The chat's bar links to the
+  project. These chats show whatever the experimental threads setting is, and only with their project (and in search).

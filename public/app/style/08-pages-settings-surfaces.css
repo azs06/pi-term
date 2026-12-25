@@ -331,7 +331,7 @@
 	.project-head {
 		margin-bottom: var(--space-4);
 	}
-	.project-page #project-sessions.project-card {
+	.project-page :is(#project-chats, #project-sessions).project-card {
 		padding: var(--space-3) var(--space-4);
 		margin-bottom: var(--space-4);
 		background: var(--color-surface);
@@ -344,7 +344,7 @@
 		background: var(--color-surface);
 		border: 1px solid var(--color-border-subtle);
 	}
-	#project-sessions .project-card-head {
+	:is(#project-chats, #project-sessions) .project-card-head {
 		min-height: 0;
 		margin-bottom: var(--space-2);
 	}

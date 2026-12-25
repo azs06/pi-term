@@ -1,24 +1,32 @@
 import { useQuery } from "@tanstack/react-query";
 import { type MouseEvent, type ReactNode, useState } from "react";
-import { ago, projectHash, sessionHash } from "../../state.js";
+import { ago, projectHash } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import { patch } from "../../store/app.ts";
 import { useApp, useShallow } from "../../store/hooks.ts";
 import { closeDrawer, setProjectFolded, setProjectsOpen, setSidebar } from "../../store/persist.ts";
 import { goTo } from "../../store/route.ts";
 import { Icon, ProjectGlyph, StatusDot } from "../common/Icon.tsx";
-import { CHEVRON_DOWN_ICON, PLUS_ICON } from "../common/icons.ts";
+import { ASK_ICON, BRANCH_ICON, CHEVRON_DOWN_ICON, PLUS_ICON } from "../common/icons.ts";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
 import { viewProjectFile } from "./viewing.ts";
-import { failed, filesQuery, goToProject, plural } from "./data.ts";
+import { askAbout, failed, filesQuery, goToProject, plural } from "./data.ts";
 import { type GithubRepo, gitQuery, type Project, projectsQuery, type PullRequest, type Repo } from "../../store/projects.ts";
 import { EXTERNAL_ICON, GITHUB_ICON, openCount, PrGlyph, projectIcon, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf } from "./parts.tsx";
-import { activeCountText, allActiveProjectSessions, highestRunState, type LiveSession, type LiveSessionCtx, liveProjectSessions, sessionRunTone, sessionRunWords, sidebarSessionsFor } from "./sessionState.ts";
+import { activeCountText, allActiveProjectSessions, highestRunState, type LiveSession, type LiveSessionCtx, liveProjectRows, rowHash, rowName, sessionRunTone, sessionRunWords, sidebarSessionsFor } from "./sessionState.ts";
 
-/** Sessions a GitHub project's row lists under it, the most recent first; its page lists them all. */
+/** Sessions and chats a GitHub project's row lists under it, the most recent first; its page lists them all. */
 const SIDEBAR_SESSIONS = 3;
 
-const SESSION_ICON = "M4.5 5.5A1.5 1.5 0 0 1 6 4h8a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 14 13H8.5L5 15.5V13a1.5 1.5 0 0 1-.5-1.1Z";
+/** The question's own mark, for a row that isn't a coding session's. */
+function AskMark() {
+	return (
+		<>
+			<Icon path={ASK_ICON} size={14} className="icon session-ask-mark" />
+			<span className="visually-hidden">Chat: </span>
+		</>
+	);
+}
 
 /** A click to open a link in another tab or window: the browser's. */
 const elsewhere = (event: MouseEvent) => event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
@@ -37,18 +45,28 @@ function openProjectFlyout(project: Project, prs: readonly PullRequest[], sessio
 					goToProject(project.id);
 				}}
 			/>
+			{project.kind === "github" && (
+				<MenuRow
+					icon={ASK_ICON}
+					label={`Ask about ${project.name}`}
+					onClick={() => {
+						closeMenu();
+						askAbout(project.id);
+					}}
+				/>
+			)}
 			{listed.length > 0 && (
 				<>
 					<MenuSeparator />
-					<div className="sidebar-flyout-subhead">Recent sessions</div>
+					<div className="sidebar-flyout-subhead">{listed.some((each) => each.ask) ? "Recent chats and sessions" : "Recent sessions"}</div>
 					{listed.map((each) => (
 						<MenuRow
 							key={each.conversationId}
-							icon={SESSION_ICON}
+							icon={each.ask ? ASK_ICON : BRANCH_ICON}
 							label={
 								<span className="sidebar-flyout-row">
 									{each.run && <StatusDot tone={sessionRunTone(each.run)} className="status-dot session-live-dot" />}
-									<span className="sidebar-flyout-name">{each.title || "Untitled session"}</span>
+									<span className="sidebar-flyout-name">{rowName(each)}</span>
 									{each.run ? (
 										<span className="sidebar-flyout-meta session-run-label" data-run={each.run}>
 											{sessionRunWords(each.run, true)}
@@ -67,7 +85,7 @@ function openProjectFlyout(project: Project, prs: readonly PullRequest[], sessio
 							}
 							onClick={() => {
 								closeMenu();
-								goTo(sessionHash(each.conversationId));
+								goTo(rowHash(each));
 							}}
 						/>
 					))}
@@ -150,10 +168,11 @@ export function ProjectsSection() {
 	const { data: git } = useQuery(gitQuery);
 	const { data: projects } = useQuery(projectsQuery);
 	const wide = useMediaQuery(MEDIA.wide);
-	const { projectShown, focusKind, focusId, loadedFocus, busy, summaries, approvals, projectsOpen, sidebarOpen } = useApp(
+	const { projectShown, focusKind, focusProject, focusId, loadedFocus, busy, summaries, approvals, projectsOpen, sidebarOpen } = useApp(
 		useShallow((s) => ({
 			projectShown: s.ui.projectShown,
 			focusKind: s.conv.focus.kind,
+			focusProject: s.conv.focus.project,
 			focusId: s.conv.focusId,
 			loadedFocus: s.session.loadedFocus,
 			busy: s.conv.busy,
@@ -182,7 +201,7 @@ export function ProjectsSection() {
 	// Add project only where the sheet has something to offer: the GitHub App, or file storage for folders.
 	const canAdd = added && (projects.github || projects.folders);
 	if (!repos.length && !github.length && !listed.length && !canAdd) return null;
-	const shownSession = focusKind === "session" ? focusId : undefined;
+	const shownSession = focusKind === "session" || focusProject !== undefined ? focusId : undefined;
 	const activeSessions = allActiveProjectSessions(listed, liveCtx);
 	const activeTone = highestRunState(activeSessions);
 	return (
@@ -216,22 +235,22 @@ export function ProjectsSection() {
 				)}
 			</div>
 			{!projectsOpen && !rail && activeSessions.length > 0 && (
-				<div className="projects-live-peek" aria-label="Active coding sessions">
+				<div className="projects-live-peek" aria-label="Active chats and coding sessions">
 					{activeSessions.map((each) => (
 						<a
 							key={each.conversationId}
 							className="project-peek-link"
 							data-run={each.run}
-							href={sessionHash(each.conversationId)}
+							href={rowHash(each)}
 							aria-current={shownSession === each.conversationId ? "page" : undefined}
-							title={`${each.title || "Untitled session"} · ${each.projectName} · ${sessionRunWords(each.run)}`}
+							title={`${rowName(each)} · ${each.projectName} · ${sessionRunWords(each.run)}`}
 							onClick={(event) => {
 								if (!elsewhere(event)) closeDrawer();
 							}}
 						>
 							<StatusDot tone={sessionRunTone(each.run)} className="status-dot session-live-dot" />
 							<span className="project-peek-body">
-								<span className="project-peek-title">{each.title || "Untitled session"}</span>
+								<span className="project-peek-title">{rowName(each)}</span>
 								<span className="project-peek-sub">
 									<span className="project-peek-project">{each.projectName}</span>
 									<span aria-hidden="true">·</span>
@@ -331,21 +350,22 @@ function GithubRow({ project, open, onToggle, rail }: { project: GithubRepo; ope
 	);
 }
 
-/** In the 56px collapsed rail, clicking a project with sessions or PRs opens a flyout so every session and PR stays reachable */
+/** In the 56px collapsed rail, clicking a GitHub project opens a flyout, so Ask, its latest chats and sessions, and its PRs stay reachable */
 function AddedProject({ project, repo, ghProject, shown, session, liveCtx, rail }: { project: Project; repo?: Repo; ghProject?: GithubRepo; shown: boolean; session?: number; liveCtx: LiveSessionCtx; rail: boolean }) {
 	const { id } = project;
 	const folded = useApp((s) => s.prefs.foldedProjects.includes(id));
-	const allSessions = project.kind === "github" ? liveProjectSessions(id, project.sessions, liveCtx) : [];
+	const allSessions = project.kind === "github" ? liveProjectRows(project, liveCtx) : [];
 	const visibleSessions = project.kind === "github" ? sidebarSessionsFor(project, liveCtx, folded, SIDEBAR_SESSIONS) : [];
 	const projectRun = highestRunState(allSessions);
 	const prs = repo?.prs ?? ghProject?.prs ?? [];
-	const hasFlyout = allSessions.length > 0 || prs.some((pr) => pr.state === "open");
+	const openPrs = prs.some((pr) => pr.state === "open");
+	const hasFlyout = project.kind === "github" || openPrs;
 	const sessionShownHere = allSessions.some((each) => each.conversationId === session);
 	const [filesOpen, setFilesOpen] = useState(false);
 	const folder = project.kind === "folder" && !!project.files;
 	const expanded = folder ? filesOpen : !folded;
-	const contents = folder ? "files" : "sessions";
-	const list = `project-${contents}-${id}`;
+	const contents = folder ? "files" : "chats and sessions";
+	const list = `project-${folder ? "files" : "sessions"}-${id}`;
 	const [stateClass, stateText] = project.open
 		? ["project-open", "in chat"]
 		: project.kind === "github"
@@ -353,7 +373,7 @@ function AddedProject({ project, repo, ghProject, shown, session, liveCtx, rail 
 				? repoState(repo)
 				: ["git-clean", openCount(ghProject?.prs) || "no open PRs"]
 			: ["git-clean", plural(project.files ?? 0, "file")];
-	const railDotTone = projectRun ?? (project.open ? "live" : stateClass === "git-dirty" ? "dirty" : hasFlyout ? "pr" : undefined);
+	const railDotTone = projectRun ?? (project.open ? "live" : stateClass === "git-dirty" ? "dirty" : openPrs || allSessions.length > 0 ? "pr" : undefined);
 	return (
 		<div className="project-item" data-folded={!expanded ? "" : undefined}>
 			<a
@@ -415,15 +435,16 @@ function AddedProject({ project, repo, ghProject, shown, session, liveCtx, rail 
 							className="side-row session-link"
 							data-run={each.run}
 							data-pr={!each.run && each.prState && each.prState !== "open" ? each.prState : undefined}
-							href={sessionHash(each.conversationId)}
-							title={`${each.title || "Untitled session"}: ${each.branch}${each.run ? ` · ${sessionRunWords(each.run)}` : ""}${each.pr ? `, PR #${each.pr}${each.prState ? ` ${each.prState}` : ""}` : ""}`}
+							href={rowHash(each)}
+							title={`${rowName(each)}${each.ask ? "" : `: ${each.branch}`}${each.run ? ` · ${sessionRunWords(each.run)}` : ""}${each.pr ? `, PR #${each.pr}${each.prState ? ` ${each.prState}` : ""}` : ""}`}
 							aria-current={session === each.conversationId ? "page" : undefined}
 							onClick={(event) => {
 								if (!elsewhere(event)) closeDrawer();
 							}}
 						>
 							{each.run && <StatusDot tone={sessionRunTone(each.run)} className="status-dot session-live-dot" />}
-							<span className="git-name">{each.title || "Untitled session"}</span>
+							{each.ask && <AskMark />}
+							<span className="git-name">{rowName(each)}</span>
 							<span className="git-leader"></span>
 							{each.run ? (
 								<span className="session-run-label" data-run={each.run}>

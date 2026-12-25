@@ -1,12 +1,12 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { threadHeader } from "../../state.js";
+import { chatHash, projectHash, threadHeader } from "../../state.js";
 import { useApp, useShallow, useTab } from "../../store/hooks.ts";
 import { queryClient } from "../../store/queries.ts";
 import { goToProject, refetchProjects, sessionsQuery } from "./data.ts";
 import { listedProjects, type Project, type Projects, projectsQuery, type Session } from "../../store/projects.ts";
 import { Icon, ProjectGlyph } from "../common/Icon.tsx";
-import { MORE_ICON, REFRESH_ICON } from "../common/icons.ts";
+import { ASK_ICON, MORE_ICON, REFRESH_ICON } from "../common/icons.ts";
 import { loadTree, refreshButton } from "./folders.ts";
 import { openProjectMenu } from "./menu.tsx";
 import { EXTERNAL_ICON, PrGlyph } from "./parts.tsx";
@@ -88,6 +88,13 @@ export function useShownSession(): { project: Project; session: Session } | unde
 	return inSession ? findShown(projects, focusId, fullOf) : undefined;
 }
 
+/** The project the chat on screen is about (its page's Ask), if it is one of those. */
+export function useShownChatProject(): Project | undefined {
+	const about = useApp((s) => s.conv.focus.project);
+	const { data: projects } = useQuery(projectsQuery);
+	return about === undefined ? undefined : projects?.list.find((project) => project.id === about);
+}
+
 export function ProjectChip() {
 	const { data: projects } = useQuery(projectsQuery);
 	const shown = useShownSession();
@@ -162,7 +169,18 @@ function useShownPr() {
 }
 
 export function ChatStatus() {
+	const tab = useTab();
 	const info = useShownPr();
+	const about = useShownChatProject();
+	// A project's chat: which project, and the way to its page.
+	if (tab === "agent" && about)
+		return (
+			<span id="chat-status" className="chat-status">
+				<a className="chat-status-branch chat-status-branch-link" href={projectHash(about.id)} title={`A chat about ${about.repo ?? about.name}, read on GitHub`} aria-label={`Open the project ${about.name}`}>
+					<span className="chat-status-branch-name">{about.repo ?? about.name}</span>
+				</a>
+			</span>
+		);
 	if (!info) return null;
 	const { shown, branch, repo, prUrl, settled, label } = info;
 	return (
@@ -183,6 +201,21 @@ export function ChatStatus() {
 				<span className="chat-status-branch">{branch}</span>
 			)}
 		</span>
+	);
+}
+
+/** The project's chat a coding session was started from, while that chat is there. */
+export function FromChatChip() {
+	const tab = useTab();
+	const from = useShownSession()?.session.fromChat;
+	const chat = useApp((s) => (from === undefined ? undefined : s.conv.summaries.find((row) => row.id === from)));
+	if (tab !== "agent" || !chat) return null;
+	const title = chat.title || "Untitled chat";
+	return (
+		<a className="changes-chip from-chat-chip" href={chatHash(chat.id)} title={`Started from the chat: ${title}`} aria-label={`Started from the chat: ${title}`}>
+			<Icon path={ASK_ICON} size={16} />
+			<span className="from-chat-name">{title}</span>
+		</a>
 	);
 }
 

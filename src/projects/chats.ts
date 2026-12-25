@@ -99,7 +99,7 @@ export function projectChatHeader(project: Project, asks: boolean): string {
 	const branch = project.context?.defaultBranch;
 	return [
 		`This chat is for questions about the user's project "${project.name}", the GitHub repo ${project.repo}${branch ? ` (default branch ${branch})` : ""}. Answer by reading the repo on GitHub with github_api, as it is now on the default branch unless they name another: read what the answer rests on instead of guessing, and name the files you read.`,
-		"There is no machine, shell or checkout here, and a question doesn't need one. A file the user attached is read with read_attachment.",
+		"There is no machine, shell or checkout here, and a question doesn't need one. A file the user attached is read with read_attachment (there is no attachment tool in this chat, whatever the file's line says).",
 		`When the user asks for a change, or for something to be run (tests, a build, a reproduction), call coding_session start with the work in full, including what you found here: the session sees only that. ${asks ? "PiTerm shows it to the user, and it starts once they approve, so don't ask in words first." : "Tell the user first what you would have it do, and call it only once they say yes."} A question never starts one: if a change would help, say so at the end of your answer and leave it to them.`,
 	].join(" ");
 }

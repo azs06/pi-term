@@ -24,8 +24,8 @@
  *   pendingReactions: { key: string, entry: number, emoji: string, on: boolean }[],
  *   sending?: Sending[],
  *   focusId: number,
- *   focus: { kind: "main" | "thread" | "temp" | "agent" | "session", title: string, agentId?: string },
- *   conversations: { id: number, kind: string, title: string, model?: { provider: string, modelId: string }, updatedAt: number, pinned: boolean, busy: boolean, last?: Last }[],
+ *   focus: { kind: "main" | "thread" | "temp" | "agent" | "session", title: string, agentId?: string, project?: string },
+ *   conversations: { id: number, kind: string, project?: string, title: string, model?: { provider: string, modelId: string }, updatedAt: number, pinned: boolean, busy: boolean, last?: Last }[],
  *   summaries: Summary[],
  *   earlier?: boolean,
  *   historyFrom?: number,
@@ -35,7 +35,7 @@
  * @typedef {{ requestId: string, conversationId: number, text: string, images: string[], submission?: number, entry?: number }} Sending
  * @typedef {{ id: number, dailyUsd: number | null, runsPerDay: number | null, today?: { usd: number, runs: number, overLimit: boolean, limit?: "runs" | "budget" | "both", bySource?: Record<string, number>, runsLeft?: number | null, resetAt?: number, timeZone?: string } }} AgentLimits
  * @typedef {{ id: string, name: string, avatar: string, color?: string, face?: string, pickerModels?: string[], paused: boolean, pausedReason?: string, schedule?: any, gate?: any, scheduleText?: string, nextAt?: number | null, checking?: boolean, lastRun?: { at: number, outcome: string, cost: number, text?: string } | null } & Omit<AgentLimits, "id"> } SummaryAgent
- * @typedef {{ id: number, kind: "main" | "thread" | "agent" | "session", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, avatar?: string, model?: { provider: string, modelId: string }, thinkingLevel?: string, agent?: SummaryAgent, session?: { projectId: string, branch: string, pr?: number } }} Summary
+ * @typedef {{ id: number, kind: "main" | "thread" | "agent" | "session", title: string, updatedAt: number, pinned: boolean, busy: boolean, last?: Last, seen?: number, face?: string, name?: string, avatar?: string, model?: { provider: string, modelId: string }, thinkingLevel?: string, agent?: SummaryAgent, project?: string, session?: { projectId: string, branch: string, pr?: number } }} Summary
  */
 
 /** The main chat's conversation id (pi-durable's root): what a client watches unless it opens another. */
@@ -286,13 +286,13 @@ export function reduce(state, message) {
 			state.machineOf = undefined;
 		}
 		state.focusId = message.conversationId ?? MAIN_CONVERSATION;
-		state.focus = { kind: message.kind ?? "main", title: message.title ?? "", ...(message.agentId === undefined ? {} : { agentId: message.agentId }) };
+		state.focus = { kind: message.kind ?? "main", title: message.title ?? "", ...(message.agentId === undefined ? {} : { agentId: message.agentId }), ...(message.project === undefined ? {} : { project: message.project }) };
 		return state;
 	}
 	if (message.type === "conversations") {
 		state.conversations = message.list ?? [];
 		const shown = state.conversations.find((c) => c.id === state.focusId);
-		if (shown) state.focus = { kind: "thread", title: shown.title };
+		if (shown) state.focus = { kind: "thread", title: shown.title, ...(shown.project === undefined ? {} : { project: shown.project }) };
 		return state;
 	}
 	// A coding session renamed (here or on another device): its bar's name, if it is the chat shown.
@@ -1536,6 +1536,15 @@ export function sessionStartBody(task, requestId, model, photos = []) {
 	return { task, requestId, model: { provider: model.slice(0, at), modelId: model.slice(at + 1) }, ...images };
 }
 
+/**
+ * The body of POST /projects/:id/chats (a project page's Ask): a session's start, its task being the question.
+ * @param {Parameters<typeof sessionStartBody>} start
+ */
+export function askStartBody(...start) {
+	const { task: text, ...rest } = sessionStartBody(...start);
+	return { text, ...rest };
+}
+
 /** The most characters a session's task may have (the server's limit: src/agent-do.ts startSession). */
 export const SESSION_TASK_MAX = 60_000;
 
@@ -2369,13 +2378,13 @@ export function threadsFlag(storage) {
 
 /**
  * Whether the chat a socket now shows is one this device doesn't show, so the main chat takes its place: a thread
- * while the thread UI is off. `#c/<id>` is always opened, as it may be an agent's chat (its push, a link); only the
+ * while the thread UI is off, but for one about a project (its page's Ask), which is listed with that project. `#c/<id>` is always opened, as it may be an agent's chat (its push, a link); only the
  * `opened` frame says which it was.
- * @param {{ kind?: string }} message an `opened` frame
+ * @param {{ kind?: string, project?: string }} message an `opened` frame
  * @param {boolean} threads whether the thread UI is on
  */
 export function openedFallsBack(message, threads) {
-	return !threads && message.kind === "thread";
+	return !threads && message.kind === "thread" && message.project === undefined;
 }
 
 /**
@@ -2391,16 +2400,16 @@ export function urlFollowsOpened(route, message) {
 }
 
 /**
- * What a chat's bar holds, for style.css. A thread (with the thread UI on) or a coding session gets a bare header. A
+ * What a chat's bar holds, for style.css. A thread (with the thread UI on, or about a project) or a coding session gets a bare header. A
  * coding session's line says its pull request instead of the model once that PR is merged or closed: the work there is
  * done, so nothing more is started or sent from it.
- * @param {{ kind?: string, title?: string, agentId?: string }} focus
+ * @param {{ kind?: string, title?: string, agentId?: string, project?: string }} focus
  * @param {boolean} threads whether the thread UI is on
  * @param {{ pr?: number, prState?: string } | undefined} session the coding session shown, when one is
  * @returns {{ bare: boolean, model: boolean, status: string }}
  */
 export function threadHeader(focus, threads, session) {
-	const bare = (threads && focus?.kind === "thread") || focus?.kind === "session";
+	const bare = (focus?.kind === "thread" && (threads || focus.project !== undefined)) || focus?.kind === "session";
 	const settled = session?.pr !== undefined && (session.prState === "merged" || session.prState === "closed");
 	const status = !settled ? "" : session.prState === "merged" ? `PR #${session.pr} merged` : `PR #${session.pr} closed`;
 	return { bare, model: !settled, status };

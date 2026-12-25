@@ -236,7 +236,7 @@ These are added to `AGENT_PATHS` and the `startsWith` check.
 | Route | Shows |
 |---|---|
 | `/` and `#agent` | The hub (main chat) |
-| `#c/<id>` | A thread |
+| `#c/<id>` | A thread, or a chat about a project ([coding-sessions.md](coding-sessions.md) §8) |
 | `#temp` | A temp chat. No id in the URL; the id is held in memory only, so a reload ends the temp chat (open question 2). |
 
 `showTab("agent")` (:239) becomes chat-aware.

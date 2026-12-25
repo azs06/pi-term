@@ -1440,6 +1440,10 @@ a.setup-chip:hover {
 	font: var(--type-caption);
 	color: var(--color-text-muted);
 }
+.sidebar .session-ask-mark {
+	flex: none;
+	color: var(--color-text-muted);
+}
 .sidebar a.side-row.session-link[data-run] .git-name {
 	color: var(--color-text);
 	font-weight: 500;
@@ -1872,7 +1876,15 @@ a.setup-chip:hover {
 	flex: 1;
 	min-width: 0;
 }
+/* A long name gives way to its time or state, not the other way round */
+.sidebar-flyout .menu-row > span:has(> .sidebar-flyout-row) {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+}
 .sidebar-flyout-name {
+	flex: 1 1 auto;
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;

@@ -30,7 +30,9 @@ export type OtherClones = { runnerId: string; name: string; repos: Repo[] };
 export type Git = { machine?: string; runnerId?: string; name?: string; repos: Repo[]; github: GithubRepo[]; others?: OtherClones[] };
 
 /** A coding session's row (src/sessions/sessions.ts SessionListing). */
-export type Session = { conversationId: number; branch: string; title?: string; pr?: number; prState?: string; updatedAt: number };
+export type Session = { conversationId: number; branch: string; title?: string; pr?: number; prState?: string; updatedAt: number; /** The project's chat it was started from, if one was. */ fromChat?: number };
+/** A chat about a GitHub project (its page's Ask, src/projects/chats.ts ProjectChat). */
+export type ProjectChat = { conversationId: number; title?: string; updatedAt: number };
 
 export type Project = {
 	id: string;
@@ -55,6 +57,7 @@ export type Project = {
 	files?: number;
 	bytes?: number;
 	sessions?: Session[];
+	chats?: ProjectChat[];
 };
 
 export type Limits = { instructions?: number; notes?: number; fileBytes?: number; folderBytes?: number; folderFiles?: number };

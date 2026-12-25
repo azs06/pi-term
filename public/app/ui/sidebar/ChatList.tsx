@@ -125,7 +125,8 @@ function ChatList({ query }: { query: string }) {
 	} else {
 		const shown = tab === "agent" ? inputs.focusId : undefined;
 		// Pinned first, then by when each was last active (groupChats' order, without its labels: a nested list is short).
-		const ordered = groupChats(list, now).flatMap((g) => g.chats);
+		// A project's chats are under their project.
+		const ordered = groupChats(list.filter((chat) => chat.project === undefined), now).flatMap((g) => g.chats);
 		view = { search: false, shown, rows: (all ? ordered : ordered.slice(0, THREADS_SHOWN)).map((chat) => row(chat, shown)), total: ordered.length };
 	}
 	// A row being renamed stays as it is until the name is in: the list as it was when the rename began.

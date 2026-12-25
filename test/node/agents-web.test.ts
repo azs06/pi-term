@@ -59,6 +59,8 @@ describe("a chat's link, #c/<id>", () => {
 	it("sends a thread it turns out to be back to Main while the thread UI is off, and never an agent's chat", () => {
 		expect(openedFallsBack({ kind: "thread" }, false)).toBe(true);
 		expect(openedFallsBack({ kind: "thread" }, true)).toBe(false);
+		// A project's chat is listed with its project, whatever the setting.
+		expect(openedFallsBack({ kind: "thread", project: "g" }, false)).toBe(false);
 		for (const threads of [true, false]) {
 			expect(openedFallsBack({ kind: "agent" }, threads)).toBe(false);
 			expect(openedFallsBack({ kind: "main" }, threads)).toBe(false);

@@ -49,6 +49,12 @@ export function SidebarSearch({ query, done }: { query: string; done: () => void
 			if (!conversations.has(hit.conversationId)) conversations.set(hit.conversationId, chat(hit.conversationId, chatName(hit), hit.snippet));
 		}
 	}
+	for (const project of data?.list ?? []) {
+		for (const each of project.chats ?? []) {
+			const name = each.title || "Untitled chat";
+			if (matches(name)) conversations.set(each.conversationId, chat(each.conversationId, name, project.name));
+		}
+	}
 	const groups = [
 		{ label: "Agents", rows: agents },
 		{ label: "Projects", rows: projects },
