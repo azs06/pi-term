@@ -561,6 +561,12 @@ export class PluginHost {
 		return this.tools.get(name)?.tool.effect === "read" && this.setting(name) === "auto";
 	}
 
+	/** The sign-in a tool reads with now, or undefined: what a script fetched under another isn't given back (src/codemode/). */
+	accountOf(name: string): string | undefined {
+		const plugin = this.tools.get(name)?.plugin;
+		return plugin === undefined ? undefined : this.binding(plugin);
+	}
+
 	/** The plugin a tool's results came from, by the tool's name: memory keeps only how many items it gave (src/memory/log.ts). */
 	sourceOf(name: string): string | undefined {
 		return this.tools.get(name)?.plugin.displayName;

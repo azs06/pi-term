@@ -131,6 +131,7 @@ import { type Gate, gateProblem, isPluginGate } from "./jobs/gate.ts";
 import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, MAX_FAILURES, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
 import { type Approval, approvalNotice, Approvals, approvalTiming, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, type Grantable, grantFor, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
+import { noteMark, ScriptJournal } from "./codemode/journal.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { apiProblem, apiRequest, apiTools, ApiClient, connectorClient } from "./mcp/api.ts";
 import { type ApiSettings, McpClient, McpHttpError, McpRefused, type McpServerConfig, parseServers, serverProblem } from "./mcp/client.ts";
@@ -1309,6 +1310,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly asking = new Map<string, Promise<number>>();
 	/** What happened to the agent's PRs and jobs, for Today and Main's `activity` tool (src/activity/activity.ts). */
 	private readonly activity: Activity;
+	/** What codemode scripts fetched, kept for a while to resume them (src/codemode/journal.ts). */
+	private readonly scripts: ScriptJournal;
 	/** Each session's checkout prepared on a machine, by `<session>:<runner>`, for the connection, directory, and mode it was prepared on. */
 	private readonly checkouts = new Map<string, { readonly link: RunnerLink; readonly dir: string; readonly direct: boolean; readonly result: Promise<CheckoutResult> }>();
 	/** Automatic first-run session pins deferred until checkout preparation succeeds, so a failed setup never pins a session. */
@@ -1438,6 +1441,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.sessions = new Sessions(ctx.storage);
 		this.projectChats = new ProjectChats(ctx.storage);
 		this.activity = new Activity(ctx.storage);
+		this.scripts = new ScriptJournal(ctx.storage);
 		this.conversations.changed = () => {
 			this.clients.broadcastConversations();
 			this.clients.broadcastSummaries();
@@ -2060,7 +2064,14 @@ export class AgentDO extends DurableObject<Env> {
 					outwardCall(call, (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool), undefined, undefined, undefined, (name) => this.plugins?.call(name))?.what ?? (await this.approvals.strictWhat(call, conversationId));
 				// The integrations Main holds now are declared too (`mainPlugins`): with none, the description is as it always was.
 				const more = () => this.mainPlugins().flatMap((extension) => extension.tools ?? []);
-				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), more, outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false }));
+				// A connector removed, replaced or signed in anew is another account, as an integration's new sign-in is.
+				const account = (call: Pick<ToolCall, "name" | "arguments">) => {
+					if (call.name !== "mcp") return this.plugins?.accountOf(call.name);
+					const name = String((call.arguments as Record<string, unknown>).server ?? "");
+					const server = this.mcpServers().find((each) => each.name === name);
+					return server === undefined ? "none" : JSON.stringify([server.url, server.revision, this.connectors.get(name)?.addedAt]);
+				};
+				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), more, outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false, journal: this.scripts, account, remark: (conversationId, hosts) => this.readIn(conversationId, hosts) }));
 			}
 			mainChat.push(toolFailures, today);
 			const jobRun = jobRunExtension(() => this.jobs);
@@ -3835,6 +3846,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * keeps the scout profile instead (`SCOUT_REFUSES`), held for good, for an integration; a connector doesn't make it one.
 	 */
 	private async readIn(conversationId: string, hosts: readonly string[]): Promise<void> {
+		noteMark(hosts);
 		const id = Number(conversationId) as unknown as ConversationId;
 		if (this.agentCaps?.agentFor(id) !== undefined) return;
 		const kv = this.ctx.storage.kv;
@@ -8617,6 +8629,8 @@ export class AgentDO extends DurableObject<Env> {
 				// And what integrations keep (src/plugins/host.ts): caches, the record of writes sent and inboxes go whole, and
 				// their cards keep no forgotten words, outside the user's threads.
 				forgetInPlugins(kv);
+				// And what codemode scripts fetched, kept to resume them (src/codemode/journal.ts).
+				this.scripts.clear();
 				const threads = threadConversations(this.ctx.storage);
 				// A card shows a text of several lines indented under its name, so the words are looked for as shown there too.
 				forgetInPluginApprovals(kv, eraseOnCards(plan.strings, FORGOTTEN), (id) => threads.has(Number(id)));
@@ -11356,6 +11370,12 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			console.error(`pairing: ${String(error)}`);
 		}
+		// What codemode scripts fetched, past its fifteen minutes (src/codemode/journal.ts).
+		try {
+			this.scripts.sweep();
+		} catch (error) {
+			console.error(`codemode: ${String(error)}`);
+		}
 		const { context: waiting, cancel } = withCancel(context);
 		const stop = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -11410,11 +11430,11 @@ export class AgentDO extends DurableObject<Env> {
 			.finally(() => this.sweeping.delete(key));
 	}
 
-	/** When the next scheduled job, reminder or ticker poll is due, the next sweep of integrations' caches, or a pairing code expires. */
+	/** When the next scheduled job, reminder or ticker poll is due, the next sweep of integrations' caches, or a pairing code or a codemode script's kept results expire. */
 	private nextDue(): number | undefined {
 		const expiry = this.conversations.nextExpiry();
 		const temps = expiry === undefined ? undefined : Math.max(expiry, this.tempsRetryAt);
-		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.handoffs.nextDue(), this.events.nextDue(), this.background.nextDue(), this.plugins?.nextSweep(), this.pairings.nextExpiry()].filter((at): at is number => at !== undefined);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.handoffs.nextDue(), this.events.nextDue(), this.background.nextDue(), this.plugins?.nextSweep(), this.pairings.nextExpiry(), this.scripts.nextExpiry()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 
