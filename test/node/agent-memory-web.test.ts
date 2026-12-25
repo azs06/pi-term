@@ -262,7 +262,7 @@ describe("Main's project-notes request and preview markdown hygiene", () => {
 	it("strips inline and leading block Markdown from sidebar previews while preserving code identifiers", () => {
 		expect(previewText({ text: "**No new listings today** (6 sources)", at: 1, from: "assistant" })).toBe("No new listings today (6 sources)");
 		expect(previewText({ text: "**No new listings toda…", at: 1, from: "assistant" })).toBe("No new listings toda…");
-		expect(previewText({ text: "## Summary\nChecked `firecrawl_search` and [WWR](https://weworkremotely.com)", at: 1, from: "assistant" })).toBe("Summary Checked firecrawl_search and WWR");
+		expect(previewText({ text: "## Summary\nChecked `web_search` and [WWR](https://weworkremotely.com)", at: 1, from: "assistant" })).toBe("Summary Checked web_search and WWR");
 		expect(previewText({ text: "Use `__init__` and `a**b**c` with **bold** and __strong__", at: 1, from: "assistant" })).toBe("Use __init__ and a**b**c with bold and strong");
 	});
 });
@@ -319,13 +319,13 @@ describe("events that wake agents", () => {
 		expect(eventDeliveryLine({ agentName: "Manager", status: "started" })).toBe("Manager: Started a run");
 		expect(eventDeliveryLine({ agentName: "Growth", status: "waiting", reason: "Growth is paused, and an event can't resume it" })).toBe("Growth: Waiting. Growth is paused, and an event can't resume it.");
 		expect(eventDeliveryLine({ agentName: "Growth", status: "expired", reason: "it expired before it could start" })).toBe("Growth: Expired. It expired before it could start.");
-		expect(eventTitle({ type: "customer.paid", sourceName: "Factory", subject: "Acme", text: "Acme paid.", deliveries: [] })).toBe("customer.paid · Factory · Acme");
+		expect(eventTitle({ type: "customer.paid", sourceName: "Billing", subject: "Acme", text: "Acme paid.", deliveries: [] })).toBe("customer.paid · Billing · Acme");
 		expect(eventTitle({ type: "failed", sourceName: "GitHub", text: `CI failed\n${"x".repeat(100)}`, deliveries: [] })).toHaveLength("failed · GitHub · ".length + 80);
 	});
 });
 
 describe("an agent's week", () => {
-	const week = { days: 7, spendUsd: 1.5, runs: { completed: 4, failed: 1 }, results: { useful: 1, nothingNew: 2, blocked: 0, unsaid: 1 }, dependencies: [], approvalsWaiting: 2, state: "partial", text: "Ricky said it could only partly check its sources: the archive was stale" };
+	const week = { days: 7, spendUsd: 1.5, runs: { completed: 4, failed: 1 }, results: { useful: 1, nothingNew: 2, blocked: 0, unsaid: 1 }, dependencies: [], approvalsWaiting: 2, state: "partial", text: "Robin said it could only partly check its sources: the archive was stale" };
 
 	it("keeps what ran apart from what came of it", () => {
 		const now = new Date(2026, 11, 22, 12, 0).getTime();
@@ -343,8 +343,8 @@ describe("an agent's week", () => {
 	});
 
 	it("says so when nothing ran or was reported, and lists what is in the way", () => {
-		const view = agentHealthView({ ...week, runs: { completed: 0, failed: 0 }, results: { useful: 0, nothingNew: 0, blocked: 0, unsaid: 0 }, approvalsWaiting: 0, state: "blocked", dependencies: [{ kind: "connector", text: "its connector factory-read is no longer connected" }] });
-		expect(view).toMatchObject({ label: "Blocked", tone: "danger", blocked: ["Its connector factory-read is no longer connected."] });
+		const view = agentHealthView({ ...week, runs: { completed: 0, failed: 0 }, results: { useful: 0, nothingNew: 0, blocked: 0, unsaid: 0 }, approvalsWaiting: 0, state: "blocked", dependencies: [{ kind: "connector", text: "its connector crm-read is no longer connected" }] });
+		expect(view).toMatchObject({ label: "Blocked", tone: "danger", blocked: ["Its connector crm-read is no longer connected."] });
 		expect(view.rows.map((row: { value: string }) => row.value)).toEqual(["$1.50", "No runs on its own", "Nothing reported", "None in 7 days", "Not said in 7 days"]);
 		expect(view.observed).toBeUndefined();
 	});

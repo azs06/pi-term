@@ -1104,7 +1104,7 @@ describe("the day's runs, by who asked", () => {
 	it("counts a scheduled check, a request from Main and one from another agent alike, and names the run limit when money remains", async () => {
 		const stub = agent("caps-run-sources");
 		const { id, conversationId } = await make(stub, { runsPerDay: 3, dailyUsd: 5 });
-		const other = await make(stub, { name: "Ricky" });
+		const other = await make(stub, { name: "Robin" });
 		faux.setResponses(Array.from({ length: 8 }, () => fauxAssistantMessage("Done.")));
 		expect(await inside(stub, (instance) => instance.agentCaps.deliver(instance.agents.live(id), { content: "[check]", requestId: "job:test-1", what: "a scheduled check", source: "scheduled" }))).toBe("submitted");
 		await settle(stub);
@@ -1112,7 +1112,7 @@ describe("the day's runs, by who asked", () => {
 		await settle(stub);
 		// A rerun of the same call is the same run, counted once.
 		expect((await send(stub, "main", id, "0:call-1")).text).toContain("Sent to Reddit scout");
-		expect((await send(stub, { id: other.id, name: "Ricky", conversationId: other.conversationId }, id, `${other.conversationId}:call-1`)).text).toContain("Sent to Reddit scout");
+		expect((await send(stub, { id: other.id, name: "Robin", conversationId: other.conversationId }, id, `${other.conversationId}:call-1`)).text).toContain("Sent to Reddit scout");
 		await settle(stub);
 		// The user's own message starts a run that isn't counted.
 		await ask(stub, conversationId, "How is it going?");

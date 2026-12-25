@@ -138,17 +138,17 @@ describe("the connectors an agent may use", () => {
 	});
 
 	it("marks a connector that is gone as such instead of a tick, and says which words still name one", () => {
-		expect(agentConnectorRows(["factory", "mail"], ["factory", "factory-read"])).toEqual([
-			{ name: "factory", checked: true, gone: false },
+		expect(agentConnectorRows(["crm", "mail"], ["crm", "crm-read"])).toEqual([
+			{ name: "crm", checked: true, gone: false },
 			{ name: "mail", checked: false, gone: false },
-			{ name: "factory-read", checked: true, gone: true },
+			{ name: "crm-read", checked: true, gone: true },
 		]);
 		// Before the connectors have loaded, nothing is called gone.
-		expect(agentConnectorRows(undefined, ["factory-read"])).toEqual([{ name: "factory-read", checked: true, gone: false }]);
+		expect(agentConnectorRows(undefined, ["crm-read"])).toEqual([{ name: "crm-read", checked: true, gone: false }]);
 		expect(agentConnectorRows(["mail"], undefined)).toEqual([{ name: "mail", checked: false, gone: false }]);
 		expect(connectorMentionsNote(undefined)).toBe("");
-		expect(connectorMentionsNote([{ name: "factory-read", in: ["brief"] }])).toBe("Its brief mentions factory-read, a connector that is no longer connected. Review it.");
-		expect(connectorMentionsNote([{ name: "factory-read", in: ["brief", "notes"] }, { name: "old", in: ["notes"] }])).toBe("Its brief and notes mention factory-read and old, connectors that are no longer connected. Review them.");
+		expect(connectorMentionsNote([{ name: "crm-read", in: ["brief"] }])).toBe("Its brief mentions crm-read, a connector that is no longer connected. Review it.");
+		expect(connectorMentionsNote([{ name: "crm-read", in: ["brief", "notes"] }, { name: "old", in: ["notes"] }])).toBe("Its brief and notes mention crm-read and old, connectors that are no longer connected. Review them.");
 	});
 
 	it("says what a replacement connector changes before it is applied, calling out what would run without asking", () => {

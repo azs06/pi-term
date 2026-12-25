@@ -1,4 +1,3 @@
-import { FactoryMeter } from "./usage/factory.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { Context } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT, withAbortSignal, withCancel } from "@earendil-works/chord/context";
@@ -1239,7 +1238,6 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly clients: ClientHub;
 	private memory!: Memory;
 	private readonly usage: UsageLedger;
-	private factoryMeter?: FactoryMeter;
 	private readonly conversations: Conversations;
 	private readonly agents: Agents;
 	/** What Main proposed for them (`propose_agent`, `propose_edit`), waiting for the user's card (src/agents/drafts.ts). */
@@ -1661,10 +1659,6 @@ export class AgentDO extends DurableObject<Env> {
 			const sender = email ?? (env.EMAIL ? (message: EmailMessageBuilder) => env.EMAIL!.send(message) : undefined);
 			const emailTools = sender === undefined || !env.EMAIL_FROM ? undefined : emailExtension({ send: sender, from: env.EMAIL_FROM, owner: () => this.ownerEmail(), files: env.FILES, others: approvals !== undefined });
 			// An agent reaches only the connectors its record lists (§18.3); every other chat, all of them.
-			const factoryMeter = env.FACTORY_AGENT_ID && env.FACTORY_SETTLEMENT_KEY && /^[a-f0-9]{64}$/.test(env.FACTORY_SETTLEMENT_KEY)
-				? new FactoryMeter(ctx.storage.kv, env.FACTORY_SETTLEMENT_KEY, (conversation) => this.conversations.agentOf(conversation as ConversationId) === env.FACTORY_AGENT_ID)
-				: undefined;
-			this.factoryMeter = factoryMeter;
 			const connectors =
 				approvals === undefined
 					? undefined
@@ -1677,7 +1671,6 @@ export class AgentDO extends DurableObject<Env> {
 							(server, tool, conversationId) => (this.approvals.scopeOf(String(conversationId)) === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
 							// What a connector returns (mail, documents) marks the run that reads it untrusted, as an integration's does.
 							(conversationId, hosts) => this.readIn(String(conversationId), hosts),
-							factoryMeter,
 						);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			// Today's date, last in every chat's prompt (src/today.ts).
@@ -1717,10 +1710,7 @@ export class AgentDO extends DurableObject<Env> {
 			const dailyCapUsd = Number(env.JOBS_DAILY_CAP_USD ?? "0.25");
 			// The user's other chats' calls are counted as theirs (deleted ones too: it was spent), apart from side work.
 			// Also how the relay knows a request's chat: it names every conversation's provider session (`relaySessions`).
-			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.chatSource(conversationId), (sessionId, conversationId) => void this.relaySessions.set(sessionId, conversationId), factoryMeter, (conversationId) => {
-				const parent = this.agentCaps.agentFor(conversationId);
-				return parent && parent === env.FACTORY_AGENT_ID ? this.agents.live(parent)?.conversationId : undefined;
-			});
+			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.chatSource(conversationId), (sessionId, conversationId) => void this.relaySessions.set(sessionId, conversationId));
 			// A helper's or a job's integrations read only (decision 9): with one among its extensions, its tools are listed,
 			// those that change something left out. Without one, it has all its extensions' tools.
 			const readsOnly = (agent: AgentChange): AgentChange => {
@@ -7895,7 +7885,6 @@ export class AgentDO extends DurableObject<Env> {
 		if (sessionId === undefined) return;
 		for (const { record } of (await this.harness.inspect(context)).tasks) {
 			if (record.kind !== "pi.compaction" || (await this.harness.snapshot(ProviderDoc, record.conversationId, context))?.sessionId !== sessionId) continue;
-			this.factoryMeter?.incomplete(record.conversationId);
 			this.recordCall(reply, record.conversationId);
 			return;
 		}

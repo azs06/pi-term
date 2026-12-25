@@ -101,7 +101,7 @@ export function EventsSection({ open }: { open: boolean }) {
 				<form className="connector-form" noValidate ref={form} onSubmit={add}>
 					<label>
 						Name
-						<input name="name" required maxLength={60} placeholder="Factory" autoComplete="off" />
+						<input name="name" required maxLength={60} placeholder="Billing" autoComplete="off" />
 						<small>Who sends the events. Agents see this name with each one.</small>
 					</label>
 					<button type="submit" className="primary" disabled={busy}>
