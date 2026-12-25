@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="PiTerm">
+  <title>PiTerm</title>
+  <!-- The app's mark. Its path is also in Icon.tsx (BrandMark), index.html (the splash) and src/apps/host.ts. -->
+  <rect width="512" height="512" rx="112" fill="#111113"/>
+  <path d="M110.3 157.4L114.6 137.5L175.5 109.9L456.7 109.9L446.6 157.4L376.3 157.4L354.1 261.9C350.3 279.9 357 288.5 375.1 288.5L399.8 288.5L400 332.2L350.6 332.2C308.8 332.2 289.5 311.3 297.3 274.2L322.2 157.4L246.2 157.4L214.7 305.6C201.4 368.3 159.1 401.6 98.3 401.6C82.2 401.6 68.3 399.6 56 394.9L56.4 348.3C68.7 353.1 81.6 355 94.9 355C132 355 153.9 336.9 161.5 300.9L192 157.4Z" fill="#fff"/>
+</svg>

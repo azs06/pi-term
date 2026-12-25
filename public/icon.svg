@@ -1,13 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="PiTerm">
   <title>PiTerm</title>
-  <rect width="512" height="512" rx="112" fill="#232326"/>
-  <rect x="8" y="8" width="496" height="496" rx="104" fill="none" stroke="#3a3a3f" stroke-width="4"/>
-  <!-- π glyph -->
-  <g fill="none" stroke="#ececee" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M128 168 H384"/>
-    <path d="M196 168 V318"/>
-    <path d="M316 168 V298 Q316 336 352 336 H364"/>
-  </g>
-  <!-- terminal cursor -->
-  <rect x="176" y="392" width="96" height="26" rx="6" fill="#6fcf97"/>
+  <!-- The browser tab's icon: a cut of the π for 16px, with a heavier bar on whole pixels and less slant. The app's own
+       icons are drawn from scripts/icons/icon.svg. -->
+  <rect width="512" height="512" rx="112" fill="#111113"/>
+  <path d="M103.8 156L108.6 126L162 92L462 92L451.8 156L387.8 156L365.7 296C363.1 312 368.2 318 382.2 318L392.2 318L391.9 364L358.9 364C312.9 364 294.4 342 301 300L323.8 156L247.8 156L222.2 318C211.4 386 170 420 106 420L58 420L58.6 366L104.6 366C136.6 366 153.1 350 158.5 316L183.8 156Z" fill="#fff"/>
 </svg>

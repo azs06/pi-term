@@ -1,13 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- public/icon.svg's π and cursor to the edge, for a phone that cuts its own shape: no corners or border, and the
-       marks inside the circle every shape keeps (radius 40%, 204.8 here). -->
-  <rect width="512" height="512" fill="#232326"/>
-  <g transform="translate(256 256) scale(0.92) translate(-256 -283)">
-    <g fill="none" stroke="#ececee" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M128 168 H384"/>
-      <path d="M196 168 V318"/>
-      <path d="M316 168 V298 Q316 336 352 336 H364"/>
-    </g>
-    <rect x="176" y="392" width="96" height="26" rx="6" fill="#6fcf97"/>
-  </g>
+  <!-- icon.svg's π with the tile to the edge, for a phone that cuts its own shape: no corners, and the π inside the
+       circle every shape keeps (radius 40%, 204.8 here). -->
+  <rect width="512" height="512" fill="#111113"/>
+  <path d="M141 178.2L144.3 162.4L192.5 140.7L414.5 140.7L406.5 178.2L351 178.2L333.5 260.7C330.4 274.9 335.7 281.7 350 281.7L369.5 281.7L369.7 316.2L330.7 316.2C297.7 316.2 282.4 299.7 288.6 270.4L308.2 178.2L248.2 178.2L223.4 295.2C212.9 344.7 179.5 370.9 131.5 370.9C118.8 370.9 107.8 369.4 98.1 365.7L98.5 328.9C108.2 332.7 118.3 334.2 128.8 334.2C158.1 334.2 175.4 319.9 181.4 291.4L205.5 178.2Z" fill="#fff"/>
 </svg>

@@ -45,8 +45,8 @@ const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCode
 function brandedPage(title: string, content: string, status = 200): Response {
 	const body = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escape(title)} · PiTerm</title>
 <style>
-:root{color-scheme:light dark;--bg:#f6f6f4;--card:#fff;--text:#101214;--muted:#5d6166;--line:#e3e3df;--fill:#f0f0ed;--tile:#232326;--edge:#3a3a3f;--glyph:#ececee;--accent:#6fcf97}
-@media (prefers-color-scheme:dark){:root{--bg:#121214;--card:#1b1b1e;--text:#ececee;--muted:#a0a3a8;--line:#2c2c31;--fill:#232327}}
+:root{color-scheme:light dark;--bg:#f6f6f4;--card:#fff;--text:#101214;--muted:#5d6166;--line:#e3e3df;--fill:#f0f0ed;--tile:#111113;--glyph:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#121214;--card:#1b1b1e;--text:#ececee;--muted:#a0a3a8;--line:#2c2c31;--fill:#232327;--tile:#fff;--glyph:#111113}}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif}
 main{width:100%;max-width:440px;padding:28px;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 2px rgb(0 0 0/.06)}
 .brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:17px;letter-spacing:-.01em;margin-bottom:20px}.brand svg{width:28px;height:28px}
@@ -54,7 +54,7 @@ h1{margin:0 0 6px;font-size:20px;line-height:1.3;letter-spacing:-.01em}p{margin:
 ul{margin:12px 0 0;padding:0;list-style:none}li{padding:8px 0;border-top:1px solid var(--line)}li:first-child{border-top:0}a{color:inherit;font-weight:500}small{color:var(--muted);margin-left:6px}
 .status{display:inline-block;margin-top:18px;padding:2px 8px;border-radius:6px;background:var(--fill);color:var(--muted);font:12px/18px ui-monospace,SFMono-Regular,Menlo,monospace}
 </style>
-<main><div class="brand"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--tile)"/><rect x="8" y="8" width="496" height="496" rx="104" fill="none" stroke="var(--edge)" stroke-width="16"/><path d="M128 168H384M196 168V318M316 168V298Q316 336 352 336H364" fill="none" stroke="var(--glyph)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/><rect x="176" y="392" width="96" height="26" rx="6" fill="var(--accent)"/></svg>PiTerm</div>
+<main><div class="brand"><svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--tile)"/><path d="M110.3 157.4L114.6 137.5L175.5 109.9L456.7 109.9L446.6 157.4L376.3 157.4L354.1 261.9C350.3 279.9 357 288.5 375.1 288.5L399.8 288.5L400 332.2L350.6 332.2C308.8 332.2 289.5 311.3 297.3 274.2L322.2 157.4L246.2 157.4L214.7 305.6C201.4 368.3 159.1 401.6 98.3 401.6C82.2 401.6 68.3 399.6 56 394.9L56.4 348.3C68.7 353.1 81.6 355 94.9 355C132 355 153.9 336.9 161.5 300.9L192 157.4Z" fill="var(--glyph)"/></svg>PiTerm</div>
 ${content}</main></html>`;
 	return page(body, status);
 }

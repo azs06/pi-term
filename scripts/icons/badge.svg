@@ -1,9 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
-  <!-- Android draws a notification's badge from its alpha alone, at 24dp: the π only, on nothing, taller and heavier
-       than the app icon's. -->
-  <g fill="none" stroke="#fff" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M12 21 H84"/>
-    <path d="M31 21 V79"/>
-    <path d="M63 21 V67 Q63 79 75 79 H81"/>
-  </g>
+  <!-- Android draws a notification's badge from its alpha alone, at 24dp: the π only, on nothing, in the browser tab
+       icon's heavier cut (public/icon.svg). -->
+  <path d="M15.5 27.2L16.5 21L27.6 13.9L90 13.9L87.9 27.2L74.6 27.2L70 56.3C69.4 59.6 70.5 60.9 73.4 60.9L75.5 60.9L75.4 70.5L68.6 70.5C59 70.5 55.1 65.9 56.5 57.1L61.3 27.2L45.5 27.2L40.1 60.9C37.9 75 29.3 82.1 16 82.1L6 82.1L6.1 70.9L15.7 70.9C22.3 70.9 25.8 67.5 26.9 60.5L32.2 27.2Z" fill="#fff"/>
 </svg>
