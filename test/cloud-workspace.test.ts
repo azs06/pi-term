@@ -105,7 +105,7 @@ describe("saving the cloud workspace", () => {
 	it("unpacks into ~/cloud from the one-time URL", async () => {
 		const commands: string[] = [];
 		expect(await restoreWorkspace(machine(0, commands), "/Users/me", "https://w/runner/workspace/t")).toEqual({ restored: true });
-		expect(commands[0]).toBe("set -o pipefail 2>/dev/null; curl -fsS 'https://w/runner/workspace/t' | tar -xzf - -C '/Users/me/cloud' --strip-components=1");
+		expect(commands[0]).toBe("echo begun; set -o pipefail 2>/dev/null; curl -fsS 'https://w/runner/workspace/t' | tar -xzf - -C '/Users/me/cloud' --strip-components=1");
 	});
 });
 

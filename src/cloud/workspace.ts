@@ -212,24 +212,27 @@ export async function saveDelta(
 	}
 }
 
+/** Said first by each restore script: the machine may hold a call back (its sync of ~/workspace goes first), and `begun` hears when it stopped. */
+const BEGUN = "echo begun;";
+
 /** Unpack the saved copy into ~/cloud, fetched by the machine from a one-time URL. */
-export async function restoreWorkspace(machine: Pick<RemoteExecutionEnv, "exec">, home: string, url: string): Promise<{ restored: boolean; error?: string }> {
+export async function restoreWorkspace(machine: Pick<RemoteExecutionEnv, "exec">, home: string, url: string, begun?: () => void): Promise<{ restored: boolean; error?: string }> {
 	// Into ~/cloud, without its own entry: the folder is root's (the agent only writes inside it), so tar can't set its times.
 	const into = `${home}/cloud`;
-	const result = await machine.exec(`set -o pipefail 2>/dev/null; curl -fsS ${quote(url)} | tar -xzf - -C ${quote(into)} --strip-components=1`, { timeout: RESTORE_TIMEOUT_S }, context);
+	const result = await machine.exec(`${BEGUN} set -o pipefail 2>/dev/null; curl -fsS ${quote(url)} | tar -xzf - -C ${quote(into)} --strip-components=1`, { timeout: RESTORE_TIMEOUT_S, onOutput: () => begun?.() }, context);
 	if (!result.ok) return { restored: false, error: result.error.message };
 	return result.value.exitCode === 0 ? { restored: true } : { restored: false, error: `restore exited with ${result.value.exitCode}` };
 }
 
 /** Unpack one delta over ~/cloud (its paths start with cloud/), then remove the files it lists as deleted. */
-export async function restoreDelta(machine: Pick<RemoteExecutionEnv, "exec">, home: string, url: string): Promise<{ restored: boolean; error?: string }> {
+export async function restoreDelta(machine: Pick<RemoteExecutionEnv, "exec">, home: string, url: string, begun?: () => void): Promise<{ restored: boolean; error?: string }> {
 	const script = [
-		`set -o pipefail 2>/dev/null; cd ${quote(home)} || exit 2;`,
+		`${BEGUN} set -o pipefail 2>/dev/null; cd ${quote(home)} || exit 2;`,
 		`curl -fsS ${quote(url)} | tar -xzf - -C ${quote(home)} || exit 3;`,
 		// Only paths under cloud/ with no `..` in them, as saveDelta wrote them.
 		`if [ -f cloud/${DELETED} ]; then while IFS= read -r gone; do case "$gone" in *..*) ;; cloud/?*) rm -f -- "$gone" ;; esac; done < cloud/${DELETED}; rm -f cloud/${DELETED}; fi`,
 	].join(" ");
-	const result = await machine.exec(script, { timeout: RESTORE_TIMEOUT_S }, context);
+	const result = await machine.exec(script, { timeout: RESTORE_TIMEOUT_S, onOutput: () => begun?.() }, context);
 	if (!result.ok) return { restored: false, error: result.error.message };
 	return result.value.exitCode === 0 ? { restored: true } : { restored: false, error: `restoring a delta exited with ${result.value.exitCode}` };
 }
@@ -246,17 +249,21 @@ export async function recoverDelta(machine: Pick<RemoteExecutionEnv, "exec">, ho
  * After a restore: put the mirrored repositories back in /tmp where they were (one already there is left alone), and
  * record what is there now, so the next delta holds only later changes. Returns the repositories put back.
  */
-export async function settleRestore(machine: Pick<RemoteExecutionEnv, "exec">, home: string): Promise<string[]> {
+export async function settleRestore(machine: Pick<RemoteExecutionEnv, "exec">, home: string, begun?: () => void): Promise<string[]> {
 	const mirror = `cloud/${MIRROR}`;
 	const script = [
-		`cd ${quote(home)} || exit 2; ${PRELUDE}`,
+		`${BEGUN} cd ${quote(home)} || exit 2; ${PRELUDE}`,
 		`[ -d ${mirror} ] && find ${mirror} -mindepth 2 -maxdepth 4 -name .git -prune 2>/dev/null | sed 's,/\\.git$,,' | while IFS= read -r kept; do`,
 		`dest="/tmp/\${kept#${mirror}/}"; [ -e "$dest" ] && continue;`,
 		`mkdir -p "$dest" && tar -C "$kept" -cf - . | tar -C "$dest" -xf - && printf '%s\\n' "$dest"; done;`,
 		`files > cloud/${INVENTORY}; touch cloud/${DELTA_MARKER}`,
 	].join(" ");
 	let out = "";
-	const result = await machine.exec(script, { timeout: RESTORE_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch(() => undefined);
+	const onOutput = (text: string) => {
+		begun?.();
+		out += text;
+	};
+	const result = await machine.exec(script, { timeout: RESTORE_TIMEOUT_S, onOutput }, context).catch(() => undefined);
 	if (!result?.ok) return [];
 	return out.split("\n").filter((line) => line.startsWith("/tmp/"));
 }

@@ -82,13 +82,25 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 - **Where.** When the run's machine is chosen (the env factory), PiTerm prepares the session's checkout there and starts
   the tools in it. The script is idempotent:
   1. Clone the repo (a partial clone, `--filter=blob:none`) unless the folder has one.
-  2. `git fetch origin`.
+  2. `git fetch origin`, unless it was cloned just now.
   3. Pick the branch: a local branch that exists is kept as it is (it may hold commits not pushed yet); otherwise the remote
      branch, tracking it; otherwise a new branch from `origin/<base>`.
   4. Print the branch, the commit, ahead/behind and whether files are changed, for the session section's last line.
 
   It runs once per runner connection per session (kept in memory). A checkout that fails is said in the next tool result,
   and the tools start in the machine's default folder.
+- **Started with the message (2026-12-25).** When the user sends a session a message (or starts one with a task, or has
+  Main hand it one) and its tools would run on the cloud machine, the machine's start and then the checkout begin at once,
+  beside the model's first reply (`startEarly`). The run's first tool call joins them: one start, one checkout. It still
+  chooses the machine itself, and nothing is pinned or kept before it does, so a move meanwhile stands. Nothing starts early:
+  - for a session only opened or typed in: a start bills about a minute, then the machine idles for 5;
+  - while the machine is marked unavailable (only the user's approval wakes it), or where the run would first ask on a card;
+  - for a run nobody is there for: a scheduled check, one an integration's watch woke, or work Main hands over from words
+    that aren't the user's. Those start the machine at their first tool call, as before.
+
+  An early start that fails is the run's one start: it marks the machine, and the tool call doesn't make another.
+- **What it waits on is said.** While the machine starts, its files come back or the checkout is prepared, the chat's live
+  line says so instead of "Working" (`stage` in the `machine` frame).
 - **Stranded work.** The user accepted that a session moves machines. The session section tells the agent to commit and
   push its branch before its turn ends. On the other machine the checkout is made from the pushed branch, and anything not
   pushed is on the first machine only.

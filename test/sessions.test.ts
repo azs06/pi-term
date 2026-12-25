@@ -16,6 +16,8 @@ import { openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }, { id: "other" }] });
 
 let starts: { token: string; home: string }[];
+/** Set to make the fake cloud machine's starts throw. */
+let startError: string | undefined;
 /** The fake GitHub's answers, by API path (a path not here is a 404). */
 let github: Record<string, unknown>;
 
@@ -25,6 +27,7 @@ const fakeGitHub = {
 
 beforeEach(() => {
 	starts = [];
+	startError = undefined;
 	github = {};
 	cloudTiming.startMs = 5_000;
 	setAgentDepsFactory(() => {
@@ -35,7 +38,14 @@ beforeEach(() => {
 			model: { provider: "faux", modelId: "tools" },
 			memory: { settleMs: 0 },
 			github: fakeGitHub,
-			cloud: { start: async (options) => void starts.push(options), touch: async () => {} },
+			cloud: {
+				start: async (options) => {
+					starts.push(options);
+					if (startError !== undefined) throw new Error(startError);
+				},
+				touch: async () => {},
+				usage: async (timeZone) => ({ month: "2026-12", timeZone, since: 0, partial: false, awake: false, awakeMs: 0, floorUsd: 0, atMostUsd: 0 }),
+			},
 		};
 	});
 });
@@ -563,6 +573,129 @@ describe("a coding session's model", () => {
 		expect((await stored(stub, id)).model).toEqual({ provider: "faux", modelId: "other" });
 		expect((await stored(stub, 1)).model).toEqual({ provider: "faux", modelId: "tools" });
 		expect((await call(stub, `/projects/${project.id}/sessions`)).body.sessions.map((each: { conversationId: number }) => each.conversationId)).toEqual([id]);
+	});
+});
+
+describe("a coding session's machine, started with its message", () => {
+	/** The model's first reply held until released: what happens meanwhile is not a tool call's doing. */
+	function heldReply(...then: Parameters<typeof faux.setResponses>[0]) {
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => (release = resolve));
+		let asked = false;
+		const [first, ...rest] = then;
+		faux.setResponses([
+			async (...args: unknown[]) => {
+				asked = true;
+				await held;
+				return typeof first === "function" ? (first as (...given: unknown[]) => ReturnType<typeof fauxAssistantMessage>)(...args) : first!;
+			},
+			...rest,
+		]);
+		return { release, asked: () => until(async () => asked, "the model was asked") };
+	}
+	const bash = () => fauxAssistantMessage([fauxToolCall("bash", { command: "git status" })], { stopReason: "toolUse" });
+	const startSession = async (stub: DurableObjectStub, project: { id: string }, body: unknown = { task: "Fix the drawer" }) =>
+		(await call(stub, `/projects/${project.id}/sessions`, "POST", body)).body.session.conversationId as number;
+	/** Long enough for an early start that was coming to have come. */
+	const moment = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+	it("starts the machine and prepares the checkout before the first tool call, which joins them: one start, one checkout, both timed", async () => {
+		const stub = agent("sessions-early");
+		const project = await addRepo(stub);
+		const reply = heldReply(bash(), fauxAssistantMessage("done"));
+		const id = await startSession(stub, project);
+		await until(async () => starts.length === 1, "the machine was started");
+		// Nothing is pinned yet, so the Box is told the machine is wanted, and the chat says what it waits on.
+		expect(await inside(stub, (instance) => instance.cloudBusy())).toBe(true);
+		expect(await inside(stub, (instance) => instance.chatMachine(id).stage)).toBe("machine");
+		const cloud = await runner(stub, CLOUD, starts[0].token);
+		await until(async () => cloud.prepared.length === 1, "the checkout was prepared");
+		await until(async () => !(await inside(stub, (instance) => instance.cloudBusy())), "the early start ended");
+		expect(cloud.calls).toHaveLength(0);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`machine-pref:${id}`))).toBeUndefined();
+
+		await reply.asked();
+		reply.release();
+		await settle(stub);
+		expect(starts).toHaveLength(1);
+		expect(cloud.prepared).toHaveLength(1);
+		expect(cloud.calls.map((each) => each.cwd)).toEqual([`/Users/test/cloud/sessions/me/app/${id}-pi-fix-the-drawer`]);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`machine-pref:${id}`))).toMatchObject({ kind: "pin", machine: "cloud" });
+		expect(await inside(stub, (instance) => instance.chatMachine(id).stage)).toBeUndefined();
+
+		const { timings } = (await call(stub, "/cloud-usage")).body;
+		expect(timings.map((each: { kind: string }) => each.kind)).toEqual(["checkout", "start"]);
+		expect(timings[0]).toMatchObject({ ok: true, chat: id });
+		expect(timings[1]).toMatchObject({ ok: true, early: true });
+		expect(timings[1].stages.map((each: { name: string }) => each.name).slice(0, 3)).toEqual(["container", "connect", "workspace"]);
+	});
+
+	it("a start that fails is the run's one start: marked, timed as failed, and not made again by the tool call", async () => {
+		const stub = agent("sessions-early-fails");
+		const project = await addRepo(stub);
+		startError = "no container to give";
+		const reply = heldReply(bash(), fauxAssistantMessage("done"));
+		await startSession(stub, project);
+		await until(() => inside(stub, (_instance, state) => state.storage.kv.get("cloud-unavailable") !== undefined), "the machine was marked");
+		reply.release();
+		await settle(stub);
+		expect(starts).toHaveLength(1);
+		expect((await call(stub, "/cloud-usage")).body.timings[0]).toMatchObject({ kind: "start", ok: false, early: true, error: "no container to give" });
+
+		// Marked, it waits for the user's approval: the next message starts nothing either.
+		startError = undefined;
+		const next = heldReply(fauxAssistantMessage("ok"));
+		await startSession(stub, project, { task: "Another thing" });
+		await next.asked();
+		await moment();
+		next.release();
+		await settle(stub);
+		expect(starts).toHaveLength(1);
+	});
+
+	it("starts nothing for a session only opened, one whose Mac is awake, or one started from words that aren't the user's", async () => {
+		const stub = agent("sessions-early-not");
+		const project = await addRepo(stub);
+		await startSession(stub, project, {});
+		await moment();
+		expect(starts).toHaveLength(0);
+
+		// Main started it from what a scout read (`told`): its machine starts at its first tool call, as before.
+		const told = heldReply(fauxAssistantMessage("ok"));
+		await inside(stub, async (instance) => {
+			await instance.startSession(instance.projects.get(project.id), { task: "Look into this" }, true, false);
+		});
+		await told.asked();
+		await moment();
+		told.release();
+		await settle(stub);
+		expect(starts).toHaveLength(0);
+
+		await runner(stub, MAC);
+		const awake = heldReply(fauxAssistantMessage("ok"));
+		await startSession(stub, project, { task: "On the Mac" });
+		await awake.asked();
+		await moment();
+		awake.release();
+		await settle(stub);
+		expect(starts).toHaveLength(0);
+	});
+
+	it("a chat moved to the Mac while the machine starts is not prepared on the cloud machine, and stays moved", async () => {
+		const stub = agent("sessions-early-moved");
+		const project = await addRepo(stub);
+		const reply = heldReply(bash(), fauxAssistantMessage("done"));
+		const id = await startSession(stub, project);
+		await until(async () => starts.length === 1, "the machine was started");
+		const mac = await runner(stub, MAC);
+		expect((await call(stub, `/conversations/${id}/machine`, "POST", { machine: "mac", approved: true })).status).toBe(200);
+		const cloud = await runner(stub, CLOUD, starts[0].token);
+		await until(async () => !(await inside(stub, (instance) => instance.cloudBusy())), "the early start ended");
+		reply.release();
+		await settle(stub);
+		expect(cloud.prepared).toHaveLength(0);
+		expect(mac.prepared).toHaveLength(1);
+		expect(mac.calls).toHaveLength(1);
 	});
 });
 

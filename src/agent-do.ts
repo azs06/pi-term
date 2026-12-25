@@ -74,6 +74,7 @@ import { type ChatMachine, CLIENT_TAG, ClientHub, type ModelChoice, type Opened,
 import type { CloudUsage } from "./cloud/awake.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cloud/box.ts";
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
+import { cloudTimings, recordTiming, StageClock } from "./cloud/timing.ts";
 import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
@@ -167,7 +168,7 @@ import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/file
 import { fetchRepoContext } from "./projects/github.ts";
 import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
-import { branchWords, checkoutPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
+import { branchWords, checkoutPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, stageReader, validBranch, withoutStages } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
 import { activityExtension } from "./activity/extension.ts";
 import { addGitHubProject, projectsRoute, receiveProjectFile } from "./projects/routes.ts";
@@ -1360,6 +1361,12 @@ export class AgentDO extends DurableObject<Env> {
 	 * and `spends`, what to record then for those waiting on it (an approved wake's one start).
 	 */
 	private startingCloud: { since: number; done: Promise<CloudStart>; requested: boolean; spends: (() => void)[] } | undefined;
+	/** Times the start in progress, or a late hello's restore (src/cloud/timing.ts). */
+	private startClock: StageClock | undefined;
+	/** The coding sessions whose cloud machine and checkout are being made ready ahead of their first tool call (startEarly). */
+	private readonly earlyStarts = new Set<ConversationId>();
+	/** The coding sessions whose checkout is being prepared now, on any machine: the app says so. */
+	private readonly preparing = new Set<ConversationId>();
 	/** The start in progress follows a crash: restartCloud's notice says what came back, not the restore's. */
 	private crashRestart = false;
 	/** A save of ~/cloud in progress: saves run one at a time, and the agent's cloud calls wait for it (gateCloudCall). */
@@ -1441,7 +1448,10 @@ export class AgentDO extends DurableObject<Env> {
 			const device = this.devices.get(id);
 			return device?.name ?? device?.autoLabel;
 		};
-		this.clients.onSubmitted = (conversationId) => this.submitted(conversationId);
+		this.clients.onSubmitted = async (conversationId) => {
+			await this.submitted(conversationId);
+			this.startEarly(conversationId);
+		};
 		this.clients.conversations = async () => (await this.conversations.list({ limit: 200 })).conversations;
 		this.clients.open = (target) => this.openConversation(target);
 		this.clients.describe = (id) => {
@@ -1897,7 +1907,8 @@ export class AgentDO extends DurableObject<Env> {
 				projects: () => this.projects.list(),
 				// Main's task or message, from a run a scout's words started: the session's run it starts is bound so too.
 				start: async (project, body) => {
-					const started = await this.startSession(project, body, await this.untrusted(String(ROOT_CONVERSATION_ID)));
+					const told = await this.untrusted(String(ROOT_CONVERSATION_ID));
+					const started = await this.startSession(project, body, told, !told && (await this.attended(ROOT_CONVERSATION_ID)));
 					return { session: started.session, resumed: started.resumed, title: started.conversation?.title ?? "" };
 				},
 				sessions: (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPrState(session) })),
@@ -1905,7 +1916,11 @@ export class AgentDO extends DurableObject<Env> {
 				find: (repo, by) => listed(by.pr !== undefined ? this.sessions.byPr(repo, by.pr) : by.branch !== undefined ? this.sessions.byBranch(repo, by.branch) : undefined),
 				pullRequest: (repo, number) => this.pullRequestHead(repo, number),
 				linkPr: (session, pr) => this.sessions.setPr(session.conversationId, pr),
-				send: async (session, text, requestId) => this.sendToSession(session, text, requestId, await this.untrusted(String(ROOT_CONVERSATION_ID))),
+				send: async (session, text, requestId) => {
+					const told = await this.untrusted(String(ROOT_CONVERSATION_ID));
+					await this.sendToSession(session, text, requestId, told);
+					if (!told && (await this.attended(ROOT_CONVERSATION_ID))) this.startEarly(session.conversationId as unknown as ConversationId);
+				},
 				// What the sidebar lists under Projects, from what is kept: the machine's clones as its last GET /git saw them,
 				// and the repos of the agent's PRs. Nothing is asked of a machine for Main's prompt.
 				sidebarRepos: () => [...new Set([...this.projects.seenRepos(), ...this.prs.list().map((pr) => pr.repo.toLowerCase())])],
@@ -2213,6 +2228,7 @@ export class AgentDO extends DurableObject<Env> {
 						const known = helloOf(likely) ?? helloOf(DEFAULT_RUNNER) ?? helloOf(CLOUD_RUNNER);
 						const guess = cwd ?? known?.defaultCwd ?? known?.home ?? "/";
 						return new DeferredExecutionEnv(guess, async (signal) => {
+							const waiting = new StageClock("wait", { chat: conversationId as unknown as number });
 							const runnerId = await this.machineFor(conversationId, signal);
 							const chosen = helloOf(runnerId);
 							const isSession = this.conversations.isSession(conversationId);
@@ -2240,6 +2256,9 @@ export class AgentDO extends DurableObject<Env> {
 								this.failedCheckouts.add(blocked);
 								return blocked;
 							}
+							// What the user waited for it; a machine that was ready is no news.
+							const waited = waiting.end(true);
+							if (isSession && runnerId === CLOUD_RUNNER && waited.totalMs >= 1_000) recordTiming(ctx.storage.kv, waited);
 							const start = (checkout?.ok ? checkout.dir : undefined) ?? cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
 							// The agent's calls on the cloud machine and saves of ~/cloud take turns, and wait out a move off it
 							// (gateAgentCall); each call records where it went, for its result (afterTool).
@@ -2677,7 +2696,8 @@ export class AgentDO extends DurableObject<Env> {
 			// The cloud machine's awake time this month and its estimated cost (Settings); `configured: false` without one.
 			if (request.method === "GET" && url.pathname === "/cloud-usage") {
 				if (this.cloud?.usage === undefined) return Response.json({ configured: false });
-				return Response.json({ configured: true, ...(await this.cloud.usage(this.reminders.timeZone)) });
+				// With how long its last starts and checkouts took, stage by stage, newest first.
+				return Response.json({ configured: true, ...(await this.cloud.usage(this.reminders.timeZone)), timings: cloudTimings(this.ctx.storage.kv).reverse() });
 			}
 			// Where pi-term's deploys stand (Settings' Deployment section); `configured: false` without the App or DEPLOY_REPO.
 			if (request.method === "GET" && url.pathname === "/deploys") {
@@ -5880,6 +5900,8 @@ export class AgentDO extends DurableObject<Env> {
 			if (runnerId === this.primaryRunner() && hello.git) this.ctx.storage.kv.put("git-identity", hello.git);
 			socket.serializeAttachment({ ...attachment, hello, helloAt: Date.now() } satisfies RunnerAttachment);
 			link.handle(hello);
+			// Its connection is timed to here; a hello sent again later is none of the start's.
+			if (runnerId === CLOUD_RUNNER && (this.startClock?.current === "container" || this.startClock?.current === "connect")) this.startClock.stage("workspace");
 			// Before waking anyone waiting for this runner: its first call then queues behind the sync this starts.
 			await this.sendNotes(runnerId, socket, true);
 			// After a forget, the runner's provider caches may hold forgotten prompts.
@@ -7007,6 +7029,7 @@ export class AgentDO extends DurableObject<Env> {
 		const pref = effectivePref(input);
 		const project = this.followsMainProject(conversationId) && this.projects.openId() !== undefined;
 		const isSession = this.conversations.isSession(conversationId);
+		const stage = this.machineStage(conversationId);
 		const unfit = isSession ? input.machines.filter((m) => m.unfit).map((m) => m.id) : [];
 		return {
 			machine: decision.machine,
@@ -7014,12 +7037,25 @@ export class AgentDO extends DurableObject<Env> {
 			work: this.workMachine(conversationId),
 			...(this.cloud !== undefined && this.keepsWorkspace && { cloud: true as const }),
 			why: decision.why,
+			...(stage !== undefined && { stage }),
 			pref: pref === undefined ? "primary" : pref.kind,
 			...(owner !== conversationId ? { locked: "helper" as const } : this.noMachineTools(conversationId) ? { locked: "tools" as const } : project ? { locked: "project" as const } : {}),
 			...(isSession && { session: true as const, unfit }),
 			...(this.cloudTask(conversationId) !== undefined && { handoff: true as const }),
 			relay: this.relayPaths(conversationId),
 		};
+	}
+
+	/**
+	 * What this chat's run waits on before its tools can run, for the chat's live line: the cloud machine starting, its
+	 * ~/cloud coming back, or its checkout. Only for a chat headed there, whichever chat's call began the start.
+	 */
+	private machineStage(conversationId: ConversationId): ChatMachine["stage"] {
+		if (this.preparing.has(conversationId)) return "checkout";
+		if (this.startingCloud === undefined) return undefined;
+		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
+		if (!this.earlyStarts.has(conversationId) && !(pin?.runnerId === CLOUD_RUNNER && pin.up === false)) return undefined;
+		return this.link(CLOUD_RUNNER)?.alive === true ? "files" : "machine";
 	}
 
 	/**
@@ -9285,8 +9321,20 @@ export class AgentDO extends DurableObject<Env> {
 					starting.requested = true;
 					for (const each of starting.spends.splice(0)) each();
 				};
-				const starting = { since: Date.now(), requested: false, spends: [] as (() => void)[], done: this.bootCloud(cloud, requested).finally(() => (this.startingCloud = undefined)) };
+				const clock = (this.startClock = new StageClock("start"));
+				const booted = this.bootCloud(cloud, requested, clock)
+					.then((started) => {
+						recordTiming(this.ctx.storage.kv, clock.end(started.up, started.up ? undefined : started.reason));
+						return started;
+					})
+					.finally(() => {
+						this.startingCloud = undefined;
+						this.startClock = undefined;
+						this.clients.broadcastMachines();
+					});
+				const starting = { since: Date.now(), requested: false, spends: [] as (() => void)[], done: booted };
 				this.startingCloud = starting;
+				this.clients.broadcastMachines();
 			}
 			if (spend !== undefined) {
 				if (this.startingCloud.requested) spend();
@@ -9308,8 +9356,9 @@ export class AgentDO extends DurableObject<Env> {
 	 * must not leave the next run free to start it again): unless a later start replaced its credential, or the machine
 	 * is up and ready after all. `requested` runs just before the Box's start is called, with nothing awaited between.
 	 */
-	private async bootCloud(cloud: CloudMachine, requested: () => void): Promise<CloudStart> {
+	private async bootCloud(cloud: CloudMachine, requested: () => void, clock: StageClock): Promise<CloudStart> {
 		const kv = this.ctx.storage.kv;
+		clock.stage("container");
 		let mine = this.tokens.stamp(CLOUD_RUNNER);
 		const failed = (reason: string): CloudStart => {
 			console.error(`cloud machine did not start: ${reason}`);
@@ -9329,6 +9378,8 @@ export class AgentDO extends DurableObject<Env> {
 			// Commits the agent makes there are the user's, as on the Mac (and as notes commits are).
 			requested();
 			await cloud.start({ token, home, author: this.gitIdentity() });
+			// Unless its hello came before the Box answered.
+			if (clock.current === "container") clock.stage("connect");
 		} catch (error) {
 			// Short, one line, and never the credential.
 			const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim();
@@ -9379,7 +9430,13 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.readyingCloud?.stamp === stamp) return this.readyingCloud.done;
 		const done = (async () => {
 			if (kv.get<number>(CLOUD_UNRESTORED_KEY) === stamp) {
+				// A hello with no start waiting for it (given up on, or this object restarted): timed from here only.
+				const late = this.startClock === undefined ? (this.startClock = new StageClock("start", { partial: true })) : undefined;
 				const restore = await this.restoreCloudWorkspace();
+				if (late !== undefined) {
+					recordTiming(kv, late.end(restore.restored, restore.restored ? undefined : restore.error));
+					if (this.startClock === late) this.startClock = undefined;
+				}
 				// It went (or was replaced) meanwhile: the next hello with this credential restores again.
 				if (this.tokens.stamp(CLOUD_RUNNER) !== stamp || !this.link(CLOUD_RUNNER)?.alive) return;
 				if (!restore.restored) {
@@ -9569,9 +9626,10 @@ export class AgentDO extends DurableObject<Env> {
 	 * Start a coding session in a GitHub project (docs/coding-sessions.md §5): `title` (else the task's first line),
 	 * `task` (its first message), `images` (photos sent with it, as a chat message's: src/photos.ts), `branch` (else a new
 	 * `pi/<title>`), `model`, `thinkingLevel`. A branch a live session has already resumes that session, with the task
-	 * sent into it (`told`: from a run a scout's words started, `untrusted`). Throws with what was wrong.
+	 * sent into it (`told`: from a run a scout's words started, `untrusted`). `early`: the user asked for it, so its
+	 * machine starts at once (startEarly). Throws with what was wrong.
 	 */
-	private async startSession(project: Project, body: Record<string, unknown>, told = false): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
+	private async startSession(project: Project, body: Record<string, unknown>, told = false, early = true): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
 		if (project.kind !== "github" || project.repo === undefined) throw new Error("Coding sessions are for GitHub projects.");
 		const repo = project.repo;
 		const text = (value: unknown, name: string, max: number) => {
@@ -9612,7 +9670,10 @@ export class AgentDO extends DurableObject<Env> {
 		const taskId = `session-task:${requestId}`;
 		if (photos.length === 0) {
 			const { session, resumed } = await take();
-			if (task !== undefined) await this.sendToSession(session, task, taskId, told);
+			if (task !== undefined) {
+				await this.sendToSession(session, task, taskId, told);
+				if (early) this.startEarly(session.conversationId as unknown as ConversationId);
+			}
 			return this.started(session, resumed);
 		}
 		// With photos (alone they are a task too: what they show is the work, as a chat takes a message of photos alone).
@@ -9632,6 +9693,7 @@ export class AgentDO extends DurableObject<Env> {
 				const taken = await take();
 				await this.sendToSession(taken.session, task ?? "", taskId, told, photos, ready);
 				kv.put(sentKey, taken.session.conversationId);
+				if (early) this.startEarly(taken.session.conversationId as unknown as ConversationId);
 				return taken;
 			})();
 			this.photoStarts.set(requestId, going);
@@ -10036,6 +10098,57 @@ export class AgentDO extends DurableObject<Env> {
 		return prepared;
 	}
 
+	/**
+	 * The user sent a coding session a message: get the cloud machine and the session's checkout ready now, beside the
+	 * model's first reply, if that is where its tools will run. Its first tool call then joins what is under way (one
+	 * start and one checkout, whoever asks), and still chooses the machine itself: nothing is pinned or kept here, so a
+	 * move meanwhile stands, and a run that calls no tool leaves the chat where it was.
+	 *
+	 * Only for a run under way that has chosen no machine, and only where that run would go with no card: never while the
+	 * machine is marked unavailable (the user's approval starts it), nor for a run nobody is there for. A start that
+	 * fails is marked as a run's own is, and so isn't tried again by the run. A start bills about a minute, then the
+	 * idle time: worth it for a message to a coding session, not for opening one or typing in it.
+	 */
+	private startEarly(conversationId: ConversationId): void {
+		if (this.cloud === undefined || !this.conversations.isSession(conversationId)) return;
+		void this.startEarlyNow(conversationId)
+			.catch((error: unknown) => console.warn(`session ${conversationId} not started early: ${String(error)}`))
+			.finally(() => {
+				if (this.earlyStarts.delete(conversationId)) this.clients.broadcastMachines();
+			});
+	}
+
+	private async startEarlyNow(conversationId: ConversationId): Promise<void> {
+		// The message is admitted; its run begins a moment later. None: a message sent again that was answered long since.
+		let run = await this.currentRun(conversationId);
+		for (let i = 0; run === undefined && i < 20; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			run = await this.currentRun(conversationId);
+		}
+		if (run === undefined || !(await this.attended(conversationId))) return;
+		// Asked now, as a run choosing does: a computer that looks connected may be asleep.
+		const home = this.homeOf(conversationId);
+		const homeAlive = home !== CLOUD_RUNNER && (await this.link(home)?.check()) === true;
+		// From here to the start nothing awaits, so what is read is what the start goes by.
+		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
+		if ((pin?.run === run && pin.rechoose !== true) || this.pinning.has(conversationId) || this.earlyStarts.has(conversationId)) return;
+		const decision = this.decide(conversationId, true, undefined, homeAlive ? new Set() : new Set([home]), run);
+		if (decision.machine !== CLOUD_RUNNER || decision.ask !== undefined || this.cloudUnavailable() !== undefined) return;
+		this.earlyStarts.add(conversationId);
+		const wasUp = this.link(CLOUD_RUNNER)?.alive === true;
+		const before = this.startClock;
+		const starting = this.startCloud(undefined);
+		if (this.startClock !== undefined && this.startClock !== before) this.startClock.early = true;
+		const started = await starting;
+		if (!started.up || this.link(CLOUD_RUNNER)?.alive !== true) {
+			// One already up that went as it was asked (its idle stop, say) is no failed start: the tool call starts it.
+			return started.up && wasUp ? undefined : this.startFailed(started, undefined);
+		}
+		// Moved or deleted while it started: nothing to prepare here.
+		if (this.conversations.live(conversationId as unknown as number) === undefined || (await this.machineOf(conversationId)) !== CLOUD_RUNNER) return;
+		await this.sessionCheckout(conversationId, CLOUD_RUNNER);
+	}
+
 	/** Commit a deferred first-run session pin once checkout preparation succeeds on `runnerId`. */
 	private async commitSessionPin(conversationId: ConversationId, runnerId: string): Promise<void> {
 		const initial = this.pendingSessionPins.get(conversationId);
@@ -10066,8 +10179,21 @@ export class AgentDO extends DurableObject<Env> {
 	): Promise<CheckoutResult> {
 		const tell = (text: string) => this.noticeFor(conversationId, text);
 		let out = "";
+		const clock = new StageClock("checkout", { chat: conversationId as unknown as number });
+		clock.stage("queue");
+		const stages = stageReader((stage) => clock.stage(stage));
+		const onOutput = (text: string) => {
+			out += text;
+			stages(text);
+		};
+		this.preparing.add(conversationId);
+		this.clients.broadcastMachines();
 		const env = new RemoteExecutionEnv(runnerId, path.root, () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId));
-		const ran = await env.exec(prepareScript(session, path.dir, path.direct === true), { timeout: CLONE_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
+		const ran = await env.exec(prepareScript(session, path.dir, path.direct === true), { timeout: CLONE_TIMEOUT_S, onOutput }, context).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
+		this.preparing.delete(conversationId);
+		this.clients.broadcastMachines();
+		if (runnerId === CLOUD_RUNNER) recordTiming(this.ctx.storage.kv, clock.end(ran.ok && ran.value.exitCode === 0));
+		out = withoutStages(out);
 		if (!ran.ok || ran.value.exitCode !== 0) {
 			const why = ran.ok ? out.trim().split("\n").at(-1)?.slice(0, 300) || `exit ${ran.value.exitCode}` : ran.error.message;
 			return {
@@ -10439,8 +10565,12 @@ export class AgentDO extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		const machine = this.cloudShell(home);
 		// A delta recorded but never stored (the object restarted mid-save) holds nothing to restore.
-		const deltas: string[] = [];
-		for (const key of kv.get<string[]>("cloud-deltas") ?? []) if ((await this.env.FILES?.head(key)) !== null) deltas.push(key);
+		const recorded = kv.get<string[]>("cloud-deltas") ?? [];
+		const heads = await Promise.all(recorded.map((key) => this.env.FILES?.head(key)));
+		const deltas = recorded.filter((_key, i) => heads[i] !== null);
+		const sizes = new Map(recorded.map((key, i) => [key, heads[i]?.size]));
+		const clock = this.startClock;
+		const begun = () => clock?.began();
 		kv.put("cloud-deltas", deltas);
 		const unrestored = kv.get<string[]>("cloud-deltas-unrestored") ?? [];
 		if (kv.get("cloud-workspace") === undefined) {
@@ -10449,8 +10579,9 @@ export class AgentDO extends DurableObject<Env> {
 			// Never saved: nothing to put back.
 			if (deltas.length === 0 && unrestored.length === 0) return { restored: true };
 		} else {
-			let restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY));
-			if (!restored.restored) restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY));
+			clock?.stage("files", kv.get<{ size?: number }>("cloud-workspace")?.size);
+			let restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY), begun);
+			if (!restored.restored) restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY), begun);
 			if (!restored.restored) {
 				console.warn(`~/cloud not restored: ${restored.error}`);
 				kv.put("cloud-restore-incomplete", true);
@@ -10463,8 +10594,9 @@ export class AgentDO extends DurableObject<Env> {
 		kv.delete("cloud-restore-incomplete");
 		let applied = 0;
 		for (const key of deltas) {
-			let restored = await restoreDelta(machine, home, this.workspaceUrl(key));
-			if (!restored.restored) restored = await restoreDelta(machine, home, this.workspaceUrl(key));
+			clock?.stage("delta", sizes.get(key));
+			let restored = await restoreDelta(machine, home, this.workspaceUrl(key), begun);
+			if (!restored.restored) restored = await restoreDelta(machine, home, this.workspaceUrl(key), begun);
 			if (!restored.restored) {
 				// Later deltas build on this one: all of them wait, kept, rather than half applying.
 				console.warn(`~/cloud delta not restored: ${restored.error}`);
@@ -10476,7 +10608,8 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			applied++;
 		}
-		const putBack = await settleRestore(machine, home);
+		clock?.stage("settle");
+		const putBack = await settleRestore(machine, home, begun);
 		await this.recoverCloudDeltas(machine, home);
 		// A restart after a crash says so itself (restartCloud).
 		if (this.crashRestart) return { restored: true };
@@ -10888,6 +11021,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Whether a run of any conversation is using the cloud machine; the Box asks before stopping it for idleness. */
 	async cloudBusy(): Promise<boolean> {
+		// Being made ready for a session whose run hasn't called a tool yet, so has no pin: a stop now would cut its restore off.
+		if (this.earlyStarts.size > 0) return true;
 		for (const [key, pin] of this.ctx.storage.kv.list<Pin>({ prefix: PIN_PREFIX })) {
 			if (pin.runnerId !== CLOUD_RUNNER || pin.run === undefined) continue;
 			if (pin.run === (await this.currentRun(pinned(key)))) return true;
