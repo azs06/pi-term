@@ -65,6 +65,8 @@ import { MAIN_MENTION, MAX_MENTIONED_AGENTS, MENTION_ANSWER_CHARS, MENTION_ANSWE
 import { AGENT_REPORT_KIND, type AgentReportData, type ReadSource, readSourcesOf, reportSources } from "./agents/reports.ts";
 import { freeName, type IntegrationUse, integrationUseKey, ownScoutName, SCOUT_AVATAR, SCOUT_NAME, scoutAvatar, scoutBrief, scoutKey, scoutPurpose, TELL_MAIN } from "./agents/scouts.ts";
 import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
+import { ToolLedger } from "./usage/tools.ts";
+import { toolFailuresExtension } from "./tool-failures/guard.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
@@ -1238,6 +1240,7 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly clients: ClientHub;
 	private memory!: Memory;
 	private readonly usage: UsageLedger;
+	private readonly toolCalls: ToolLedger;
 	private readonly conversations: Conversations;
 	private readonly agents: Agents;
 	/** What Main proposed for them (`propose_agent`, `propose_edit`), waiting for the user's card (src/agents/drafts.ts). */
@@ -1397,6 +1400,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.pairings = new Pairings(ctx.storage.kv);
 		this.usage = new UsageLedger(ctx.storage);
+		this.toolCalls = new ToolLedger(ctx.storage, () => this.reminders.timeZone);
 		this.agents = new Agents(ctx.storage);
 		this.skillsStore = new SkillsStore(ctx.storage);
 		this.drafts = new AgentDrafts(ctx.storage.kv);
@@ -1711,6 +1715,8 @@ export class AgentDO extends DurableObject<Env> {
 			// The user's other chats' calls are counted as theirs (deleted ones too: it was spent), apart from side work.
 			// Also how the relay knows a request's chat: it names every conversation's provider session (`relaySessions`).
 			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.chatSource(conversationId), (sessionId, conversationId) => void this.relaySessions.set(sessionId, conversationId));
+			// Every chat's with tools, after all that touch a result.
+			const toolFailures = toolFailuresExtension(() => this.toolCalls);
 			// A helper's or a job's integrations read only (decision 9): with one among its extensions, its tools are listed,
 			// those that change something left out. Without one, it has all its extensions' tools.
 			const readsOnly = (agent: AgentChange): AgentChange => {
@@ -1748,6 +1754,7 @@ export class AgentDO extends DurableObject<Env> {
 						// An agent's limits hold a helper its unattended run started (src/agents/caps.ts); a no-op for any other.
 						agentCapsTools,
 						...this.agentPlugins(parent),
+						toolFailures,
 						today,
 					],
 				});
@@ -1823,7 +1830,7 @@ export class AgentDO extends DurableObject<Env> {
 							github: () => this.github,
 							harness: () => this.harness,
 							kv: ctx.storage.kv,
-							agentFor: (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "medium", tools: null, extensions: [reviewReads, usageTap, resultLimits, agentCapsTools], instructions: REVIEWER_INSTRUCTIONS }),
+							agentFor: (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "medium", tools: null, extensions: [reviewReads, usageTap, resultLimits, agentCapsTools, toolFailures], instructions: REVIEWER_INSTRUCTIONS }),
 							available: () => advisorModel !== undefined && models.getModel(advisorModel.provider, advisorModel.modelId) !== undefined,
 							attribute: (reviewer, parent, context) => this.attributeHelper(reviewer, parent, context),
 							stopFor: (reviewer) => this.agentCaps.helperStop(reviewer),
@@ -1847,7 +1854,7 @@ export class AgentDO extends DurableObject<Env> {
 			});
 			// A reader answers an agent's question from Main's memory (src/agents/profile.ts): those tools, read-only, and nothing else.
 			// Today's date too, last as in every chat: "yesterday" in a question is a date recall is given in the user's zone.
-			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, resultLimits, agentCapsTools, today] });
+			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, resultLimits, agentCapsTools, toolFailures, today] });
 			// Every agent's, outside the tools the user picks: its profile section, agent_notes and ask_main.
 			const profileTools = agentProfileExtension({
 				harness: () => this.harness,
@@ -2005,7 +2012,7 @@ export class AgentDO extends DurableObject<Env> {
 				const more = () => this.mainPlugins().flatMap((extension) => extension.tools ?? []);
 				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), more, outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false }));
 			}
-			mainChat.push(today);
+			mainChat.push(toolFailures, today);
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
 			const builtIn = [...mainChat, jobRun, jobAgentReads, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools, ...(reviewReads === undefined ? [] : [reviewReads])];
@@ -2129,7 +2136,7 @@ export class AgentDO extends DurableObject<Env> {
 					// (src/agents/messages.ts), and its limits (src/agents/caps.ts), come with every agent, last.
 					// A coding session's project section and notes come right after where its tools run, as in the main chat.
 					// Today's date is last in every chat's.
-					extensions: [...picked.flatMap((each) => (spec.session === true && each.extension === machine ? [machine, projectTools] : [each.extension])), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), ...(spec.temp === true ? [this.tempNotice] : []), today],
+					extensions: [...picked.flatMap((each) => (spec.session === true && each.extension === machine ? [machine, projectTools] : [each.extension])), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), toolFailures, ...(spec.temp === true ? [this.tempNotice] : []), today],
 					// An agent's change says it outright, so an edit that drops its allowlist clears the stored one.
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 					compaction: AUTO_COMPACT,
@@ -2159,6 +2166,7 @@ export class AgentDO extends DurableObject<Env> {
 						...(scout ? [] : [jobAgentReads]),
 						...(isPluginGate(job.gate) ? this.plugins!.extensions().filter((extension) => extension.name === (job.gate as { plugin: string }).plugin) : []),
 						jobRun,
+						toolFailures,
 						today,
 					],
 				});
@@ -2668,7 +2676,8 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (request.method === "GET" && url.pathname === "/usage") {
 				const days = Number(url.searchParams.get("days") ?? 30);
-				return Response.json(this.usage.report(Number.isFinite(days) ? days : 30, this.reminders.timeZone, Date.now()));
+				const report = this.usage.report(Number.isFinite(days) ? days : 30, this.reminders.timeZone, Date.now());
+				return Response.json({ ...report, tools: this.toolCalls.report(report.days[0]!, report.days.at(-1)!) });
 			}
 			if (request.method === "GET" && url.pathname === "/activity") {
 				const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 7));
@@ -10073,7 +10082,7 @@ export class AgentDO extends DurableObject<Env> {
 			return {
 				ok: false,
 				code: "spawn_error",
-				reason: `This session's checkout at ${path.dir} on ${where} could not be prepared (${why}). Tell the user, or retry once the cause is resolved.`,
+				reason: `This session's checkout at ${path.dir} on ${where} could not be prepared (${why}). Every file and shell call in this chat fails until it can be, so don't try others: tell the user the reason and what would fix it.`,
 			};
 		}
 		await this.commitSessionPin(conversationId, runnerId);
@@ -10955,6 +10964,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.sweepDaily("upkeep-done", "storage upkeep", () => {
 			const kv = this.ctx.storage.kv;
 			this.usage.prune(Date.now());
+			this.toolCalls.prune(Date.now());
 			sweepWorkspaceTokens(kv, Date.now());
 			// Chats' relay machines and Claude Code sessions' machines, gone unused for a month.
 			for (const [key, sticky] of [...kv.list<RelaySticky>({ prefix: RELAY_STICKY_PREFIX })]) if (!(sticky.at > Date.now() - RELAY_STICKY_KEEP_MS)) kv.delete(key);

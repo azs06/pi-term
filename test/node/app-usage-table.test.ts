@@ -44,3 +44,19 @@ it("writes a call's price by the page's one rule for money, and the busiest day 
 	expect(lead.querySelector(".usage-detail-head .mono")).toBeNull();
 	expect(lead.querySelector(".usage-detail-head")?.textContent).toBe("Saturday, Oct 31: $0.27 across 30 calls, 1.0k tokens.");
 });
+
+it("says how many tool calls failed and how, and leaves the section out of a report without any", () => {
+	const lead = document.createElement("div");
+	const rail = document.createElement("div");
+	const total = { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, listCost: 0 };
+	const report = { total, models: [], days: ["2026-11-12"], daily: [], sources: [], since: null, countedDays: 1 };
+	const draw = (tools?: object) => renderUsage(lead, rail, { ...report, ...(tools && { tools }) }, { days: 30, metric: "cost", day: "2026-11-12" });
+	draw({ calls: 1639, failed: 143, kinds: [{ tool: "edit", kind: "text_not_found", label: "Text to replace not found", count: 19, lastAt: Date.UTC(2026, 10, 12, 12) }] });
+	expect(lead.querySelector(".usage-section .usage-detail-head")?.textContent).toBe("1,639 calls, 143 failed (8.7%).");
+	expect([...lead.querySelectorAll("tbody td")].slice(0, 3).map((td) => td.textContent)).toEqual(["Text to replace not found", "edit", "19"]);
+	draw({ calls: 12, failed: 0, kinds: [] });
+	expect(lead.querySelector(".usage-section .usage-detail-head")?.textContent).toBe("12 calls, none failed.");
+	expect(lead.querySelector("table")).toBeNull();
+	draw();
+	expect(lead.querySelector(".usage-section")).toBeNull();
+});
