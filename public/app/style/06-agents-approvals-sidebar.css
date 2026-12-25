@@ -1893,8 +1893,63 @@ a.setup-chip:hover {
 	align-items: baseline;
 	gap: var(--space-1) var(--space-3);
 }
+.agent-notes-field {
+	display: grid;
+}
+.agent-notes-field > * {
+	grid-area: 1 / 1;
+	min-width: 0;
+}
+.agent-notes-field[aria-busy="true"] > .agent-field :is(.agent-markdown, .md-editor-panel) * {
+	color: var(--color-text-muted);
+}
+/* Over the notes, which stay readable and can still be opened under it. */
+.agent-notes-working {
+	position: relative;
+	display: grid;
+	place-items: center;
+	pointer-events: none;
+}
+.agent-notes-working > div {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	align-items: baseline;
+	gap: var(--space-2) var(--space-3);
+	width: min(var(--size-280), 80%);
+	padding: var(--space-3);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+}
+.agent-notes-working small {
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+}
+.agent-notes-working progress {
+	grid-column: 1 / -1;
+	width: 100%;
+	accent-color: var(--color-accent);
+}
 .agent-notes-dialog {
 	width: min(var(--size-640), calc(100vw - var(--size-32)));
+}
+.agent-notes-tidying {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	align-items: center;
+	gap: var(--space-2) var(--space-3);
+}
+.agent-notes-tidying > p {
+	grid-column: 1 / -1;
+	margin: 0;
+}
+.agent-notes-tidying > progress {
+	width: 100%;
+	accent-color: var(--color-accent);
+}
+.agent-notes-tidying > small {
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
 }
 .agent-notes-preview {
 	max-height: min(46vh, var(--size-420));

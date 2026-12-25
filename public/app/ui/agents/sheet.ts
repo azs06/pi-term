@@ -420,7 +420,7 @@ export async function askBrief(key: number, id: string): Promise<void> {
 /** A kept version of an agent's notes, and a tidy waiting for an answer (src/agents/notes.ts). */
 export type NotesVersion = { at: number; by: "agent" | "user" | "tidy" | "restore"; notes: string };
 export type NotesTidy = { at: number; before: string; notes: string; conflicts: string[]; restoredLinks: string[] };
-export type NotesUpkeep = { agent: Agent; near: boolean; history: NotesVersion[]; tidy: NotesTidy | null };
+export type NotesUpkeep = { agent: Agent; near: boolean; history: NotesVersion[]; tidy: NotesTidy | null; /** How long a tidy has been under way (ms). */ tidying?: number | null; /** Why the last tidy left nothing to review. */ tidyError?: string | null };
 
 export const notesUpkeepPath = (id: string, rest = "") => `/agents/${encodeURIComponent(id)}/notes${rest}`;
 

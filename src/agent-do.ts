@@ -292,6 +292,8 @@ const BRANCH_PROMPT =
 const BRANCH_NAMING_MS = 6_000;
 /** A tidy of an agent's notes (src/agents/notes.ts) gives up after this long. */
 const NOTES_TIDY_MS = 90_000;
+/** Room for the rewrite and, on a model that reasons, for the thinking before it: that counts against the same limit. */
+const NOTES_TIDY_TOKENS = 16_000;
 
 /**
  * The advisor's default model (src/advisor/): Claude Opus 5.6, a stronger reviewer than a helper's small one, asked for
@@ -1247,6 +1249,8 @@ export class AgentDO extends DurableObject<Env> {
 	/** What Main proposed for them (`propose_agent`, `propose_edit`), waiting for the user's card (src/agents/drafts.ts). */
 	private readonly drafts: AgentDrafts;
 	private readonly notesHistory: NotesHistory;
+	/** Tidies of agents' notes under way, by agent: each goes on when the page that asked for it is gone. */
+	private readonly tidying = new Map<string, { since: number; done: Promise<string | undefined> }>();
 	private readonly events: AgentEvents;
 	private readonly health: AgentHealth;
 	/** Their daily limits, pauses and waits for the Mac (src/agents/caps.ts), once the harness's deps are known. */
@@ -3186,7 +3190,8 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * Upkeep of an agent's notes (docs/threads.md §18.4, src/agents/notes.ts): `GET /agents/<id>/notes` is the versions
 	 * that were replaced (newest first), whether the notes are nearly full, and a tidy waiting for an answer;
-	 * `POST …/notes/tidy` has the job model rewrite them into sections as a preview (nothing is replaced);
+	 * `POST …/notes/tidy` has the job model rewrite them into sections as a preview (nothing is replaced), and goes on if
+	 * the asker leaves: `tidying` is how long it has run, `tidyError` why the last one failed;
 	 * `POST …/notes/tidy/apply` replaces the notes with it, unless they changed since (409); `DELETE …/notes/tidy`
 	 * discards it; `POST …/notes/restore {at}` puts a kept version back. Each replacement keeps what it replaced.
 	 */
@@ -3199,6 +3204,7 @@ export class AgentDO extends DurableObject<Env> {
 			near: notesNear(agent.notes),
 			history: this.notesHistory.list(id),
 			tidy: this.notesHistory.tidy(id) ?? null,
+			...this.tidyState(id),
 		});
 		if (rest === "" && request.method === "GET") return Response.json(view());
 		if (rest === "/tidy" && request.method === "DELETE") {
@@ -3207,12 +3213,11 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (rest === "/tidy" && request.method === "POST") {
 			if (record.notes.trim() === "") return fail(`${record.name} has no notes to tidy`, 400);
-			try {
-				this.notesHistory.setTidy(id, await this.tidyNotes(record));
-			} catch (error) {
-				if (error instanceof TidyError) return fail(`Not tidied: ${error.message}. The notes are as they were.`, 502);
-				throw error;
-			}
+			// One already waiting for an answer, over these same notes, is the answer: an ask from a page that hadn't heard of it.
+			if (this.notesHistory.tidy(id)?.before === record.notes.trim()) return Response.json(view());
+			const error = await this.startTidy(record).done;
+			if (error !== undefined) return fail(error, 502);
+			if (this.agents.live(id) === undefined) return fail("unknown agent", 404);
 			return Response.json(view());
 		}
 		if (rest === "/tidy/apply" && request.method === "POST") {
@@ -3233,6 +3238,48 @@ export class AgentDO extends DurableObject<Env> {
 		return fail("not found", 404);
 	}
 
+	/** How an agent's tidy is going: how long it has run (ms), or why the last one left no preview. */
+	private tidyState(id: string): { tidying: number | null; tidyError: string | null } {
+		const going = this.tidying.get(id);
+		if (going !== undefined) return { tidying: Date.now() - going.since, tidyError: null };
+		const run = this.notesHistory.tidyRun(id);
+		// Started, never ended, and not under way: a restart cut it off.
+		return { tidying: null, tidyError: run === undefined ? null : (run.error ?? "Not tidied: PiTerm restarted meanwhile. The notes are as they were.") };
+	}
+
+	/**
+	 * Start a tidy of an agent's notes, or join the one under way. It doesn't depend on the request that asked: the
+	 * preview, or why there is none (what `done` gives), is kept for whoever reads the notes next.
+	 */
+	private startTidy(record: AgentRecord): { since: number; done: Promise<string | undefined> } {
+		const { id } = record;
+		const going = this.tidying.get(id);
+		if (going !== undefined) return going;
+		const since = Date.now();
+		const run = async (): Promise<string | undefined> => {
+			try {
+				await this.keepAlive();
+				const tidy = await this.tidyNotes(record);
+				const now = this.agents.live(id);
+				if (now === undefined) return undefined;
+				if (now.notes.trim() !== tidy.before) throw new TidyError("the notes changed meanwhile");
+				this.notesHistory.setTidy(id, tidy);
+				return undefined;
+			} catch (error) {
+				if (!(error instanceof TidyError)) console.error(`tidy notes: ${String(error)}`);
+				const text = `Not tidied: ${error instanceof TidyError ? error.message : "something went wrong"}. ${error instanceof TidyError && error.message === "the notes changed meanwhile" ? "Tidy them again." : "The notes are as they were."}`;
+				if (this.agents.live(id) !== undefined) this.notesHistory.setTidyRun(id, { at: since, error: text });
+				return text;
+			} finally {
+				this.tidying.delete(id);
+			}
+		};
+		this.notesHistory.setTidyRun(id, { at: since });
+		const started = { since, done: Promise.resolve().then(run) };
+		this.tidying.set(id, started);
+		return started;
+	}
+
 	/** A tidy of an agent's notes by the job model, checked (`finishTidy`). Its cost is recorded as the naming model's is. */
 	private async tidyNotes(record: AgentRecord): Promise<ReturnType<typeof finishTidy>> {
 		const models = this.registry;
@@ -3243,7 +3290,7 @@ export class AgentDO extends DurableObject<Env> {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			const reply = await Promise.race([
-				models.completeSimple(model, { systemPrompt: TIDY_PROMPT, messages: [{ role: "user", content, timestamp: Date.now() }] }, { maxTokens: 4000 }),
+				models.completeSimple(model, { systemPrompt: TIDY_PROMPT, messages: [{ role: "user", content, timestamp: Date.now() }] }, { maxTokens: Math.min(model.maxTokens, NOTES_TIDY_TOKENS) }),
 				new Promise<undefined>((resolve) => {
 					timer = setTimeout(() => resolve(undefined), NOTES_TIDY_MS);
 				}),
@@ -11199,7 +11246,7 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	private async hasPendingWork(): Promise<boolean> {
-		if (this.memory?.needsKeepAlive || this.jobs?.busy || this.background?.busy) return true;
+		if (this.memory?.needsKeepAlive || this.jobs?.busy || this.background?.busy || this.tidying.size > 0) return true;
 		const inspection = await this.harness.inspect(context);
 		return inspection.tasks.length > 0 || inspection.submissions.length > 0;
 	}
