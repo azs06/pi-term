@@ -157,6 +157,8 @@ export type ChatMachine = {
 	readonly cloud?: true;
 	/** How it got `machine` (src/runner/routing.ts Decision `why`). */
 	readonly why: string;
+	/** What its run waits on now, before its tools can run: the cloud machine starting, its saved ~/cloud coming back, or a session's checkout. */
+	readonly stage?: "machine" | "files" | "checkout";
 	/** "pin": the user or the agent moved it; "fallback" or "pending": a fallback card's; "primary": it follows the primary. */
 	readonly pref: "pin" | "fallback" | "pending" | "primary";
 	/**

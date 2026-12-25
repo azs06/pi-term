@@ -38,7 +38,7 @@ This guide summarizes the primary client API. Internal routes are also used by t
 | `POST /capture/voice?requestId=` (audio body, `content-type: audio/…`) | Transcribe a voice note and save it like `/capture`; returns `{id, written, text}` (422 when no speech is heard). |
 | `POST /capture` `{text, requestId?}`; `GET /capture` | Save a quick note to the chat and `workspace/inbox.md` (no model call); `{id, written}` says whether it reached the Mac yet. GET lists notes waiting for the Mac. |
 | `GET /memory?view` | Memory stats, and with `view` the summary lines the agent sees. |
-| `GET /usage?days=30` | What the models cost over the last 7–90 days (up to 366): per model, per day (price and tokens), per source, in `TIMEZONE`. |
+| `GET /usage?days=30` | What the models cost over the last 7–90 days (up to 366): per model, per day (price and tokens), per source, in `TIMEZONE`. `tools`: how many tool calls ran and failed, and the commonest failures. |
 | `POST /memory/forget` `{id, n, dryRun?}` | Queue erasing memory messages `id`..`id+n-1` from the conversation's storage (see Forget and correct); applied at the next idle restart. Returns what it will erase, as counts and dates; with `dryRun`, only that. |
 | `POST /memory/correct` `{id, n, text}` | Replace summary line `id+n`. |
 | `GET /memory/forgotten` | The forget and correction log (no content). |

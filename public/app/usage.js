@@ -261,6 +261,20 @@ function emptyCard(days, illustration) {
 	return box;
 }
 
+/** A share as a percentage: whole, but to one place under 10%, where a point is a big difference. */
+const percent = (part, whole) => `${((part / whole) * 100).toFixed(part / whole < 0.1 ? 1 : 0)}%`;
+
+/** The agent's tool calls and how the failed ones failed most (src/usage/tools.ts): what to fix, not what was said. */
+function toolSection(tools) {
+	const line = html("p", "usage-detail-head");
+	line.append(figureInWords(tools.calls.toLocaleString("en-US")), ` ${tools.calls === 1 ? "call" : "calls"}, `);
+	if (tools.failed === 0) line.append("none failed.");
+	else line.append(figureInWords(tools.failed.toLocaleString("en-US")), " failed (", figureInWords(percent(tools.failed, tools.calls)), ").");
+	if (tools.kinds.length === 0) return section("Tool calls", line);
+	const rows = tools.kinds.map((k) => [k.label, html("span", "mono", k.tool), String(k.count), new Date(k.lastAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })]);
+	return section("Tool calls", line, table("Commonest tool failures", [["Failure"], ["Tool"], ["Times", true], ["Last", true, true]], rows));
+}
+
 /**
  * The whole view: the KPI stat cards, chart and models in `lead`; By source / By machine breakdowns in `rail` (only
  * when present so single-source and empty views span full width). `state` is { days, metric, day }.
@@ -355,6 +369,7 @@ export function renderUsage(lead, rail, report, state, name = rawName, machineNa
 		const heads = [["Model"], ["Calls", true], ["Tokens", true], ["A call", true, true], [models.some((m) => m.cost === 0 && m.listCost > 0) ? "Spent (≈ at API prices)" : "Spent", true], [byTokens ? "Of tokens" : "Of spend", true, true]];
 		kids.push(section("Models", table("Models", heads, rows)));
 	}
+	if (report.tools?.calls > 0) kids.push(toolSection(report.tools));
 	if (report.since !== null) {
 		const when = new Date(report.since);
 		const sinceLabel = when.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });

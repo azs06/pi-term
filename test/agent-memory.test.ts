@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { AGENT_BRIEF_CHARS, AGENT_NOTES_CHARS, BRIEF_ASK_MS, BRIEF_CHANGED, NOTES_CHANGED } from "../src/agents/agents.ts";
 import { agentsExtension } from "../src/agents/extension.ts";
@@ -194,9 +194,11 @@ describe("agent_notes", () => {
 		await ask(stub, made.conversationId, "hello");
 		expect(profile).toContain(`<agent_notes>\n${notes}\n</agent_notes>`);
 
-		faux.setResponses([fauxAssistantMessage([fauxToolCall("agent_notes", { notes: "x".repeat(AGENT_NOTES_CHARS + 1) })], { stopReason: "toolUse" }), toolResult]);
+		faux.setResponses([fauxAssistantMessage([fauxToolCall("agent_notes", { notes: "x".repeat(AGENT_NOTES_CHARS + 312) })], { stopReason: "toolUse" }), toolResult]);
 		await ask(stub, made.conversationId, "write a lot");
-		expect(results.at(-1)).toMatch(/8,000|at most 8000|maxLength|must NOT have more/i);
+		// Told how long they are, how much to cut and that the old ones stand, without the whole text back.
+		expect(results.at(-1)).toContain("at most 8,000 characters; this is 8,312. Nothing was saved: your old notes stand. Cut at least 312 characters");
+		expect(results.at(-1)!.length).toBeLessThan(400);
 		expect((await record(stub, made.id)).notes).toBe(notes);
 		faux.setResponses([fauxAssistantMessage([fauxToolCall("agent_notes", { notes: "y".repeat(AGENT_NOTES_CHARS) })], { stopReason: "toolUse" }), toolResult]);
 		await ask(stub, made.conversationId, "write exactly enough");
@@ -264,6 +266,9 @@ describe("upkeep of an agent's notes", () => {
 		expect(results[0]).toContain("7,000 of 8,000 characters");
 		expect(results[0]).toContain("nearly full");
 		expect((await call(stub, `/agents/${made.id}/notes`)).body.near).toBe(true);
+		// And at its next run, when it starts from them.
+		const profile = await inside(stub, (instance) => agentProfileText(instance.agents.get(made.id)));
+		expect(profile).toContain("They are nearly full, at 7,000: cut before you add.");
 	});
 
 	it("tidies as a preview: nothing is replaced until it is applied, links are kept, and a tidy of older notes isn't applied", async () => {
@@ -273,16 +278,20 @@ describe("upkeep of an agent's notes", () => {
 		const notes = ["2026-11-02 founder chose the invoicing idea. Source https://example.com/a.", "2026-11-02 founder chose the invoicing idea, again noted.", "Earlier (2026-10-20) the founder wanted the CRM idea; replaced.", "Evidence: https://example.com/b"].join("\n");
 		await call(stub, `/agents/${made.id}`, "PATCH", { notes });
 		let asked = "";
+		let room = 0;
 		const rewrite = "## Decisions\n- 2026-11-02 invoicing idea chosen (https://example.com/a)\n\n## History\n- 2026-10-20 CRM idea, replaced by invoicing";
 		cheap.setResponses([
-			(context: any) => {
+			(context: any, options: any) => {
 				asked = `${context.systemPrompt}\n${JSON.stringify(context.messages)}`;
+				room = options.maxTokens;
 				return fauxAssistantMessage(`${rewrite}\n===CONFLICTS===\n- Notes say invoicing was chosen; the brief says "CRM first".`);
 			},
 		]);
 		const made2 = await call(stub, `/agents/${made.id}/notes/tidy`, "POST");
 		expect(made2.status).toBe(200);
 		expect(asked).toContain("## Rejected ideas");
+		// 4,000 cut full notes short on a model that reasons first.
+		expect(room).toBeGreaterThan(4000);
 		expect(asked).toContain("founder chose the invoicing idea");
 		expect(made2.body.tidy).toMatchObject({ before: notes, conflicts: ['Notes say invoicing was chosen; the brief says "CRM first".'], restoredLinks: ["https://example.com/b"] });
 		expect(made2.body.tidy.notes).toBe(`${rewrite}\n\n## Sources\n- https://example.com/b`);
@@ -316,6 +325,75 @@ describe("upkeep of an agent's notes", () => {
 		cheap.setResponses([() => fauxAssistantMessage("## Objectives\n- A line of notes.")]);
 		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "POST")).body.tidy).not.toBeNull();
 		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "DELETE")).body.tidy).toBeNull();
+	});
+});
+
+describe("a tidy under way", () => {
+	const notes = "A long line of notes that repeats. ".repeat(5);
+
+	it("is on the notes' record, joined by a second ask, and leaves its preview with nobody waiting", async () => {
+		const stub = agent("memory-notes-tidying");
+		const made = await make(stub);
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes });
+		let finish = false;
+		let asks = 0;
+		cheap.setResponses([
+			async () => {
+				asks++;
+				while (!finish) await new Promise((resolve) => setTimeout(resolve, 5));
+				return fauxAssistantMessage("## Objectives\n- A line.");
+			},
+		]);
+		// Started with no request waiting on it.
+		await inside(stub, (instance) => void instance.startTidy(instance.agents.live(made.id)));
+		const during = (await call(stub, `/agents/${made.id}/notes`)).body;
+		expect(during).toMatchObject({ tidying: expect.any(Number), tidyError: null, tidy: null });
+		expect(await inside(stub, (instance) => instance.hasPendingWork())).toBe(true);
+		const second = call(stub, `/agents/${made.id}/notes/tidy`, "POST");
+		await vi.waitFor(() => expect(asks).toBe(1));
+		finish = true;
+		expect((await second).body).toMatchObject({ tidying: null, tidyError: null, tidy: { notes: "## Objectives\n- A line." } });
+		// Asked again while that one waits for an answer (a page that hadn't heard of it): the same one.
+		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "POST")).body.tidy.notes).toBe("## Objectives\n- A line.");
+		expect(asks).toBe(1);
+	});
+
+	it("keeps why it failed, or that a restart cut it off, until the next one", async () => {
+		const stub = agent("memory-notes-tidy-failed");
+		const made = await make(stub);
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes });
+		cheap.setResponses([() => fauxAssistantMessage(`${notes} and more`)]);
+		await call(stub, `/agents/${made.id}/notes/tidy`, "POST");
+		expect((await call(stub, `/agents/${made.id}/notes`)).body).toMatchObject({ tidying: null, tidyError: expect.stringContaining("no shorter") });
+		await inside(stub, (instance) => instance.notesHistory.setTidyRun(made.id, { at: 1 }));
+		expect((await call(stub, `/agents/${made.id}/notes`)).body).toMatchObject({ tidying: null, tidyError: expect.stringContaining("restarted") });
+		cheap.setResponses([() => fauxAssistantMessage("## Objectives\n- A line.")]);
+		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "POST")).body).toMatchObject({ tidyError: null, tidy: expect.anything() });
+	});
+
+	it("leaves no preview when the notes changed, or the agent was deleted, meanwhile", async () => {
+		const stub = agent("memory-notes-tidy-changed");
+		const made = await make(stub);
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes });
+		cheap.setResponses([
+			async () => {
+				await inside(stub, (instance) => instance.replaceNotes(made.id, "New notes by the agent.", "agent"));
+				return fauxAssistantMessage("## Objectives\n- A line.");
+			},
+		]);
+		const changed = await call(stub, `/agents/${made.id}/notes/tidy`, "POST");
+		expect(changed.status).toBe(502);
+		expect(changed.body.error).toContain("changed meanwhile");
+		expect((await call(stub, `/agents/${made.id}/notes`)).body.tidy).toBeNull();
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes });
+		cheap.setResponses([
+			async () => {
+				await inside(stub, (instance) => instance.deleteAgent(made.id));
+				return fauxAssistantMessage("## Objectives\n- A line.");
+			},
+		]);
+		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "POST")).status).toBe(404);
+		expect(await inside(stub, (instance) => [instance.notesHistory.tidy(made.id), instance.notesHistory.tidyRun(made.id)])).toEqual([undefined, undefined]);
 	});
 });
 
@@ -529,7 +607,7 @@ describe("the brief from Main", () => {
 		await ask(stub, undefined, "brief it");
 		faux.setResponses([fauxAssistantMessage([fauxToolCall("agents", { action: "set_brief", agentId: "anobody", brief: "Hi." })], { stopReason: "toolUse" }), toolResult]);
 		await ask(stub, undefined, "brief nobody");
-		expect(results[0]).toMatch(/4,000|at most 4000|maxLength|must NOT have more/i);
+		expect(results[0]).toContain("A brief can be at most 4,000 characters; this is 4,001. Nothing was saved or proposed. Cut at least 1 character ");
 		expect(results[1]).toContain("There is no agent anobody");
 		expect((await record(stub, made.id)).brief).toBe("");
 		const set: string[] = [];

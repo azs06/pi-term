@@ -10,6 +10,7 @@ import { BACKGROUND_REPORT_PREFIX } from "../helpers/background.ts";
 import { type AgentDraft, decidedText } from "./drafts.ts";
 import { type Handoff, handoffWords } from "./handoffs.ts";
 import { AGENT_MESSAGE_CHARS, DEFER_ARG, messageHeader, parseMessage } from "./messages.ts";
+import { tooLong } from "../too-long.ts";
 
 /**
  * Main's `agents` tool (docs/threads.md §18.9), root only: what Main may do with the user's dedicated agents.
@@ -174,14 +175,15 @@ const Parameters = Type.Object({
 	around: Type.Optional(Type.Integer({ minimum: 1, description: "read: the newest entry to show (the 'more' line of a page gives it); omitted, the latest" })),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: READ_MAX, description: `read: messages a page, at most (default ${READ_LIMIT})` })),
 	integration: Type.Optional(Type.String({ description: "message: an integration's id, instead of agentId" })),
-	text: Type.Optional(Type.String({ maxLength: MESSAGE_CHARS, description: "message: what to ask or tell the agent, self-contained (it doesn't see this chat)" })),
+	// No maxLength on text, brief and purpose: the tool refuses a long one itself, saying by how much (src/too-long.ts).
+	text: Type.Optional(Type.String({ description: `message: what to ask or tell the agent, self-contained (it doesn't see this chat), under ${MESSAGE_CHARS.toLocaleString("en-US")} characters` })),
 	defer: Type.Optional(Type.Boolean({ description: `message: ${DEFER_ARG}` })),
 	brief: Type.Optional(
-		Type.String({ maxLength: AGENT_BRIEF_CHARS, description: `set_brief, propose_agent: what the agent needs to know from your memory, plain notes, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters` }),
+		Type.String({ description: `set_brief, propose_agent: what the agent needs to know from your memory, plain notes, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters` }),
 	),
 	name: Type.Optional(Type.String({ maxLength: 60, description: "propose_agent: a short name, e.g. Inbox manager" })),
 	avatar: Type.Optional(Type.String({ maxLength: 16, description: "propose_agent: one emoji or two letters for its tile (default: its name's first letter)" })),
-	purpose: Type.Optional(Type.String({ maxLength: AGENT_PURPOSE_CHARS, description: "propose_agent, propose_edit: what it's for, as the user would say it" })),
+	purpose: Type.Optional(Type.String({ description: `propose_agent, propose_edit: what it's for, as the user would say it, under ${AGENT_PURPOSE_CHARS.toLocaleString("en-US")} characters` })),
 	model: Type.Optional(Type.String({ description: 'propose_agent, propose_edit: "provider/modelId" (propose_agent default: the deployment\'s)' })),
 	extensions: Type.Optional(Type.Array(Type.String(), { description: `propose_agent, propose_edit: its tools, by extension (only ${AGENT_EXTENSIONS.join(", ")}) or integration id; propose_edit: the whole new list` })),
 	connectors: Type.Optional(Type.Array(Type.String(), { description: "propose_agent, propose_edit: the connector (MCP server) names it may use; propose_edit: the whole new list" })),
@@ -375,6 +377,11 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 		replay: "safe",
 		async execute(args, api) {
 			if (!deps.isRoot(api.conversationId)) return out("Only the main chat manages agents.", true);
+			const long =
+				tooLong("text", (args.text ?? "").trim(), MESSAGE_CHARS, "Nothing was sent.") ??
+				tooLong("A brief", (args.brief ?? "").trim(), AGENT_BRIEF_CHARS, "Nothing was saved or proposed.") ??
+				tooLong("A purpose", (args.purpose ?? "").trim(), AGENT_PURPOSE_CHARS, "Nothing was saved or proposed.");
+			if (long !== undefined) return out(long, true);
 			const requestId = `${api.conversationId}:${api.callId}`;
 			try {
 				if (args.action === "list") {
@@ -394,7 +401,6 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 					if (args.name === undefined || args.purpose === undefined || args.extensions === undefined) return out("propose_agent needs name, purpose and extensions.", true);
 					const brief = (args.brief ?? "").trim();
 					if (brief === "") return out("propose_agent needs a brief: what the agent needs from your memory to start (it can ask you more later).", true);
-					if (brief.length > AGENT_BRIEF_CHARS) return out(`A brief can be at most ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters; this one is ${brief.length.toLocaleString("en-US")}.`, true);
 					// Main's messages count as runs: with none a day, Main could never ask it anything.
 					if (args.runsPerDay === 0) return out("runsPerDay 0 would leave it no runs for your messages, which count against it (the user's don't). Give at least 1, or null for no limit.", true);
 					const scheduled = scheduleInput(args.schedule);
@@ -435,7 +441,6 @@ export function agentsExtension(deps: AgentsExtensionDeps) {
 					case "set_brief": {
 						const brief = (args.brief ?? "").trim();
 						if (brief === "") return out("A brief needs some text.", true);
-						if (brief.length > AGENT_BRIEF_CHARS) return out(`A brief can be at most ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters; this one is ${brief.length.toLocaleString("en-US")}. Shorten it and send it again.`, true);
 						deps.setBrief(agent.id, brief);
 						return out(`Saved the brief for ${agent.name} (${brief.length} characters).`);
 					}

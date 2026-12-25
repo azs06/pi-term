@@ -295,6 +295,7 @@ describe("tickers", () => {
 		}
 		t.next.push(live("6"));
 		await expect(t.start()).rejects.toThrow(/at most 5/);
+		await expect(t.start({ extract: "x".repeat(20_040) })).rejects.toThrow("the extract script is at most 20000 characters and this is 20040: cut at least 40");
 	});
 
 	it("polls when due, pushes each big event once (only with notify), not those there at the start", async () => {

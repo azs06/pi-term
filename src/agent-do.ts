@@ -65,6 +65,8 @@ import { MAIN_MENTION, MAX_MENTIONED_AGENTS, MENTION_ANSWER_CHARS, MENTION_ANSWE
 import { AGENT_REPORT_KIND, type AgentReportData, type ReadSource, readSourcesOf, reportSources } from "./agents/reports.ts";
 import { freeName, type IntegrationUse, integrationUseKey, ownScoutName, SCOUT_AVATAR, SCOUT_NAME, scoutAvatar, scoutBrief, scoutKey, scoutPurpose, TELL_MAIN } from "./agents/scouts.ts";
 import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
+import { ToolLedger } from "./usage/tools.ts";
+import { toolFailuresExtension } from "./tool-failures/guard.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
@@ -74,6 +76,7 @@ import { type ChatMachine, CLIENT_TAG, ClientHub, type ModelChoice, type Opened,
 import type { CloudUsage } from "./cloud/awake.ts";
 import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cloud/box.ts";
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
+import { cloudTimings, recordTiming, StageClock } from "./cloud/timing.ts";
 import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
@@ -126,7 +129,7 @@ import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
 import { type Gate, gateProblem, isPluginGate } from "./jobs/gate.ts";
 import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, MAX_FAILURES, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
-import { type Approval, approvalNotice, approvalTiming, Approvals, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
+import { type Approval, approvalNotice, Approvals, approvalTiming, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, type Grantable, grantFor, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { apiProblem, apiRequest, apiTools, ApiClient, connectorClient } from "./mcp/api.ts";
@@ -138,7 +141,7 @@ import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { draftKey } from "./drafts.ts";
 import { finishTidy, forgetInNotes, NotesHistory, notesNear, type NotesBy, TIDY_PROMPT, TidyError, tidyRequest } from "./agents/notes.ts";
-import { AgentEvents, checkTriggers, eventContent, EventError, type EventInput, EVENT_DEFAULT_MINUTES, EVENT_RETRY_MS, EVENT_TEXT_CHARS, EVENT_TRIES, eventRequestId, forgetInEvents, GITHUB_SOURCE, testEvent, parseEvent } from "./agents/events.ts";
+import { AgentEvents, checkTriggers, EVENT_DEFAULT_MINUTES, EVENT_RETRY_MS, EVENT_TEXT_CHARS, EVENT_TRIES, eventContent, EventError, type EventInput, eventRequestId, forgetInEvents, GITHUB_SOURCE, hookEvent, parseEvent, testEvent } from "./agents/events.ts";
 import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEALTH_MS } from "./agents/health.ts";
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
@@ -168,7 +171,7 @@ import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/file
 import { fetchRepoContext } from "./projects/github.ts";
 import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
-import { branchWords, checkoutPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, validBranch } from "./sessions/sessions.ts";
+import { branchWords, checkoutPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, stageReader, validBranch, withoutStages } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
 import { activityExtension } from "./activity/extension.ts";
 import { addGitHubProject, projectsRoute, receiveProjectFile } from "./projects/routes.ts";
@@ -292,6 +295,8 @@ const BRANCH_PROMPT =
 const BRANCH_NAMING_MS = 6_000;
 /** A tidy of an agent's notes (src/agents/notes.ts) gives up after this long. */
 const NOTES_TIDY_MS = 90_000;
+/** Room for the rewrite and, on a model that reasons, for the thinking before it: that counts against the same limit. */
+const NOTES_TIDY_TOKENS = 16_000;
 
 /**
  * The advisor's default model (src/advisor/): Claude Opus 5.6, a stronger reviewer than a helper's small one, asked for
@@ -1243,11 +1248,14 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly clients: ClientHub;
 	private memory!: Memory;
 	private readonly usage: UsageLedger;
+	private readonly toolCalls: ToolLedger;
 	private readonly conversations: Conversations;
 	private readonly agents: Agents;
 	/** What Main proposed for them (`propose_agent`, `propose_edit`), waiting for the user's card (src/agents/drafts.ts). */
 	private readonly drafts: AgentDrafts;
 	private readonly notesHistory: NotesHistory;
+	/** Tidies of agents' notes under way, by agent: each goes on when the page that asked for it is gone. */
+	private readonly tidying = new Map<string, { since: number; done: Promise<string | undefined> }>();
 	private readonly events: AgentEvents;
 	private readonly health: AgentHealth;
 	/** Their daily limits, pauses and waits for the Mac (src/agents/caps.ts), once the harness's deps are known. */
@@ -1368,6 +1376,12 @@ export class AgentDO extends DurableObject<Env> {
 	 * and `spends`, what to record then for those waiting on it (an approved wake's one start).
 	 */
 	private startingCloud: { since: number; done: Promise<CloudStart>; requested: boolean; spends: (() => void)[] } | undefined;
+	/** Times the start in progress, or a late hello's restore (src/cloud/timing.ts). */
+	private startClock: StageClock | undefined;
+	/** The coding sessions whose cloud machine and checkout are being made ready ahead of their first tool call (startEarly). */
+	private readonly earlyStarts = new Set<ConversationId>();
+	/** The coding sessions whose checkout is being prepared now, on any machine: the app says so. */
+	private readonly preparing = new Set<ConversationId>();
 	/** The start in progress follows a crash: restartCloud's notice says what came back, not the restore's. */
 	private crashRestart = false;
 	/** A save of ~/cloud in progress: saves run one at a time, and the agent's cloud calls wait for it (gateCloudCall). */
@@ -1405,6 +1419,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.pairings = new Pairings(ctx.storage.kv);
 		this.usage = new UsageLedger(ctx.storage);
+		this.toolCalls = new ToolLedger(ctx.storage, () => this.reminders.timeZone);
 		this.agents = new Agents(ctx.storage);
 		this.skillsStore = new SkillsStore(ctx.storage);
 		this.drafts = new AgentDrafts(ctx.storage.kv);
@@ -1452,10 +1467,11 @@ export class AgentDO extends DurableObject<Env> {
 			const device = this.devices.get(id);
 			return device?.name ?? device?.autoLabel;
 		};
-		this.clients.onSubmitted = (conversationId) => {
+		this.clients.onSubmitted = async (conversationId) => {
 			// A chat that only started a session is listed again once the user goes on in it.
 			if (this.projectChats.wrote(Number(conversationId))) this.conversations.changed();
-			return this.submitted(conversationId);
+			await this.submitted(conversationId);
+			this.startEarly(conversationId);
 		};
 		this.clients.conversations = async () => (await this.conversations.list({ limit: 200 })).conversations;
 		this.clients.open = (target) => this.openConversation(target);
@@ -1735,6 +1751,8 @@ export class AgentDO extends DurableObject<Env> {
 			// The user's other chats' calls are counted as theirs (deleted ones too: it was spent), apart from side work.
 			// Also how the relay knows a request's chat: it names every conversation's provider session (`relaySessions`).
 			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.chatSource(conversationId), (sessionId, conversationId) => void this.relaySessions.set(sessionId, conversationId));
+			// Every chat's with tools, after all that touch a result.
+			const toolFailures = toolFailuresExtension(() => this.toolCalls);
 			// A helper's or a job's integrations read only (decision 9): with one among its extensions, its tools are listed,
 			// those that change something left out. Without one, it has all its extensions' tools.
 			const readsOnly = (agent: AgentChange): AgentChange => {
@@ -1772,6 +1790,7 @@ export class AgentDO extends DurableObject<Env> {
 						// An agent's limits hold a helper its unattended run started (src/agents/caps.ts); a no-op for any other.
 						agentCapsTools,
 						...this.agentPlugins(parent),
+						toolFailures,
 						today,
 					],
 				});
@@ -1847,7 +1866,7 @@ export class AgentDO extends DurableObject<Env> {
 							github: () => this.github,
 							harness: () => this.harness,
 							kv: ctx.storage.kv,
-							agentFor: (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "medium", tools: null, extensions: [reviewReads, usageTap, resultLimits, agentCapsTools], instructions: REVIEWER_INSTRUCTIONS }),
+							agentFor: (): AgentChange => ({ model: advisorModel ?? ADVISOR_MODEL, thinkingLevel: "medium", tools: null, extensions: [reviewReads, usageTap, resultLimits, agentCapsTools, toolFailures], instructions: REVIEWER_INSTRUCTIONS }),
 							available: () => advisorModel !== undefined && models.getModel(advisorModel.provider, advisorModel.modelId) !== undefined,
 							attribute: (reviewer, parent, context) => this.attributeHelper(reviewer, parent, context),
 							stopFor: (reviewer) => this.agentCaps.helperStop(reviewer),
@@ -1871,7 +1890,7 @@ export class AgentDO extends DurableObject<Env> {
 			});
 			// A reader answers an agent's question from Main's memory (src/agents/profile.ts): those tools, read-only, and nothing else.
 			// Today's date too, last as in every chat: "yesterday" in a question is a date recall is given in the user's zone.
-			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, resultLimits, agentCapsTools, today] });
+			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, resultLimits, agentCapsTools, toolFailures, today] });
 			// Every agent's, outside the tools the user picks: its profile section, agent_notes and ask_main.
 			const profileTools = agentProfileExtension({
 				harness: () => this.harness,
@@ -1926,7 +1945,8 @@ export class AgentDO extends DurableObject<Env> {
 				// A task or message from a run a scout's words started: the session's run it starts is bound so too.
 				start: async (project, body, from) => {
 					const sole = from !== ROOT_CONVERSATION_ID && (await this.onlyFirstMessage(from));
-					const started = await this.startSession(project, body, await this.untrusted(String(from)));
+					const told = await this.untrusted(String(from));
+					const started = await this.startSession(project, body, told, !told && (await this.attended(from)));
 					if (from !== ROOT_CONVERSATION_ID) this.sessions.setFrom(started.session.conversationId, Number(from));
 					if (sole) this.handChat(from, started.session.conversationId);
 					return { session: started.session, resumed: started.resumed, title: started.conversation?.title ?? "" };
@@ -1938,7 +1958,9 @@ export class AgentDO extends DurableObject<Env> {
 				linkPr: (session, pr) => this.sessions.setPr(session.conversationId, pr),
 				send: async (session, text, requestId, from) => {
 					const sole = from !== ROOT_CONVERSATION_ID && (await this.onlyFirstMessage(from));
-					await this.sendToSession(session, text, requestId, await this.untrusted(String(from)));
+					const told = await this.untrusted(String(from));
+					await this.sendToSession(session, text, requestId, told);
+					if (!told && (await this.attended(from))) this.startEarly(session.conversationId as unknown as ConversationId);
 					if (sole) this.handChat(from, session.conversationId);
 				},
 				// What the sidebar lists under Projects, from what is kept: the machine's clones as its last GET /git saw them,
@@ -2040,7 +2062,7 @@ export class AgentDO extends DurableObject<Env> {
 				const more = () => this.mainPlugins().flatMap((extension) => extension.tools ?? []);
 				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), more, outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false }));
 			}
-			mainChat.push(today);
+			mainChat.push(toolFailures, today);
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
 			const builtIn = [...mainChat, jobRun, jobAgentReads, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools, ...(reviewReads === undefined ? [] : [reviewReads])];
@@ -2138,7 +2160,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.agentOffer = { extensions: new Set(offered.keys()), toolsOf: (name) => (offered.get(name)?.tools ?? []).map((tool) => tool.name) };
 			this.agentSpec = (spec) => {
 				if (spec.project === true) {
-					const extensions = [...chatSet.flatMap((each) => (PROJECT_CHAT_EXTENSIONS.has(each.extension.name) ? [each.extension] : [])), ...(attachmentReads === undefined ? [] : [attachmentReads]), projectTools, sessionTools, today];
+					const extensions = [...chatSet.flatMap((each) => (PROJECT_CHAT_EXTENSIONS.has(each.extension.name) ? [each.extension] : [])), ...(attachmentReads === undefined ? [] : [attachmentReads]), projectTools, sessionTools, toolFailures, today];
 					return {
 						model: spec.model,
 						...(spec.thinkingLevel === undefined ? {} : { thinkingLevel: spec.thinkingLevel as ThinkingLevel }),
@@ -2176,7 +2198,7 @@ export class AgentDO extends DurableObject<Env> {
 					// (src/agents/messages.ts), and its limits (src/agents/caps.ts), come with every agent, last.
 					// A coding session's project section and notes come right after where its tools run, as in the main chat.
 					// Today's date is last in every chat's.
-					extensions: [...picked.flatMap((each) => (spec.session === true && each.extension === machine ? [machine, projectTools] : [each.extension])), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), ...(spec.temp === true ? [this.tempNotice] : []), today],
+					extensions: [...picked.flatMap((each) => (spec.session === true && each.extension === machine ? [machine, projectTools] : [each.extension])), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), toolFailures, ...(spec.temp === true ? [this.tempNotice] : []), today],
 					// An agent's change says it outright, so an edit that drops its allowlist clears the stored one.
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 					compaction: AUTO_COMPACT,
@@ -2206,6 +2228,7 @@ export class AgentDO extends DurableObject<Env> {
 						...(scout ? [] : [jobAgentReads]),
 						...(isPluginGate(job.gate) ? this.plugins!.extensions().filter((extension) => extension.name === (job.gate as { plugin: string }).plugin) : []),
 						jobRun,
+						toolFailures,
 						today,
 					],
 				});
@@ -2260,6 +2283,7 @@ export class AgentDO extends DurableObject<Env> {
 						const known = helloOf(likely) ?? helloOf(DEFAULT_RUNNER) ?? helloOf(CLOUD_RUNNER);
 						const guess = cwd ?? known?.defaultCwd ?? known?.home ?? "/";
 						return new DeferredExecutionEnv(guess, async (signal) => {
+							const waiting = new StageClock("wait", { chat: conversationId as unknown as number });
 							const runnerId = await this.machineFor(conversationId, signal);
 							const chosen = helloOf(runnerId);
 							const isSession = this.conversations.isSession(conversationId);
@@ -2287,6 +2311,9 @@ export class AgentDO extends DurableObject<Env> {
 								this.failedCheckouts.add(blocked);
 								return blocked;
 							}
+							// What the user waited for it; a machine that was ready is no news.
+							const waited = waiting.end(true);
+							if (isSession && runnerId === CLOUD_RUNNER && waited.totalMs >= 1_000) recordTiming(ctx.storage.kv, waited);
 							const start = (checkout?.ok ? checkout.dir : undefined) ?? cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
 							// The agent's calls on the cloud machine and saves of ~/cloud take turns, and wait out a move off it
 							// (gateAgentCall); each call records where it went, for its result (afterTool).
@@ -2715,7 +2742,8 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (request.method === "GET" && url.pathname === "/usage") {
 				const days = Number(url.searchParams.get("days") ?? 30);
-				return Response.json(this.usage.report(Number.isFinite(days) ? days : 30, this.reminders.timeZone, Date.now()));
+				const report = this.usage.report(Number.isFinite(days) ? days : 30, this.reminders.timeZone, Date.now());
+				return Response.json({ ...report, tools: this.toolCalls.report(report.days[0]!, report.days.at(-1)!) });
 			}
 			if (request.method === "GET" && url.pathname === "/activity") {
 				const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 7));
@@ -2724,7 +2752,8 @@ export class AgentDO extends DurableObject<Env> {
 			// The cloud machine's awake time this month and its estimated cost (Settings); `configured: false` without one.
 			if (request.method === "GET" && url.pathname === "/cloud-usage") {
 				if (this.cloud?.usage === undefined) return Response.json({ configured: false });
-				return Response.json({ configured: true, ...(await this.cloud.usage(this.reminders.timeZone)) });
+				// With how long its last starts and checkouts took, stage by stage, newest first.
+				return Response.json({ configured: true, ...(await this.cloud.usage(this.reminders.timeZone)), timings: cloudTimings(this.ctx.storage.kv).reverse() });
 			}
 			// Where pi-term's deploys stand (Settings' Deployment section); `configured: false` without the App or DEPLOY_REPO.
 			if (request.method === "GET" && url.pathname === "/deploys") {
@@ -3100,7 +3129,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * (any of those fields but `briefFromMain`, and `notes`/`notesBefore`, `brief`/`briefBefore` and `paused`; a limit of
 	 * null is none; a brief is stored as the user's, dated, as `set_brief` stores Main's), `POST /agents/<id>/brief
 	 * {requestId?}` asks Main to write its brief again ("Ask Main to refresh"), `GET /agents/<id>/grants` lists its standing
-	 * grants and `DELETE /agents/<id>/grants?kind=<kind>` revokes one, and `DELETE /agents/<id>` deletes one with all it set.
+	 * grants and what else may be one, `PUT /agents/<id>/grants {kind}` adds one of those, and `DELETE /agents/<id>/grants?kind=<kind>` revokes one, and `DELETE /agents/<id>` deletes one with all it set.
 	 */
 	private async agentsRoute(request: Request, url: URL): Promise<Response> {
 		const rest = url.pathname.slice("/agents".length);
@@ -3159,7 +3188,17 @@ export class AgentDO extends DurableObject<Env> {
 				// Its standing grants (docs/threads.md §18.7), listed and revoked in its settings. Its repository approvals are
 				// standing grants too, listed and revoked with the rest (`ci:<repo>`); Main's stay in Settings → Approvals.
 				const ci = this.approvals.ciRepositories(id).map((grant) => ({ kind: `ci:${grant.repo}`, label: `Pushes to ${grant.repo} while its CI workflows stay as reviewed`, at: grant.at }));
-				if (request.method === "GET") return Response.json({ grants: [...this.approvals.grants(id), ...ci] });
+				if (request.method === "GET") return Response.json({ grants: [...this.approvals.grants(id), ...ci], ...this.grantOptions(record) });
+				if (request.method === "PUT") {
+					const { kind } = (await request.json().catch(() => ({}))) as { kind?: unknown };
+					const { options, comments } = this.grantOptions(record);
+					const repo = typeof kind === "string" ? /^github_comment:([a-z0-9][a-z0-9-]*\/[a-z0-9._-]+)$/i.exec(kind)?.[1] : undefined;
+					// Named as `grantFor` names the same grant from a card, so either one covers the call.
+					const grant = repo !== undefined && comments ? grantFor({ name: "github_comment", arguments: { repo } }, {}, id) : options.find((each) => each.key === kind);
+					if (grant === undefined) return fail("that can't be always allowed for this agent", 400);
+					this.approvals.allowGrant(grant.key, grant.label, id);
+					return Response.json({ grants: [...this.approvals.grants(id), ...ci] });
+				}
 				if (request.method === "DELETE") {
 					const kind = url.searchParams.get("kind") ?? "";
 					if (kind.startsWith("ci:")) this.approvals.revokeCiRepository(kind.slice("ci:".length), id);
@@ -3204,7 +3243,8 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * Upkeep of an agent's notes (docs/threads.md §18.4, src/agents/notes.ts): `GET /agents/<id>/notes` is the versions
 	 * that were replaced (newest first), whether the notes are nearly full, and a tidy waiting for an answer;
-	 * `POST …/notes/tidy` has the job model rewrite them into sections as a preview (nothing is replaced);
+	 * `POST …/notes/tidy` has the job model rewrite them into sections as a preview (nothing is replaced), and goes on if
+	 * the asker leaves: `tidying` is how long it has run, `tidyError` why the last one failed;
 	 * `POST …/notes/tidy/apply` replaces the notes with it, unless they changed since (409); `DELETE …/notes/tidy`
 	 * discards it; `POST …/notes/restore {at}` puts a kept version back. Each replacement keeps what it replaced.
 	 */
@@ -3217,6 +3257,7 @@ export class AgentDO extends DurableObject<Env> {
 			near: notesNear(agent.notes),
 			history: this.notesHistory.list(id),
 			tidy: this.notesHistory.tidy(id) ?? null,
+			...this.tidyState(id),
 		});
 		if (rest === "" && request.method === "GET") return Response.json(view());
 		if (rest === "/tidy" && request.method === "DELETE") {
@@ -3225,12 +3266,11 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (rest === "/tidy" && request.method === "POST") {
 			if (record.notes.trim() === "") return fail(`${record.name} has no notes to tidy`, 400);
-			try {
-				this.notesHistory.setTidy(id, await this.tidyNotes(record));
-			} catch (error) {
-				if (error instanceof TidyError) return fail(`Not tidied: ${error.message}. The notes are as they were.`, 502);
-				throw error;
-			}
+			// One already waiting for an answer, over these same notes, is the answer: an ask from a page that hadn't heard of it.
+			if (this.notesHistory.tidy(id)?.before === record.notes.trim()) return Response.json(view());
+			const error = await this.startTidy(record).done;
+			if (error !== undefined) return fail(error, 502);
+			if (this.agents.live(id) === undefined) return fail("unknown agent", 404);
 			return Response.json(view());
 		}
 		if (rest === "/tidy/apply" && request.method === "POST") {
@@ -3251,6 +3291,48 @@ export class AgentDO extends DurableObject<Env> {
 		return fail("not found", 404);
 	}
 
+	/** How an agent's tidy is going: how long it has run (ms), or why the last one left no preview. */
+	private tidyState(id: string): { tidying: number | null; tidyError: string | null } {
+		const going = this.tidying.get(id);
+		if (going !== undefined) return { tidying: Date.now() - going.since, tidyError: null };
+		const run = this.notesHistory.tidyRun(id);
+		// Started, never ended, and not under way: a restart cut it off.
+		return { tidying: null, tidyError: run === undefined ? null : (run.error ?? "Not tidied: PiTerm restarted meanwhile. The notes are as they were.") };
+	}
+
+	/**
+	 * Start a tidy of an agent's notes, or join the one under way. It doesn't depend on the request that asked: the
+	 * preview, or why there is none (what `done` gives), is kept for whoever reads the notes next.
+	 */
+	private startTidy(record: AgentRecord): { since: number; done: Promise<string | undefined> } {
+		const { id } = record;
+		const going = this.tidying.get(id);
+		if (going !== undefined) return going;
+		const since = Date.now();
+		const run = async (): Promise<string | undefined> => {
+			try {
+				await this.keepAlive();
+				const tidy = await this.tidyNotes(record);
+				const now = this.agents.live(id);
+				if (now === undefined) return undefined;
+				if (now.notes.trim() !== tidy.before) throw new TidyError("the notes changed meanwhile");
+				this.notesHistory.setTidy(id, tidy);
+				return undefined;
+			} catch (error) {
+				if (!(error instanceof TidyError)) console.error(`tidy notes: ${String(error)}`);
+				const text = `Not tidied: ${error instanceof TidyError ? error.message : "something went wrong"}. ${error instanceof TidyError && error.message === "the notes changed meanwhile" ? "Tidy them again." : "The notes are as they were."}`;
+				if (this.agents.live(id) !== undefined) this.notesHistory.setTidyRun(id, { at: since, error: text });
+				return text;
+			} finally {
+				this.tidying.delete(id);
+			}
+		};
+		this.notesHistory.setTidyRun(id, { at: since });
+		const started = { since, done: Promise.resolve().then(run) };
+		this.tidying.set(id, started);
+		return started;
+	}
+
 	/** A tidy of an agent's notes by the job model, checked (`finishTidy`). Its cost is recorded as the naming model's is. */
 	private async tidyNotes(record: AgentRecord): Promise<ReturnType<typeof finishTidy>> {
 		const models = this.registry;
@@ -3261,7 +3343,7 @@ export class AgentDO extends DurableObject<Env> {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			const reply = await Promise.race([
-				models.completeSimple(model, { systemPrompt: TIDY_PROMPT, messages: [{ role: "user", content, timestamp: Date.now() }] }, { maxTokens: 4000 }),
+				models.completeSimple(model, { systemPrompt: TIDY_PROMPT, messages: [{ role: "user", content, timestamp: Date.now() }] }, { maxTokens: Math.min(model.maxTokens, NOTES_TIDY_TOKENS) }),
 				new Promise<undefined>((resolve) => {
 					timer = setTimeout(() => resolve(undefined), NOTES_TIDY_MS);
 				}),
@@ -3283,8 +3365,9 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Events that wake agents (docs/threads.md §18.6a, src/agents/events.ts): `GET /events` lists the sources (never
-	 * their secrets) and the events of the last two weeks with what became of each; `POST /events/sources {name}` adds a
-	 * source and answers, this once, with the secret it signs with; `DELETE /events/sources/<id>` removes one, with the
+	 * their secrets) and the events of the last two weeks with what became of each; `POST /events/sources {name}` makes
+	 * a webhook and answers, this once, with its URL's private part and the secret a sender may sign with;
+	 * `POST /events/sources/<id>/url` gives it another URL, shown once too; `DELETE /events/sources/<id>` removes one, with the
 	 * triggers on it. Its deliveries come in at `/runner/events/<id>` (`eventIn`), not here.
 	 */
 	private async eventsRoute(request: Request, url: URL): Promise<Response> {
@@ -3295,17 +3378,36 @@ export class AgentDO extends DurableObject<Env> {
 			if (rest === "/sources" && request.method === "POST") {
 				const body = (await request.json().catch(() => ({}))) as { name?: unknown };
 				const source = this.events.addSource(body.name);
-				return Response.json({ ...view(), added: { id: source.id, name: source.name, secret: source.secret } }, { status: 201 });
+				return Response.json({ ...view(), added: { id: source.id, name: source.name, secret: source.secret, urlKey: source.urlKey } }, { status: 201 });
+			}
+			const renew = /^\/sources\/([^/]+)\/url$/.exec(rest)?.[1];
+			if (renew !== undefined && request.method === "POST") {
+				const source = this.events.renewUrl(decodeURIComponent(renew));
+				if (source === undefined) return Response.json({ error: "unknown webhook" }, { status: 404 });
+				// Not its secret, which is as it was and was shown when it was made.
+				return Response.json({ ...view(), added: { id: source.id, name: source.name, urlKey: source.urlKey } });
 			}
 			if (rest.startsWith("/sources/") && request.method === "DELETE") {
 				const id = decodeURIComponent(rest.slice("/sources/".length));
-				if (this.events.source(id) === undefined) return Response.json({ error: "unknown event source" }, { status: 404 });
+				if (this.events.source(id) === undefined) return Response.json({ error: "unknown webhook" }, { status: 404 });
 				this.events.removeSource(id);
 				return Response.json(view());
 			}
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			if (error instanceof EventError) return Response.json({ error: error.message }, { status: error.status });
+			throw error;
+		}
+	}
+
+	/** A post to a webhook's URL (src/index.ts), taken as an event. What sent it learns only that it was taken. */
+	async hookIn(sourceId: string, urlKey: string, raw: string, headers: Record<string, string>): Promise<{ status: number; body: unknown }> {
+		try {
+			const source = this.events.byUrl(sourceId, urlKey);
+			const taken = await this.takeEvent(source, await hookEvent(raw, headers, Date.now()));
+			return { status: taken.duplicate ? 200 : 202, body: { ok: true, ...(taken.duplicate && { duplicate: true }) } };
+		} catch (error) {
+			if (error instanceof EventError) return { status: error.status, body: { error: error.message } };
 			throw error;
 		}
 	}
@@ -3457,6 +3559,26 @@ export class AgentDO extends DurableObject<Env> {
 			...(manual ? { pausedBy: current.pausedReason === "main" ? ("main" as const) : ("user" as const) } : {}),
 			unattended: this.jobs.ofAgent(current.id) !== undefined || this.events.triggers(current.id).length > 0,
 		});
+	}
+
+	/**
+	 * What the user may always allow an agent before it asks: what `grantFor` would grant from a card, for what it has.
+	 * A connector tool that always asks, or that its server marks destructive, isn't offered: that is a choice to make
+	 * with a real call in view. `comments`: on a repository the user names.
+	 */
+	private grantOptions(record: AgentRecord): { options: Grantable[]; comments: boolean } {
+		const { kv } = this.ctx.storage;
+		const conversation = record.conversationId as unknown as ConversationId;
+		const has = (extension: string) => record.extensions.includes(extension);
+		const tools = !has("connectors")
+			? []
+			: this.mcpServersFor(conversation).flatMap(({ name: server }) =>
+					(cachedTools(kv, server) ?? [])
+						.filter((tool) => !tool.alwaysAsks && !tool.destructive && !mcpReadOnly(kv, server, tool.name))
+						.flatMap((tool) => grantFor({ name: "mcp", arguments: { action: "call", server, tool: tool.name } }, {}, record.id) ?? []),
+				);
+		const push = has("coding-tools") ? grantFor({ name: "bash", arguments: {} }, { kind: "push" }, record.id) : undefined;
+		return { options: [...(push ? [push] : []), ...tools], comments: this.agentHasTool(conversation, "github", "github_comment") };
 	}
 
 	/**
@@ -5931,6 +6053,8 @@ export class AgentDO extends DurableObject<Env> {
 			if (runnerId === this.primaryRunner() && hello.git) this.ctx.storage.kv.put("git-identity", hello.git);
 			socket.serializeAttachment({ ...attachment, hello, helloAt: Date.now() } satisfies RunnerAttachment);
 			link.handle(hello);
+			// Its connection is timed to here; a hello sent again later is none of the start's.
+			if (runnerId === CLOUD_RUNNER && (this.startClock?.current === "container" || this.startClock?.current === "connect")) this.startClock.stage("workspace");
 			// Before waking anyone waiting for this runner: its first call then queues behind the sync this starts.
 			await this.sendNotes(runnerId, socket, true);
 			// After a forget, the runner's provider caches may hold forgotten prompts.
@@ -7059,6 +7183,7 @@ export class AgentDO extends DurableObject<Env> {
 		const pref = effectivePref(input);
 		const project = this.followsMainProject(conversationId) && this.projects.openId() !== undefined;
 		const isSession = this.conversations.isSession(conversationId);
+		const stage = this.machineStage(conversationId);
 		const unfit = isSession ? input.machines.filter((m) => m.unfit).map((m) => m.id) : [];
 		return {
 			machine: decision.machine,
@@ -7066,12 +7191,25 @@ export class AgentDO extends DurableObject<Env> {
 			work: this.workMachine(conversationId),
 			...(this.cloud !== undefined && this.keepsWorkspace && { cloud: true as const }),
 			why: decision.why,
+			...(stage !== undefined && { stage }),
 			pref: pref === undefined ? "primary" : pref.kind,
 			...(owner !== conversationId ? { locked: "helper" as const } : this.noMachineTools(conversationId) ? { locked: "tools" as const } : project ? { locked: "project" as const } : {}),
 			...(isSession && { session: true as const, unfit }),
 			...(this.cloudTask(conversationId) !== undefined && { handoff: true as const }),
 			relay: this.relayPaths(conversationId),
 		};
+	}
+
+	/**
+	 * What this chat's run waits on before its tools can run, for the chat's live line: the cloud machine starting, its
+	 * ~/cloud coming back, or its checkout. Only for a chat headed there, whichever chat's call began the start.
+	 */
+	private machineStage(conversationId: ConversationId): ChatMachine["stage"] {
+		if (this.preparing.has(conversationId)) return "checkout";
+		if (this.startingCloud === undefined) return undefined;
+		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
+		if (!this.earlyStarts.has(conversationId) && !(pin?.runnerId === CLOUD_RUNNER && pin.up === false)) return undefined;
+		return this.link(CLOUD_RUNNER)?.alive === true ? "files" : "machine";
 	}
 
 	/**
@@ -9339,8 +9477,20 @@ export class AgentDO extends DurableObject<Env> {
 					starting.requested = true;
 					for (const each of starting.spends.splice(0)) each();
 				};
-				const starting = { since: Date.now(), requested: false, spends: [] as (() => void)[], done: this.bootCloud(cloud, requested).finally(() => (this.startingCloud = undefined)) };
+				const clock = (this.startClock = new StageClock("start"));
+				const booted = this.bootCloud(cloud, requested, clock)
+					.then((started) => {
+						recordTiming(this.ctx.storage.kv, clock.end(started.up, started.up ? undefined : started.reason));
+						return started;
+					})
+					.finally(() => {
+						this.startingCloud = undefined;
+						this.startClock = undefined;
+						this.clients.broadcastMachines();
+					});
+				const starting = { since: Date.now(), requested: false, spends: [] as (() => void)[], done: booted };
 				this.startingCloud = starting;
+				this.clients.broadcastMachines();
 			}
 			if (spend !== undefined) {
 				if (this.startingCloud.requested) spend();
@@ -9362,8 +9512,9 @@ export class AgentDO extends DurableObject<Env> {
 	 * must not leave the next run free to start it again): unless a later start replaced its credential, or the machine
 	 * is up and ready after all. `requested` runs just before the Box's start is called, with nothing awaited between.
 	 */
-	private async bootCloud(cloud: CloudMachine, requested: () => void): Promise<CloudStart> {
+	private async bootCloud(cloud: CloudMachine, requested: () => void, clock: StageClock): Promise<CloudStart> {
 		const kv = this.ctx.storage.kv;
+		clock.stage("container");
 		let mine = this.tokens.stamp(CLOUD_RUNNER);
 		const failed = (reason: string): CloudStart => {
 			console.error(`cloud machine did not start: ${reason}`);
@@ -9383,6 +9534,8 @@ export class AgentDO extends DurableObject<Env> {
 			// Commits the agent makes there are the user's, as on the Mac (and as notes commits are).
 			requested();
 			await cloud.start({ token, home, author: this.gitIdentity() });
+			// Unless its hello came before the Box answered.
+			if (clock.current === "container") clock.stage("connect");
 		} catch (error) {
 			// Short, one line, and never the credential.
 			const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim();
@@ -9433,7 +9586,13 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.readyingCloud?.stamp === stamp) return this.readyingCloud.done;
 		const done = (async () => {
 			if (kv.get<number>(CLOUD_UNRESTORED_KEY) === stamp) {
+				// A hello with no start waiting for it (given up on, or this object restarted): timed from here only.
+				const late = this.startClock === undefined ? (this.startClock = new StageClock("start", { partial: true })) : undefined;
 				const restore = await this.restoreCloudWorkspace();
+				if (late !== undefined) {
+					recordTiming(kv, late.end(restore.restored, restore.restored ? undefined : restore.error));
+					if (this.startClock === late) this.startClock = undefined;
+				}
 				// It went (or was replaced) meanwhile: the next hello with this credential restores again.
 				if (this.tokens.stamp(CLOUD_RUNNER) !== stamp || !this.link(CLOUD_RUNNER)?.alive) return;
 				if (!restore.restored) {
@@ -9625,9 +9784,10 @@ export class AgentDO extends DurableObject<Env> {
 	 * Start a coding session in a GitHub project (docs/coding-sessions.md §5): `title` (else the task's first line),
 	 * `task` (its first message), `images` (photos sent with it, as a chat message's: src/photos.ts), `branch` (else a new
 	 * `pi/<title>`), `model`, `thinkingLevel`. A branch a live session has already resumes that session, with the task
-	 * sent into it (`told`: from a run a scout's words started, `untrusted`). Throws with what was wrong.
+	 * sent into it (`told`: from a run a scout's words started, `untrusted`). `early`: the user asked for it, so its
+	 * machine starts at once (startEarly). Throws with what was wrong.
 	 */
-	private async startSession(project: Project, body: Record<string, unknown>, told = false): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
+	private async startSession(project: Project, body: Record<string, unknown>, told = false, early = true): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
 		if (project.kind !== "github" || project.repo === undefined) throw new Error("Coding sessions are for GitHub projects.");
 		const repo = project.repo;
 		const text = (value: unknown, name: string, max: number) => {
@@ -9668,7 +9828,10 @@ export class AgentDO extends DurableObject<Env> {
 		const taskId = `session-task:${requestId}`;
 		if (photos.length === 0) {
 			const { session, resumed } = await take();
-			if (task !== undefined) await this.sendToSession(session, task, taskId, told);
+			if (task !== undefined) {
+				await this.sendToSession(session, task, taskId, told);
+				if (early) this.startEarly(session.conversationId as unknown as ConversationId);
+			}
 			return this.started(session, resumed);
 		}
 		// With photos (alone they are a task too: what they show is the work, as a chat takes a message of photos alone).
@@ -9688,6 +9851,7 @@ export class AgentDO extends DurableObject<Env> {
 				const taken = await take();
 				await this.sendToSession(taken.session, task ?? "", taskId, told, photos, ready);
 				kv.put(sentKey, taken.session.conversationId);
+				if (early) this.startEarly(taken.session.conversationId as unknown as ConversationId);
 				return taken;
 			})();
 			this.photoStarts.set(requestId, going);
@@ -10163,6 +10327,57 @@ export class AgentDO extends DurableObject<Env> {
 		return prepared;
 	}
 
+	/**
+	 * The user sent a coding session a message: get the cloud machine and the session's checkout ready now, beside the
+	 * model's first reply, if that is where its tools will run. Its first tool call then joins what is under way (one
+	 * start and one checkout, whoever asks), and still chooses the machine itself: nothing is pinned or kept here, so a
+	 * move meanwhile stands, and a run that calls no tool leaves the chat where it was.
+	 *
+	 * Only for a run under way that has chosen no machine, and only where that run would go with no card: never while the
+	 * machine is marked unavailable (the user's approval starts it), nor for a run nobody is there for. A start that
+	 * fails is marked as a run's own is, and so isn't tried again by the run. A start bills about a minute, then the
+	 * idle time: worth it for a message to a coding session, not for opening one or typing in it.
+	 */
+	private startEarly(conversationId: ConversationId): void {
+		if (this.cloud === undefined || !this.conversations.isSession(conversationId)) return;
+		void this.startEarlyNow(conversationId)
+			.catch((error: unknown) => console.warn(`session ${conversationId} not started early: ${String(error)}`))
+			.finally(() => {
+				if (this.earlyStarts.delete(conversationId)) this.clients.broadcastMachines();
+			});
+	}
+
+	private async startEarlyNow(conversationId: ConversationId): Promise<void> {
+		// The message is admitted; its run begins a moment later. None: a message sent again that was answered long since.
+		let run = await this.currentRun(conversationId);
+		for (let i = 0; run === undefined && i < 20; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			run = await this.currentRun(conversationId);
+		}
+		if (run === undefined || !(await this.attended(conversationId))) return;
+		// Asked now, as a run choosing does: a computer that looks connected may be asleep.
+		const home = this.homeOf(conversationId);
+		const homeAlive = home !== CLOUD_RUNNER && (await this.link(home)?.check()) === true;
+		// From here to the start nothing awaits, so what is read is what the start goes by.
+		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
+		if ((pin?.run === run && pin.rechoose !== true) || this.pinning.has(conversationId) || this.earlyStarts.has(conversationId)) return;
+		const decision = this.decide(conversationId, true, undefined, homeAlive ? new Set() : new Set([home]), run);
+		if (decision.machine !== CLOUD_RUNNER || decision.ask !== undefined || this.cloudUnavailable() !== undefined) return;
+		this.earlyStarts.add(conversationId);
+		const wasUp = this.link(CLOUD_RUNNER)?.alive === true;
+		const before = this.startClock;
+		const starting = this.startCloud(undefined);
+		if (this.startClock !== undefined && this.startClock !== before) this.startClock.early = true;
+		const started = await starting;
+		if (!started.up || this.link(CLOUD_RUNNER)?.alive !== true) {
+			// One already up that went as it was asked (its idle stop, say) is no failed start: the tool call starts it.
+			return started.up && wasUp ? undefined : this.startFailed(started, undefined);
+		}
+		// Moved or deleted while it started: nothing to prepare here.
+		if (this.conversations.live(conversationId as unknown as number) === undefined || (await this.machineOf(conversationId)) !== CLOUD_RUNNER) return;
+		await this.sessionCheckout(conversationId, CLOUD_RUNNER);
+	}
+
 	/** Commit a deferred first-run session pin once checkout preparation succeeds on `runnerId`. */
 	private async commitSessionPin(conversationId: ConversationId, runnerId: string): Promise<void> {
 		const initial = this.pendingSessionPins.get(conversationId);
@@ -10193,14 +10408,27 @@ export class AgentDO extends DurableObject<Env> {
 	): Promise<CheckoutResult> {
 		const tell = (text: string) => this.noticeFor(conversationId, text);
 		let out = "";
+		const clock = new StageClock("checkout", { chat: conversationId as unknown as number });
+		clock.stage("queue");
+		const stages = stageReader((stage) => clock.stage(stage));
+		const onOutput = (text: string) => {
+			out += text;
+			stages(text);
+		};
+		this.preparing.add(conversationId);
+		this.clients.broadcastMachines();
 		const env = new RemoteExecutionEnv(runnerId, path.root, () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId));
-		const ran = await env.exec(prepareScript(session, path.dir, path.direct === true), { timeout: CLONE_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
+		const ran = await env.exec(prepareScript(session, path.dir, path.direct === true), { timeout: CLONE_TIMEOUT_S, onOutput }, context).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
+		this.preparing.delete(conversationId);
+		this.clients.broadcastMachines();
+		if (runnerId === CLOUD_RUNNER) recordTiming(this.ctx.storage.kv, clock.end(ran.ok && ran.value.exitCode === 0));
+		out = withoutStages(out);
 		if (!ran.ok || ran.value.exitCode !== 0) {
 			const why = ran.ok ? out.trim().split("\n").at(-1)?.slice(0, 300) || `exit ${ran.value.exitCode}` : ran.error.message;
 			return {
 				ok: false,
 				code: "spawn_error",
-				reason: `This session's checkout at ${path.dir} on ${where} could not be prepared (${why}). Tell the user, or retry once the cause is resolved.`,
+				reason: `This session's checkout at ${path.dir} on ${where} could not be prepared (${why}). Every file and shell call in this chat fails until it can be, so don't try others: tell the user the reason and what would fix it.`,
 			};
 		}
 		await this.commitSessionPin(conversationId, runnerId);
@@ -10566,8 +10794,12 @@ export class AgentDO extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		const machine = this.cloudShell(home);
 		// A delta recorded but never stored (the object restarted mid-save) holds nothing to restore.
-		const deltas: string[] = [];
-		for (const key of kv.get<string[]>("cloud-deltas") ?? []) if ((await this.env.FILES?.head(key)) !== null) deltas.push(key);
+		const recorded = kv.get<string[]>("cloud-deltas") ?? [];
+		const heads = await Promise.all(recorded.map((key) => this.env.FILES?.head(key)));
+		const deltas = recorded.filter((_key, i) => heads[i] !== null);
+		const sizes = new Map(recorded.map((key, i) => [key, heads[i]?.size]));
+		const clock = this.startClock;
+		const begun = () => clock?.began();
 		kv.put("cloud-deltas", deltas);
 		const unrestored = kv.get<string[]>("cloud-deltas-unrestored") ?? [];
 		if (kv.get("cloud-workspace") === undefined) {
@@ -10576,8 +10808,9 @@ export class AgentDO extends DurableObject<Env> {
 			// Never saved: nothing to put back.
 			if (deltas.length === 0 && unrestored.length === 0) return { restored: true };
 		} else {
-			let restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY));
-			if (!restored.restored) restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY));
+			clock?.stage("files", kv.get<{ size?: number }>("cloud-workspace")?.size);
+			let restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY), begun);
+			if (!restored.restored) restored = await restoreWorkspace(machine, home, this.workspaceUrl(WORKSPACE_KEY), begun);
 			if (!restored.restored) {
 				console.warn(`~/cloud not restored: ${restored.error}`);
 				kv.put("cloud-restore-incomplete", true);
@@ -10590,8 +10823,9 @@ export class AgentDO extends DurableObject<Env> {
 		kv.delete("cloud-restore-incomplete");
 		let applied = 0;
 		for (const key of deltas) {
-			let restored = await restoreDelta(machine, home, this.workspaceUrl(key));
-			if (!restored.restored) restored = await restoreDelta(machine, home, this.workspaceUrl(key));
+			clock?.stage("delta", sizes.get(key));
+			let restored = await restoreDelta(machine, home, this.workspaceUrl(key), begun);
+			if (!restored.restored) restored = await restoreDelta(machine, home, this.workspaceUrl(key), begun);
 			if (!restored.restored) {
 				// Later deltas build on this one: all of them wait, kept, rather than half applying.
 				console.warn(`~/cloud delta not restored: ${restored.error}`);
@@ -10603,7 +10837,8 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			applied++;
 		}
-		const putBack = await settleRestore(machine, home);
+		clock?.stage("settle");
+		const putBack = await settleRestore(machine, home, begun);
 		await this.recoverCloudDeltas(machine, home);
 		// A restart after a crash says so itself (restartCloud).
 		if (this.crashRestart) return { restored: true };
@@ -11015,6 +11250,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Whether a run of any conversation is using the cloud machine; the Box asks before stopping it for idleness. */
 	async cloudBusy(): Promise<boolean> {
+		// Being made ready for a session whose run hasn't called a tool yet, so has no pin: a stop now would cut its restore off.
+		if (this.earlyStarts.size > 0) return true;
 		for (const [key, pin] of this.ctx.storage.kv.list<Pin>({ prefix: PIN_PREFIX })) {
 			if (pin.runnerId !== CLOUD_RUNNER || pin.run === undefined) continue;
 			if (pin.run === (await this.currentRun(pinned(key)))) return true;
@@ -11082,6 +11319,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.sweepDaily("upkeep-done", "storage upkeep", () => {
 			const kv = this.ctx.storage.kv;
 			this.usage.prune(Date.now());
+			this.toolCalls.prune(Date.now());
 			sweepWorkspaceTokens(kv, Date.now());
 			// Chats' relay machines and Claude Code sessions' machines, gone unused for a month.
 			for (const [key, sticky] of [...kv.list<RelaySticky>({ prefix: RELAY_STICKY_PREFIX })]) if (!(sticky.at > Date.now() - RELAY_STICKY_KEEP_MS)) kv.delete(key);
@@ -11181,7 +11419,7 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	private async hasPendingWork(): Promise<boolean> {
-		if (this.memory?.needsKeepAlive || this.jobs?.busy || this.background?.busy) return true;
+		if (this.memory?.needsKeepAlive || this.jobs?.busy || this.background?.busy || this.tidying.size > 0) return true;
 		const inspection = await this.harness.inspect(context);
 		return inspection.tasks.length > 0 || inspection.submissions.length > 0;
 	}

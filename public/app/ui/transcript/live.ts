@@ -88,6 +88,9 @@ export function runWords(run: RunState | undefined, pausedReason?: string, overL
 
 export const RUN_WORDS: Record<RunState, string> = { waiting: "Waiting for your approval", working: "Working", paused: "Paused", over: "Over today's limit", failed: "Last run failed" };
 
+/** What a run waits on before its tools can run (the server's `machine` frame, src/clients.ts `stage`), said in place of "Working". */
+export const STAGE_WORDS: Record<"machine" | "files" | "checkout", string> = { machine: "Starting the cloud machine", files: "Restoring your files", checkout: "Preparing the checkout" };
+
 export const RUN_TONE: Record<RunState, "turn" | "working" | "idle" | "stopped" | "failed"> = { waiting: "turn", working: "working", paused: "idle", over: "stopped", failed: "failed" };
 
 export const RUN_FACE: Record<RunState, FaceExpression> = { waiting: "turn", working: "working", paused: "asleep", over: "asleep", failed: "failed" };

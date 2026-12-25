@@ -418,6 +418,22 @@ describe("message_agent", () => {
 		expect(last).toEqual(expect.objectContaining({ from: "user", agent: { id: inbox.id, name: "Inbox manager" }, text: "Two founders emailed about revenue digests this week." }));
 	});
 
+	it("refuses a message over the length limit, saying how much to cut, with nothing sent", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("agent-messages-long"));
+		const a = await make(stub, "Alpha");
+		const b = await make(stub, "Beta");
+		const results: Results = [];
+		let long = send(b.id, "m".repeat(8_100));
+		respond((who) => (who === "Alpha" ? long : undefined), results);
+		await ask(stub, a.conversationId, "tell Beta everything");
+		expect(results.at(-1)?.text).toContain("at most 8,000 characters; this is 8,100. It was not sent. Cut at least 100 characters");
+		// A report is refused whole: no notification is set for one whose message to Main was too long.
+		long = fauxAssistantMessage([fauxToolCall("agent_report", { push: true, tellMain: "m".repeat(8_100) })], { stopReason: "toolUse" });
+		await ask(stub, a.conversationId, "tell Main everything");
+		expect(results.at(-1)?.text).toContain("this is 8,100. Nothing was sent, and no notification was set.");
+		expect(userTexts(await entries(stub, b.conversationId))).toEqual([]);
+	});
+
 	it("refuses a paused, an over-limit or a deleted receiver, and itself, at send time, with nothing written there", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("agent-messages-refused"));
 		const a = await make(stub, "Alpha");

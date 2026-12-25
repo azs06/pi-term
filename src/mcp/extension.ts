@@ -166,7 +166,7 @@ export function mcpExtension(
 				const known = names(api.conversationId);
 				return text(known ? `No connector named ${args.server}. Connectors: ${known}.` : "No connectors are set up for this chat. The user adds them in the app's Settings, under Connectors, and gives a dedicated agent its own in its settings.", true);
 			}
-			if (args.action === "call" && !args.tool) return text("call needs tool", true);
+			if (args.action === "call" && !args.tool) return text(`call needs tool, the name of one of ${args.server}'s tools: list them first (action "list").`, true);
 			try {
 				if (args.action === "list") {
 					const tools = await c.listTools();

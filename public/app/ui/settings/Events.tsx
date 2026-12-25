@@ -1,93 +1,78 @@
-/* Events that wake agents (src/agents/events.ts): who may send them, and what became of the ones that came. */
+/* Webhooks that wake agents (src/agents/events.ts): the ones there are, and what became of what they sent. */
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useRef, useState } from "react";
-import { ago, EVENT_SIGNING_NOTE, eventDeliveryLine, eventTitle } from "../../state.js";
-import { api, qk, queryClient } from "../../store/queries.ts";
+import { useRef, useState } from "react";
+import { ago, eventDeliveryLine, eventTitle } from "../../state.js";
+import { api } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
-import { PLUS_ICON, PULSE_ICON } from "../common/icons.ts";
-import { CopyRow } from "./CopyRow.tsx";
-import { type EventsAnswer, eventsQuery } from "./types.ts";
+import { GITHUB_ICON, PLUS_ICON, PULSE_ICON } from "../common/icons.ts";
+import { type AddedWebhook, type EventsAnswer, eventsQuery } from "./types.ts";
 import { RowTile } from "./RowTile.tsx";
+import { takeWebhooks, WebhookName, WebhookUrl } from "./WebhookNew.tsx";
 
 export function EventsSection({ open }: { open: boolean }) {
 	const { data } = useQuery(eventsQuery(open));
-	const [failure, setFailure] = useState<string>();
-	// A new source's secret, shown this once: the server never sends it again.
-	const [added, setAdded] = useState<EventsAnswer["added"]>();
-	const [busy, setBusy] = useState(false);
-	const form = useRef<HTMLFormElement>(null);
+	// A webhook's URL, shown this once: the server never sends it again.
+	const [added, setAdded] = useState<AddedWebhook>();
 	const details = useRef<HTMLDetailsElement>(null);
-	const take = (answer: EventsAnswer) => queryClient.setQueryData(qk.events, { ...answer, added: undefined });
-	const add = async (event: FormEvent<HTMLFormElement>) => {
-		event.preventDefault();
-		setBusy(true);
-		setFailure(undefined);
-		try {
-			const name = String(new FormData(event.currentTarget).get("name") ?? "").trim();
-			const answer = await api<EventsAnswer>("/events/sources", { method: "POST", body: JSON.stringify({ name }) });
-			take(answer);
-			setAdded(answer.added);
-			form.current?.reset();
-			if (details.current) details.current.open = false;
-		} catch (error) {
-			setFailure((error as Error).message);
-		} finally {
-			setBusy(false);
-		}
-	};
 	const remove = (id: string, name: string) =>
 		askToConfirm({
 			title: `Remove ${name}?`,
-			body: "Its events are refused from now on, and agents' triggers on it are removed. Events it already sent stay listed.",
+			body: "Its URL stops working, and it no longer wakes any agent. What it already sent stays listed.",
 			action: "Remove",
 			run: async () => {
-				take(await api<EventsAnswer>(`/events/sources/${encodeURIComponent(id)}`, { method: "DELETE" }));
+				takeWebhooks(await api<EventsAnswer>(`/events/sources/${encodeURIComponent(id)}`, { method: "DELETE" }));
 				setAdded((shown) => (shown?.id === id ? undefined : shown));
+			},
+		});
+	const renew = (id: string, name: string) =>
+		askToConfirm({
+			title: `New URL for ${name}?`,
+			body: "Its old URL stops working at once. Agents it wakes stay as they are.",
+			action: "Make new URL",
+			run: async () => {
+				const answer = await api<EventsAnswer>(`/events/sources/${encodeURIComponent(id)}/url`, { method: "POST" });
+				takeWebhooks(answer);
+				if (answer.added) setAdded({ ...answer.added, path: answer.path });
 			},
 		});
 	const sources = data?.sources ?? [];
 	const events = data?.events ?? [];
 	return (
-		<section className="connectors events" data-page="connectors" aria-labelledby="events-title">
-			<h2 id="events-title" className="settings-head">
-				Events
+		<section className="connectors events" data-page="connectors" aria-labelledby="webhooks-title">
+			<h2 id="webhooks-title" className="settings-head">
+				Webhooks
 			</h2>
-			<p className="sheet-note">
-				A source can tell PiTerm that something happened, and an agent with a trigger for it starts a run. An event is evidence only: it can't approve anything, resume a paused agent or publish, and its run asks you before anything outward.
-			</p>
-			{failure && (
-				<p className="sheet-note connectors-warn" role="alert">
-					{failure}
-				</p>
-			)}
-			<ul className="connectors-list settings-card" hidden={!data}>
-				{sources.length === 0 ? (
-					<li className="connector-empty">No event sources yet.</li>
-				) : (
-					sources.map((source) => (
-						<li key={source.id} className="connector">
-							<div className="setting">
-								<RowTile icon={PULSE_ICON} />
-								<span className="setting-text">
-									<span>{source.name}</span>
-									<small>{source.builtIn ? "Built in: checks, reviews and merges on the agent's own branches and pull requests" : source.lastAt ? `Last event ${ago(source.lastAt)}` : "No events yet"}</small>
-								</span>
-								{!source.builtIn && (
-									<button type="button" className="ghost danger" onClick={() => remove(source.id, source.name)}>
+			<p className="sheet-note">Let another app wake an agent: a payment comes in, a form is sent, a build breaks.</p>
+			<ol className="webhook-steps sheet-note">
+				<li>Create a webhook here and paste its URL into the app.</li>
+				<li>On an agent's page, under Configure → Wake on events, choose the webhook and say what the agent should do.</li>
+			</ol>
+			<ul className="connectors-list settings-card" hidden={sources.length === 0}>
+				{sources.map((source) => (
+					<li key={source.id} className="connector">
+						<div className="setting">
+							<RowTile icon={source.builtIn ? GITHUB_ICON : PULSE_ICON} />
+							<span className="setting-text">
+								<span>{source.name}</span>
+								<small>{source.builtIn ? "Built in, nothing to set up: checks, reviews and merges on your agents' pull requests" : source.lastAt ? `Last received ${ago(source.lastAt)}` : "Nothing received yet"}</small>
+							</span>
+							{!source.builtIn && (
+								<span className="webhook-actions">
+									<button type="button" className="ghost" aria-label={`New URL for ${source.name}`} onClick={() => renew(source.id, source.name)}>
+										New URL
+									</button>
+									<button type="button" className="ghost danger" aria-label={`Remove ${source.name}`} onClick={() => remove(source.id, source.name)}>
 										Remove
 									</button>
-								)}
-							</div>
-						</li>
-					))
-				)}
+								</span>
+							)}
+						</div>
+					</li>
+				))}
 			</ul>
-			{added && data && (
+			{added && (
 				<div className="settings-card event-secret" role="status">
-					<p className="sheet-note">{`${added.name} was added. Copy its secret now: it isn't shown again.`}</p>
-					<CopyRow label="URL" value={`${location.origin}${data.path}${added.id}`} />
-					<CopyRow label="Secret" value={added.secret} />
-					<p className="sheet-note">{EVENT_SIGNING_NOTE}</p>
+					<WebhookUrl added={added} />
 					<button type="button" className="ghost" onClick={() => setAdded(undefined)}>
 						Done
 					</button>
@@ -96,28 +81,24 @@ export function EventsSection({ open }: { open: boolean }) {
 			<details className="connector-add settings-card" ref={details}>
 				<summary>
 					<RowTile icon={PLUS_ICON} add />
-					Add an event source
+					New webhook
 				</summary>
-				<form className="connector-form" noValidate ref={form} onSubmit={add}>
-					<label>
-						Name
-						<input name="name" required maxLength={60} placeholder="Billing" autoComplete="off" />
-						<small>Who sends the events. Agents see this name with each one.</small>
-					</label>
-					<button type="submit" className="primary" disabled={busy}>
-						{busy ? "Adding…" : "Add"}
-					</button>
-				</form>
+				<WebhookName
+					onAdded={(made) => {
+						setAdded(made);
+						if (details.current) details.current.open = false;
+					}}
+				/>
 			</details>
 			{events.length > 0 && (
 				<details className="connector-tools event-log">
-					<summary>{`${events.length} recent ${events.length === 1 ? "event" : "events"}`}</summary>
+					<summary>{`Recently received (${events.length})`}</summary>
 					<ul className="connector-tool-list">
 						{events.map((event) => (
 							<li key={event.key} className="event-row">
 								<span className="setting-text">
 									<span>{eventTitle(event)}</span>
-									<small>{[ago(event.at), ...(event.deliveries.length === 0 ? ["No agent has a trigger for it"] : event.deliveries.map(eventDeliveryLine))].join("\n")}</small>
+									<small>{[ago(event.at), ...(event.deliveries.length === 0 ? ["No agent is set to wake on it"] : event.deliveries.map(eventDeliveryLine))].join("\n")}</small>
 								</span>
 							</li>
 						))}

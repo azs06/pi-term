@@ -194,7 +194,7 @@ export function AgentPage() {
 				}}
 			>
 				{tabs}
-				{sheet && (!settings ? <NewAgentForm sheet={sheet} foot={!wide} onCancel={leave} /> : main ? <MainForm sheet={sheet} /> : tab === "configure" ? <ConfigureTab sheet={sheet} /> : <ProfileTab sheet={sheet} onOpenConfigure={(sectionId) => pick("configure", sectionId)} />)}
+				{sheet && (!settings ? <NewAgentForm sheet={sheet} foot={!wide} onCancel={leave} /> : main ? <MainForm sheet={sheet} /> : tab === "configure" ? <ConfigureTab key={sheet.key} sheet={sheet} /> : <ProfileTab sheet={sheet} onOpenConfigure={(sectionId) => pick("configure", sectionId)} />)}
 				{sheet && settings && <SaveBar sheet={sheet} />}
 			</form>
 		</section>

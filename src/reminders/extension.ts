@@ -11,7 +11,7 @@ import { MAX_REMINDER_CHARS, parseLocal, type Reminders } from "./reminders.ts";
 
 const Parameters = Type.Object({
 	action: Type.Union([Type.Literal("set"), Type.Literal("list"), Type.Literal("cancel")], { description: "set a reminder, list pending ones, or cancel the one with id" }),
-	text: Type.Optional(Type.String({ description: "set: what to remind the user of, written to them", maxLength: MAX_REMINDER_CHARS })),
+	text: Type.Optional(Type.String({ description: `set: what to remind the user of, written to them, at most ${MAX_REMINDER_CHARS} characters` })),
 	at: Type.Optional(Type.String({ description: 'set: local date and 24-hour time, "YYYY-MM-DD HH:MM"' })),
 	in_minutes: Type.Optional(Type.Integer({ minimum: 1, description: "set: in this many minutes from now (instead of at)" })),
 	id: Type.Optional(Type.String({ description: "cancel: the reminder's id (from list)" })),

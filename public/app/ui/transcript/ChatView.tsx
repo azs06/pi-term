@@ -12,7 +12,7 @@ import { ErrorCard } from "../common/ErrorCard.tsx";
 import { Avatar, BrandMark, pictureTile, StatusDot } from "../common/Icon.tsx";
 import { logPressHandlers } from "./MessageMenu.tsx";
 import { lastReplyId } from "./actions.ts";
-import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, type RunState, runState, turnTraces, waitingOnYou } from "./live.ts";
+import { emptyTitle, faceExpression, mainWaiting, RUN_TONE, RUN_WORDS, STAGE_WORDS, type RunState, runState, turnTraces, waitingOnYou } from "./live.ts";
 import { cardRuns, reportMask, RUN_MIN } from "./cards.ts";
 import { Row } from "./Rows.tsx";
 import { EARLIER_ROWS, landedAnchor, TAIL_LIMIT, tailOf } from "./tail.ts";
@@ -197,6 +197,7 @@ export function ChatSyncing() {
 function Working() {
 	const run = useRun();
 	const compacting = useConv((c) => c.compacting);
+	const stage = useConv((c) => c.machine?.stage);
 	const writing = useLiveConv((c) => {
 		const last = c.items.get(c.ids.at(-1) ?? "");
 		return last?.kind === "assistant" && last.live;
@@ -205,7 +206,7 @@ function Working() {
 	return (
 		<li className="item working">
 			<StatusDot tone={RUN_TONE.working} />
-			<span className="live-label">{compacting ? "Compacting older context" : writing ? "Writing" : RUN_WORDS.working}</span>
+			<span className="live-label">{compacting ? "Compacting older context" : writing ? "Writing" : stage ? STAGE_WORDS[stage] : RUN_WORDS.working}</span>
 		</li>
 	);
 }

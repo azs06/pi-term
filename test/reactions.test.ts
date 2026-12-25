@@ -122,8 +122,11 @@ it("lets the agent react by memory id only to a message the user sent", async ()
 	await client.next(appended(REACTION_KIND));
 	client.send({ type: "submit", text: "thanks" });
 	await client.next((m) => hasEvent("run_end")(m) && client.received.filter(hasEvent("run_end")).length === 2);
-	const results = state().entries.filter((e: EntryRecord) => e.kind === "pi.tool-result").map((e: EntryRecord) => e.model?.[0] as { isError?: boolean });
-	expect(results.map((r: { isError?: boolean }) => r.isError ?? false)).toEqual([true, false]);
+	// By call: the two run at once, and whichever settles first is stored first.
+	const messages = state().entries.flatMap((e: EntryRecord) => e.model ?? []) as { role: string; content: { type: string; id: string; arguments: { id?: number } }[]; toolCallId?: string; isError?: boolean }[];
+	const reacted = (id: number) => messages.flatMap((m) => (m.role === "assistant" ? m.content : [])).find((block) => block.type === "toolCall" && block.arguments.id === id)?.id;
+	const failed = (id: number) => messages.find((m) => m.role === "toolResult" && m.toolCallId === reacted(id))?.isError;
+	expect([failed(2), failed(0)]).toEqual([true, false]);
 	expect((transcript(state()) as Item[]).find((item) => item.kind === "user")?.reactions).toEqual([{ emoji: "✅", user: false, agent: true }]);
 });
 

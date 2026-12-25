@@ -85,7 +85,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 
-	/* Fixed sets of two to four choices. One moving background, with the buttons and focus rings stationary. */
+	/* Fixed sets of two to five choices (test/node/segmented.test.ts holds Settings to what is placed here). One moving background, with the buttons and focus rings stationary. */
 	@media (forced-colors: none) {
 		:is(.settings-sections, .agent-tabs, .usage-toolbar > .artifact-filter) {
 			display: inline-grid;
@@ -119,6 +119,9 @@
 		}
 		.settings-sections:has(> button:nth-child(4)[aria-current="page"])::before {
 			transform: translateX(calc(300% + 3 * var(--space-0-5)));
+		}
+		.settings-sections:has(> button:nth-child(5)[aria-current="page"])::before {
+			transform: translateX(calc(400% + 4 * var(--space-0-5)));
 		}
 	}
 }

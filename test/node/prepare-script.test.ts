@@ -74,6 +74,21 @@ describe("prepareScript with real git and runner insteadOf env", () => {
 		expect(wrong.out).not.toContain("127.0.0.1");
 	});
 
+	it("fetches only into a checkout that was there already: a clone made now has every branch", async () => {
+		const proxied = insteadOfEnv(`file://${join(root, "github-root")}/`);
+		const dir = join(root, "stages/me/source/2-pi-fix");
+		const script = prepareScript({ repo: "me/source", branch: "pi/fix", base: "main" }, dir, false);
+		const stages = (out: string) => out.split("\n").filter((line) => line.startsWith("pi-term-stage "));
+		const first = await runScript(script, root, proxied);
+		expect(first.code).toBe(0);
+		expect(stages(first.out)).toEqual(["pi-term-stage clone", "pi-term-stage branch"]);
+		// On the pushed branch, tracking it, with no fetch after the clone.
+		expect((await run("git", ["rev-parse", "--abbrev-ref", "@{upstream}"], { cwd: dir, env: gitEnv() })).stdout.trim()).toBe("origin/pi/fix");
+		const again = await runScript(script, root, proxied);
+		expect(again.code).toBe(0);
+		expect(stages(again.out)).toEqual(["pi-term-stage fetch", "pi-term-stage branch"]);
+	});
+
 	it("initializes an empty pre-created direct folder without writing to its parent, and refuses dirty branch switches", async () => {
 		const fileInsteadOf = insteadOfEnv(`file://${join(root, "github-root")}/`);
 		const lockedParent = join(root, "locked-parent");

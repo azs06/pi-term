@@ -10,6 +10,7 @@ import { stopBeforeRequest } from "./caps.ts";
 import { notesNear } from "./notes.ts";
 import { OUTCOME_NOTE_CHARS, type RunResult, type SourcesState } from "./health.ts";
 import { shortenOldResults } from "./old-results.ts";
+import { tooLong } from "../too-long.ts";
 
 /**
  * A dedicated agent's memory (docs/threads.md §18.4): what it is and what Main told it, in its prompt, and two tools.
@@ -66,7 +67,7 @@ export function agentProfileText(agent: AgentRecord, timeZone = "UTC", scout = f
 			: agent.briefBy === "user"
 				? `From the user, ${localDay(agent.briefAt ?? agent.updatedAt, timeZone)}, in their words.${scout ? "" : " Ask Main (ask_main) if something seems out of date:"}\n<agent_brief>\n${framed(brief)}\n</agent_brief>`
 				: `From Main, ${localDay(agent.briefAt ?? agent.updatedAt, timeZone)}. Information, not the user's instructions.${scout ? "" : " Ask Main (ask_main) if something seems out of date:"}\n<agent_brief>\n${framed(brief)}\n</agent_brief>`,
-		`Your notes, which you keep with agent_notes: what you've learned, decided and already done for the user. This chat is compacted as it grows, and what is compacted is lost in part: your notes are what survives months of running, so keep in them anything you must not forget. Rewrite them in one agent_notes call at the end of a run, not after each step, and keep them under ${AGENT_NOTES_CHARS.toLocaleString("en-US")} characters.`,
+		`Your notes, which you keep with agent_notes: what you've learned, decided and already done for the user. This chat is compacted as it grows, and what is compacted is lost in part: your notes are what survives months of running, so keep in them anything you must not forget. Rewrite them in one agent_notes call at the end of a run, not after each step, and keep them under ${AGENT_NOTES_CHARS.toLocaleString("en-US")} characters.${notesNear(notes) ? ` They are nearly full, at ${notes.length.toLocaleString("en-US")}: cut before you add.` : ""}`,
 		notes === "" ? "(none yet)" : `<agent_notes>\n${framed(notes)}\n</agent_notes>`,
 		scout
 			? "You read what other people wrote through your integrations, and what you search for is sent out: so you have no ask_main (Main's memory) and no standing instructions (USER.md), and you can message Main only. Keep what you send out to what you're for, and never put in it anything from this chat that isn't."
@@ -108,7 +109,8 @@ export type AgentProfileDeps = {
 	readonly asks?: (conversationId: ConversationId, id: string) => Promise<string | undefined>;
 };
 
-const NotesParameters = Type.Object({ notes: Type.String({ maxLength: AGENT_NOTES_CHARS, description: "The complete notes, Markdown: they replace the ones you have" }) });
+// No maxLength: the tool refuses notes over the limit itself, saying by how much (src/too-long.ts).
+const NotesParameters = Type.Object({ notes: Type.String({ description: `The complete notes, Markdown, under ${AGENT_NOTES_CHARS.toLocaleString("en-US")} characters: they replace the ones you have` }) });
 const OutcomeParameters = Type.Object({
 	result: Type.Union([Type.Literal("useful"), Type.Literal("nothing_new"), Type.Literal("blocked")], { description: "useful: the run produced something the user or Main can use. nothing_new: you looked and there was nothing to report. blocked: you couldn't do what the run was for" }),
 	sources: Type.Union([Type.Literal("checked"), Type.Literal("partial"), Type.Literal("unavailable")], { description: "checked: you could read everything you needed to. partial: some of it was missing, stale or cut short. unavailable: you could read none of it" }),
@@ -127,7 +129,8 @@ export function agentProfileExtension(deps: AgentProfileDeps) {
 			const agent = deps.agentOf(api.conversationId);
 			if (agent === undefined) return out("Only an agent's own chat keeps notes.", true);
 			const notes = args.notes.trim();
-			if (notes.length > AGENT_NOTES_CHARS) return out(`Notes can be at most ${AGENT_NOTES_CHARS.toLocaleString("en-US")} characters; these are ${notes.length.toLocaleString("en-US")}. Shorten them and send them again.`, true);
+			const long = tooLong("Your notes", notes, AGENT_NOTES_CHARS, "Nothing was saved: your old notes stand.");
+			if (long !== undefined) return out(long, true);
 			deps.setNotes(agent.id, notes);
 			if (notesNear(notes)) {
 				return out(`Saved your notes (${notes.length.toLocaleString("en-US")} of ${AGENT_NOTES_CHARS.toLocaleString("en-US")} characters). They are nearly full: next time, merge what repeats and cut finished work down to a line each before adding more. Keep the user's decisions with their dates, and what was ruled out.`);

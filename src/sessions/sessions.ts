@@ -296,7 +296,9 @@ export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "b
 		: undefined;
 	return [
 		`dir=${quote(dir)}; branch=${quote(record.branch)}`,
+		`fresh=`,
 		`if [ ! -e "$dir/.git" ]; then`,
+		`  echo "${STAGE}clone"`,
 		`  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo "refusing to clone inside an existing git repository ($(pwd)): grant a folder outside git repos (e.g. ~/pi-term-sessions)"; exit 3; fi`,
 		`  if [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then echo "checkout path already exists and is not a git repo: $dir"; exit 3; fi`,
 		`  if [ -d "$dir" ]; then`,
@@ -307,11 +309,14 @@ export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "b
 		`    git clone --quiet --filter=blob:none ${quote(url)} "$tmp" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
 		`    mv "$tmp" "$dir" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
 		`  fi`,
+		`  fresh=1`,
 		`fi`,
 		`cd "$dir" || exit 3`,
 		originNorm,
 		`[ "$origin" = ${quote(expectedOrigin)} ] || { echo "existing checkout at $dir has a different or missing origin remote (expected ${url})"; exit 3; }`,
-		`git fetch --quiet origin 2>&1 | tail -1`,
+		// A clone made just now has every branch already.
+		`[ -n "$fresh" ] || { echo "${STAGE}fetch"; git fetch --quiet origin 2>&1 | tail -1; }`,
+		`echo "${STAGE}branch"`,
 		...(dirtyGuard ? [dirtyGuard] : []),
 		`if [ "$(git rev-parse --abbrev-ref HEAD)" = "$branch" ]; then :`,
 		`elif git show-ref --verify --quiet "refs/heads/$branch"; then git checkout --quiet "$branch"`,
@@ -322,6 +327,25 @@ export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "b
 		`set -- $counts; echo "ready $branch $(git rev-parse --short HEAD) \${2:--} \${1:--} $(git status --porcelain | wc -l | tr -d ' ')"`,
 	].join("\n");
 }
+
+/** Before each stage of the script's output, for its timing (src/cloud/timing.ts). */
+const STAGE = "pi-term-stage ";
+
+/** Hears a checkout script's output as it comes, in whatever pieces: `on` is called with each stage as it begins. */
+export function stageReader(on: (stage: "clone" | "fetch" | "branch") => void): (text: string) => void {
+	let rest = "";
+	return (text) => {
+		const lines = (rest + text).split("\n");
+		rest = lines.pop() ?? "";
+		for (const line of lines) {
+			const stage = line.startsWith(STAGE) ? line.slice(STAGE.length) : undefined;
+			if (stage === "clone" || stage === "fetch" || stage === "branch") on(stage);
+		}
+	};
+}
+
+/** The script's output without its stage lines: what git and the script had to say. */
+export const withoutStages = (out: string) => out.split("\n").filter((line) => !line.startsWith(STAGE)).join("\n");
 
 export function readyText(out: string): string | undefined {
 	const line = out.trim().split("\n").reverse().find((each) => each.startsWith("ready "));

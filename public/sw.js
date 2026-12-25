@@ -103,8 +103,9 @@ self.addEventListener("push", (event) => {
 		self.registration.showNotification(message.title || "PiTerm", {
 			body: message.body || "",
 			tag: message.tag,
-			icon: "/icon.svg",
-			badge: "/icon.svg",
+			icon: "/icon-192.png",
+			// Android's status bar draws this from its alpha alone: an opaque icon there is a white square.
+			badge: "/badge-96.png",
 			data: { url: message.url || "/" },
 		}),
 	);

@@ -1,7 +1,7 @@
 import { defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { type GateDeps, isPluginGate, type PluginGate, WatchPlugin } from "./gate.ts";
-import { type JobDraft, type Jobs, MAX_JOBS } from "./jobs.ts";
+import { JOB_PROMPT_CHARS, type JobDraft, type Jobs, MAX_JOBS } from "./jobs.ts";
 import { describeSchedule, MIN_GATED_MINUTES, MIN_UNGATED_MINUTES, type Schedule } from "./schedule.ts";
 
 /**
@@ -16,7 +16,7 @@ const ScheduleParameters = Type.Object({
 	id: Type.Optional(Type.String({ description: "The job's id (from list); with propose, the job to change" })),
 	title: Type.Optional(Type.String({ description: "propose: a short name", maxLength: 80 })),
 	prompt: Type.Optional(
-		Type.String({ description: "propose: what to do each run, written as instructions to yourself with everything needed (the run won't see this chat)", maxLength: 4000 }),
+		Type.String({ description: `propose: what to do each run, written as instructions to yourself with everything needed (the run won't see this chat), at most ${JOB_PROMPT_CHARS} characters` }),
 	),
 	every_minutes: Type.Optional(Type.Integer({ description: `propose: run every N minutes (at least ${MIN_GATED_MINUTES} with a watch, ${MIN_UNGATED_MINUTES} without)` })),
 	daily_at: Type.Optional(Type.String({ description: 'propose: run daily at this 24-hour local time, e.g. "08:30" (instead of every_minutes)' })),

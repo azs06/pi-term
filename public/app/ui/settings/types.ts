@@ -1,3 +1,4 @@
+import type { CloudTimingView } from "./cloudTiming.ts";
 import { queryOptions } from "@tanstack/react-query";
 import { api, qk } from "../../store/queries.ts";
 
@@ -196,7 +197,9 @@ export const deploysQuery = (open: boolean) =>
 export type EventSourceView = { id: string; name: string; createdAt: number; lastAt?: number; builtIn?: boolean };
 export type EventDelivery = { agentId: string; agentName: string; status: string; reason?: string; tries: number; updatedAt: number };
 export type EventRecord = { key: string; source: string; sourceName: string; id: string; type: string; subject?: string; text: string; url?: string; at: number; expiresAt: number; deliveries: EventDelivery[] };
-export type EventsAnswer = { sources: EventSourceView[]; events: EventRecord[]; path: string; added?: { id: string; name: string; secret: string } };
+export type EventsAnswer = { sources: EventSourceView[]; events: EventRecord[]; path: string; added?: Omit<AddedWebhook, "path"> };
+/** A webhook as it is made, or given another URL: what its URL ends in, and as it is made the secret for one that signs. `path`: what its URL starts with. */
+export type AddedWebhook = { id: string; name: string; secret?: string; urlKey: string; path: string };
 export type AgentTrigger = { source: string; type: string; note: string };
 /** `types`: what each source has sent lately, by its id. `events`: the last ones that were for this agent. */
 export type TriggersAnswer = { triggers: AgentTrigger[]; sources: EventSourceView[]; types?: Record<string, string[]>; events?: EventRecord[] };
@@ -207,10 +210,13 @@ export const pluginsQuery = (open: boolean) => queryOptions({ queryKey: qk.plugi
 export const grantsQuery = (open: boolean) =>
 	queryOptions({ queryKey: qk.approvalGrants, queryFn: () => api<{ grants?: Grant[] }>("/approval-grants").catch(() => ({}) as { grants?: Grant[] }), enabled: open });
 export const branchRulesQuery = (open: boolean) => queryOptions({ queryKey: qk.branchRules, queryFn: () => api<BranchRules>("/branch-rules"), enabled: open });
-/** GET /cloud-usage: no cloud machine, or this month's awake time and estimated cost (src/cloud/awake.ts CloudUsage). */
+/**
+ * GET /cloud-usage: no cloud machine, or this month's awake time and estimated cost (src/cloud/awake.ts CloudUsage), and
+ * how long its last starts took, newest first (none from a server before they were kept).
+ */
 export type CloudUsageAnswer =
 	| { configured: false }
-	| { configured: true; month: string; timeZone: string; since: number; partial: boolean; awake: boolean; awakeMs: number; floorUsd: number; atMostUsd: number };
+	| { configured: true; month: string; timeZone: string; since: number; partial: boolean; awake: boolean; awakeMs: number; floorUsd: number; atMostUsd: number; timings?: CloudTimingView[] };
 
 // Asked again each minute while the machine is awake, as its time runs on.
 export const cloudUsageQuery = (open: boolean) =>

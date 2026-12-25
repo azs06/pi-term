@@ -420,7 +420,7 @@ export async function askBrief(key: number, id: string): Promise<void> {
 /** A kept version of an agent's notes, and a tidy waiting for an answer (src/agents/notes.ts). */
 export type NotesVersion = { at: number; by: "agent" | "user" | "tidy" | "restore"; notes: string };
 export type NotesTidy = { at: number; before: string; notes: string; conflicts: string[]; restoredLinks: string[] };
-export type NotesUpkeep = { agent: Agent; near: boolean; history: NotesVersion[]; tidy: NotesTidy | null };
+export type NotesUpkeep = { agent: Agent; near: boolean; history: NotesVersion[]; tidy: NotesTidy | null; /** How long a tidy has been under way (ms). */ tidying?: number | null; /** Why the last tidy left nothing to review. */ tidyError?: string | null };
 
 export const notesUpkeepPath = (id: string, rest = "") => `/agents/${encodeURIComponent(id)}/notes${rest}`;
 
@@ -437,6 +437,18 @@ export async function notesUpkeep(key: number, id: string, rest: string, method:
 }
 
 /** Revoke one of an agent's standing grants, then read them again (a failure of either is the caller's to show). */
+/** What may be always allowed besides what is: read as "Add" opens, since it follows the tools it has saved. */
+export type GrantOptions = { options: { key: string; label: string }[]; comments: boolean };
+export async function grantOptions(id: string): Promise<GrantOptions> {
+	const { options = [], comments = false } = await api<Partial<GrantOptions>>(agentGrantsPath(id));
+	return { options, comments };
+}
+
+export async function addGrant(id: string, kind: string): Promise<void> {
+	const { grants = [] } = await api<{ grants?: Grant[] }>(agentGrantsPath(id), { method: "PUT", body: JSON.stringify({ kind }) });
+	queryClient.setQueryData(grantsKey(id), grants);
+}
+
 export async function revokeGrant(id: string, kind: string): Promise<void> {
 	await api(agentGrantsPath(id, kind), { method: "DELETE" });
 	await queryClient.fetchQuery({ ...grantsQuery(id), staleTime: 0 });
