@@ -244,7 +244,8 @@ export class Tickers {
 	private checkInput(input: TickerInput): void {
 		if (input.title !== undefined && oneLine(input.title, TITLE_CHARS + 1) === "") throw new Error("the title is empty");
 		if (input.urls !== undefined && (input.urls.length === 0 || input.urls.length > MAX_URLS)) throw new Error(`give 1 to ${MAX_URLS} URLs`);
-		if (input.extract !== undefined && (input.extract.trim() === "" || input.extract.length > EXTRACT_CHARS)) throw new Error(`the extract script is empty or longer than ${EXTRACT_CHARS} characters`);
+		if (input.extract !== undefined && input.extract.trim() === "") throw new Error("the extract script is empty");
+		if (input.extract !== undefined && input.extract.length > EXTRACT_CHARS) throw new Error(`the extract script is at most ${EXTRACT_CHARS} characters and this is ${input.extract.length}: cut at least ${input.extract.length - EXTRACT_CHARS}`);
 		if (input.intervalSec !== undefined && !(Number.isInteger(input.intervalSec) && input.intervalSec >= MIN_INTERVAL_SEC && input.intervalSec <= MAX_INTERVAL_SEC)) {
 			throw new Error(`the interval is ${MIN_INTERVAL_SEC} to ${MAX_INTERVAL_SEC} seconds`);
 		}

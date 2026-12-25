@@ -19,6 +19,23 @@ it("the web app builds", async () => {
 		await access(join(outdir, script ?? ""));
 		await access(join(outdir, style ?? ""));
 		for (const [, preload] of page.matchAll(/<link rel="modulepreload" href="\/([^"]+)"/g)) await access(join(outdir, preload ?? ""));
+		// Every icon the page, the manifest and the service worker name is there: a missing one fails silently on a phone.
+		const manifest = JSON.parse(await readFile(join(outdir, "manifest.webmanifest"), "utf8")) as { icons: { src: string; sizes: string; purpose: string }[] };
+		const linked = [...page.matchAll(/<link rel="(?:apple-touch-)?icon"[^>]*href="\/([^"]+)"/g)].map((match) => match[1] ?? "");
+		const shown = [...(await readFile(join(outdir, "sw.js"), "utf8")).matchAll(/\b(?:icon|badge): "\/([^"]+)"/g)].map((match) => match[1] ?? "");
+		expect(linked).toEqual(["icon.svg", "apple-touch-icon.png"]);
+		expect(shown).toEqual(["icon-192.png", "badge-96.png"]);
+		for (const file of [...linked, ...shown]) await access(join(outdir, file));
+		// PNGs only, each the size it says: Android's Chrome takes an SVG of size "any" over a PNG not exactly its size.
+		expect(manifest.icons.map(({ sizes, purpose }) => `${sizes} ${purpose}`)).toEqual(["192x192 any", "512x512 any", "512x512 maskable"]);
+		for (const { src, sizes } of manifest.icons) {
+			const png = await readFile(join(outdir, src));
+			expect(png.subarray(1, 4).toString("latin1"), src).toBe("PNG");
+			expect(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, src).toBe(sizes);
+		}
+		// Colour type 6 is RGBA, 2 is RGB: the badge is drawn from its alpha, and iOS paints a transparent icon black.
+		expect((await readFile(join(outdir, "badge-96.png")))[25]).toBe(6);
+		expect((await readFile(join(outdir, "apple-touch-icon.png")))[25]).toBe(2);
 		// The page's policy runs scripts only from /app/ (src/app-shell.ts): every script and preload it names is there.
 		const loaded = [...page.matchAll(/<(?:script|link rel="modulepreload")\s[^>]*?\b(?:src|href)="([^"]+)"/g)].map((match) => match[1]);
 		expect(loaded.length).toBeGreaterThan(1);

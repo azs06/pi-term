@@ -38,6 +38,12 @@ it("leaves other files without a policy, and caches only the bundle's hashed fil
 	expect(icon.status).toBe(200);
 	expect(icon.headers.get("content-security-policy")).toBeNull();
 	expect(icon.headers.get("cache-control")).not.toContain("immutable");
+	for (const path of ["/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/badge-96.png"]) {
+		const png = await exports.default.fetch(`https://pi.example.com${path}`);
+		expect(png.status, path).toBe(200);
+		expect(png.headers.get("content-type"), path).toBe("image/png");
+		expect(png.headers.get("cache-control"), path).not.toContain("immutable");
+	}
 
 	const js = (path: string, status = 200) => shellResponse(new Response("x", { status, headers: { "content-type": "text/javascript" } }), new URL(`https://pi.example.com${path}`));
 	for (const path of ["/app/main-4K7JJKFR.js", "/app/chunks/chunk-URSRX2QO.js", "/app/chunks/abap-C7APACNP.js.map", "/app/style-2COCM3TE.css"]) {

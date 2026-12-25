@@ -57,6 +57,20 @@ it("hands a task to a helper on the small model and returns only its answer", as
 	expect(context).toContain("It's Paris.");
 });
 
+it("starts no helper on a task over the limit, and says how much to cut", async () => {
+	let result: Message | undefined;
+	main.setResponses([
+		fauxAssistantMessage([fauxToolCall("helper", { task: "t".repeat(8_200) })], { stopReason: "toolUse" }),
+		(context) => {
+			result = (context.messages as unknown as Message[]).findLast((m) => m.role === "toolResult");
+			return fauxAssistantMessage("Shorter, then.");
+		},
+	]);
+	await ask(agent("helper-long-task"), "look into it all");
+	expect(result?.isError).toBe(true);
+	expect(textOf(result)).toContain("at most 8,000 characters; this is 8,200. No helper was started. Cut at least 200 characters");
+});
+
 it("runs helpers called in one turn at once", async () => {
 	let running = 0;
 	let most = 0;

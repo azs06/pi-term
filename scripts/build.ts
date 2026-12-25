@@ -3,7 +3,7 @@
  * (public/app/main.tsx, React) is bundled with its npm libraries; the large parts a load rarely shows first
  * (public/app/ui/later.ts), the diff renderer and the file trees split off and loaded on first use or when idle; the
  * stylesheet is bundled. Both are named by their content's hash, written into dist/index.html, so a browser can keep
- * them; the service worker, icon and manifest are copied as they are, at the same paths. The page's inline script must
+ * them; the service worker, icons and manifest are copied as they are, at the same paths. The page's inline script must
  * be one the Worker's Content-Security-Policy allows by its hash (src/app-shell.ts), or the build stops.
  *
  * The app before React was one imperative file, public/app/app.js, with its markup in public/index.html; it is gone
@@ -20,7 +20,8 @@ import { SHELL_SCRIPT_HASHES } from "../src/app-shell.ts";
 import { staleReason } from "./runner-image.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url).href);
-const COPIED = ["sw.js", "icon.svg", "manifest.webmanifest"];
+/** The PNG icons are drawn from their SVG sources by hand (scripts/icons.ts) and committed. */
+const COPIED = ["sw.js", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png", "badge-96.png"];
 /** The source page's references, each replaced with its built file's hashed path. */
 const ENTRIES = { "public/app/main.tsx": 'src="/app/main.js"', "public/app/style.css": 'href="/app/style.css"' };
 

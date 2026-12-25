@@ -16,7 +16,7 @@ const Parameters = Type.Object({
 	id: Type.Optional(Type.String({ description: "update, stop: the ticker's id" })),
 	title: Type.Optional(Type.String({ description: 'start: the card\'s title, a few words ("BAN v IND, 2nd ODI")' })),
 	urls: Type.Optional(Type.Array(Type.String(), { description: `start: the URLs the script fetches (1 to ${MAX_URLS}); their hosts are the only ones it may reach`, minItems: 1, maxItems: MAX_URLS })),
-	extract: Type.Optional(Type.String({ description: "start: the extract script, the body of an async function returning the state", maxLength: EXTRACT_CHARS })),
+	extract: Type.Optional(Type.String({ description: `start: the extract script, the body of an async function returning the state, at most ${EXTRACT_CHARS} characters` })),
 	interval_sec: Type.Optional(Type.Integer({ description: `Seconds between polls, ${MIN_INTERVAL_SEC} to ${MAX_INTERVAL_SEC} (default ${DEFAULT_INTERVAL_SEC})`, minimum: MIN_INTERVAL_SEC, maximum: MAX_INTERVAL_SEC })),
 	until: Type.Optional(Type.String({ description: 'When to stop polling at the latest, local "YYYY-MM-DD HH:MM" (it stops on its own when the state says done)' })),
 	notify: Type.Optional(Type.Boolean({ description: "Push big events and the final result to the user's phone; only when they asked to be told" })),

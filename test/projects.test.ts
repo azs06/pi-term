@@ -295,6 +295,12 @@ describe("projects: the main chat", () => {
 		expect((await submit(stub, "note it again")).status).toBe("done");
 		expect(((await (await api(stub, "/projects")).json()) as { projects: View[] }).projects[0].notes).toBe("Return due in April.");
 
+		// Over the limit: refused, saying by how much, and never cut to fit.
+		const over = script([{ name: "project_notes", args: { notes: "x".repeat(8_050) } }]);
+		expect((await submit(stub, "note everything")).status).toBe("done");
+		expect(text(over.results[0])).toContain("at most 8,000 characters; this is 8,050. Nothing was saved: the old notes stand. Cut at least 50 characters");
+		expect(((await (await api(stub, "/projects")).json()) as { projects: View[] }).projects[0].notes).toBe("Return due in April.");
+
 		expect(await (await api(stub, `/projects/${project.id}/close`, { method: "POST" })).json()).toEqual({ open: null });
 		expect((await api(stub, `/projects/${project.id}/close`, { method: "POST" })).status).toBe(200); // closing twice is fine
 		const after = script([]);

@@ -149,6 +149,21 @@ describe("scheduled jobs", () => {
 		expect(jobs[0]).toMatchObject({ title: "Status page", createdBy: "agent", machine: "none", gate: { url: "https://status.example.com" } });
 	});
 
+	it("a prompt over the limit isn't proposed, and the refusal says how much to cut", async () => {
+		const stub = agent("jobs-long-prompt");
+		let result = "";
+		main.setResponses([
+			fauxAssistantMessage([fauxToolCall("schedule", { action: "propose", title: "Brief", prompt: "p".repeat(4_030), daily_at: "08:30" })], { stopReason: "toolUse" }),
+			(context) => {
+				result = JSON.stringify((context.messages as { role: string; content: unknown }[]).findLast((m) => m.role === "toolResult")?.content);
+				return fauxAssistantMessage("Shorter, then.");
+			},
+		]);
+		const asked = await call(stub, "/submit", { method: "POST", body: JSON.stringify({ text: "brief me every morning" }) });
+		await stub.fetch(`https://agent/wait?submission=${asked.body.submissionId}`);
+		expect(result).toContain("prompt must be 1-4000 characters and this is 4030: cut at least 30");
+	});
+
 	it("a plain \"approve\" confirms the one waiting proposal, and a proposal can be dismissed", async () => {
 		const stub = agent("jobs-approve");
 		const propose = (title: string) => fauxAssistantMessage([fauxToolCall("schedule", { action: "propose", title, prompt: "Tell me.", every_minutes: 15, watch_url: "https://status.example.com" })], { stopReason: "toolUse" });
