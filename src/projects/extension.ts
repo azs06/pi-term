@@ -81,7 +81,7 @@ function listingText(listing: Listing, budget: number): string {
 
 /** The section's text for the open project (without its <project> tag), at most SECTION_BYTES. */
 /**
- * `session`: the opening lines of a coding session's section (src/sessions/sessions.ts), in place of the open project's
+ * `session`: the opening lines of a coding session's section (src/sessions/sessions.ts) or a project's chat's, in place of the open project's
  * (where its code is, which branch): its instructions, notes and the repo's context follow as for an open project.
  */
 export function projectSectionText(project: Project, listing: Listing | undefined, hasCloud: boolean, session?: string): string {
@@ -160,7 +160,7 @@ export type ProjectsExtensionDeps = {
 	sync: (context: Context) => Promise<string>;
 	/** After a write: put the file on the cloud machine too, when it has the folder. Throws when that fails. */
 	pushDown: (path: string, context: Context) => Promise<void>;
-	/** A coding session's project and the opening lines of its section; none for any other conversation. */
+	/** A coding session's project, or a project's chat's (./chats.ts), and the opening lines of its section; none for any other conversation. */
 	session?: (conversationId: ConversationId) => { readonly project: Project; readonly header: string } | undefined;
 };
 
@@ -199,14 +199,14 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 	const projectNotes = defineTool({
 		name: "project_notes",
 		description:
-			"Replace your notes on the project (the open one, or this coding session's; shown to you every turn): decisions, what each file is, where the work stands, how to build and test. Send the whole notes each time, under 8,000 characters. The main chat or a coding session only; the main chat names another project (project) only when PiTerm asked it to update that project's notes.",
+			"Replace your notes on the project (the open one, or the one this chat is about; shown to you every turn): decisions, what each file is, where the work stands, how to build and test. Send the whole notes each time, under 8,000 characters. The main chat, a project's chat or a coding session only; the main chat names another project (project) only when PiTerm asked it to update that project's notes.",
 		parameters: NotesParameters,
 		// A replacement: running it twice leaves the same notes.
 		replay: "safe",
 		async execute(args, api) {
 			const projects = deps.projects();
 			const main = api.conversationId === ROOT_CONVERSATION_ID;
-			if (!main && args.project !== undefined && args.project !== deps.session?.(api.conversationId)?.project.id) return out("A coding session keeps its own project's notes only: leave project out.", true);
+			if (!main && args.project !== undefined && args.project !== deps.session?.(api.conversationId)?.project.id) return out("This chat keeps its own project's notes only: leave project out.", true);
 			// Main, asked to update a project's notes (the user's Ask Main on its page), names it: it needn't be the open one.
 			const other = main && args.project !== undefined && args.project !== projects.openId() ? args.project : undefined;
 			const named = other === undefined ? undefined : projects.get(other);

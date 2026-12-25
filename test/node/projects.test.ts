@@ -214,6 +214,8 @@ describe("project icons and colours", () => {
 			remove: (id: string) => store.remove(id),
 			sessions: async () => [],
 			startSession: async () => ({}),
+			chats: () => [],
+			ask: async () => ({}),
 			askNotes: async (project: Project) => project,
 		};
 		const call = (path: string, method: string, body?: unknown) =>

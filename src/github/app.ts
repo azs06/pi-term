@@ -71,11 +71,13 @@ export function appAccounts(value: string | undefined): { accounts?: Account[]; 
 const BY_ID = /^\/repositories\/\d+(?:[/?#]|$)/;
 
 /**
- * The account a GitHub API path is about (`/repos/<owner>/…`, `/orgs/<org>/…`, `/users/<login>/…`), lowercase;
- * undefined for any other path. A redirect's path (a renamed repo's is `/repositories/<id>`) names none: whoever
+ * The account a GitHub API path is about (`/repos/<owner>/…`, `/orgs/<org>/…`, `/users/<login>/…`, or a search's
+ * `repo:`, `org:` or `user:`, the first named), lowercase; undefined for any other path. A redirect's path (a renamed repo's is `/repositories/<id>`) names none: whoever
  * follows one passes the account of the path it started from.
  */
 export function accountOf(path: string): string | undefined {
+	const query = /^\/search\/[a-z]+\?([^#]*)/.exec(path)?.[1];
+	if (query !== undefined) return /(?:^|\s)(?:repo|org|user):([A-Za-z0-9_-]+)/.exec(new URLSearchParams(query).get("q") ?? "")?.[1]?.toLowerCase();
 	return path.match(/^\/(?:repos|orgs|users)\/([^/?#]+)/)?.[1]?.toLowerCase();
 }
 
