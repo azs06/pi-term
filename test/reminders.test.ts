@@ -150,6 +150,20 @@ describe("reminders in the agent", () => {
 		const [reminder] = (await call(stub, "/reminders")).body.reminders;
 		expect(reminder.text).toBe("Take the laundry out");
 		expect(Math.abs(reminder.at - (Date.now() + 45 * 60_000))).toBeLessThan(60_000);
+
+		// Too long: the refusal says by how much, and nothing is set.
+		let result = "";
+		main.setResponses([
+			fauxAssistantMessage([fauxToolCall("remind", { action: "set", text: "x".repeat(520), in_minutes: 45 })], { stopReason: "toolUse" }),
+			(context) => {
+				result = JSON.stringify((context.messages as unknown as { role: string; content: unknown }[]).findLast((m) => m.role === "toolResult")?.content);
+				return fauxAssistantMessage("Shorter, then.");
+			},
+		]);
+		const long = await call(stub, "/submit", { method: "POST", body: JSON.stringify({ text: "and remind me of all this" }) });
+		await stub.fetch(`https://agent/wait?submission=${long.body.submissionId}`);
+		expect(result).toContain("a reminder is at most 500 characters and this is 520, so it was not set: cut at least 20.");
+		expect((await call(stub, "/reminders")).body.reminders).toHaveLength(1);
 	});
 });
 

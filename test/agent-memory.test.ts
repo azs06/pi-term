@@ -194,9 +194,11 @@ describe("agent_notes", () => {
 		await ask(stub, made.conversationId, "hello");
 		expect(profile).toContain(`<agent_notes>\n${notes}\n</agent_notes>`);
 
-		faux.setResponses([fauxAssistantMessage([fauxToolCall("agent_notes", { notes: "x".repeat(AGENT_NOTES_CHARS + 1) })], { stopReason: "toolUse" }), toolResult]);
+		faux.setResponses([fauxAssistantMessage([fauxToolCall("agent_notes", { notes: "x".repeat(AGENT_NOTES_CHARS + 312) })], { stopReason: "toolUse" }), toolResult]);
 		await ask(stub, made.conversationId, "write a lot");
-		expect(results.at(-1)).toMatch(/8,000|at most 8000|maxLength|must NOT have more/i);
+		// Told how long they are, how much to cut and that the old ones stand, without the whole text back.
+		expect(results.at(-1)).toContain("at most 8,000 characters; this is 8,312. Nothing was saved: your old notes stand. Cut at least 312 characters");
+		expect(results.at(-1)!.length).toBeLessThan(400);
 		expect((await record(stub, made.id)).notes).toBe(notes);
 		faux.setResponses([fauxAssistantMessage([fauxToolCall("agent_notes", { notes: "y".repeat(AGENT_NOTES_CHARS) })], { stopReason: "toolUse" }), toolResult]);
 		await ask(stub, made.conversationId, "write exactly enough");
@@ -264,6 +266,9 @@ describe("upkeep of an agent's notes", () => {
 		expect(results[0]).toContain("7,000 of 8,000 characters");
 		expect(results[0]).toContain("nearly full");
 		expect((await call(stub, `/agents/${made.id}/notes`)).body.near).toBe(true);
+		// And at its next run, when it starts from them.
+		const profile = await inside(stub, (instance) => agentProfileText(instance.agents.get(made.id)));
+		expect(profile).toContain("They are nearly full, at 7,000: cut before you add.");
 	});
 
 	it("tidies as a preview: nothing is replaced until it is applied, links are kept, and a tidy of older notes isn't applied", async () => {
@@ -529,7 +534,7 @@ describe("the brief from Main", () => {
 		await ask(stub, undefined, "brief it");
 		faux.setResponses([fauxAssistantMessage([fauxToolCall("agents", { action: "set_brief", agentId: "anobody", brief: "Hi." })], { stopReason: "toolUse" }), toolResult]);
 		await ask(stub, undefined, "brief nobody");
-		expect(results[0]).toMatch(/4,000|at most 4000|maxLength|must NOT have more/i);
+		expect(results[0]).toContain("A brief can be at most 4,000 characters; this is 4,001. Nothing was saved or proposed. Cut at least 1 character ");
 		expect(results[1]).toContain("There is no agent anobody");
 		expect((await record(stub, made.id)).brief).toBe("");
 		const set: string[] = [];

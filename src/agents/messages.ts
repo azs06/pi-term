@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineExtension, defineTool, type Harness, LiveDoc, type SubmissionId } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
+import { tooLong } from "../too-long.ts";
 import type { AgentRecord } from "./agents.ts";
 
 /**
@@ -298,7 +299,8 @@ export function agentCommsExtension(deps: AgentCommsDeps) {
 		].join(" "),
 		parameters: Type.Object({
 			to: Type.String({ description: 'The agent\'s id (from list_agents), or "main"' }),
-			text: Type.String({ minLength: 1, maxLength: AGENT_MESSAGE_CHARS, description: "What to tell or ask it, self-contained" }),
+			// No maxLength, here or on tellMain: the tool refuses a long one itself, saying by how much (src/too-long.ts).
+			text: Type.String({ minLength: 1, description: `What to tell or ask it, self-contained, under ${AGENT_MESSAGE_CHARS.toLocaleString("en-US")} characters` }),
 			defer: Type.Optional(Type.Boolean({ description: DEFER_ARG })),
 		}),
 		// Keyed by the tool call: a rerun after a restart finds the message already sent.
@@ -308,6 +310,8 @@ export function agentCommsExtension(deps: AgentCommsDeps) {
 			if (self === undefined) return out("Only an agent's own chat sends messages to agents.", true);
 			const text = args.text.trim();
 			if (text === "") return out("message_agent needs text.", true);
+			const long = tooLong("A message", text, AGENT_MESSAGE_CHARS, "It was not sent.");
+			if (long !== undefined) return out(long, true);
 			try {
 				return out(await deps.send(self, api.conversationId, args.to.trim(), text, `${api.conversationId}:${api.callId}`, { defer: args.defer === true }));
 			} catch (error) {
@@ -324,7 +328,7 @@ export function agentCommsExtension(deps: AgentCommsDeps) {
 		].join(" "),
 		parameters: Type.Object({
 			push: Type.Optional(Type.Boolean({ description: "Notify the user of your answer when this run ends" })),
-			tellMain: Type.Optional(Type.String({ minLength: 1, maxLength: AGENT_MESSAGE_CHARS, description: "A message for Main, self-contained" })),
+			tellMain: Type.Optional(Type.String({ minLength: 1, description: `A message for Main, self-contained, under ${AGENT_MESSAGE_CHARS.toLocaleString("en-US")} characters` })),
 		}),
 		// The push is marked once whatever the reruns; the message is keyed by the tool call, as message_agent's is.
 		replay: "safe",
@@ -333,6 +337,8 @@ export function agentCommsExtension(deps: AgentCommsDeps) {
 			if (self === undefined) return out("Only an agent's own chat reports.", true);
 			const tellMain = args.tellMain?.trim() ?? "";
 			if (args.push !== true && tellMain === "") return out("Nothing to report: give push true, tellMain, or both.", true);
+			const long = tooLong("tellMain", tellMain, AGENT_MESSAGE_CHARS, "Nothing was sent, and no notification was set.");
+			if (long !== undefined) return out(long, true);
 			const said: string[] = [];
 			if (args.push === true) {
 				await deps.push(self, api.conversationId);

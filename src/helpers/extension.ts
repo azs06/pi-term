@@ -4,6 +4,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { Context } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { type ChatOf, deliverToOf, mainChatOnly } from "../conversations/deliver.ts";
+import { tooLong } from "../too-long.ts";
 
 /**
  * Helpers (subagents): the main agent hands a self-contained task to a helper, which works in its own conversation on a
@@ -19,8 +20,11 @@ import { type ChatOf, deliverToOf, mainChatOnly } from "../conversations/deliver
 export const HELPER_CAP_USD = 0.2;
 export const helperTiming = { runMs: 10 * 60_000 };
 
+/** The longest task a helper takes. Not the schema's maxLength: the tool refuses it, saying by how much (src/too-long.ts). */
+export const HELPER_TASK_CHARS = 8_000;
+
 const Parameters = Type.Object({
-	task: Type.String({ description: "The whole task, self-contained: the helper does not see this chat. Say what to return.", minLength: 1, maxLength: 8000 }),
+	task: Type.String({ description: `The whole task, self-contained: the helper does not see this chat. Say what to return. Under ${HELPER_TASK_CHARS.toLocaleString("en-US")} characters.`, minLength: 1 }),
 	machine: Type.Optional(Type.Boolean({ description: "true to give the helper files and shell on the user's machine; default false (web and GitHub only)" })),
 	background: Type.Optional(Type.Boolean({ description: "true to not wait: the helper works on its own and its answer comes into this chat as a message when done" })),
 	title: Type.Optional(Type.String({ description: "background: a short name for it, shown when it reports", maxLength: 80 })),
@@ -147,6 +151,8 @@ export function helpersExtension(deps: HelperDeps) {
 		async execute(args, api, context) {
 			const chat = (deps.chatOf ?? mainChatOnly)(api.conversationId);
 			if (chat === undefined) return text("Helpers are only available in the user's chats.", true);
+			const long = tooLong("A helper's task", args.task, HELPER_TASK_CHARS, "No helper was started.");
+			if (long !== undefined) return text(long, true);
 			const machine = args.machine === true;
 			if (args.background === true) {
 				// Its answer would come after the chat is gone, and its own conversation would outlive it: wait for it instead.

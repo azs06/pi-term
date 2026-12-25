@@ -5,6 +5,7 @@ import { bytes as size } from "../files/extension.ts";
 import { contentTypeFor } from "../files/shares.ts";
 import { API_CHARS, API_SCAN_CHARS, readWindow } from "../github/extension.ts";
 import { bytes } from "../memory/view.ts";
+import { tooLong } from "../too-long.ts";
 import { putFile, readFile } from "./files.ts";
 import {
 	CONTEXT_CHARS,
@@ -165,7 +166,8 @@ export type ProjectsExtensionDeps = {
 };
 
 const NotesParameters = Type.Object({
-	notes: Type.String({ maxLength: MAX_PROJECT_NOTES, description: "The complete notes, Markdown" }),
+	// No maxLength: the tool refuses notes over the limit itself, saying by how much (src/too-long.ts).
+	notes: Type.String({ description: `The complete notes, Markdown, under ${MAX_PROJECT_NOTES.toLocaleString("en-US")} characters` }),
 	project: Type.Optional(Type.String({ description: "Main chat only, when PiTerm asks you to update a project's notes: that project's id, open or not" })),
 });
 
@@ -216,7 +218,9 @@ export function projectsExtension(deps: ProjectsExtensionDeps) {
 			}
 			const project = named ?? notesFor(api.conversationId);
 			if (typeof project === "string") return out(project, true);
-			const notes = args.notes.trim().slice(0, MAX_PROJECT_NOTES);
+			const notes = args.notes.trim();
+			const long = tooLong("A project's notes", notes, MAX_PROJECT_NOTES, "Nothing was saved: the old notes stand.");
+			if (long !== undefined) return out(long, true);
 			const key = shownKey(api.conversationId, project.id);
 			// Against the newest revision this chat was shown: its prompt's, a refusal's, or the ask's (revisions only grow).
 			// Main's write answers its ask, open project or not; the ask's revision is kept, so a restart doesn't lose it.

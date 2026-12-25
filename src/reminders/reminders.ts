@@ -84,7 +84,7 @@ export class Reminders {
 	async add(text: string, at: number, deliverTo?: number): Promise<Reminder> {
 		const trimmed = text.trim();
 		if (trimmed === "") throw new Error("a reminder needs text");
-		if (trimmed.length > MAX_REMINDER_CHARS) throw new Error(`a reminder is at most ${MAX_REMINDER_CHARS} characters`);
+		if (trimmed.length > MAX_REMINDER_CHARS) throw new Error(`a reminder is at most ${MAX_REMINDER_CHARS} characters and this is ${trimmed.length}, so it was not set: cut at least ${trimmed.length - MAX_REMINDER_CHARS}`);
 		if (!Number.isFinite(at)) throw new Error("not a time");
 		const now = this.now();
 		if (at < now - 60_000) throw new Error(`${localTime(at, this.deps.timeZone)} has passed (it is ${localTime(now, this.deps.timeZone)} now)`);

@@ -107,6 +107,8 @@ export const TICK_PREFIX = "tick:";
 export const TICK_INPUT_PREFIX = "[pi-term, not the user: scheduled check";
 
 export const MAX_JOBS = 20;
+/** A job's prompt. */
+export const JOB_PROMPT_CHARS = 4000;
 export const MAX_FAILURES = 3;
 /** A run is stopped past this spend or this long, whichever comes first. */
 export const PER_RUN_CAP_USD = 0.05;
@@ -278,7 +280,8 @@ export class Jobs {
 	problem(draft: JobDraft, github: GateDeps["github"]): string | undefined {
 		if (typeof draft.title !== "string" || draft.title.trim() === "" || draft.title.length > 80) return "title must be 1-80 characters";
 		// An agent's checks have no prompt: the agent knows what it is for.
-		if (draft.agentId === undefined && (typeof draft.prompt !== "string" || draft.prompt.trim() === "" || draft.prompt.length > 4000)) return "prompt must be 1-4000 characters";
+		if (draft.agentId === undefined && (typeof draft.prompt !== "string" || draft.prompt.trim() === "")) return `prompt must be 1-${JOB_PROMPT_CHARS} characters`;
+		if (draft.agentId === undefined && draft.prompt.length > JOB_PROMPT_CHARS) return `prompt must be 1-${JOB_PROMPT_CHARS} characters and this is ${draft.prompt.length}: cut at least ${draft.prompt.length - JOB_PROMPT_CHARS}`;
 		if (draft.machine !== undefined && !this.machineOk(draft.machine)) return 'machine must be "none", "any", or the id of a paired machine (such as "mac")';
 		if (draft.gate !== undefined) {
 			const problem = gateProblem(draft.gate, github(), { plugins: this.deps.gate.plugins?.(), schedule: draft.schedule });
