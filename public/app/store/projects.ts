@@ -31,7 +31,7 @@ export type Git = { machine?: string; runnerId?: string; name?: string; repos: R
 
 /** A coding session's row (src/sessions/sessions.ts SessionListing). */
 export type Session = { conversationId: number; branch: string; title?: string; pr?: number; prState?: string; updatedAt: number; /** The project's chat it was started from, if one was. */ fromChat?: number };
-/** A chat about a GitHub project (its page's Ask, src/projects/chats.ts ProjectChat). */
+/** A chat about a project (what its page's box starts, src/projects/chats.ts ProjectChat). */
 export type ProjectChat = { conversationId: number; title?: string; updatedAt: number };
 
 export type Project = {

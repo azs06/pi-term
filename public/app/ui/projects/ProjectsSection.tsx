@@ -15,7 +15,7 @@ import { type GithubRepo, gitQuery, type Project, projectsQuery, type PullReques
 import { EXTERNAL_ICON, GITHUB_ICON, openCount, PrGlyph, projectIcon, PullRequestList, REPO_ICON, RepoDetails, repoState, rowsOf } from "./parts.tsx";
 import { activeCountText, allActiveProjectSessions, highestRunState, type LiveSession, type LiveSessionCtx, liveProjectRows, rowHash, rowName, sessionRunTone, sessionRunWords, sidebarSessionsFor } from "./sessionState.ts";
 
-/** Sessions and chats a GitHub project's row lists under it, the most recent first; its page lists them all. */
+/** Sessions and chats a project's row lists under it, the most recent first; its page lists them all. */
 const SIDEBAR_SESSIONS = 3;
 
 /** The question's own mark, for a row that isn't a coding session's. */
@@ -45,20 +45,18 @@ function openProjectFlyout(project: Project, prs: readonly PullRequest[], sessio
 					goToProject(project.id);
 				}}
 			/>
-			{project.kind === "github" && (
-				<MenuRow
-					icon={ASK_ICON}
-					label={`Ask about ${project.name}`}
-					onClick={() => {
-						closeMenu();
-						askAbout(project.id);
-					}}
-				/>
-			)}
+			<MenuRow
+				icon={ASK_ICON}
+				label={`Ask about ${project.name}`}
+				onClick={() => {
+					closeMenu();
+					askAbout(project.id);
+				}}
+			/>
 			{listed.length > 0 && (
 				<>
 					<MenuSeparator />
-					<div className="sidebar-flyout-subhead">{listed.some((each) => each.ask) ? "Recent chats and sessions" : "Recent sessions"}</div>
+					<div className="sidebar-flyout-subhead">{project.kind === "folder" ? "Recent chats" : listed.some((each) => each.ask) ? "Recent chats and sessions" : "Recent sessions"}</div>
 					{listed.map((each) => (
 						<MenuRow
 							key={each.conversationId}
@@ -350,22 +348,24 @@ function GithubRow({ project, open, onToggle, rail }: { project: GithubRepo; ope
 	);
 }
 
-/** In the 56px collapsed rail, clicking a GitHub project opens a flyout, so Ask, its latest chats and sessions, and its PRs stay reachable */
+/** In the 56px collapsed rail, clicking a project opens a flyout, so Ask, its latest chats and sessions, and its PRs stay reachable */
 function AddedProject({ project, repo, ghProject, shown, session, liveCtx, rail }: { project: Project; repo?: Repo; ghProject?: GithubRepo; shown: boolean; session?: number; liveCtx: LiveSessionCtx; rail: boolean }) {
 	const { id } = project;
 	const folded = useApp((s) => s.prefs.foldedProjects.includes(id));
-	const allSessions = project.kind === "github" ? liveProjectRows(project, liveCtx) : [];
-	const visibleSessions = project.kind === "github" ? sidebarSessionsFor(project, liveCtx, folded, SIDEBAR_SESSIONS) : [];
+	const allSessions = liveProjectRows(project, liveCtx);
+	const visibleSessions = sidebarSessionsFor(project, liveCtx, folded, SIDEBAR_SESSIONS);
 	const projectRun = highestRunState(allSessions);
 	const prs = repo?.prs ?? ghProject?.prs ?? [];
 	const openPrs = prs.some((pr) => pr.state === "open");
-	const hasFlyout = project.kind === "github" || openPrs;
 	const sessionShownHere = allSessions.some((each) => each.conversationId === session);
 	const [filesOpen, setFilesOpen] = useState(false);
 	const folder = project.kind === "folder" && !!project.files;
-	const expanded = folder ? filesOpen : !folded;
-	const contents = folder ? "files" : "chats and sessions";
-	const list = `project-${folder ? "files" : "sessions"}-${id}`;
+	// A folder's files are many: with no chats yet the row's fold is theirs, and once there are some they have a row of
+	// their own under the chats, folded until asked for.
+	const chatsFirst = allSessions.length > 0;
+	const expanded = chatsFirst ? !folded : filesOpen;
+	const contents = !folder ? (project.kind === "folder" ? "chats" : "chats and sessions") : chatsFirst ? "chats and files" : "files";
+	const list = `project-${chatsFirst ? "sessions" : "files"}-${id}`;
 	const [stateClass, stateText] = project.open
 		? ["project-open", "in chat"]
 		: project.kind === "github"
@@ -384,12 +384,12 @@ function AddedProject({ project, repo, ghProject, shown, session, liveCtx, rail 
 				data-tip={project.name}
 				data-tip-sub={projectRun ? sessionRunWords(projectRun) : stateText}
 				aria-current={shown || (rail && sessionShownHere) ? "page" : undefined}
-				aria-haspopup={rail && hasFlyout ? "menu" : undefined}
+				aria-haspopup={rail ? "menu" : undefined}
 				onClick={(event) => {
 					// Through the URL (pushed, so Back returns), as a chat's row; the drawer closes as it does for a view.
 					if (elsewhere(event)) return;
 					event.preventDefault();
-					if (rail && hasFlyout) {
+					if (rail) {
 						openProjectFlyout(project, prs, allSessions, event.currentTarget.getBoundingClientRect());
 						return;
 					}
@@ -410,7 +410,7 @@ function AddedProject({ project, repo, ghProject, shown, session, liveCtx, rail 
 				<span className="git-leader"></span>
 				<span className={stateClass}>{stateText}</span>
 			</a>
-			{(folder || allSessions.length > 0) && (
+			{(folder || chatsFirst) && (
 				<button
 					type="button"
 					className="project-row-fold"
@@ -418,16 +418,17 @@ function AddedProject({ project, repo, ghProject, shown, session, liveCtx, rail 
 					aria-controls={list}
 					aria-label={`${expanded ? "Hide" : "Show"} ${project.name}'s ${contents}`}
 					title={`${expanded ? "Hide" : "Show"} ${contents}`}
-					onClick={() => (folder ? setFilesOpen(!filesOpen) : setProjectFolded(id, !folded))}
+					onClick={() => (chatsFirst ? setProjectFolded(id, !folded) : setFilesOpen(!filesOpen))}
 				>
 					<Icon path={CHEVRON_DOWN_ICON} size={16} />
 				</button>
 			)}
-			{folder ? (
+			{folder && !chatsFirst && (
 				<div id={list} className="project-sessions" hidden={!expanded}>
 					{expanded && !rail && <FolderFiles id={id} />}
 				</div>
-			) : allSessions.length > 0 && (
+			)}
+			{chatsFirst && (
 				<div id={list} className="project-sessions" hidden={!expanded || visibleSessions.length === 0}>
 					{visibleSessions.map((each) => (
 						<a
@@ -464,6 +465,13 @@ function AddedProject({ project, repo, ghProject, shown, session, liveCtx, rail 
 							)}
 						</a>
 					))}
+					{folder && (
+						<button type="button" className="nav-row project-file-link project-files-fold" aria-expanded={filesOpen} onClick={() => setFilesOpen(!filesOpen)}>
+							<Icon path={CHEVRON_DOWN_ICON} size={14} />
+							<span className="git-name">Files</span>
+						</button>
+					)}
+					{folder && filesOpen && expanded && !rail && <FolderFiles id={id} />}
 				</div>
 			)}
 		</div>

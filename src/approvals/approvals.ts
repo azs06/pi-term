@@ -537,6 +537,8 @@ export function untrustedCall(
 
 export type ApprovalDeps = {
 	readonly kv: SyncKvStorage;
+	/** Whether the conversation is a folder project's chat, which has nothing to push or open a pull request with, and isn't told of it. */
+	readonly inFolder?: (conversationId: string) => boolean;
 	/** Whether the conversation is a scheduled job's run (nobody to ask). */
 	readonly unattended: (conversationId: ConversationId) => boolean;
 	/** Tell the user: the app's pending list changed, and (for a new one) a notification. */
@@ -1312,7 +1314,9 @@ export class Approvals {
 					"approvals",
 					// The line on a scout's words only in a run they started (`untrusted`): no other chat pays for it.
 					async ({ conversationId }) =>
-						"Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command: commit and test in calls before it), and PiTerm refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too." +
+						(this.deps.inFolder?.(String(conversationId)) === true
+							? "Outward actions wait for the user's approval in the app before they run: acting on a web page in the browser, and a connector's tool that changes something. Call the tool as usual; it runs once they approve. Say beforehand what you are about to do, and if they deny one, ask instead of finding another way."
+							: "Pushing to GitHub (any branch but protected ones) and opening pull requests with github_pr (from the main chat, or a dedicated agent given GitHub; a scheduled job reports the pushed branch instead) don't ask: write each push as a plain push (git push to a named remote whose URL is github.com, no force, delete or tags, with only cd joined by && and git reads beside it in the command: commit and test in calls before it), and PiTerm refuses protected branches, tags and deletes itself. Other outward actions wait for the user's approval in the app before they run: pushes to other remotes, force pushes, pushes it can't read, GitHub writes through gh, comments, requests that change something (POST, PUT, DELETE), publishing, deploying, connecting to other machines, posts and replies through integrations, and emails to anyone but the user. Call the tool as usual; it runs once they approve. Batch such steps so they approve once, say beforehand what you are about to do, and if they deny one, ask instead of finding another way. The user may always allow plain pushes to other remotes too.") +
 						((await this.deps.untrusted?.(String(conversationId))) === true
 							? " In a run that read an integration's results or a connector's, or was started by a message from an agent with integrations, every outward action asks, these too, and so do replacing an agent's brief, editing USER.md, an integration's search, and fetching or opening a page with a query string or on a site those results didn't link to."
 							: ""),

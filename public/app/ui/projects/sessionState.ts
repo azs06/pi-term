@@ -143,11 +143,10 @@ export function sidebarSessionsFor(project: Project, ctx: LiveSessionCtx, folded
 	return [...active, ...all.filter((session) => session.run === undefined).slice(0, limit - active.length)];
 }
 
-/** All active coding sessions and chats across every GitHub project, ordered waiting first, then working, then newest. */
+/** All active coding sessions and chats across every project, ordered waiting first, then working, then newest. */
 export function allActiveProjectSessions(projects: readonly Project[], ctx: LiveSessionCtx): ActiveProjectSession[] {
 	const active: ActiveProjectSession[] = [];
 	for (const project of projects) {
-		if (project.kind !== "github") continue;
 		for (const session of liveProjectRows(project, ctx)) {
 			if (session.run === undefined) continue;
 			active.push({ ...session, run: session.run, projectId: project.id, projectName: project.name });

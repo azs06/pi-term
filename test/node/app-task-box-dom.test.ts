@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// A GitHub project's task box (ui/projects/ProjectPage.tsx): one Send, and a session straight from the project's menu.
+// A project's task box (ui/projects/ProjectPage.tsx): one Send, and a GitHub project's session straight from its menu.
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -7,7 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Project } from "../../public/app/store/projects.ts";
 import { queryClient } from "../../public/app/store/queries.ts";
 import { askAbout, local, startSession } from "../../public/app/ui/projects/data.ts";
-import { TaskBox } from "../../public/app/ui/projects/ProjectPage.tsx";
+import { ProjectPage, TaskBox } from "../../public/app/ui/projects/ProjectPage.tsx";
+import { patch } from "../../public/app/store/app.ts";
+import { projectsQuery } from "../../public/app/store/projects.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -39,7 +41,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-const draw = () => act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(TaskBox, { project }))));
+const draw = (about = project) => act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(TaskBox, { project: about }))));
 const field = () => host.querySelector<HTMLTextAreaElement>(".session-task")!;
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 const enter = (init: KeyboardEventInit = {}) => act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init })));
@@ -92,4 +94,32 @@ it("takes the focus when the sidebar's Ask opened the page", async () => {
 	await settle();
 	expect(document.activeElement).toBe(field());
 	expect(local.getState().askFocus).toBeUndefined();
+});
+
+const folder = { id: "bbbbbbbbbbbbbbbb", kind: "folder", name: "Tax papers", path: "~/cloud/projects/tax-papers", open: false, files: 2, bytes: 20, chats: [{ conversationId: 9, title: "When is it due?", updatedAt: Date.now() }] } as Project;
+
+it("is a folder's too: the same box, in words that suit its files", async () => {
+	location.hash = `#p/${folder.id}`;
+	local.setState({ sessionDrafts: { [folder.id]: "When is it due?" } });
+	draw(folder);
+	expect(field().placeholder).toBe("Ask about these files, or say what to write");
+	expect(field().getAttribute("aria-label")).toContain("Tax papers");
+	expect(host.innerHTML).not.toMatch(/coding session|describe a change/);
+	enter();
+	await settle();
+	expect(posts).toEqual([`/projects/${folder.id}/chats`]);
+	expect(local.getState().sessionDrafts[folder.id]).toBeUndefined();
+	expect(location.hash).toBe("#c/9");
+});
+
+it("is on a folder's page above its chats, the one primary button there, with Open in chat second", () => {
+	queryClient.setQueryData(projectsQuery.queryKey, { available: true, open: null, github: true, folders: true, limits: {}, list: [folder] });
+	patch("ui", { tab: "project", projectShown: folder.id });
+	act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(ProjectPage))));
+	expect(host.querySelectorAll(".session-task")).toHaveLength(1);
+	expect(host.querySelector("#project-chats a.session-row")?.getAttribute("href")).toBe("#c/9");
+	expect(host.querySelector<HTMLElement>("#project-sessions")?.hidden).toBe(true);
+	expect(host.querySelector("#project-open")?.className).toContain("ghost");
+	expect([...host.querySelectorAll("button.primary")].map((each) => each.getAttribute("aria-label"))).toEqual(["Send"]);
+	patch("ui", { tab: "agent", projectShown: undefined });
 });

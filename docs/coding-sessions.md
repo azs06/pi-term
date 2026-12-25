@@ -25,7 +25,7 @@ Defaults taken where the user didn't decide (each can be changed):
   there is nothing to go on or the model gave no name. (2026-12-01)
   It is linked to its PR when it opens one with `github_pr`. That tool runs in the session, so it knows which session it is.
 - **Folder projects.** v1 sessions are for GitHub projects only. A folder project has no branches, so it keeps today's
-  open/close mode until a follow-up.
+  open/close mode until a follow-up. (Since 2026-12-26 it also has chats of its own, §8.)
 - **Merged or closed PRs.** Asking about one again starts a new session. The old session stays under the project as history.
 - **Checkouts.** Each session has a clone of its own on each machine it runs on. The user's own clones are never touched,
   and nothing is switched in them. On the Mac it goes under the first read-write folder the runner grants, in
@@ -234,7 +234,7 @@ answered, a change or a run goes to a session.
 - **What it is.** `POST /projects/:id/chats` starts an ordinary thread (`pt_conversations`, kind `thread`), and a row in
   `pt_project_chats` binds it to its project (`src/projects/chats.ts`). It is not the old open-project mode: Main stays
   as it is. Its turns carry the project's section (instructions, notes, the repo's cached context) under a header of its
-  own. GitHub projects only: a folder still opens in the main chat.
+  own. A folder project has chats too: see **A folder's chats** below.
 - **Reading.** `github_api` at the default branch, as it is on GitHub now: a file comes as its text, a folder, a tree and
   a code search as lines ([github-app.md](github-app.md)). GitHub's text stays marked as untrusted, as everywhere.
   Nothing in the chat can start a machine: it has no shell, files, helpers, screenshots or Claude Code
@@ -260,3 +260,12 @@ answered, a change or a run goes to a session.
   chat with what it started ("Started: <title>"); the sidebar lists both
   under the project, a chat with a speech mark, and its flyout has **Ask about <project>**. The chat's bar links to the
   project. These chats show whatever the experimental threads setting is, and only with their project (and in search).
+- **A folder's chats (2026-12-26).** The same box, table and lists, for a folder project. The chat is told of its folder
+  (`folderChatHeader`: instructions, notes, file list) and has `project_files` (`list`, `read`, `view`, `write`) and
+  `project_notes`, with the web, connectors, browser, reminders and tickers a repo's chat has, and no GitHub tools,
+  deploys, code review or `coding_session` (`FOLDER_CHAT_WITHOUT`): a folder has no branches, and its prompt says nothing
+  of them. The tools find the folder by the chat (`pt_project_chats`), never by the project open in the main chat
+  (`src/projects/extension.ts` `folderChat`). There is no `sync`, and a write isn't put on the cloud machine's copy: the
+  main chat may be changing it there, so it waits for the next sync, which keeps both versions if both changed. It can't
+  open a PDF or an Office file, and says that **Open in chat** can. Once the project is removed the chat stays, as a
+  repo's does, and its tools say so. In the sidebar a folder's files fold under its chats.

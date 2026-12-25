@@ -92,7 +92,7 @@ export function ProjectPage() {
 			</div>
 			{/* Keyed by the project: another one's page starts with its cards folded and its notes cut */}
 			<ProjectGrid key={projectShown ?? ""} project={project} hidden={loading} />
-			{narrow && project?.kind === "github" && !loading && (
+			{narrow && project && !loading && (
 				<SessionDock>
 					<TaskBox key={project.id} project={project} />
 				</SessionDock>
@@ -239,7 +239,8 @@ function Facts({ project }: { project: Project | undefined }) {
 }
 
 function OpenButton({ project }: { project: Project | undefined }) {
-	// A GitHub project isn't opened in Main's chat: its page's task box starts a chat about it, or a coding session.
+	// A GitHub project isn't opened in Main's chat: its page's task box starts a chat about it, or a coding session. A
+	// folder is, for work that needs the cloud machine; its page's own way to start is the box, so this is the second button.
 	if (project?.kind === "github") return null;
 	const open = project?.open ?? false;
 	const run = () => (project ? api(`/projects/${project.id}/${project.open ? "close" : "open"}`, { method: "POST" }) : Promise.resolve(false));
@@ -263,7 +264,7 @@ function OpenButton({ project }: { project: Project | undefined }) {
 			</span>
 		);
 	return (
-		<ProjectButton id="project-open" className="primary project-open-button" hidden={hidden} title={project ? `Work in ${project.name} in the chat` : undefined} aria-label={project ? `Open ${project.name} in chat` : undefined} run={openThere}>
+		<ProjectButton id="project-open" className="ghost project-open-button" hidden={hidden} title={project ? `Work in ${project.name} in ${mainLabel()}'s chat` : undefined} aria-label={project ? `Open ${project.name} in chat` : undefined} run={openThere}>
 			Open in chat
 		</ProjectButton>
 	);
@@ -304,12 +305,12 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 	return (
 		<div id="project-grid" className="project-grid" hidden={hidden}>
 			<div className="project-col">
-				{project && github && !narrow && (
-					<section id="project-task" className="project-task" aria-label="Ask or describe a change">
+				{project && !narrow && (
+					<section id="project-task" className="project-task" aria-label={boxWords(project).section}>
 						<TaskBox project={project} />
 					</section>
 				)}
-				{project && github && <Chats project={project} sessions={sessionsList.data ?? project.sessions ?? []} />}
+				{project && <Chats project={project} sessions={sessionsList.data ?? project.sessions ?? []} />}
 				<section id="project-sessions" className="project-card" aria-label="Coding sessions" hidden={!github}>
 					{project && github && <Sessions project={project} full={sessionsList.data} failed={sessionsList.isError} retry={() => void sessionsList.refetch()} />}
 				</section>
@@ -361,7 +362,7 @@ function SessionModel({ project }: { project: Project }) {
 	return (
 		<label className="model session-model" hidden={options.length < 2} title={options.find((option) => option.value === value)?.title ?? ""}>
 			<select
-				aria-label={`Model for a new chat or coding session in ${project.name}`}
+				aria-label={`Model for a new chat${project.kind === "github" ? " or coding session" : ""} in ${project.name}`}
 				ref={ref}
 				value={value}
 				onChange={(event) => {
@@ -415,14 +416,22 @@ function SessionDock({ children }: { children: ReactNode }) {
 	);
 }
 
+/** What the box says it is for: a repo's questions and changes, or a folder's files. */
+function boxWords(project: Project): { section: string; placeholder: string; label: string; send: string } {
+	return project.kind === "github"
+		? { section: "Ask or describe a change", placeholder: "Ask a question, or describe a change", label: `Ask about ${project.name}, or describe a change`, send: "Send: a question is answered, a change starts a coding session" }
+		: { section: "Ask or say what to write", placeholder: "Ask about these files, or say what to write", label: `Ask about the files in ${project.name}, or say what to write`, send: "Send: starts a chat that reads and writes these files" };
+}
+
 /**
- * One box for a question and for coding work, and two ways to send it: Ask (what Enter does) starts a chat that reads
- * the repo through GitHub, Start coding a session, which needs a machine and a checkout. What is typed, picked and
- * attached is the project's (data.ts `local`), so it is the same box wherever it is drawn.
+ * One box for a project, and one Send (what Enter does): it starts a chat about it, which reads the repo through GitHub
+ * (and hands a change to a coding session), or works on the folder's files. What is typed, picked and attached is the
+ * project's (data.ts `local`), so it is the same box wherever it is drawn.
  */
 export function TaskBox({ project }: { project: Project }) {
 	const phone = useMediaQuery(MEDIA.phone);
 	const { id } = project;
+	const words = boxWords(project);
 	const draft = useLocal((s) => s.sessionDrafts[id] ?? "");
 	const starting = useLocal((s) => s.starting[id]);
 	const files = useLocal((s) => s.sessionFiles[id]) ?? NO_FILES;
@@ -483,9 +492,9 @@ export function TaskBox({ project }: { project: Project }) {
 					className="session-task"
 					ref={task}
 					rows={1}
-					placeholder="Ask a question, or describe a change"
+					placeholder={words.placeholder}
 					data-id={id}
-					aria-label={`Ask about ${project.name}, or describe a change`}
+					aria-label={words.label}
 					aria-describedby={error ? `session-error-${id}` : undefined}
 					enterKeyHint={phone ? undefined : "go"}
 					value={draft}
@@ -509,7 +518,7 @@ export function TaskBox({ project }: { project: Project }) {
 						<Icon path={PLUS_ICON} size={20} />
 					</button>
 					<SessionModel project={project} />
-					<button type="button" className="round primary session-send" aria-label={starting ? "Starting…" : "Send"} title={attaching ? "Adding the files…" : "Send: a question is answered, a change starts a coding session"} disabled={busy} aria-busy={starting !== undefined || undefined} onClick={ask}>
+					<button type="button" className="round primary session-send" aria-label={starting ? "Starting…" : "Send"} title={attaching ? "Adding the files…" : words.send} disabled={busy} aria-busy={starting !== undefined || undefined} onClick={ask}>
 						<Icon path={SEND_ICON} size={20} />
 					</button>
 				</div>
@@ -526,7 +535,7 @@ export function TaskBox({ project }: { project: Project }) {
 const CHATS_SHOWN = 5;
 const CHATS_SHOWN_PHONE = 3;
 
-/** The project's chats (Ask), apart from its sessions, which have branches and pull requests. No card until there is one. */
+/** The project's chats, apart from a repo's sessions, which have branches and pull requests. No card until there is one. */
 function Chats({ project, sessions }: { project: Project; sessions: NonNullable<Project["sessions"]> }) {
 	const now = useNow();
 	const [all, setAll] = useState(false);
@@ -700,7 +709,7 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 		if (session !== undefined && focus.current) field.current?.focus();
 		focus.current = false;
 	}, [session]);
-	const hint = <p className="project-hint">{project.kind === "github" ? "Sent with every turn of its chats and coding sessions" : "Sent with every turn while the project is open"}</p>;
+	const hint = <p className="project-hint">{project.kind === "github" ? "Sent with every turn of its chats and coding sessions" : `Sent with every turn of its chats, and of ${mainLabel()}'s while it is open there`}</p>;
 	const toggle = <FoldToggle open={unfolded || session !== undefined} disabled={session !== undefined} title="Instructions" summary={saved ? "" : "none yet"} controls="project-instructions-body" onToggle={onFold} />;
 	if (session === undefined) {
 		return (

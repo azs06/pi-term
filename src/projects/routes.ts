@@ -27,9 +27,9 @@ export type ProjectsRouteDeps = {
 	sessions(project: Project): Promise<unknown[]>;
 	/** Start a coding session in a GitHub project, its task (if any) its first message; throws with what was wrong. */
 	startSession(project: Project, body: Record<string, unknown>): Promise<unknown>;
-	/** The chats about a GitHub project (./chats.ts), the most recently active first. */
+	/** The chats about a project (./chats.ts), the most recently active first. */
 	chats(project: Project): unknown[];
-	/** Ask about a GitHub project: a chat of its own, the question its first message; throws with what was wrong. */
+	/** Send to a project from its page: a chat of its own, the message its first; throws with what was wrong. */
 	ask(project: Project, body: Record<string, unknown>): Promise<unknown>;
 	/** Ask Main to bring the project's notes up to date (`requestId`: a retry of the same ask); the project as marked asked. */
 	askNotes(project: Project, requestId: string | undefined): Promise<Project>;
@@ -41,7 +41,7 @@ export type ProjectsRouteDeps = {
 
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
 
-/** A GitHub project's sessions, and its chats, listed with it (GET /projects); its page asks for them all (GET /projects/:id/sessions, /chats). */
+/** A GitHub project's sessions, and any project's chats, listed with it (GET /projects); its page asks for them all (GET /projects/:id/sessions, /chats). */
 export const MAX_LISTED_SESSIONS = 20;
 
 async function jsonBody(request: Request): Promise<Record<string, unknown> | undefined> {
@@ -87,7 +87,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			stamp: deps.machineStamp(),
 			...(project.kind === "folder" && bucket !== undefined && { listing: await projects.files(project.id) }),
 		});
-	const withSessions = async (project: Project) => ({ ...(await view(project)), ...(project.kind === "github" && { sessions: (await deps.sessions(project)).slice(0, MAX_LISTED_SESSIONS), chats: deps.chats(project).slice(0, MAX_LISTED_SESSIONS) }) });
+	const withSessions = async (project: Project) => ({ ...(await view(project)), ...(project.kind === "github" && { sessions: (await deps.sessions(project)).slice(0, MAX_LISTED_SESSIONS) }), chats: deps.chats(project).slice(0, MAX_LISTED_SESSIONS) });
 
 	if (id === undefined || id === "") {
 		if (request.method === "GET") {
@@ -232,7 +232,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 
 	// Coding sessions: GitHub projects only (a folder has no branches, docs/coding-sessions.md §0).
 	if (part === "sessions" && sub === undefined) {
-		if (project.kind !== "github") return fail("Coding sessions are for GitHub projects: a folder project is opened in the chat.");
+		if (project.kind !== "github") return fail("Coding sessions are for GitHub projects: a folder project has chats, and is opened in the main chat.");
 		if (request.method === "GET") return Response.json({ sessions: await deps.sessions(project) });
 		if (request.method !== "POST") return fail("Use GET or POST here.", 405);
 		const body = await jsonBody(request);
@@ -244,12 +244,12 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		}
 	}
 
-	// Chats about it, which read the repo through GitHub: a folder's questions go to the chat that has it open.
+	// Chats about it: a GitHub project's read the repo through GitHub, a folder's work on its files in R2.
 	if (part === "chats" && sub === undefined) {
-		if (project.kind !== "github") return fail("Chats of their own are for GitHub projects: a folder project is opened in the chat.");
 		if (request.method === "GET") return Response.json({ chats: deps.chats(project) });
 		if (request.method !== "POST") return fail("Use GET or POST here.", 405);
-		if (github === undefined) return fail("GitHub access is not set up on this deployment.", 503);
+		if (project.kind === "github" && github === undefined) return fail("GitHub access is not set up on this deployment.", 503);
+		if (project.kind === "folder" && bucket === undefined) return fail("File storage is not set up on this deployment.", 503);
 		const body = await jsonBody(request);
 		if (body === undefined) return fail("Send a JSON object.");
 		try {

@@ -1481,6 +1481,15 @@ a.setup-chip:hover {
 	flex: none;
 	color: var(--color-text-muted);
 }
+.sidebar .project-files-fold .icon {
+	flex: none;
+	width: var(--size-14);
+	height: var(--size-14);
+	color: var(--color-text-muted);
+}
+.sidebar .project-files-fold[aria-expanded="false"] .icon {
+	transform: rotate(-90deg);
+}
 .sidebar a.side-row.session-link[data-run] .git-name {
 	color: var(--color-text);
 	font-weight: 500;
