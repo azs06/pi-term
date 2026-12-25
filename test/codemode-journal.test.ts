@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { approvalTiming } from "../src/approvals/approvals.ts";
 import { type CodemodeDeps, codemodeExtension, MAX_CALLS, SCRIPT_MS, UNTRUSTED_NOTE } from "../src/codemode/extension.ts";
-import { callKey, KEEP_MS, MAX_RESULT_BYTES, MAX_RUN_BYTES, MAX_RUNS, MAX_STARTS, noteMark, ScriptJournal, withMarks } from "../src/codemode/journal.ts";
+import { callKey, KEEP_MS, MAX_RESULT_BYTES, MAX_RUN_BYTES, MAX_RUNS, MAX_STALLED, MAX_STARTS, noteMark, ScriptJournal, TASK_KEEP_MS, withMarks } from "../src/codemode/journal.ts";
 import { cacheTools, setAskOverride } from "../src/mcp/extension.ts";
 
 const loader = (env as unknown as { LOADER: WorkerLoader }).LOADER;
@@ -76,6 +76,37 @@ describe("the journal", () => {
 			expect(rows(storage)).toBe(0);
 			expect(journal.nextExpiry()).toBeUndefined();
 			expect(() => journal.begin({ task: "10", conversation: "1" })).toThrow("codemode needs code");
+		});
+	});
+
+	it("stops running a task again after restarts without progress, also past the results' expiry, or after too many", async () => {
+		await withStorage("journal-restarts", async (storage) => {
+			let now = 1_000_000;
+			const journal = new ScriptJournal(storage, () => now);
+			const start = async (task: string) => ((await journal.admit(task)) ? journal.begin({ task, conversation: "1", code: "x" }).id : undefined);
+			// One result, then nothing new; its results expire on the way, and fetching the same again is no progress.
+			journal.put((await start("1"))!, "a", { text: "one" });
+			expect(await start("1")).toBeDefined();
+			now += KEEP_MS;
+			const again = await start("1");
+			expect(again).toBeDefined();
+			journal.put(again!, "a", { text: "one" });
+			expect(await start("1")).toBeUndefined();
+			expect(storage.sql.exec("SELECT id FROM pt_script_runs").toArray()).toEqual([]); // nothing is kept for it
+			expect(await start("1")).toBeUndefined(); // refused still, if the refusal itself was cut off
+			// Never a result at all: the first time, and the restarts allowed.
+			for (let i = 0; i <= MAX_STALLED; i++) expect(await start("2")).toBeDefined();
+			expect(await start("2")).toBeUndefined();
+			// Something new each time: up to the starts a script has.
+			for (let i = 0; i < MAX_STARTS; i++) journal.put((await start("3"))!, `call${i}`, { text: "new" });
+			expect(await start("3")).toBeUndefined();
+			// One that ended by itself has nothing against it; a count left behind goes in a day.
+			await start("4");
+			journal.settled("4");
+			expect(storage.sql.exec("SELECT task FROM pt_script_tasks WHERE task = '4'").toArray()).toEqual([]);
+			now += TASK_KEEP_MS;
+			journal.sweep();
+			expect(storage.sql.exec("SELECT task FROM pt_script_tasks").toArray()).toEqual([]);
 		});
 	});
 
@@ -341,6 +372,30 @@ describe("in the agent", () => {
 		expect(results[0]).toContain("slow answered");
 		expect(results[0]).toContain("- mcp mail/search (kept)\n- mcp mail/slow\n");
 		expect(await inside(stub, (_instance, state) => rows(state.storage))).toBe(0);
+	});
+
+	it("gives up on a script the object keeps going down under, and tells the agent", { timeout: 60_000 }, async () => {
+		const results: string[] = [];
+		faux.setResponses([
+			call("codemode", { code: `${search}; await tools.mcp({ action: "call", server: "mail", tool: "slow", arguments: {} });` }),
+			(context: any) => (results.push(lastText(context)), fauxAssistantMessage("Done.")),
+		]);
+		const name = "resume-crashes";
+		let stub = env.AGENT.get(env.AGENT.idFromName(name));
+		await prepare(stub);
+		const id = await submit(stub, "look");
+		for (let start = 1; start <= MAX_STALLED + 1; start++) {
+			await vi.waitFor(() => expect(called.filter((each) => each === "slow")).toHaveLength(start), { timeout: 10_000, interval: 20 });
+			// Its results expire before the last restart, which then fetches them again: no way round the limit.
+			if (start === MAX_STALLED) await inside(stub, (_instance, state) => void state.storage.sql.exec("UPDATE pt_script_runs SET at = 0"));
+			await abortAllDurableObjects();
+			stub = env.AGENT.get(env.AGENT.idFromName(name));
+			await submit(stub, "look"); // the same message: only wakes it (the alarm would wait on the hanging script)
+		}
+		expect((await settle(stub, id)).status).toBe("done");
+		expect(called).toEqual(["search", "slow", "slow", "search", "slow"]);
+		expect(results[0]).toContain("This script was not run again");
+		expect(results[0]).not.toContain("resume:");
 	});
 
 	it("resumes in a later run, which a kept connector result marks untrusted as a fresh one does", { timeout: 60_000 }, async () => {

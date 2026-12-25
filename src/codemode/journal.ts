@@ -19,6 +19,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 export const KEEP_MS = 15 * 60_000;
 /** How often one script is started in all: its first time, each resume and each restart. */
 export const MAX_STARTS = 5;
+/** Restarts in a row that a script may be run again after without fetching anything new in between. */
+export const MAX_STALLED = 2;
+/** How long a task's count of restarts outlives its last start: far longer than its results, and it holds none of them. */
+export const TASK_KEEP_MS = 24 * 60 * 60_000;
 /** A larger result isn't kept, and is fetched again (a SQLite value here holds 2 MB). */
 export const MAX_RESULT_BYTES = 1_000_000;
 /** What one script's results may hold together; past it, later ones aren't kept. */
@@ -42,6 +46,13 @@ CREATE TABLE IF NOT EXISTS pt_script_results (
 	call TEXT NOT NULL,
 	text TEXT NOT NULL,
 	hosts TEXT
+);
+CREATE TABLE IF NOT EXISTS pt_script_tasks (
+	task TEXT PRIMARY KEY,
+	at INTEGER NOT NULL,
+	starts INTEGER NOT NULL,
+	stalled INTEGER NOT NULL,
+	best INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS pt_script_results_call ON pt_script_results (run, call, seq);
 `;
@@ -86,6 +97,31 @@ export class ScriptJournal {
 		private readonly now: () => number = Date.now,
 	) {
 		storage.sql.exec(SCHEMA);
+	}
+
+	/**
+	 * Count a tool task's start, on disk before its script runs: a script may be what brings the Durable Object down (its
+	 * memory, say), and the task is then run again at the next start, script and all. False once that has gone on too long:
+	 * `MAX_STALLED` restarts in a row without a result more than it ever had, or `MAX_STARTS` starts in all. Counted by
+	 * the task and apart from the results, so it holds past their expiry; results fetched again after it are no progress.
+	 * (pi-durable ends a task cut off five times in a row too: `restartLimit`.)
+	 */
+	async admit(task: string): Promise<boolean> {
+		const before = this.storage.sql.exec<{ starts: number; stalled: number; best: number }>("SELECT starts, stalled, best FROM pt_script_tasks WHERE task = ?", task).toArray()[0];
+		const held = this.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM pt_script_results r JOIN pt_script_runs s ON s.id = r.run WHERE s.task = ?", task).one().n;
+		const starts = (before?.starts ?? 0) + 1;
+		const stalled = before === undefined ? 0 : held > before.best ? 1 : before.stalled + 1;
+		const allowed = stalled <= MAX_STALLED && starts <= MAX_STARTS;
+		this.storage.sql.exec("INSERT OR REPLACE INTO pt_script_tasks (task, at, starts, stalled, best) VALUES (?, ?, ?, ?, ?)", task, this.now(), starts, stalled, Math.max(held, before?.best ?? 0));
+		if (!allowed) for (const { id } of this.storage.sql.exec<{ id: string }>("SELECT id FROM pt_script_runs WHERE task = ?", task).toArray()) this.drop(id);
+		// Writes are held back and flushed together: without this, a crash early in the script could take the count with it.
+		await this.storage.sync();
+		return allowed;
+	}
+
+	/** The task's script ended by itself, whatever came of it: no restart is counted against it any more. */
+	settled(task: string): void {
+		this.storage.sql.exec("DELETE FROM pt_script_tasks WHERE task = ?", task);
 	}
 
 	/**
@@ -176,6 +212,8 @@ export class ScriptJournal {
 
 	sweep(): void {
 		for (const { id } of this.storage.sql.exec<{ id: string }>("SELECT id FROM pt_script_runs WHERE at <= ?", this.now() - KEEP_MS).toArray()) this.drop(id);
+		// Counts of tasks that never settled here (stopped, or given up on).
+		this.storage.sql.exec("DELETE FROM pt_script_tasks WHERE at <= ?", this.now() - TASK_KEEP_MS);
 	}
 
 	/** When the oldest is due to go, for the alarm. */

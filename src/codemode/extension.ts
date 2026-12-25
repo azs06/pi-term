@@ -158,6 +158,10 @@ export function codemodeExtension({ loader, tools, more = () => [], outward, plu
 		replay: "safe",
 		async execute(args, api, context) {
 			const conversationId = String(api.conversationId);
+			// Before anything of the script: one that keeps bringing the object down isn't run again for ever.
+			if (journal !== undefined && !(await journal.admit(String(api.taskId)))) {
+				return { output: [{ type: "text", text: "This script was not run again: PiTerm restarted under it several times, and the script may be why (too much held in memory at once, say). Don't send it again as it is: write a smaller one that makes fewer calls at once and keeps only what it needs of each result." }], isError: true };
+			}
 			let start: ScriptStart;
 			try {
 				if (journal !== undefined) start = journal.begin({ task: String(api.taskId), conversation: conversationId, code: args.code, resume: args.resume || undefined });
@@ -307,6 +311,7 @@ export function codemodeExtension({ loader, tools, more = () => [], outward, plu
 			const reads = [...new Set(calls.filter((call) => pluginRead(call.name)).map((call) => call.name))];
 			// Done: nothing is kept. Not on a stop (the chat's, or the object going down): a restart picks the script up again.
 			let resume: string | undefined;
+			if (context.abortSignal?.aborted !== true) journal?.settled(String(api.taskId));
 			if (result.ok) journal?.drop(start.id);
 			else if (context.abortSignal?.aborted !== true) resume = journal?.resumable(start.id);
 			const text = [start.note, scriptText(result, calls, untrusted), resume].filter(Boolean).join("\n\n");
