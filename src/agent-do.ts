@@ -3184,6 +3184,8 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (rest === "/tidy" && request.method === "POST") {
 			if (record.notes.trim() === "") return fail(`${record.name} has no notes to tidy`, 400);
+			// One already waiting for an answer, over these same notes, is the answer: an ask from a page that hadn't heard of it.
+			if (this.notesHistory.tidy(id)?.before === record.notes.trim()) return Response.json(view());
 			const error = await this.startTidy(record).done;
 			if (error !== undefined) return fail(error, 502);
 			if (this.agents.live(id) === undefined) return fail("unknown agent", 404);

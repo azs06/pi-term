@@ -332,15 +332,13 @@ describe("a tidy under way", () => {
 		await call(stub, `/agents/${made.id}`, "PATCH", { notes });
 		let finish = false;
 		let asks = 0;
-		// The model is shared: another test's work still under way may ask it too, and isn't counted.
-		cheap.setResponses(
-			Array.from({ length: 5 }, () => async (context: any) => {
-				if (!JSON.stringify(context).includes("tidy the working notes")) return fauxAssistantMessage("Other work.");
+		cheap.setResponses([
+			async () => {
 				asks++;
 				while (!finish) await new Promise((resolve) => setTimeout(resolve, 5));
 				return fauxAssistantMessage("## Objectives\n- A line.");
-			}),
-		);
+			},
+		]);
 		// Started with no request waiting on it.
 		await inside(stub, (instance) => void instance.startTidy(instance.agents.live(made.id)));
 		const during = (await call(stub, `/agents/${made.id}/notes`)).body;
@@ -350,6 +348,8 @@ describe("a tidy under way", () => {
 		await vi.waitFor(() => expect(asks).toBe(1));
 		finish = true;
 		expect((await second).body).toMatchObject({ tidying: null, tidyError: null, tidy: { notes: "## Objectives\n- A line." } });
+		// Asked again while that one waits for an answer (a page that hadn't heard of it): the same one.
+		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "POST")).body.tidy.notes).toBe("## Objectives\n- A line.");
 		expect(asks).toBe(1);
 	});
 
