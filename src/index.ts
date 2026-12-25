@@ -83,7 +83,7 @@ export interface Env {
 	ACCESS_AUD?: string;
 	/** Bearer token for clients until Access is configured. */
 	PI_TERM_TOKEN?: string;
-	/** The evals' own web (evals/README.md): web_search and web_fetch ask this loopback address. Never set in production. */
+	/** The evals' own web (evals/README.md): web_search and web_fetch ask this loopback address, and a scenario's repo is read there. Never set in production. */
 	EVAL_WEB_URL?: string;
 	/**
 	 * Agent names besides "root" a runner may connect to (comma-separated: a runner's PI_TERM_AGENT). Paths that reach the

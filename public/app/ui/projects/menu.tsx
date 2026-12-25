@@ -2,8 +2,9 @@ import { app } from "../../store/app.ts";
 import { api } from "../../store/queries.ts";
 import { leaveProject } from "../../store/route.ts";
 import { askToConfirm } from "../common/confirm.ts";
+import { BRANCH_ICON } from "../common/icons.ts";
 import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
-import { endEdit, projectFileUrl, refreshGit, setProjectIconPicker, shownProject } from "./data.ts";
+import { endEdit, local, projectFileUrl, refreshGit, setProjectIconPicker, shownProject, startSession } from "./data.ts";
 import { projectIcon, TRASH_ICON, UPLOAD_ICON } from "./parts.tsx";
 import { pickProjectFiles } from "./ProjectFilesInput.tsx";
 import type { Project } from "../../store/projects.ts";
@@ -46,6 +47,17 @@ export function openProjectMenu(at: HTMLElement): void {
 	const { id } = project;
 	openMenu(
 		<>
+			{project.kind === "github" && (
+				<MenuRow
+					icon={BRANCH_ICON}
+					label="Start coding session"
+					onClick={() => {
+						closeMenu();
+						// With what the box holds, or none: straight to a session, with no chat reading it first.
+						void startSession(project, local.getState().sessionDrafts[id] ?? "");
+					}}
+				/>
+			)}
 			<MenuRow
 				icon={projectIcon(project)}
 				label="Change icon…"

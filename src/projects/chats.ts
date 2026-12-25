@@ -9,8 +9,8 @@ import type { Project } from "./projects.ts";
 /**
  * Chats about a GitHub project (docs/coding-sessions.md §8): the project page's Ask. One is a thread like any other
  * (`pt_conversations`, kind 'thread'), and this table is what binds it to its project. It reads the repo through GitHub and
- * has nothing that runs on a machine, so a question never waits for one; a change goes into a coding session, which it
- * proposes and the user approves.
+ * has nothing that runs on a machine, so a question never waits for one; a change goes into a coding session. One the
+ * user asks for in the first message starts at once (`onlyFirstMessage`); any later one is proposed, and they approve it.
  */
 
 const MAX_ASK_CHARS = 60_000;
@@ -100,13 +100,27 @@ export function projectChatHeader(project: Project, asks: boolean): string {
 	return [
 		`This chat is for questions about the user's project "${project.name}", the GitHub repo ${project.repo}${branch ? ` (default branch ${branch})` : ""}. Answer by reading the repo on GitHub with github_api, as it is now on the default branch unless they name another: read what the answer rests on instead of guessing, and name the files you read.`,
 		"There is no machine, shell or checkout here, and a question doesn't need one. A file the user attached is read with read_attachment (there is no attachment tool in this chat, whatever the file's line says).",
-		`When the user asks for a change, or for something to be run (tests, a build, a reproduction), call coding_session start with the work in full, including what you found here: the session sees only that. ${asks ? "PiTerm shows it to the user, and it starts once they approve, so don't ask in words first." : "Tell the user first what you would have it do, and call it only once they say yes."} A question never starts one: if a change would help, say so at the end of your answer and leave it to them.`,
+		"You decide which this is: a question to answer here, or work for a coding session. When the user's first message plainly asks for a change, or for something to be run (tests, a build, a reproduction, a review), call coding_session start at once, before reading anything: the session has the checkout and reads the code itself. Give it their request in full, in their words, with the line of any file they attached.",
+		`When the work comes later in the chat, call coding_session start with it in full, including what you found here: the session sees only that. ${asks ? "PiTerm shows it to the user, and it starts once they approve, so don't ask in words first." : "Tell the user first what you would have it do, and call it only once they say yes."}`,
+		"A question never starts one (why something fails, how it works, whether or how a change could be made): answer it, and if a change would help, offer it at the end and leave it to them. When you can't tell whether they want an answer or the change, answer and offer.",
 	].join(" ");
+}
+
+/**
+ * Whether a chat's history holds nothing but the user's first message and the model's words: no second message, and no
+ * tool's result, so nothing the repo, a page or a file says has been read. A coding session started then is what the
+ * user's own message asked for, and needs no card. `more`: there is history past these entries.
+ */
+export function onlyFirstMessage(entries: readonly { readonly kind: string; readonly head?: unknown; readonly model?: readonly { readonly role: string }[] }[], more: boolean): boolean {
+	if (more || entries.some((entry) => entry.head !== undefined)) return false;
+	const roles = entries.flatMap((entry) => (entry.model ?? []).map((message) => message.role));
+	return roles.filter((role) => role === "user").length === 1 && !roles.includes("toolResult");
 }
 
 /**
  * What the user is asked before a project's chat starts a session or sends a message into one: the repo's words are read
  * there, so the user's own yes comes first, over the whole task. None for a call the tool refuses anyway, or a read.
+ * (A session their first message asked for isn't asked about: `onlyFirstMessage`, which the caller checks.)
  */
 export function sessionProposal(call: Pick<ToolCall, "name" | "arguments">, project: Project, session: (id: number) => SessionListing | undefined): { what: string; detail: string } | undefined {
 	if (call.name !== "coding_session") return undefined;

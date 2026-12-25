@@ -140,7 +140,7 @@ async function main(): Promise<void> {
 		});
 	}
 	try {
-		worker = await startWorker({ port: options.port, agents: jobs.length, dir: own, machines: dir, secrets, logFile: join(out, "worker.log"), log: console.log });
+		worker = await startWorker({ port: options.port, agents: jobs.map((job) => job.scenario.repo !== undefined), dir: own, machines: dir, secrets, logFile: join(out, "worker.log"), log: console.log });
 		let next = 0;
 		const work = async () => {
 			while (next < jobs.length) {

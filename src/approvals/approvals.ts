@@ -547,7 +547,7 @@ export type ApprovalDeps = {
 	 */
 	readonly skipsApproval?: (server: string, tool: string, scope: string) => boolean;
 	/** Another call this conversation asks the user before (a project's chat's coding_session, src/projects/chats.ts): its card's words. */
-	readonly proposal?: (call: Pick<ToolCall, "name" | "arguments">, conversationId: string) => { readonly what: string; readonly detail: string } | undefined;
+	readonly proposal?: (call: Pick<ToolCall, "name" | "arguments">, conversationId: string) => Promise<{ readonly what: string; readonly detail: string } | undefined>;
 	/** Connector tools their server marks destructive, which their card says. */
 	readonly destructive?: (server: string, tool: string) => boolean;
 	/**
@@ -1192,7 +1192,7 @@ export class Approvals {
 		const scope = this.scopeOf(conversationId);
 		const skips = this.deps.skipsApproval;
 		const asked: ReturnType<typeof outwardCall> =
-			outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.destructive, this.deps.plugin) ?? this.deps.proposal?.(call, conversationId);
+			outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.destructive, this.deps.plugin) ?? (await this.deps.proposal?.(call, conversationId));
 		// In an untrusted run, what would otherwise run unasked asks too. Only a call that would is looked
 		// up, so everyday work doesn't read the run's inputs.
 		const strict = asked ?? (await this.strictCall(call, conversationId));

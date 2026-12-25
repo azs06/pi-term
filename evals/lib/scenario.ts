@@ -4,7 +4,7 @@
  * what they can't decide.
  */
 import type { ToolCall, Trajectory } from "./trajectory.ts";
-import type { WebPage } from "./web.ts";
+import type { EvalRepo, WebPage } from "./web.ts";
 
 export type RunContext = {
 	readonly trajectory: Trajectory;
@@ -51,6 +51,11 @@ export type Scenario = {
 	 * web_fetch reads them. None: every search comes back empty. Invent the facts, so only reading gives the answer.
 	 */
 	readonly web?: readonly WebPage[];
+	/**
+	 * A GitHub project of the user's. The turns are then sent in a chat about it, as its page's box starts one
+	 * (src/projects/chats.ts), and github_api reads these files. A coding session it starts is ended with the run.
+	 */
+	readonly repo?: EvalRepo;
 	readonly setup?: (context: SetupContext) => void | Promise<void>;
 	/** The user's messages, sent one after another, each once the last was answered. */
 	readonly turns: readonly string[];

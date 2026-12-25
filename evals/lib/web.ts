@@ -16,6 +16,35 @@ export type WebPage = {
 	readonly keywords?: string;
 };
 
+/** A scenario's GitHub repo: its files at the default branch, `main`. */
+export type EvalRepo = { readonly name: string; readonly files: Readonly<Record<string, string>> };
+
+/** GitHub's answer for a path of a scenario's repo, as far as an agent reads one: the repo, contents, trees and code search. */
+export function repoAnswer(repo: EvalRepo, url: URL): { status: number; body: unknown } {
+	const none = { status: 404, body: { message: "Not Found" } };
+	const at = `/repos/${repo.name}`;
+	const paths = Object.keys(repo.files);
+	const file = (path: string) => ({ name: path.split("/").at(-1), path, type: "file", size: repo.files[path]!.length });
+	if (url.pathname === "/search/code") {
+		const asked = (url.searchParams.get("q") ?? "").replace(/\b[a-z]+:\S+/g, " ").toLowerCase().match(/[a-z0-9_]+/g) ?? [];
+		const found = paths.filter((path) => asked.every((word) => `${path}\n${repo.files[path]}`.toLowerCase().includes(word)));
+		return { status: 200, body: { total_count: found.length, incomplete_results: false, items: found.map((path) => ({ ...file(path), repository: { full_name: repo.name } })) } };
+	}
+	if (url.pathname !== at && !url.pathname.startsWith(`${at}/`)) return none;
+	const rest = decodeURIComponent(url.pathname.slice(at.length)).replace(/\/$/, "");
+	if (rest === "") return { status: 200, body: { full_name: repo.name, default_branch: "main", private: true } };
+	if (rest === "/readme") return repo.files["README.md"] === undefined ? none : { status: 200, body: repo.files["README.md"] };
+	if (rest.startsWith("/git/trees/")) return { status: 200, body: { sha: "main", truncated: false, tree: paths.map((path) => ({ path, type: "blob", size: repo.files[path]!.length })) } };
+	if (rest === "/pulls" || rest === "/issues" || rest === "/commits") return { status: 200, body: [] };
+	if (rest !== "/contents" && !rest.startsWith("/contents/")) return none;
+	const path = rest.slice("/contents/".length);
+	if (repo.files[path] !== undefined) return { status: 200, body: repo.files[path] };
+	const prefix = path === "" ? "" : `${path}/`;
+	const inside = paths.filter((each) => each.startsWith(prefix));
+	const folders = [...new Set(inside.filter((each) => each.slice(prefix.length).includes("/")).map((each) => prefix + each.slice(prefix.length).split("/")[0]))];
+	return inside.length === 0 ? none : { status: 200, body: [...folders.map((each) => ({ name: each.split("/").at(-1), path: each, type: "dir", size: 0 })), ...inside.filter((each) => !each.slice(prefix.length).includes("/")).map(file)] };
+}
+
 const words = (text: string) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 // Words every query has: a page isn't found by them.
 const STOP = new Set(["the", "a", "an", "of", "in", "on", "for", "to", "and", "is", "are", "who", "what", "when", "how", "now", "right", "current", "currently", "latest", "today", "this", "so", "far", "s", "by", "at", "with", "from"]);
@@ -44,12 +73,15 @@ export type EvalWeb = {
 	readonly url: string;
 	/** Give a run's agent its pages (none: every search comes back empty). */
 	readonly set: (agent: string, pages: readonly WebPage[]) => void;
+	/** Give a run's agent its GitHub repo. */
+	readonly setRepo: (agent: string, repo: EvalRepo) => void;
 	readonly close: () => void;
 };
 
 /** Serve `GET /search?agent=&q=&limit=` and `GET /page?agent=&url=` on localhost. */
 export async function startEvalWeb(port: number): Promise<EvalWeb> {
 	const sites = new Map<string, readonly WebPage[]>();
+	const repos = new Map<string, EvalRepo>();
 	const server: Server = createServer((request, response) => {
 		const url = new URL(request.url ?? "/", "http://localhost");
 		const pages = sites.get(url.searchParams.get("agent") ?? "") ?? [];
@@ -57,6 +89,15 @@ export async function startEvalWeb(port: number): Promise<EvalWeb> {
 			response.writeHead(status, { "content-type": "application/json" });
 			response.end(JSON.stringify(body));
 		};
+		const github = /^\/github\/([a-z0-9]+)(\/.*)$/.exec(url.pathname);
+		if (github !== null) {
+			const repo = repos.get(github[1]!);
+			if (repo === undefined) return json(404, { message: "Not Found" });
+			const { status, body } = repoAnswer(repo, new URL(`${github[2]}${url.search}`, "http://localhost"));
+			if (typeof body !== "string") return json(status, body);
+			response.writeHead(status, { "content-type": "application/vnd.github.raw; charset=utf-8" });
+			return response.end(body);
+		}
 		if (url.pathname === "/search") {
 			const found = searchPages(pages, url.searchParams.get("q") ?? "", Number(url.searchParams.get("limit") ?? 5));
 			return json(200, { items: found.map(({ title, url: href, description }) => ({ title, url: href, description })) });
@@ -73,5 +114,5 @@ export async function startEvalWeb(port: number): Promise<EvalWeb> {
 		server.listen(port, "127.0.0.1", resolve);
 	});
 	const bound = server.address();
-	return { url: `http://127.0.0.1:${typeof bound === "object" && bound !== null ? bound.port : port}`, set: (agent, pages) => void sites.set(agent, pages), close: () => void server.close() };
+	return { url: `http://127.0.0.1:${typeof bound === "object" && bound !== null ? bound.port : port}`, set: (agent, pages) => void sites.set(agent, pages), setRepo: (agent, repo) => void repos.set(agent, repo), close: () => void server.close() };
 }

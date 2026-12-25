@@ -259,7 +259,7 @@
 	background: transparent;
 	font-size: var(--font-size-14);
 }
-/* Under the text: + and the model at the start, the two ways to send it at the end */
+/* Under the text: + and the model at the start, Send at the end */
 .session-actions {
 	flex: 1 0 100%;
 	min-width: 0;
@@ -271,14 +271,10 @@
 	flex: 0 1 auto;
 	min-width: 0;
 }
-.project-page .session-actions > :is(.session-code, .session-ask) {
+.session-send.round {
 	flex: none;
-	min-height: var(--control-h-md);
-	padding: 0 var(--space-4);
-	border-radius: var(--radius-full);
-	white-space: nowrap;
-}
-.session-code {
+	width: var(--control-h-md);
+	height: var(--control-h-md);
 	margin-left: auto;
 }
 .session-new {

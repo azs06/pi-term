@@ -16,13 +16,13 @@ import { api, qk, queryClient } from "../../store/queries.ts";
 import { leaveProject, showTab } from "../../store/route.ts";
 import { GITHUB_ICON, Icon, StatusDot, StatusIcon } from "../common/Icon.tsx";
 import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
-import { CLOSE_ICON, MORE_ICON, PENCIL_ICON, PLUS_ICON, REFRESH_ICON, VIEW_ICON } from "../common/icons.ts";
+import { CLOSE_ICON, MORE_ICON, PENCIL_ICON, PLUS_ICON, REFRESH_ICON, SEND_ICON, VIEW_ICON } from "../common/icons.ts";
 import { buildStanding, buildTone, detail, named } from "../settings/Deploys.tsx";
 import { deploysQuery } from "../settings/types.ts";
 import { CHECK } from "../transcript/text.ts";
 import { fitModel, useFitModel } from "../composer/ModelPicker.tsx";
 import { closeMenu, MenuRow, MenuSeparator, openMenu, type Rect } from "../common/Menu.tsx";
-import { addSessionFiles, askProject, chatsQuery, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, startSession, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
+import { addSessionFiles, askProject, chatsQuery, clearSessionError, downloadProjectFile, dropSessionFile, endEdit, endSaved, failed, filesQuery, local, plural, projectPrsQuery, refetchProjects, sessionsQuery, startEdit, trashQuery, type SessionFile, useLocal, withKey } from "./data.ts";
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
@@ -305,7 +305,7 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 		<div id="project-grid" className="project-grid" hidden={hidden}>
 			<div className="project-col">
 				{project && github && !narrow && (
-					<section id="project-task" className="project-task" aria-label="Ask or start coding">
+					<section id="project-task" className="project-task" aria-label="Ask or describe a change">
 						<TaskBox project={project} />
 					</section>
 				)}
@@ -485,7 +485,7 @@ export function TaskBox({ project }: { project: Project }) {
 					rows={1}
 					placeholder="Ask a question, or describe a change"
 					data-id={id}
-					aria-label={`Ask about ${project.name}, or describe a change to make`}
+					aria-label={`Ask about ${project.name}, or describe a change`}
 					aria-describedby={error ? `session-error-${id}` : undefined}
 					enterKeyHint={phone ? undefined : "go"}
 					value={draft}
@@ -495,9 +495,9 @@ export function TaskBox({ project }: { project: Project }) {
 						if (error) clearSessionError(id);
 					}}
 					onKeyDown={(event) => {
-						// As the chat's composer: on a computer Enter asks and Shift+Enter is a new line; on a phone (no Shift) Enter is a
-						// new line and the buttons send. Never while a word is composed (Safari's confirming Enter has keyCode 229 and
-						// isComposing false). Enter never starts a session: that makes a branch and wakes a machine.
+						// As the chat's composer: on a computer Enter sends and Shift+Enter is a new line; on a phone (no Shift) Enter is a
+						// new line and the button sends. Never while a word is composed (Safari's confirming Enter has keyCode 229 and
+						// isComposing false).
 						if (event.key !== "Enter" || event.shiftKey || phone) return;
 						if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 						event.preventDefault();
@@ -509,11 +509,8 @@ export function TaskBox({ project }: { project: Project }) {
 						<Icon path={PLUS_ICON} size={20} />
 					</button>
 					<SessionModel project={project} />
-					<button type="button" className="ghost session-code" title={attaching ? "Adding the files…" : "A coding session: its own branch and checkout on a machine, then a pull request"} disabled={busy} aria-busy={starting === "session" || undefined} onClick={() => void startSession(project, draft)}>
-						{starting === "session" ? "Starting…" : "Start coding"}
-					</button>
-					<button type="button" className="primary session-ask" title={attaching ? "Adding the files…" : "A chat that reads the repo on GitHub"} disabled={busy} aria-busy={starting === "ask" || undefined} onClick={ask}>
-						{starting === "ask" ? "Asking…" : "Ask"}
+					<button type="button" className="round primary session-send" aria-label={starting ? "Starting…" : "Send"} title={attaching ? "Adding the files…" : "Send: a question is answered, a change starts a coding session"} disabled={busy} aria-busy={starting !== undefined || undefined} onClick={ask}>
+						<Icon path={SEND_ICON} size={20} />
 					</button>
 				</div>
 			</div>

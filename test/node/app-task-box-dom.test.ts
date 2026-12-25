@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-// A GitHub project's task box (ui/projects/ProjectPage.tsx): Ask first, Start coding beside it.
+// A GitHub project's task box (ui/projects/ProjectPage.tsx): one Send, and a session straight from the project's menu.
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Project } from "../../public/app/store/projects.ts";
 import { queryClient } from "../../public/app/store/queries.ts";
-import { askAbout, local } from "../../public/app/ui/projects/data.ts";
+import { askAbout, local, startSession } from "../../public/app/ui/projects/data.ts";
 import { TaskBox } from "../../public/app/ui/projects/ProjectPage.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -41,11 +41,10 @@ afterEach(() => {
 
 const draw = () => act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(TaskBox, { project }))));
 const field = () => host.querySelector<HTMLTextAreaElement>(".session-task")!;
-const button = (name: string) => [...host.querySelectorAll("button")].find((each) => each.textContent === name)!;
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 const enter = (init: KeyboardEventInit = {}) => act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init })));
 
-it("asks on Enter, and starts coding only from its own button", async () => {
+it("sends on Enter to a chat, and starts a session only from the project's menu", async () => {
 	local.setState({ sessionDrafts: { [project.id]: "How is it built?" } });
 	draw();
 	enter({ shiftKey: true });
@@ -55,7 +54,8 @@ it("asks on Enter, and starts coding only from its own button", async () => {
 	expect(posts).toEqual([`/projects/${project.id}/chats`]);
 	local.setState({ sessionDrafts: { [project.id]: "Fix the build" } });
 	await settle();
-	act(() => button("Start coding").click());
+	expect([...host.querySelectorAll(".session-actions button")].map((each) => each.getAttribute("aria-label"))).toEqual(["Add files", "Send"]);
+	await act(() => startSession(project, "Fix the build"));
 	await settle();
 	expect(posts[1]).toBe(`/projects/${project.id}/sessions`);
 });
@@ -63,7 +63,7 @@ it("asks on Enter, and starts coding only from its own button", async () => {
 it("asks nothing with nothing typed: the field takes the focus", async () => {
 	draw();
 	enter();
-	act(() => button("Ask").click());
+	act(() => host.querySelector<HTMLButtonElement>(".session-send")!.click());
 	await settle();
 	expect(posts).toEqual([]);
 	expect(document.activeElement).toBe(field());

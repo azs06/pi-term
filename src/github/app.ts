@@ -331,6 +331,30 @@ export class GitHubApp {
 	}
 }
 
+/**
+ * The evals' GitHub (evals/lib/web.ts): a scenario's own repo, read from a server on this computer, for the agents whose
+ * scenario has one (`g…`). It reads only: every token and installation is refused. Undefined unless `base` is a loopback
+ * address, as `evalWeb` (src/web/extension.ts).
+ */
+export function evalGitHub(base: string | undefined, agent: string): GitHubApp | undefined {
+	if (base === undefined || !/^g\d+$/.test(agent) || !URL.canParse(base)) return undefined;
+	const url = new URL(base);
+	if (url.protocol !== "http:" || (url.hostname !== "127.0.0.1" && url.hostname !== "localhost")) return undefined;
+	const refuse = () => Promise.reject(new Error("the evals' GitHub only reads"));
+	const app = {
+		api: async (path: string, init: { method?: string; signal?: AbortSignal } = {}) => {
+			if ((init.method ?? "GET") !== "GET") return Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
+			return await fetch(`${url.origin}/github/${agent}${path}`, { signal: init.signal, redirect: "manual" });
+		},
+		jwt: refuse,
+		installations: refuse,
+		installation: refuse,
+		installationToken: refuse,
+		status: refuse,
+	};
+	return app as unknown as GitHubApp;
+}
+
 export function gitHubAppFrom(env: { GITHUB_APP_CLIENT_ID?: string; GITHUB_APP_PRIVATE_KEY?: string; GITHUB_APP_ACCOUNTS?: string }): GitHubApp | undefined {
 	if (!env.GITHUB_APP_CLIENT_ID || !env.GITHUB_APP_PRIVATE_KEY) return undefined;
 	const { accounts, error } = appAccounts(env.GITHUB_APP_ACCOUNTS);

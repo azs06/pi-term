@@ -146,8 +146,8 @@ export type Worker = {
 	readonly web: EvalWeb;
 };
 
-export async function startWorker(options: { port: number; agents: number; dir: string; machines: string; secrets: Readonly<Record<string, string>>; logFile: string; log: (line: string) => void }): Promise<Worker> {
-	const agents = Array.from({ length: options.agents }, (_unused, index) => `e${String(index + 1).padStart(3, "0")}`);
+export async function startWorker(options: { port: number; /** For each run, whether its scenario has a GitHub repo. */ agents: readonly boolean[]; dir: string; machines: string; secrets: Readonly<Record<string, string>>; logFile: string; log: (line: string) => void }): Promise<Worker> {
+	const agents = options.agents.map((repo, index) => `${repo ? "g" : "e"}${String(index + 1).padStart(3, "0")}`);
 	const url = `http://localhost:${options.port}`;
 	mkdirSync(options.dir, { recursive: true, mode: 0o700 });
 	// The Worker's secrets, as wrangler's --env-file reads them: with it, the checkout's .dev.vars is not read.
@@ -384,6 +384,7 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 
 	try {
 		worker.web.set(agent, scenario.web ?? []);
+		if (scenario.repo !== undefined) worker.web.setRepo(agent, scenario.repo);
 		mkdirSync(join(home, "workspace/pi-term"), { recursive: true });
 		mkdirSync(join(home, "code"), { recursive: true });
 		mkdirSync(join(base, "tmp"), { recursive: true });
@@ -436,15 +437,21 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 		const waiting = new Map<number, (record: any) => void>();
 		const acks = new Map<string, (submissionId: number) => void>();
 		const settled = new Map<number, any>();
+		let firstDone: ((record: any) => void) | undefined;
 		const answeredApprovals = new Set<string>();
 		const policy = scenario.approvals ?? "approve";
-		const ws = new WebSocket(`${worker.url.replace(/^http/, "ws")}/client?agent=${agent}`, { headers: { authorization: `Bearer ${TOKEN}` } } as never);
+		// A chat about the scenario's project starts with its first message (POST /projects/:id/chats): the socket opens on
+		// that chat straight after, well before the model's first words.
+		const project = scenario.repo === undefined ? undefined : (await api("POST", "/projects", { kind: "github", repo: scenario.repo.name })).project;
+		const firstSent = Date.now();
+		const chatId = project === undefined ? undefined : Number((await api("POST", `/projects/${project.id}/chats`, { text: scenario.turns[0], model })).conversation.id);
+		const ws = new WebSocket(`${worker.url.replace(/^http/, "ws")}/client?agent=${agent}${chatId === undefined ? "" : `&c=${chatId}`}`, { headers: { authorization: `Bearer ${TOKEN}` } } as never);
 		socket = ws;
 		const client = new Client(ws, (data) => {
 			const frame = JSON.parse(data) as Frame & Record<string, any>;
 			frames.push(frame);
 			if (frame.type === "snapshot") {
-				mainId ??= frame.conversationId;
+				if (chatId === undefined || frame.conversationId === chatId) mainId ??= frame.conversationId;
 				snapshot?.();
 			} else if (frame.type === "ack") acks.get(String(frame.requestId))?.(Number(frame.submissionId));
 			else if (frame.type === "events" && (mainId === undefined || frame.conversationId === mainId)) {
@@ -453,6 +460,7 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 					if (streamed.type === "submission" && (streamed.record?.status === "done" || streamed.record?.status === "unanswered")) {
 						settled.set(Number(streamed.record.id), streamed.record);
 						waiting.get(Number(streamed.record.id))?.(streamed.record);
+						firstDone?.(streamed.record);
 					}
 				}
 			} else if (frame.type === "approvals" && policy !== "ignore") {
@@ -472,26 +480,33 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 		for (let turn = 0; turn < scenario.turns.length; turn++) {
 			builder.turn = turn;
 			const text = scenario.turns[turn]!;
-			const turnStarted = Date.now();
+			const sent = chatId !== undefined && turn === 0;
+			const turnStarted = sent ? firstSent : Date.now();
 			const requestId = `eval-${agent}-${turn}`;
-			const submissionId = await client.wait<number>(
+			const submissionId = sent ? undefined : await client.wait<number>(
 				30_000,
 				(done) => {
 					acks.set(requestId, done);
-					ws.send(JSON.stringify({ type: "submit", text, requestId }));
+					ws.send(JSON.stringify({ type: "submit", text, requestId, ...(chatId !== undefined && { conversationId: chatId }) }));
 				},
 				() => new Error("no ack for the submit within 30 s"),
 			);
 			const timeoutMs = scenario.turnTimeoutMs ?? 240_000;
 			const record = await client.wait<any>(
 				timeoutMs,
-				(done) => (settled.has(submissionId) ? done(settled.get(submissionId)) : waiting.set(submissionId, done)),
+				(done) => {
+					// The first message of a project's chat went with the POST: its is the only submission there.
+					const early = submissionId === undefined ? [...settled.values()][0] : settled.get(submissionId);
+					if (early !== undefined) done(early);
+					else if (submissionId === undefined) firstDone = done;
+					else waiting.set(submissionId, done);
+				},
 				() => undefined,
 			);
 			if (record === undefined) {
 				// The wait ran far past its own timer: the computer slept or stalled, and the run says nothing of the model.
 				if (Date.now() - turnStarted > timeoutMs + 120_000) return result(`the computer stalled or slept during the run (a ${timeoutMs / 1000} s wait took ${Math.round((Date.now() - turnStarted) / 1000)} s)`);
-				ws.send(JSON.stringify({ type: "abort" }));
+				ws.send(JSON.stringify({ type: "abort", ...(chatId !== undefined && { conversationId: chatId }) }));
 				await sleep(2000);
 				builder.turns.push({ text, status: "timeout", detail: `no answer within ${timeoutMs / 1000} s`, answer: builder.lastText(), ms: Date.now() - turnStarted });
 				break;
@@ -499,6 +514,8 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 			builder.turns.push({ text, status: String(record.status), ...(record.reason !== undefined && { reason: String(record.reason) }), ...(record.detail !== undefined && { detail: String(record.detail) }), answer: record.status === "done" ? builder.lastText() : "", ms: Date.now() - turnStarted });
 			if (record.status !== "done") break;
 		}
+		// The sessions it started aren't the scenario's: ended, so they spend no more.
+		if (project !== undefined) for (const session of (await api("GET", `/projects/${project.id}/sessions`)).sessions ?? []) await api("DELETE", `/conversations/${session.conversationId}`).catch(() => {});
 		// Usage is written as each call ends; the compactor's may trail the answer a little.
 		await sleep(500);
 		const usage = await api("GET", "/usage?days=2").catch(() => undefined);

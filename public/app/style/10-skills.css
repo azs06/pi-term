@@ -269,11 +269,11 @@
 	display: none;
 }
 
-/* The task box's two buttons at a finger's size, with room for the model beside them */
+/* The task box's Send at a finger's size, with room for the model beside it */
 @media (max-width: 719px) {
-	.project-page .session-actions > :is(.session-code, .session-ask) {
-		min-height: var(--size-44);
-		padding: 0 var(--space-3);
+	.session-send.round {
+		width: var(--size-44);
+		height: var(--size-44);
 	}
 	.session-actions {
 		gap: var(--space-1-5);

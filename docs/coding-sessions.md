@@ -151,16 +151,17 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 
 - **The project page** of a GitHub project has a **Coding sessions** card. It lists every session:
   title, then branch, PR (number and state) and how long ago it was active, each a link to its chat. The page also has a
-  task box: text, files for it, the model, and two ways to send it. **Ask** starts a chat (§8), **Start coding** a new
-  session, with the task or none; resuming one is its row's job. Since 2026-12-25 the box comes first on the page (on a
+  task box: text, files for it, the model, and one **Send**, which starts a chat (§8): the agent there answers a
+  question, and starts a session for work. **Start coding session** in the page's ⋯ menu goes straight to a session, with
+  what the box holds or none; resuming one is its row's job. Since 2026-12-25 the box comes first on the page (on a
   phone it is docked at the foot), and the bar's **New session** button is gone, as the box is always in reach.
-- **The model** (2026-11-30) is a select in the box, before the buttons. Untouched it shows Main's model, read from Main's row
+- **The model** (2026-11-30) is a select in the box, before Send. Untouched it shows Main's model, read from Main's row
   in the `summaries` frame (not the chat last shown), and the POST leaves `model` out, so the server starts the session
   on Main's model at Main's thinking level. A pick sends `model: {provider, modelId}`, and the session starts on that
-  model at its own default thinking level. The pick is kept per project in the page's local store, which Ask and
-  Start coding both read, so both send the same one. It stays after a start (the task is cleared), but not across a reload.
+  model at its own default thinking level. The pick is kept per project in the page's local store, which Send and
+  the menu's Start coding session both read, so both send the same one. It stays after a start (the task is cleared), but not across a reload.
   Before each start it is checked against the models offered then: one no longer offered is dropped, and one that is
-  Main's model by then is not sent. On a phone the task takes the box's first line, +, the model and the two buttons the next. A
+  Main's model by then is not sent. On a phone the task takes the box's first line, +, the model and Send the next. A
   retry reuses its requestId only for the same task on the same model in effect (Main's by name when none is sent, so
   Main changing model between the tries is a new request). The server answers 400 for a `model` that isn't
   `{provider, modelId}` (both text) or that its model registry doesn't have (it doesn't check the picker's list). In the
@@ -172,7 +173,7 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   (`[Attached file "name" (size), id …]`), which the session's `attachment` tool reads to save the file onto its machine, wherever the task needs it. A picture
   also goes shrunk with the task for the model to see (`images` in the POST, checked and sent as a chat message's
   photos: four at most, described first for a model that can't see them); a fifth is only a file, and one that
-  couldn't be uploaded is still seen, with a notice. Ask and Start coding wait while files go up. Files or
+  couldn't be uploaded is still seen, with a notice. Neither starts while files go up. Files or
   photos alone are a task: the session's title comes from the typed words only, so such a session is untitled, and
   its branch is named by the title model (§0). A start refused for its photos (400) makes no session. A new session's photos are made ready (described,
   for a model that can't see them) before the session exists, so no message sent into it gets in before its task; a
@@ -215,7 +216,8 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 ## 8. Asking about a project (2026-12-25)
 
 A question about a repo ("can you read this file") used to need a session: a machine and a checkout, minutes before the
-first word. Now the project page's task box asks first, and a session is for a change or a run.
+first word. Now every message from the project page's box starts a chat, and the agent there decides: a question is
+answered, a change or a run goes to a session.
 
 - **What it is.** `POST /projects/:id/chats` starts an ordinary thread (`pt_conversations`, kind `thread`), and a row in
   `pt_project_chats` binds it to its project (`src/projects/chats.ts`). It is not the old open-project mode: Main stays
@@ -227,13 +229,16 @@ first word. Now the project page's task box asks first, and a session is for a c
   (`PROJECT_CHAT_EXTENSIONS` lists what it has), and no `github_pr` or `github_comment`.
 - **Files with a question.** Pictures are seen as in any chat. A text file is read with `read_attachment`; other files are
   refused in words, as there is no machine to open them on.
-- **From a question to a session.** When the user asks for a change or a run, the agent calls `coding_session` with the
-  work written out in full, since the session sees only that. It is allowed for the chat's own project alone, never
-  `add_project`. `start` and `continue` wait on an approval card that shows the repo and the whole task
-  (`sessionProposal`), because the repo's words are read in this chat and could ask for one; with approvals off, the
-  header tells the agent to ask in words. The session keeps the chat it came from (`from_chat`): it shows a chip back to
-  the chat, and the chat's card links to the session.
-- **In the app.** On a computer Enter asks, and only the button starts coding. The two keep separate requestIds, so a
-  retry of one is never taken for the other. The page lists **Chats** above **Coding sessions**; the sidebar lists both
+- **From the first message to a session.** When it plainly asks for a change or a run, the agent calls `coding_session`
+  `start` at once, before reading anything, and it starts with no card: the user has just asked for it. The host decides
+  that, not the prompt: only while the chat holds the user's one message and no tool's result (`onlyFirstMessage`), so
+  nothing the repo or a page says can have asked for it. When the agent can't tell, it answers and offers.
+- **From a question to a session.** Later in the chat, or once anything was read, `start` waits on an approval card that
+  shows the repo and the whole task (`sessionProposal`), because the repo's words are read in this chat and could ask for
+  one; `continue` always does. With approvals off, the header tells the agent to ask in words. The task is written out in
+  full, since the session sees only that. It is allowed for the chat's own project alone, never `add_project`. The
+  session keeps the chat it came from (`from_chat`): it shows a chip back to the chat, and the chat's card links to it.
+- **In the app.** On a computer Enter sends. A chat and a session from the menu keep separate requestIds, so a retry of
+  one is never taken for the other. The page lists **Chats** above **Coding sessions**; the sidebar lists both
   under the project, a chat with a speech mark, and its flyout has **Ask about <project>**. The chat's bar links to the
   project. These chats show whatever the experimental threads setting is, and only with their project (and in search).

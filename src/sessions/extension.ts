@@ -64,7 +64,7 @@ const Parameters = Type.Object({
 const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError } : {}) });
 
 const MAIN_PREFIX = "(Passed on by Main from the user's chat.)";
-const CHAT_PREFIX = "(Passed on from the user's chat about this project, and approved by them.)";
+const CHAT_PREFIX = "(Passed on from the user's chat about this project: they asked for it there, or approved it.)";
 
 /** The most repos Main's line on projects names, of each kind. */
 const LISTED_REPOS = 20;

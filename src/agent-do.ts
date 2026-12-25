@@ -106,7 +106,7 @@ import { gitRunFor, gitRunKey, gitRunOwner } from "./runner/git-run.ts";
 import { type Decision, decideMachine, declined, effectivePref, fallbackTiming as routingTiming, homeMachine, type MachinePref, type RoutingInput, staysHome } from "./runner/routing.ts";
 import { repoDiff } from "./git-status.ts";
 import { CompareError, compareChanges, compareDiff } from "./github/compare.ts";
-import { appAccounts, type GitHubApp, gitHubAppFrom } from "./github/app.ts";
+import { appAccounts, evalGitHub, type GitHubApp, gitHubAppFrom } from "./github/app.ts";
 import { Branches, repoKey, validPatterns } from "./github/branches.ts";
 import { githubExtension } from "./github/extension.ts";
 import type { CiRequest, CiReview } from "./github/git-proxy.ts";
@@ -162,7 +162,7 @@ import { PLUGIN_CALLBACK, pluginCallback, type PluginRoutesDeps, pluginsRoute } 
 import { loadable, PLUGINS } from "./plugins/registry.ts";
 import { type Plugin, PLUGIN_EVENT_KIND } from "./plugins/types.ts";
 import { PUSH_MS, TICKER_LINES_KEY, Tickers, TICKERS_KEY } from "./ticker/tickers.ts";
-import { askInput, attachmentReadsExtension, PROJECT_CHAT_EXTENSIONS, PROJECT_CHAT_WITHOUT, projectChatHeader, ProjectChats, sessionProposal } from "./projects/chats.ts";
+import { askInput, attachmentReadsExtension, onlyFirstMessage, PROJECT_CHAT_EXTENSIONS, PROJECT_CHAT_WITHOUT, projectChatHeader, ProjectChats, sessionProposal } from "./projects/chats.ts";
 import { projectsExtension } from "./projects/extension.ts";
 import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/files.ts";
 import { fetchRepoContext } from "./projects/github.ts";
@@ -1498,7 +1498,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
-			this.github = github ?? gitHubAppFrom(env);
+			this.github = github ?? evalGitHub(env.EVAL_WEB_URL, ctx.id.name ?? "root") ?? gitHubAppFrom(env);
 			this.registry = models;
 			this.defaultModel = model;
 			this.defaultAdvisorModel = advisorModel;
@@ -1534,9 +1534,12 @@ export class AgentDO extends DurableObject<Env> {
 				autoGithubPush: () => this.branches.policy().autoGithubPush,
 				// Settings' "run without approval" is Main's: an agent skips only what its server says is read-only.
 				skipsApproval: (server, tool, scope) => (scope === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
-				proposal: (call, conversationId) => {
+				proposal: async (call, conversationId) => {
 					const project = this.chatProject(Number(conversationId) as ConversationId);
-					return project === undefined || project === "gone" ? undefined : sessionProposal(call, project, (id) => this.sessions.listing(id));
+					const proposal = project === undefined || project === "gone" ? undefined : sessionProposal(call, project, (id) => this.sessions.listing(id));
+					// The work the chat's first message asked for starts unasked, while nothing else has been read there.
+					if (proposal !== undefined && call.arguments.action === "start" && (await this.onlyFirstMessage(Number(conversationId) as ConversationId))) return undefined;
+					return proposal;
 				},
 				destructive: (server, tool) => mcpDestructive(ctx.storage.kv, server, tool),
 				apiCall: (server, tool, args) => this.apiCall(server, tool, args),
@@ -9843,14 +9846,22 @@ export class AgentDO extends DurableObject<Env> {
 		return id === undefined ? undefined : (this.projects.get(id) ?? "gone");
 	}
 
+	/** Whether a chat holds only the user's first message so far, with nothing read (src/projects/chats.ts onlyFirstMessage). */
+	private async onlyFirstMessage(id: ConversationId): Promise<boolean> {
+		const conversation = await this.harness.conversation(id, context);
+		if (conversation === undefined) return false;
+		const page = await conversation.entries({}, 50, undefined, context);
+		return onlyFirstMessage(page.items, page.next !== undefined);
+	}
+
 	/**
-	 * Ask about a GitHub project (its page's Ask): a chat of its own (src/projects/chats.ts), the question its first
+	 * Ask about a GitHub project (its page's box): a chat of its own (src/projects/chats.ts), the question its first
 	 * message. The same requestId again is the same chat, asked once.
 	 */
 	private async askProject(project: Project, body: Record<string, unknown>): Promise<{ conversation: ConversationSummary }> {
 		const asked = askInput(body, [...THINKING_LEVELS, "off"]);
 		const photos = validPhotos(body.images);
-		if (asked.text === "" && photos.length === 0) throw new Error("Write a question first.");
+		if (asked.text === "" && photos.length === 0) throw new Error("Write a message first.");
 		let going = this.asking.get(asked.requestId);
 		if (going === undefined) {
 			going = this.takeAsk(project, asked, photos).finally(() => this.asking.delete(asked.requestId));
