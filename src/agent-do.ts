@@ -289,6 +289,8 @@ const BRANCH_PROMPT =
 const BRANCH_NAMING_MS = 6_000;
 /** A tidy of an agent's notes (src/agents/notes.ts) gives up after this long. */
 const NOTES_TIDY_MS = 90_000;
+/** Room for the rewrite and, on a model that reasons, for the thinking before it: that counts against the same limit. */
+const NOTES_TIDY_TOKENS = 16_000;
 
 /**
  * The advisor's default model (src/advisor/): Claude Opus 5.6, a stronger reviewer than a helper's small one, asked for
@@ -3214,7 +3216,7 @@ export class AgentDO extends DurableObject<Env> {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			const reply = await Promise.race([
-				models.completeSimple(model, { systemPrompt: TIDY_PROMPT, messages: [{ role: "user", content, timestamp: Date.now() }] }, { maxTokens: 4000 }),
+				models.completeSimple(model, { systemPrompt: TIDY_PROMPT, messages: [{ role: "user", content, timestamp: Date.now() }] }, { maxTokens: Math.min(model.maxTokens, NOTES_TIDY_TOKENS) }),
 				new Promise<undefined>((resolve) => {
 					timer = setTimeout(() => resolve(undefined), NOTES_TIDY_MS);
 				}),

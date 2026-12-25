@@ -273,16 +273,20 @@ describe("upkeep of an agent's notes", () => {
 		const notes = ["2026-11-02 founder chose the invoicing idea. Source https://example.com/a.", "2026-11-02 founder chose the invoicing idea, again noted.", "Earlier (2026-10-20) the founder wanted the CRM idea; replaced.", "Evidence: https://example.com/b"].join("\n");
 		await call(stub, `/agents/${made.id}`, "PATCH", { notes });
 		let asked = "";
+		let room = 0;
 		const rewrite = "## Decisions\n- 2026-11-02 invoicing idea chosen (https://example.com/a)\n\n## History\n- 2026-10-20 CRM idea, replaced by invoicing";
 		cheap.setResponses([
-			(context: any) => {
+			(context: any, options: any) => {
 				asked = `${context.systemPrompt}\n${JSON.stringify(context.messages)}`;
+				room = options.maxTokens;
 				return fauxAssistantMessage(`${rewrite}\n===CONFLICTS===\n- Notes say invoicing was chosen; the brief says "CRM first".`);
 			},
 		]);
 		const made2 = await call(stub, `/agents/${made.id}/notes/tidy`, "POST");
 		expect(made2.status).toBe(200);
 		expect(asked).toContain("## Rejected ideas");
+		// 4,000 cut full notes short on a model that reasons first.
+		expect(room).toBeGreaterThan(4000);
 		expect(asked).toContain("founder chose the invoicing idea");
 		expect(made2.body.tidy).toMatchObject({ before: notes, conflicts: ['Notes say invoicing was chosen; the brief says "CRM first".'], restoredLinks: ["https://example.com/b"] });
 		expect(made2.body.tidy.notes).toBe(`${rewrite}\n\n## Sources\n- https://example.com/b`);

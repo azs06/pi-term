@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { agentNotesNearLine, agentNotesTidyLine, agentNotesVersionLine } from "../../state.js";
 import { notesMarkdown } from "../../lib/markdown.ts";
 import { useNow } from "../../lib/time.ts";
@@ -8,6 +8,24 @@ import { Dialog } from "../common/Dialog.tsx";
 import { type NotesUpkeep, notesUpkeep, notesUpkeepPath, type Sheet } from "./sheet.ts";
 
 const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** A tidy under way: a model rewrites the whole notes, which takes a while, so it shows that it is moving. */
+function Tidying() {
+	const [seconds, setSeconds] = useState(0);
+	useEffect(() => {
+		const since = Date.now();
+		const timer = setInterval(() => setSeconds(Math.round((Date.now() - since) / 1000)), 1000);
+		return () => clearInterval(timer);
+	}, []);
+	return (
+		<div className="agent-notes-tidying">
+			<p role="status">Rewriting the notes into sections. This usually takes under a minute.</p>
+			<progress aria-label="Tidying the notes" />
+			<small aria-hidden="true">{`${seconds}s`}</small>
+			<p>You can close this: PiTerm tells you when it's ready. Nothing is replaced until you apply it.</p>
+		</div>
+	);
+}
 
 /**
  * Upkeep of an agent's notes, under the notes field (src/agents/notes.ts): a line when they are nearly full, Tidy (a
@@ -21,12 +39,24 @@ export function AgentNotesUpkeep({ sheet }: { sheet: Sheet }) {
 	const [open, setOpen] = useState<"tidy" | "history" | undefined>();
 	const [upkeep, setUpkeep] = useState<NotesUpkeep | undefined>();
 	const [busy, setBusy] = useState(false);
+	const [tidying, setTidying] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [shown, setShown] = useState<number | undefined>();
 	const now = useNow();
+	/** What shows as an answer comes in, long after it was asked: the agent, and whether its dialog is still open. */
+	const at = useRef({ id, open });
+	at.current = { id, open };
+	useEffect(
+		() => () => {
+			at.current = { id: undefined, open: undefined };
+		},
+		[],
+	);
 	// Read again for another agent's page; a tidy left waiting is offered again.
 	useEffect(() => {
 		setUpkeep(undefined);
+		setTidying(false);
+		setOpen(undefined);
 		if (id === undefined) return;
 		let stale = false;
 		void api<NotesUpkeep>(notesUpkeepPath(id)).then(
@@ -56,10 +86,27 @@ export function AgentNotesUpkeep({ sheet }: { sheet: Sheet }) {
 			setBusy(false);
 		}
 	};
+	const startTidy = async () => {
+		setTidying(true);
+		setError(undefined);
+		const name = String(sheet.record?.name ?? "The agent");
+		try {
+			const read = await notesUpkeep(sheet.key, id, "/tidy", "POST");
+			if (at.current.id === id) setUpkeep(read);
+			if (at.current.id !== id || at.current.open !== "tidy") toast("info", `${name}'s tidied notes are ready to review.`);
+		} catch (failure) {
+			if (at.current.id === id) setError(said(failure));
+			if (at.current.id !== id || at.current.open !== "tidy") toast("error", said(failure));
+		} finally {
+			if (at.current.id === id) setTidying(false);
+		}
+	};
 	const openTidy = () => {
 		setOpen("tidy");
+		// One under way is shown again, not started twice.
+		if (tidying) return;
 		setError(undefined);
-		if (tidy === null) void run("/tidy", "POST");
+		if (tidy === null) void startTidy();
 	};
 	const apply = async () => {
 		if ((await run("/tidy/apply", "POST")) === undefined) return;
@@ -77,12 +124,12 @@ export function AgentNotesUpkeep({ sheet }: { sheet: Sheet }) {
 			{near && <small className="agent-notes-near">{near}</small>}
 			<div className="agent-notes-actions">
 				{saved !== "" && (
-					<button type="button" className="text-button" disabled={edited || busy} onClick={openTidy}>
-						{tidy === null ? "Tidy notes" : "Review tidy"}
+					<button type="button" className="text-button" disabled={!tidying && (edited || busy)} onClick={openTidy}>
+						{tidying ? "Tidying…" : tidy === null ? "Tidy notes" : "Review tidy"}
 					</button>
 				)}
 				{history.length > 0 && (
-					<button type="button" className="text-button" disabled={edited || busy} onClick={() => (setError(undefined), setOpen("history"))}>
+					<button type="button" className="text-button" disabled={edited || busy || tidying} onClick={() => (setError(undefined), setOpen("history"))}>
 						{`History (${history.length})`}
 					</button>
 				)}
@@ -90,8 +137,10 @@ export function AgentNotesUpkeep({ sheet }: { sheet: Sheet }) {
 			</div>
 			<Dialog id="agent-notes-tidy" className="token agent-notes-dialog" aria-labelledby="agent-notes-tidy-title" open={open === "tidy"} onClose={() => setOpen(undefined)} closeOnBackdrop>
 				<p id="agent-notes-tidy-title" className="token-title">Tidy notes</p>
-				{tidy === null ? (
-					<p role={error ? "alert" : "status"}>{error ?? "Rewriting the notes into sections. Nothing is replaced until you apply it."}</p>
+				{tidying ? (
+					<Tidying />
+				) : tidy === null ? (
+					<p role="alert" className="agent-error">{error}</p>
 				) : (
 					<>
 						<p>{agentNotesTidyLine(tidy)} The notes it replaces stay in History.</p>
@@ -111,6 +160,11 @@ export function AgentNotesUpkeep({ sheet }: { sheet: Sheet }) {
 				)}
 				<div className="chat-delete-actions">
 					<button type="button" className="ghost" onClick={() => setOpen(undefined)}>Close</button>
+					{tidy === null && !tidying && error && (
+						<button type="button" onClick={() => void startTidy()}>
+							Try again
+						</button>
+					)}
 					{tidy !== null && (
 						<button type="button" className="ghost" disabled={busy} onClick={() => void run("/tidy", "DELETE").then((read) => read && setOpen(undefined))}>
 							Discard
