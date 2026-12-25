@@ -1418,6 +1418,7 @@ export class AgentDO extends DurableObject<Env> {
 			models: () => this.registry,
 			agentFor: (kind, model, thinkingLevel) => this.agentFor({ model, thinkingLevel, temp: kind === "temp", session: kind === "session" }),
 			projectOf: (id) => this.projectChats.projectOf(id),
+			handedTo: (id) => this.projectChats.handedTo(id),
 		});
 		this.sessions = new Sessions(ctx.storage);
 		this.projectChats = new ProjectChats(ctx.storage);
@@ -1451,7 +1452,11 @@ export class AgentDO extends DurableObject<Env> {
 			const device = this.devices.get(id);
 			return device?.name ?? device?.autoLabel;
 		};
-		this.clients.onSubmitted = (conversationId) => this.submitted(conversationId);
+		this.clients.onSubmitted = (conversationId) => {
+			// A chat that only started a session is listed again once the user goes on in it.
+			if (this.projectChats.wrote(Number(conversationId))) this.conversations.changed();
+			return this.submitted(conversationId);
+		};
 		this.clients.conversations = async () => (await this.conversations.list({ limit: 200 })).conversations;
 		this.clients.open = (target) => this.openConversation(target);
 		this.clients.describe = (id) => {
@@ -1920,8 +1925,10 @@ export class AgentDO extends DurableObject<Env> {
 				chatProject: (conversationId) => this.chatProject(conversationId),
 				// A task or message from a run a scout's words started: the session's run it starts is bound so too.
 				start: async (project, body, from) => {
+					const sole = from !== ROOT_CONVERSATION_ID && (await this.onlyFirstMessage(from));
 					const started = await this.startSession(project, body, await this.untrusted(String(from)));
 					if (from !== ROOT_CONVERSATION_ID) this.sessions.setFrom(started.session.conversationId, Number(from));
+					if (sole) this.handChat(from, started.session.conversationId);
 					return { session: started.session, resumed: started.resumed, title: started.conversation?.title ?? "" };
 				},
 				sessions: (project) => this.sessions.forProject(project.id).map((session) => ({ ...session, prState: this.sessionPrState(session) })),
@@ -1929,7 +1936,11 @@ export class AgentDO extends DurableObject<Env> {
 				find: (repo, by) => listed(by.pr !== undefined ? this.sessions.byPr(repo, by.pr) : by.branch !== undefined ? this.sessions.byBranch(repo, by.branch) : undefined),
 				pullRequest: (repo, number) => this.pullRequestHead(repo, number),
 				linkPr: (session, pr) => this.sessions.setPr(session.conversationId, pr),
-				send: async (session, text, requestId, from) => this.sendToSession(session, text, requestId, await this.untrusted(String(from))),
+				send: async (session, text, requestId, from) => {
+					const sole = from !== ROOT_CONVERSATION_ID && (await this.onlyFirstMessage(from));
+					await this.sendToSession(session, text, requestId, await this.untrusted(String(from)));
+					if (sole) this.handChat(from, session.conversationId);
+				},
 				// What the sidebar lists under Projects, from what is kept: the machine's clones as its last GET /git saw them,
 				// and the repos of the agent's PRs. Nothing is asked of a machine for Main's prompt.
 				sidebarRepos: () => [...new Set([...this.projects.seenRepos(), ...this.prs.list().map((pr) => pr.repo.toLowerCase())])],
@@ -9846,6 +9857,12 @@ export class AgentDO extends DurableObject<Env> {
 		return id === undefined ? undefined : (this.projects.get(id) ?? "gone");
 	}
 
+	/** A project's chat whose one message became a session's work: the session is listed in its place, and shown to who is on it. */
+	private handChat(chat: ConversationId, session: number): void {
+		this.projectChats.hand(Number(chat), session);
+		this.conversations.changed();
+	}
+
 	/** Whether a chat holds only the user's first message so far, with nothing read (src/projects/chats.ts onlyFirstMessage). */
 	private async onlyFirstMessage(id: ConversationId): Promise<boolean> {
 		const conversation = await this.harness.conversation(id, context);
@@ -11314,6 +11331,8 @@ export class AgentDO extends DurableObject<Env> {
 			if (asked?.push === false || tagged?.shown) return;
 			const row = this.conversations.live(conversationId as unknown as number);
 			if (row === undefined || this.clients.viewing(conversationId)) return;
+			// It only says a session was started, and that session pushes its own answer.
+			if (this.projectChats.handedTo(row.id) !== undefined) return;
 			// A temporary chat's push says only that it answered: nothing of it shows on a lock screen (docs/threads.md §9).
 			if (row.kind === "temp") return void (await this.push.notify({ title: "Your temporary chat answered", body: "", tag: `c${conversationId}:answer`, url: "/#temp" }, { skip: this.skipViewing() }));
 			const agent = row.kind === "agent" && row.agentId !== undefined ? this.agents.live(row.agentId) : undefined;

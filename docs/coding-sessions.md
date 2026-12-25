@@ -233,12 +233,18 @@ answered, a change or a run goes to a session.
   `start` at once, before reading anything, and it starts with no card: the user has just asked for it. The host decides
   that, not the prompt: only while the chat holds the user's one message and no tool's result (`onlyFirstMessage`), so
   nothing the repo or a page says can have asked for it. When the agent can't tell, it answers and offers.
+- **One row, not two.** Such a chat holds only the request and a link to its session, so the session is listed and the chat
+  isn't (`pt_project_chats.handed`, the summary's `handed`), its answer isn't pushed, and the app goes from the chat to the
+  session as it starts (`public/app/store/handed.ts`), unless something is being written there. The chat isn't deleted:
+  the session links to it, and it is listed from the user's next message in it, or once the session is deleted. A chat
+  with a question in it stays listed beside the session it led to.
 - **From a question to a session.** Later in the chat, or once anything was read, `start` waits on an approval card that
   shows the repo and the whole task (`sessionProposal`), because the repo's words are read in this chat and could ask for
   one; `continue` always does. With approvals off, the header tells the agent to ask in words. The task is written out in
   full, since the session sees only that. It is allowed for the chat's own project alone, never `add_project`. The
   session keeps the chat it came from (`from_chat`): it shows a chip back to the chat, and the chat's card links to it.
 - **In the app.** On a computer Enter sends. A chat and a session from the menu keep separate requestIds, so a retry of
-  one is never taken for the other. The page lists **Chats** above **Coding sessions**; the sidebar lists both
+  one is never taken for the other. The page lists **Chats** above **Coding sessions**, a
+  chat with what it started ("Started: <title>"); the sidebar lists both
   under the project, a chat with a speech mark, and its flyout has **Ask about <project>**. The chat's bar links to the
   project. These chats show whatever the experimental threads setting is, and only with their project (and in search).

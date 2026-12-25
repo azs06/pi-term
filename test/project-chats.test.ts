@@ -170,7 +170,30 @@ describe("asking about a project", () => {
 		expect(await pending(stub)).toBeUndefined();
 		const [session] = (await call(stub, `/projects/${project.id}/sessions`)).body.sessions;
 		expect(session).toMatchObject({ title: "Fix the port", fromChat: id });
+		// The session is listed, not the chat that only asked for it, which says where it went.
+		const listed = async () => (await call(stub, `/projects/${project.id}/chats`)).body.chats.map((chat: { conversationId: number }) => chat.conversationId);
+		const handed = () => inside(stub, async (instance) => (await instance.summaries()).find((row: { id: number }) => row.id === id)?.handed);
+		expect(await listed()).toEqual([]);
+		expect(await handed()).toBe(session.conversationId);
 		expect(words(sessions[0].messages.findLast((m) => m.role === "user"))).toContain("or approved it.)\n\nChange the port in src/a.ts to 8080.");
+		// Written in again, it is a chat of its own from then on.
+		await inside(stub, (instance) => instance.clients.onSubmitted(id));
+		expect(await listed()).toEqual([id]);
+		expect(await handed()).toBeUndefined();
+		await inside(stub, (instance) => instance.projectChats.hand(id, session.conversationId));
+		expect(await listed()).toEqual([id]);
+	});
+
+	it("lists the chat again once the session it went to is deleted", async () => {
+		const stub = agent("ask-session-deleted");
+		const project = await addRepo(stub);
+		script([start("Fix it.", "Fix it"), fauxAssistantMessage("Started.")]);
+		const id = (await call(stub, `/projects/${project.id}/chats`, "POST", { text: "Fix it" })).body.conversation.id as number;
+		await settle(stub);
+		const [session] = (await call(stub, `/projects/${project.id}/sessions`)).body.sessions;
+		expect((await call(stub, `/projects/${project.id}/chats`)).body.chats).toEqual([]);
+		await call(stub, `/conversations/${session.conversationId}`, "DELETE");
+		expect((await call(stub, `/projects/${project.id}/chats`)).body.chats).toMatchObject([{ conversationId: id }]);
 	});
 
 	it("asks first once anything has been read, and starts when the user approves", async () => {
@@ -187,6 +210,8 @@ describe("asking about a project", () => {
 		await inside(stub, (instance) => instance.approvals.decide(card.id, true));
 		await settle(stub);
 		expect((await call(stub, `/projects/${project.id}/sessions`)).body.sessions).toMatchObject([{ title: "Fix the port", fromChat: id }]);
+		// It holds what it read and answered: listed beside its session.
+		expect((await call(stub, `/projects/${project.id}/chats`)).body.chats).toMatchObject([{ conversationId: id }]);
 	});
 
 	it("asks first in a later message, though nothing was read", async () => {

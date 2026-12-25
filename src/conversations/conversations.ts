@@ -60,6 +60,8 @@ export type ConversationSummary = {
 	readonly busy: boolean;
 	/** The project a thread is about (src/projects/chats.ts): listed with that project, not among the user's chats. */
 	readonly project?: string;
+	/** The session such a thread's only message went to: that is listed in its place (src/projects/chats.ts handedTo). */
+	readonly handed?: number;
 	readonly last?: LastMessage;
 	/**
 	 * The newest entry the user has had on screen in it, on any device (KV `seen:<id>`, docs/threads.md §18.8): a reply
@@ -352,6 +354,8 @@ export type ConversationsDeps = {
 	readonly agentFor: (kind: ConversationKind, model: ModelRef, thinkingLevel?: string) => AgentChange;
 	/** The project a thread is about, if any (src/projects/chats.ts). */
 	readonly projectOf?: (conversationId: number) => string | undefined;
+	/** The session a project's thread was handed to, if any. */
+	readonly handedTo?: (conversationId: number) => number | undefined;
 	readonly now?: () => number;
 };
 
@@ -593,6 +597,7 @@ export class Conversations {
 		const seen = row.kind === "temp" ? undefined : this.seen(row.id);
 		const unreadMark = row.kind === "temp" ? undefined : this.deps.storage.kv.get<UnreadMark>(unreadMarkKey(row.id));
 		const project = row.kind === "thread" ? this.deps.projectOf?.(row.id) : undefined;
+		const handed = project === undefined ? undefined : this.deps.handedTo?.(row.id);
 		return {
 			id: row.id,
 			kind: row.kind,
@@ -603,6 +608,7 @@ export class Conversations {
 			pinned: row.pinned,
 			busy: live?.run !== undefined,
 			...(project === undefined ? {} : { project }),
+			...(handed === undefined ? {} : { handed }),
 			...(last === undefined ? {} : { last }),
 			...(seen === undefined ? {} : { seen }),
 			...(unreadMark === undefined ? {} : { unreadMark }),

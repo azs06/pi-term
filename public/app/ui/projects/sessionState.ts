@@ -90,6 +90,11 @@ export function liveProjectChats(projectId: string, listed: readonly ProjectChat
 	const rows = new Map<number, LiveSession>((listed ?? []).map((chat) => [chat.conversationId, { ...chat, branch: "", ask: true }]));
 	for (const row of ctx.summaries) {
 		if (row.kind !== "thread" || row.project !== projectId) continue;
+		// Its one message became a session's work: that session is listed instead, unless this waits on the user.
+		if (row.handed !== undefined && sessionRun(row.id, ctx) !== "waiting") {
+			rows.delete(row.id);
+			continue;
+		}
 		const known = rows.get(row.id);
 		rows.set(row.id, { conversationId: row.id, branch: "", ask: true, title: row.title || known?.title, updatedAt: Math.max(row.updatedAt, known?.updatedAt ?? 0) });
 	}
@@ -99,6 +104,13 @@ export function liveProjectChats(projectId: string, listed: readonly ProjectChat
 			return run ? { ...row, run } : row;
 		})
 		.sort((a, b) => rank(a.run) - rank(b.run) || b.updatedAt - a.updatedAt);
+}
+
+/** What a chat's row says it led to: the newest session started from it, and how many more. */
+export function startedFrom(chat: number, sessions: readonly Session[]): string | undefined {
+	const started = sessions.filter((session) => session.fromChat === chat).sort((a, b) => b.updatedAt - a.updatedAt);
+	if (started.length === 0) return undefined;
+	return `Started: ${started[0].title || "Untitled session"}${started.length > 1 ? ` and ${started.length - 1} more` : ""}`;
 }
 
 /** A project's sessions and chats in one list, as the sidebar has them: the active first, then the most recent. */

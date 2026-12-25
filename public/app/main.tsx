@@ -4,6 +4,7 @@ import { installContentHandlers } from "./lib/markdown.ts";
 import { installEnds } from "./store/chat.ts";
 import { installConnection, start } from "./store/connection.ts";
 import { installUpdateCheck } from "./lib/version.ts";
+import { installHanded } from "./store/handed.ts";
 import { installPrefs } from "./store/persist.ts";
 import { agentsQuery, queryClient } from "./store/queries.ts";
 import { applyRoute, installRouter } from "./store/route.ts";
@@ -29,6 +30,7 @@ installConnection();
 installUpdateCheck();
 installUnread();
 installRouter();
+installHanded();
 // Before the first route: a sign-in's return names Settings' page (#settings/connectors…), so the first route shows it.
 signInReturn();
 applyRoute();

@@ -26,7 +26,7 @@ import { addSessionFiles, askProject, chatsQuery, clearSessionError, downloadPro
 import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, type Project, type Projects, projectsQuery, type Repo, type Session, type TrashListing } from "../../store/projects.ts";
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
-import { type LiveSession, type LiveSessionCtx, liveProjectChats, liveProjectSessions, rowHash, rowName, sessionRunTone, sessionRunWords } from "./sessionState.ts";
+import { type LiveSession, type LiveSessionCtx, liveProjectChats, liveProjectSessions, rowHash, rowName, sessionRunTone, sessionRunWords, startedFrom } from "./sessionState.ts";
 import { ProjectIconPicker } from "./ProjectIconPicker.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { useMainName } from "../agents/main.ts";
@@ -309,7 +309,7 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 						<TaskBox project={project} />
 					</section>
 				)}
-				{project && github && <Chats project={project} />}
+				{project && github && <Chats project={project} sessions={sessionsList.data ?? project.sessions ?? []} />}
 				<section id="project-sessions" className="project-card" aria-label="Coding sessions" hidden={!github}>
 					{project && github && <Sessions project={project} full={sessionsList.data} failed={sessionsList.isError} retry={() => void sessionsList.refetch()} />}
 				</section>
@@ -527,7 +527,7 @@ const CHATS_SHOWN = 5;
 const CHATS_SHOWN_PHONE = 3;
 
 /** The project's chats (Ask), apart from its sessions, which have branches and pull requests. No card until there is one. */
-function Chats({ project }: { project: Project }) {
+function Chats({ project, sessions }: { project: Project; sessions: NonNullable<Project["sessions"]> }) {
 	const now = useNow();
 	const [all, setAll] = useState(false);
 	const limit = useMediaQuery(MEDIA.twoPanes) ? CHATS_SHOWN : CHATS_SHOWN_PHONE;
@@ -540,11 +540,13 @@ function Chats({ project }: { project: Project }) {
 			<ul className="session-list" aria-label={`Chats about ${project.name}`}>
 				{(all ? chats : chats.slice(0, limit)).map((chat) => {
 					const when = ago(chat.updatedAt, now);
+					const started = startedFrom(chat.conversationId, sessions);
 					return (
 						<li key={chat.conversationId} className="session-item" data-run={chat.run}>
-							<a className="session-row" href={rowHash(chat)} title={rowName(chat)} aria-label={`${rowName(chat)}${chat.run ? `, ${sessionRunWords(chat.run)}` : ""}, ${when}`}>
+							<a className="session-row" href={rowHash(chat)} title={rowName(chat)} aria-label={`${rowName(chat)}${chat.run ? `, ${sessionRunWords(chat.run)}` : ""}${started ? `, ${started}` : ""}, ${when}`}>
 								<span className="session-text">
 									<span className="session-title">{rowName(chat)}</span>
+									{started && <span className="session-started">{started}</span>}
 								</span>
 								<RowWhen run={chat.run} when={when} />
 							</a>

@@ -10,6 +10,7 @@ import { saveBlob } from "../../lib/save.ts";
 import { MAX_ATTACHMENT_BYTES } from "../../lib/files.ts";
 import { toast } from "../../lib/toast.ts";
 import { app } from "../../store/app.ts";
+import { chatAsked } from "../../store/handed.ts";
 import { current, notify } from "../../store/conversation.ts";
 import { api, authHeaders, qk, queryClient, refreshSideListsNow } from "../../store/queries.ts";
 import { applyRoute } from "../../store/route.ts";
@@ -259,8 +260,13 @@ async function start(project: Project, task: string, kind: Start): Promise<strin
 	const hash = projectHash(id);
 	try {
 		const post = <T>(part: string, body: unknown) => api<T>(`/projects/${id}/${part}`, { method: "POST", body: JSON.stringify(body) });
+		const chatOf = async () => {
+			const { id: made } = (await post<{ conversation: { id: number } }>("chats", askStartBody(text, request.requestId, model, photos))).conversation;
+			chatAsked(made);
+			return chatHash(made);
+		};
 		const chat = ask
-			? chatHash((await post<{ conversation: { id: number } }>("chats", askStartBody(text, request.requestId, model, photos))).conversation.id)
+			? await chatOf()
 			: sessionHash((await post<{ session: { conversationId: number } }>("sessions", sessionStartBody(text, request.requestId, model, photos))).session.conversationId);
 		sessionRequests[kind].delete(id);
 		// The task and its files are used up; the model stays picked (Local.sessionModels).

@@ -21,14 +21,19 @@ export type ProjectChat = { readonly conversationId: number; readonly title: str
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS pt_project_chats (
 	conversation_id INTEGER PRIMARY KEY,
-	project_id TEXT NOT NULL
+	project_id TEXT NOT NULL,
+	handed INTEGER
 );
 CREATE INDEX IF NOT EXISTS pt_project_chats_project ON pt_project_chats (project_id);
 `;
 
+/** Whether a chat's row (`p`) was handed to a session still there. */
+const HANDED = "EXISTS (SELECT 1 FROM pt_conversations h WHERE h.id = p.handed AND h.kind = 'session' AND h.deleted_at IS NULL)";
+
 export class ProjectChats {
 	constructor(private readonly storage: DurableObjectStorage) {
 		storage.sql.exec(SCHEMA);
+		if (!storage.sql.exec<{ name: string }>("PRAGMA table_info(pt_project_chats)").toArray().some((column) => column.name === "handed")) storage.sql.exec("ALTER TABLE pt_project_chats ADD COLUMN handed INTEGER");
 	}
 
 	add(conversationId: number, projectId: string): void {
@@ -40,11 +45,31 @@ export class ProjectChats {
 		return this.storage.sql.exec<{ project_id: string }>("SELECT project_id FROM pt_project_chats WHERE conversation_id = ?", conversationId).toArray()[0]?.project_id;
 	}
 
-	/** A project's chats not deleted, the most recently active first. */
+	/**
+	 * The session a chat's first message went to, while that is all the chat holds: the session is listed, not the chat,
+	 * whose row would only repeat it. None once the user wrote in it again, or the session was deleted.
+	 */
+	handedTo(conversationId: number): number | undefined {
+		return this.storage.sql.exec<{ handed: number }>(`SELECT p.handed FROM pt_project_chats p WHERE p.conversation_id = ? AND ${HANDED}`, conversationId).toArray()[0]?.handed;
+	}
+
+	/** Its first message became a session's work: the first session it went to, unless the user has written more. */
+	hand(conversationId: number, session: number): void {
+		this.storage.sql.exec("UPDATE pt_project_chats SET handed = ? WHERE conversation_id = ? AND handed IS NULL", session, conversationId);
+	}
+
+	/** The user wrote in it again: it is listed from now on, whatever it starts. Whether it wasn't until now. */
+	wrote(conversationId: number): boolean {
+		const hidden = this.handedTo(conversationId) !== undefined;
+		this.storage.sql.exec("UPDATE pt_project_chats SET handed = 0 WHERE conversation_id = ?", conversationId);
+		return hidden;
+	}
+
+	/** A project's chats not deleted, the most recently active first, without those that only started a session (`handedTo`). */
 	forProject(projectId: string): ProjectChat[] {
 		return this.storage.sql
 			.exec<{ id: number; title: string; updated_at: number }>(
-				"SELECT c.id, c.title, c.updated_at FROM pt_project_chats p JOIN pt_conversations c ON c.id = p.conversation_id AND c.deleted_at IS NULL WHERE p.project_id = ? ORDER BY c.updated_at DESC, c.id DESC",
+				`SELECT c.id, c.title, c.updated_at FROM pt_project_chats p JOIN pt_conversations c ON c.id = p.conversation_id AND c.deleted_at IS NULL WHERE p.project_id = ? AND NOT ${HANDED} ORDER BY c.updated_at DESC, c.id DESC`,
 				projectId,
 			)
 			.toArray()

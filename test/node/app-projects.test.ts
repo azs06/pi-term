@@ -6,7 +6,7 @@ import { gitQuery, type Projects, projectsQuery } from "../../public/app/store/p
 import { FOLDER_ICON, GITHUB_ICON, projectIcon } from "../../public/app/ui/common/Icon.tsx";
 import { PROJECT_ICON_PATHS } from "../../public/app/ui/common/icons.ts";
 import { updateProjectAppearance } from "../../public/app/ui/projects/ProjectIconPicker.tsx";
-import { activeCountText, allActiveProjectSessions, highestRunState, liveProjectChats, liveProjectRows, liveProjectSessions, rowHash, sessionRun, sidebarSessionsFor } from "../../public/app/ui/projects/sessionState.ts";
+import { activeCountText, allActiveProjectSessions, highestRunState, liveProjectChats, liveProjectRows, liveProjectSessions, rowHash, sessionRun, sidebarSessionsFor, startedFrom } from "../../public/app/ui/projects/sessionState.ts";
 import { changeStats, filesRepoHash } from "../../public/app/ui/projects/parts.tsx";
 import { treeStatus } from "../../public/app/ui/projects/trees.tsx";
 import { fileFacts, isBinaryBytes, projectFileType, textMode, viewerKind } from "../../public/app/ui/projects/viewing.ts";
@@ -273,6 +273,17 @@ describe("Ask", () => {
 		const listed = { id: "g", kind: "github", sessions: [{ conversationId: 40, branch: "pi/a", title: "A", updatedAt: 20 }], chats: [{ conversationId: 52, title: "Older", updatedAt: 10 }] } as never;
 		expect(liveProjectChats("g", [{ conversationId: 52, title: "Older", updatedAt: 10 }], ctx).map((row) => [row.title, row.run])).toEqual([["Drafts", "working"], ["Older", undefined]]);
 		expect(liveProjectRows(listed, ctx).map(rowHash)).toEqual(["#c/50", "#s/40", "#c/52"]);
+	});
+
+	it("leaves out a chat that only started a session, unless it waits on the user, and says what the others started", () => {
+		const ctx = { summaries: [{ id: 50, kind: "thread", title: "Fix it", project: "g", handed: 40, updatedAt: 30, pinned: false, busy: true }], approvals: [], focusId: 1, loadedFocus: 1, busy: false };
+		const listed = [{ conversationId: 50, title: "Fix it", updatedAt: 30 }];
+		expect(liveProjectChats("g", listed, ctx as never)).toEqual([]);
+		expect(liveProjectChats("g", listed, { ...ctx, approvals: [{ id: "a", conversationId: "50" }] } as never).map((row) => row.run)).toEqual(["waiting"]);
+		const session = (conversationId: number, title: string | undefined, updatedAt: number, fromChat?: number) => ({ conversationId, branch: "pi/a", title, updatedAt, fromChat });
+		expect(startedFrom(50, [session(40, "Fix it", 1)])).toBeUndefined();
+		expect(startedFrom(50, [session(40, "Fix it", 1, 50)])).toBe("Started: Fix it");
+		expect(startedFrom(50, [session(40, "Fix it", 1, 50), session(41, "Test it", 2, 50), session(42, "Other", 3, 9)])).toBe("Started: Test it and 1 more");
 	});
 });
 
