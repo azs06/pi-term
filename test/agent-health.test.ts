@@ -44,7 +44,7 @@ const make = async (stub: DurableObjectStub, name: string, extra: object = {}) =
 	return made.body as { id: string; conversationId: number };
 };
 
-const facts = { name: "Ricky", spendUsd: 0, dependencies: [], approvalsWaiting: 0, unattended: true };
+const facts = { name: "Robin", spendUsd: 0, dependencies: [], approvalsWaiting: 0, unattended: true };
 
 describe("an agent's health, from what is kept", () => {
 	it("keeps execution apart from coverage, and lets fresh evidence replace an old observation", async () => {
@@ -59,14 +59,14 @@ describe("an agent's health, from what is kept", () => {
 			health.said("a", { result: "nothing_new", sources: "partial", note: "the archive was last updated in May" });
 			const stale = health.view("a", facts);
 			expect(stale).toMatchObject({ state: "partial", runs: { completed: 1, failed: 0 }, results: { useful: 0, nothingNew: 1 }, observation: { kind: "partial", note: "the archive was last updated in May" } });
-			expect(stale.text).toBe("Ricky said it could only partly check its sources: the archive was last updated in May");
+			expect(stale.text).toBe("Robin said it could only partly check its sources: the archive was last updated in May");
 			expect(stale.lastSourcesChecked).toBeUndefined();
 
 			// Out of credits: blocked, in its own words.
 			now += 60_000;
 			health.ran("a", true);
-			health.said("a", { result: "blocked", sources: "unavailable", note: "Firecrawl is out of credits" });
-			expect(health.view("a", facts)).toMatchObject({ state: "blocked", text: "Ricky said it was blocked: Firecrawl is out of credits", results: { blocked: 1 } });
+			health.said("a", { result: "blocked", sources: "unavailable", note: "SearchCo is out of credits" });
+			expect(health.view("a", facts)).toMatchObject({ state: "blocked", text: "Robin said it was blocked: SearchCo is out of credits", results: { blocked: 1 } });
 
 			// A later run that could check its sources clears it.
 			now += 60_000;
@@ -93,8 +93,8 @@ describe("an agent's health, from what is kept", () => {
 			const health = new AgentHealth(state.storage.kv, () => now);
 			for (let i = 0; i < 3; i++) health.ran("b", false);
 			expect(health.view("b", facts)).toMatchObject({ state: "failing", text: "Its last 3 runs failed.", runs: { completed: 0, failed: 3 } });
-			const missing = [{ kind: "connector" as const, text: "its connector factory-read is no longer connected" }, { kind: "limit" as const, text: "it is over today's limit" }];
-			expect(health.view("b", { ...facts, dependencies: missing })).toMatchObject({ state: "blocked", text: "Blocked: its connector factory-read is no longer connected, and 1 more." });
+			const missing = [{ kind: "connector" as const, text: "its connector crm-read is no longer connected" }, { kind: "limit" as const, text: "it is over today's limit" }];
+			expect(health.view("b", { ...facts, dependencies: missing })).toMatchObject({ state: "blocked", text: "Blocked: its connector crm-read is no longer connected, and 1 more." });
 			// Paused on purpose is not a fault, whatever else is true.
 			expect(health.view("b", { ...facts, dependencies: [], pausedBy: "user" })).toMatchObject({ state: "paused", text: "Paused by you. It runs again once resumed." });
 
@@ -111,8 +111,8 @@ describe("an agent's health, from what is kept", () => {
 describe("an agent's health, live", () => {
 	it("takes run_outcome from the agent's own chat, needs a note for anything but a clean run, and shows it at GET /agents/<id>/health", async () => {
 		const stub = agent("health-live");
-		const ricky = await make(stub, "Ricky");
-		expect((await call(stub, `/agents/${ricky.id}/health`)).body).toMatchObject({ state: "on_demand", days: 7, approvalsWaiting: 0, dependencies: [] });
+		const robin = await make(stub, "Robin");
+		expect((await call(stub, `/agents/${robin.id}/health`)).body).toMatchObject({ state: "on_demand", days: 7, approvalsWaiting: 0, dependencies: [] });
 		expect((await call(stub, "/agents/nobody/health")).status).toBe(404);
 
 		const results: string[] = [];
@@ -121,19 +121,19 @@ describe("an agent's health, live", () => {
 			return fauxAssistantMessage("Done.");
 		};
 		faux.setResponses([fauxAssistantMessage([fauxToolCall("run_outcome", { result: "blocked", sources: "unavailable" })], { stopReason: "toolUse" }), toolResult]);
-		const sent = await call(stub, `/submit?conversation=${ricky.conversationId}`, "POST", { text: "check" });
+		const sent = await call(stub, `/submit?conversation=${robin.conversationId}`, "POST", { text: "check" });
 		await call(stub, `/wait?submission=${sent.body.submissionId}`);
 		await settle(stub);
 		expect(results[0]).toContain("Add a note");
-		expect((await call(stub, `/agents/${ricky.id}/health`)).body.observation).toBeUndefined();
+		expect((await call(stub, `/agents/${robin.id}/health`)).body.observation).toBeUndefined();
 
-		faux.setResponses([fauxAssistantMessage([fauxToolCall("run_outcome", { result: "blocked", sources: "unavailable", note: " Firecrawl is out\nof credits " })], { stopReason: "toolUse" }), toolResult]);
-		const again = await call(stub, `/submit?conversation=${ricky.conversationId}`, "POST", { text: "check again" });
+		faux.setResponses([fauxAssistantMessage([fauxToolCall("run_outcome", { result: "blocked", sources: "unavailable", note: " SearchCo is out\nof credits " })], { stopReason: "toolUse" }), toolResult]);
+		const again = await call(stub, `/submit?conversation=${robin.conversationId}`, "POST", { text: "check again" });
 		await call(stub, `/wait?submission=${again.body.submissionId}`);
 		await settle(stub);
 		expect(results[1]).toContain("Noted.");
-		const health = (await call(stub, `/agents/${ricky.id}/health`)).body;
-		expect(health).toMatchObject({ state: "blocked", observation: { kind: "blocked", note: "Firecrawl is out of credits" }, text: "Ricky said it was blocked: Firecrawl is out of credits" });
+		const health = (await call(stub, `/agents/${robin.id}/health`)).body;
+		expect(health).toMatchObject({ state: "blocked", observation: { kind: "blocked", note: "SearchCo is out of credits" }, text: "Robin said it was blocked: SearchCo is out of credits" });
 
 		// Main's list of agents carries the line, for an agent something is off with.
 		let listed = "";
@@ -147,11 +147,11 @@ describe("an agent's health, live", () => {
 		const asked = await call(stub, "/submit", "POST", { text: "how are the agents?" });
 		await call(stub, `/wait?submission=${asked.body.submissionId}`);
 		await settle(stub);
-		expect(listed).toContain("health: Ricky said it was blocked: Firecrawl is out of credits");
+		expect(listed).toContain("health: Robin said it was blocked: SearchCo is out of credits");
 
 		// Deleted with the agent.
-		await call(stub, `/agents/${ricky.id}`, "DELETE");
-		expect(await inside(stub, (instance) => instance.health.outcomes(ricky.id))).toEqual([]);
+		await call(stub, `/agents/${robin.id}`, "DELETE");
+		expect(await inside(stub, (instance) => instance.health.outcomes(robin.id))).toEqual([]);
 	});
 
 	it("doesn't call an agent on demand when only an event trigger starts it", async () => {

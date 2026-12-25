@@ -19,9 +19,6 @@ import { EVENT_MAX_BODY } from "./agents/events.ts";
 import { shellResponse } from "./app-shell.ts";
 
 export interface Env {
-	/** Dedicated agent allowed to meter Factory attempts, plus its independent Worker secret. */
-	FACTORY_AGENT_ID?: string;
-	FACTORY_SETTLEMENT_KEY?: string;
 	AGENT: DurableObjectNamespace;
 	/** The cloud machine's container; absent in tests. */
 	BOX?: DurableObjectNamespace<Box>;

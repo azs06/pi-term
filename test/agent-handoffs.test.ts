@@ -156,7 +156,7 @@ describe("the handoff store", () => {
 		tick(10);
 		opened(handoffs, "1:c2");
 		handoffs.move("1:c2", "pending", { wait: "limit" });
-		handoffs.open({ id: "1:c3", from: { id: "main", name: "Main" }, to: { id: "a2", name: "Ricky" }, text: "Other.", origin: 1 });
+		handoffs.open({ id: "1:c3", from: { id: "main", name: "Main" }, to: { id: "a2", name: "Robin" }, text: "Other.", origin: 1 });
 		handoffs.move("1:c3", "pending", { wait: "mac" });
 		expect(handoffs.deferred().map((each) => each.id)).toEqual(["1:c1", "1:c2"]);
 		expect(handoffs.deferred("a2")).toEqual([]);

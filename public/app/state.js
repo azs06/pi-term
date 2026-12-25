@@ -3033,7 +3033,7 @@ export function agentConnectorRows(available, chosen) {
 
 /**
  * Removed connectors an agent's own words still name, as one line for its settings ("Its brief and notes mention
- * factory-read, which was removed. Review them."); "" for none.
+ * crm-read, which was removed. Review them."); "" for none.
  * @param {{ name: string, in: string[] }[] | undefined} mentions
  */
 export function connectorMentionsNote(mentions) {

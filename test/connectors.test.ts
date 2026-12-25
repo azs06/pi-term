@@ -145,90 +145,90 @@ describe("Settings → Connectors", () => {
 	it("names the agents on a connector before removing it, and detaches or replaces them by the user's choice only", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("connectors-dependents"));
 		const add = (name: string) => call(stub, "/connectors", post({ name, url: "https://mcp.example/cal", token: "secret-123" }));
-		expect((await add("factory-read")).status).toBe(201);
-		expect((await add("factory")).status).toBe(201);
+		expect((await add("crm-read")).status).toBe(201);
+		expect((await add("crm")).status).toBe(201);
 		const make = async (name: string, connectors: string[], extra: object = {}) => {
-			const made = await call(stub, "/agents", post({ name, purpose: "Run the factory", model: { provider: "faux", modelId: "tools" }, extensions: ["connectors"], connectors, ...extra }));
+			const made = await call(stub, "/agents", post({ name, purpose: "Run the shop", model: { provider: "faux", modelId: "tools" }, extensions: ["connectors"], connectors, ...extra }));
 			expect(made.status).toBe(201);
 			return made.body.id as string;
 		};
-		const manager = await make("Manager", ["factory-read", "mail"]);
-		const growth = await make("Growth", ["factory-read", "factory"], { brief: "Read campaigns through factory-read before drafting." });
-		const ricky = await make("Ricky", ["mail"]);
+		const manager = await make("Manager", ["crm-read", "mail"]);
+		const growth = await make("Growth", ["crm-read", "crm"], { brief: "Read campaigns through crm-read before drafting." });
+		const robin = await make("Robin", ["mail"]);
 		const connectors = async (id: string) => (await call(stub, `/agents/${id}`)).body.connectors as string[];
 
 		// Who it would change, and whose words name it.
-		const deps = (await call(stub, "/connectors/factory-read/agents")).body;
+		const deps = (await call(stub, "/connectors/crm-read/agents")).body;
 		expect(deps.agents.map((a: any) => a.name)).toEqual(["Manager", "Growth"]);
 		expect(deps.agents.every((a: any) => a.uses)).toBe(true);
 		expect(deps.references).toEqual([{ id: growth, name: "Growth", in: ["brief"] }]);
 		expect(deps.access).toBeUndefined();
 
 		// Refused until the user says what becomes of them: nothing is removed, nobody changed.
-		const refused = await call(stub, "/connectors/factory-read", { method: "DELETE" });
+		const refused = await call(stub, "/connectors/crm-read", { method: "DELETE" });
 		expect(refused.status).toBe(409);
 		expect(refused.body.error).toContain("Manager, Growth");
 		expect(refused.body.agents).toHaveLength(2);
-		expect(await connectors(manager)).toEqual(["factory-read", "mail"]);
-		expect((await call(stub, "/connectors/factory-read", { method: "DELETE" }), (await call(stub, "/connectors")).body.servers.map((s: any) => s.name))).toContain("factory-read");
+		expect(await connectors(manager)).toEqual(["crm-read", "mail"]);
+		expect((await call(stub, "/connectors/crm-read", { method: "DELETE" }), (await call(stub, "/connectors")).body.servers.map((s: any) => s.name))).toContain("crm-read");
 		// A replacement must be another connector that is there, and is never guessed.
-		expect((await call(stub, "/connectors/factory-read?agents=replace", { method: "DELETE" })).status).toBe(400);
-		expect((await call(stub, "/connectors/factory-read?agents=replace&with=nope", { method: "DELETE" })).status).toBe(400);
-		expect((await call(stub, "/connectors/factory-read?agents=replace&with=factory-read", { method: "DELETE" })).status).toBe(400);
-		expect((await call(stub, "/connectors/factory-read?agents=maybe", { method: "DELETE" })).status).toBe(400);
+		expect((await call(stub, "/connectors/crm-read?agents=replace", { method: "DELETE" })).status).toBe(400);
+		expect((await call(stub, "/connectors/crm-read?agents=replace&with=nope", { method: "DELETE" })).status).toBe(400);
+		expect((await call(stub, "/connectors/crm-read?agents=replace&with=crm-read", { method: "DELETE" })).status).toBe(400);
+		expect((await call(stub, "/connectors/crm-read?agents=maybe", { method: "DELETE" })).status).toBe(400);
 
 		// What a replacement changes is shown first: a tool that would stop asking is called out, and looking applies nothing.
-		await call(stub, "/connectors/factory/tools/add_event", { method: "PUT", body: JSON.stringify({ ask: false }) });
-		const compared = (await call(stub, "/connectors/factory-read/agents?with=factory")).body.access;
+		await call(stub, "/connectors/crm/tools/add_event", { method: "PUT", body: JSON.stringify({ ask: false }) });
+		const compared = (await call(stub, "/connectors/crm-read/agents?with=crm")).body.access;
 		expect(compared).toEqual({ lost: [], gained: [], approval: [{ name: "add_event", askBefore: true, askAfter: false }] });
-		expect((await call(stub, "/connectors/factory-read/agents?with=nope")).status).toBe(404);
-		expect(await connectors(growth)).toEqual(["factory-read", "factory"]);
+		expect((await call(stub, "/connectors/crm-read/agents?with=nope")).status).toBe(404);
+		expect(await connectors(growth)).toEqual(["crm-read", "crm"]);
 
 		// "Always allow" for its tools, an agent's and Main's, goes with it.
 		await inside(stub, (instance: any) => {
-			instance.approvals.allowGrant("mcp:factory-read:add_event", "Use factory-read: add_event", manager);
-			instance.approvals.allowGrant("mcp:factory-read:add_event", "Use factory-read: add_event");
-			instance.approvals.allowGrant("mcp:factory:add_event", "Use factory: add_event", manager);
+			instance.approvals.allowGrant("mcp:crm-read:add_event", "Use crm-read: add_event", manager);
+			instance.approvals.allowGrant("mcp:crm-read:add_event", "Use crm-read: add_event");
+			instance.approvals.allowGrant("mcp:crm:add_event", "Use crm: add_event", manager);
 		});
-		const removed = await call(stub, "/connectors/factory-read?agents=replace&with=factory", { method: "DELETE" });
-		expect(removed.body).toEqual({ removed: true, agents: [{ id: manager, name: "Manager" }, { id: growth, name: "Growth" }], replacedWith: "factory" });
+		const removed = await call(stub, "/connectors/crm-read?agents=replace&with=crm", { method: "DELETE" });
+		expect(removed.body).toEqual({ removed: true, agents: [{ id: manager, name: "Manager" }, { id: growth, name: "Growth" }], replacedWith: "crm" });
 		// Moved once each (Growth had both), and nobody else touched.
-		expect(await connectors(manager)).toEqual(["factory", "mail"]);
-		expect(await connectors(growth)).toEqual(["factory"]);
-		expect(await connectors(ricky)).toEqual(["mail"]);
+		expect(await connectors(manager)).toEqual(["crm", "mail"]);
+		expect(await connectors(growth)).toEqual(["crm"]);
+		expect(await connectors(robin)).toEqual(["mail"]);
 		const grants = await inside(stub, (instance: any) => [...instance.approvals.grants(manager), ...instance.approvals.grants()].map((g: any) => g.kind));
-		expect(grants).toEqual(["mcp:factory:add_event"]);
+		expect(grants).toEqual(["mcp:crm:add_event"]);
 		// Growth's brief still names it: flagged for review, not rewritten.
 		const shown = (await call(stub, `/agents/${growth}`)).body;
-		expect(shown.connectorMentions).toEqual([{ name: "factory-read", in: ["brief"] }]);
-		expect(shown.brief).toContain("factory-read");
+		expect(shown.connectorMentions).toEqual([{ name: "crm-read", in: ["brief"] }]);
+		expect(shown.brief).toContain("crm-read");
 		expect((await call(stub, `/agents/${manager}`)).body.connectorMentions).toBeUndefined();
 
 		// Detach: taken off, and a new server under the old name is not given back to anyone.
-		expect((await call(stub, "/connectors/factory?agents=detach", { method: "DELETE" })).body).toMatchObject({ removed: true, agents: [{ name: "Manager" }, { name: "Growth" }] });
+		expect((await call(stub, "/connectors/crm?agents=detach", { method: "DELETE" })).body).toMatchObject({ removed: true, agents: [{ name: "Manager" }, { name: "Growth" }] });
 		expect(await connectors(manager)).toEqual(["mail"]);
 		expect(await connectors(growth)).toEqual([]);
-		expect((await add("factory")).status).toBe(201);
+		expect((await add("crm")).status).toBe(201);
 		expect(await connectors(manager)).toEqual(["mail"]);
 		expect(await connectors(growth)).toEqual([]);
 		const servers = await inside(stub, (instance: any) => instance.mcpServersFor(instance.agents.live(growth).conversationId).map((s: any) => s.name));
 		expect(servers).toEqual([]);
 		// With no agent on it, it is removed as before.
-		expect((await call(stub, "/connectors/factory", { method: "DELETE" })).body).toEqual({ removed: true });
+		expect((await call(stub, "/connectors/crm", { method: "DELETE" })).body).toEqual({ removed: true });
 	});
 
 	it("marks a name left on an agent whose connector is gone as unavailable, drops it on an edit, and never hands it to a server that takes the name", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("connectors-stale"));
-		const made = await call(stub, "/agents", post({ name: "Manager", purpose: "Run the factory", model: { provider: "faux", modelId: "tools" }, extensions: ["connectors"], connectors: ["mail"] }));
+		const made = await call(stub, "/agents", post({ name: "Manager", purpose: "Run the shop", model: { provider: "faux", modelId: "tools" }, extensions: ["connectors"], connectors: ["mail"] }));
 		const id = made.body.id as string;
 		// As a record from before removals detached, or one whose server went from MCP_SERVERS: the name is still on it.
-		await inside(stub, (instance: any) => instance.agents.replaceConnector("mail", "factory-read"));
+		await inside(stub, (instance: any) => instance.agents.replaceConnector("mail", "crm-read"));
 		let shown = (await call(stub, `/agents/${id}`)).body;
-		expect(shown.connectors).toEqual(["factory-read"]);
-		expect(shown.unavailableConnectors).toEqual(["factory-read"]);
+		expect(shown.connectors).toEqual(["crm-read"]);
+		expect(shown.unavailableConnectors).toEqual(["crm-read"]);
 		expect(await inside(stub, (instance: any) => instance.mcpServersFor(instance.agents.live(id).conversationId))).toEqual([]);
 		// The form sends its whole list back: the gone name doesn't block the edit, and isn't kept.
-		const edited = await call(stub, `/agents/${id}`, { method: "PATCH", body: JSON.stringify({ connectors: ["factory-read", "mail"] }) });
+		const edited = await call(stub, `/agents/${id}`, { method: "PATCH", body: JSON.stringify({ connectors: ["crm-read", "mail"] }) });
 		expect(edited.status).toBe(200);
 		shown = (await call(stub, `/agents/${id}`)).body;
 		expect(shown.connectors).toEqual(["mail"]);
@@ -236,8 +236,8 @@ describe("Settings → Connectors", () => {
 		// A name it never had and nothing has is still refused.
 		expect((await call(stub, `/agents/${id}`, { method: "PATCH", body: JSON.stringify({ connectors: ["nope"] }) })).status).toBe(400);
 		// Left on the record again, then a new server takes the name: the agent is off it, not on the new server.
-		await inside(stub, (instance: any) => instance.agents.replaceConnector("mail", "factory-read"));
-		expect((await call(stub, "/connectors", post({ name: "factory-read", url: "https://mcp.example/cal", token: "secret-123" }))).status).toBe(201);
+		await inside(stub, (instance: any) => instance.agents.replaceConnector("mail", "crm-read"));
+		expect((await call(stub, "/connectors", post({ name: "crm-read", url: "https://mcp.example/cal", token: "secret-123" }))).status).toBe(201);
 		shown = (await call(stub, `/agents/${id}`)).body;
 		expect(shown.connectors).toEqual([]);
 		expect(shown.unavailableConnectors).toBeUndefined();

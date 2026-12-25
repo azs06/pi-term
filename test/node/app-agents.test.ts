@@ -49,13 +49,13 @@ it("syncs live summaries on mutations (including cleared optional fields and gat
 			{
 				id: 7,
 				kind: "agent",
-				title: "Factory Growth",
+				title: "Acme Growth",
 				updatedAt: 1,
 				pinned: false,
 				busy: false,
 				agent: {
 					id: "fg",
-					name: "Factory Growth",
+					name: "Acme Growth",
 					avatar: "",
 					color: "",
 					face: "fox",
@@ -75,7 +75,7 @@ it("syncs live summaries on mutations (including cleared optional fields and gat
 	// Mutation sync updates limits, clears lifted cap pause, clears omitted face, and updates gate.
 	syncAgentSummary(
 		record("fg", {
-			name: "Factory Growth",
+			name: "Acme Growth",
 			status: "active",
 			dailyUsd: 0.5,
 			runsPerDay: 24,

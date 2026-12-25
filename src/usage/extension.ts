@@ -1,4 +1,3 @@
-import type { FactoryMeter } from "./factory.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Context } from "@earendil-works/chord/context";
 import { CompactionTask, type ConversationId, defineExtension, GenerationTask, type HookApi, hook, ProviderDoc } from "@earendil-works/pi-durable";
@@ -25,8 +24,6 @@ export function usageExtension(
 	viaMac: (provider: string) => boolean,
 	chatOf: (conversationId: ConversationId) => ChatSource | undefined = () => undefined,
 	session: (sessionId: string, conversationId: ConversationId) => void = () => {},
-	factoryMeter?: FactoryMeter,
-	helperOf?: (conversationId: ConversationId) => number | undefined,
 ) {
 	/** Tell `session` whose provider session this is (made at a conversation's first request, so known after it). */
 	const noteSession = async (api: HookApi, context: Context) => {
@@ -42,11 +39,6 @@ export function usageExtension(
 		hooks: [
 			hook(GenerationTask, {
 				beforeRequest: async (_request, api, context) => {
-					if (factoryMeter) {
-						const owner = helperOf?.(api.conversationId);
-						if (owner !== undefined && owner !== api.conversationId) factoryMeter.incomplete(owner);
-						factoryMeter.before(api.conversationId);
-					}
 					await noteSession(api, context);
 					return undefined;
 				},
@@ -55,7 +47,6 @@ export function usageExtension(
 					try {
 						const chat = api.conversationId === root() ? { source: "chat" as const } : (chatOf(api.conversationId) ?? { source: "side" as const });
 						const call = callFrom(message, chat.source, Date.now(), viaMac);
-						factoryMeter?.after(api.conversationId, message.usage?.input === undefined || message.usage.output === undefined ? undefined : call);
 						if (call !== undefined) ledger()?.record({ ...call, conversationId: api.conversationId, ...("agentId" in chat && chat.agentId !== undefined ? { agentId: chat.agentId } : {}) });
 					} catch (error) {
 						// Keeping score must never fail a reply.

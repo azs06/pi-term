@@ -208,12 +208,12 @@ describe("Transcript card dates in the DOM", () => {
 				list: [
 					{ id: 1, kind: "main", title: "", name: "Main", face: "pip", updatedAt: at, pinned: false, busy: false },
 					{ id: 8, kind: "agent", title: "Scout", updatedAt: at, pinned: false, busy: false, agent: { id: "a1scout", name: "Scout", avatar: "🔭", color: "blue", paused: false } },
-					{ id: 9, kind: "agent", title: "Factory Growth", updatedAt: at, pinned: false, busy: false, agent: { id: "a9fg", name: "Factory Growth", avatar: "📈", color: "green", paused: false } },
+					{ id: 9, kind: "agent", title: "Acme Growth", updatedAt: at, pinned: false, busy: false, agent: { id: "a9ag", name: "Acme Growth", avatar: "📈", color: "green", paused: false } },
 				],
 			},
 			{ sync: true },
 		);
-		receive({ type: "opened", conversationId: 9, kind: "agent", title: "Factory Growth" }, { sync: true });
+		receive({ type: "opened", conversationId: 9, kind: "agent", title: "Acme Growth" }, { sync: true });
 		receive(
 			{
 				type: "snapshot",
@@ -233,7 +233,7 @@ describe("Transcript card dates in the DOM", () => {
 						{
 							id: 42,
 							kind: "pi.user",
-							model: [{ role: "user", content: [{ type: "text", text: "[Message from agent Factory Growth (a9fg), not from the user · ref 9:t2]\n\nSelf note." }], timestamp: at + 120_000 }],
+							model: [{ role: "user", content: [{ type: "text", text: "[Message from agent Acme Growth (a9ag), not from the user · ref 9:t2]\n\nSelf note." }], timestamp: at + 120_000 }],
 						},
 					],
 				},
@@ -261,7 +261,7 @@ describe("Transcript card dates in the DOM", () => {
 		// Its handoff's state (the `handoffs` frame, by the message's ref) shows in its head once there is one.
 		expect(mainCard?.querySelector(".handoff-state")).toBeNull();
 		act(() => {
-			receive({ type: "handoffs", list: [{ id: "1:t1", from: { id: "main", name: "Main" }, to: { id: "a9fg", name: "Factory Growth" }, status: "completed", reached: true, createdAt: at, updatedAt: at, deadline: at }] }, { sync: true });
+			receive({ type: "handoffs", list: [{ id: "1:t1", from: { id: "main", name: "Main" }, to: { id: "a9ag", name: "Acme Growth" }, status: "completed", reached: true, createdAt: at, updatedAt: at, deadline: at }] }, { sync: true });
 		});
 		const handed = [...host.querySelectorAll(".item.agent-message")];
 		expect(handed[0]?.getAttribute("data-handoff")).toBe("completed");
@@ -292,7 +292,7 @@ describe("Transcript card dates in the DOM", () => {
 	});
 
 	it("redraws a card already on screen when only its handoff's state changes", () => {
-		const frame = (status: string) => ({ type: "handoffs", list: [{ id: "1:t1", from: { id: "main", name: "Main" }, to: { id: "a9fg", name: "Growth" }, status, reached: true, createdAt: 1, updatedAt: 1, deadline: 1 }] });
+		const frame = (status: string) => ({ type: "handoffs", list: [{ id: "1:t1", from: { id: "main", name: "Main" }, to: { id: "a9ag", name: "Growth" }, status, reached: true, createdAt: 1, updatedAt: 1, deadline: 1 }] });
 		receive({ type: "opened", conversationId: 9, kind: "agent", title: "Growth" }, { sync: true });
 		receive(
 			{ type: "snapshot", conversationId: 9, snapshot: { entries: [{ id: 50, kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text: "[Message from agent Main (main), not from the user · ref 1:t1]\n\nDraft it." }] }] }] } },

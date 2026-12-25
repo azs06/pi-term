@@ -31,7 +31,7 @@ describe("an agent's event triggers, on its page", () => {
 	beforeEach(() => {
 		calls = [];
 		refuse = undefined;
-		server = { triggers: [FAILED], sources: [{ id: "github", name: "GitHub", createdAt: 0 }, { id: "src_1", name: "Factory", createdAt: 1 }], types: { src_1: ["customer.paid"] }, events: [] };
+		server = { triggers: [FAILED], sources: [{ id: "github", name: "GitHub", createdAt: 0 }, { id: "src_1", name: "Billing", createdAt: 1 }], types: { src_1: ["customer.paid"] }, events: [] };
 		record = { id: "x", name: "Builder", conversationId: 7, purpose: "Build", brief: "Old.", notes: "", model: { provider: "faux", modelId: "plain" }, extensions: ["web"], shareUserMd: true, whenMacSleeps: "fallback", dailyUsd: 0.5, runsPerDay: 24, status: "active" };
 		resetBridge();
 		queryClient.clear();
@@ -160,7 +160,7 @@ describe("an agent's event triggers, on its page", () => {
 		expect(button("Connect an event source")).toBeTruthy();
 		expect(add()).toBeNull();
 		act(() => root.render(null));
-		server = { ...server, sources: [{ id: "src_1", name: "Factory", createdAt: 1 }], types: { src_1: ["customer.paid"] } };
+		server = { ...server, sources: [{ id: "src_1", name: "Billing", createdAt: 1 }], types: { src_1: ["customer.paid"] } };
 		await show();
 		click(button("customer.paid"));
 		expect(sheet().fields.triggers).toEqual([{ source: "src_1", type: "customer.paid", note: "" }]);

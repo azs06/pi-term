@@ -4,7 +4,7 @@ import { budgetOver } from "../../public/app/ui/agents/BarAgent.tsx";
 const agent = (overrides: Record<string, unknown> = {}) =>
 	({
 		id: "a",
-		name: "Factory Growth",
+		name: "Acme Growth",
 		avatar: "",
 		color: "slate",
 		paused: false,
