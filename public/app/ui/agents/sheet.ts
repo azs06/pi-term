@@ -437,6 +437,18 @@ export async function notesUpkeep(key: number, id: string, rest: string, method:
 }
 
 /** Revoke one of an agent's standing grants, then read them again (a failure of either is the caller's to show). */
+/** What may be always allowed besides what is: read as "Add" opens, since it follows the tools it has saved. */
+export type GrantOptions = { options: { key: string; label: string }[]; comments: boolean };
+export async function grantOptions(id: string): Promise<GrantOptions> {
+	const { options = [], comments = false } = await api<Partial<GrantOptions>>(agentGrantsPath(id));
+	return { options, comments };
+}
+
+export async function addGrant(id: string, kind: string): Promise<void> {
+	const { grants = [] } = await api<{ grants?: Grant[] }>(agentGrantsPath(id), { method: "PUT", body: JSON.stringify({ kind }) });
+	queryClient.setQueryData(grantsKey(id), grants);
+}
+
 export async function revokeGrant(id: string, kind: string): Promise<void> {
 	await api(agentGrantsPath(id, kind), { method: "DELETE" });
 	await queryClient.fetchQuery({ ...grantsQuery(id), staleTime: 0 });

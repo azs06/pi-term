@@ -15,7 +15,7 @@ import { GIT_RUN_HEADER } from "./runner/protocol.ts";
 import { machineRefusal, readCapped } from "./runner/pairing.ts";
 import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 import { secretMatches } from "./telegram.ts";
-import { EVENT_MAX_BODY } from "./agents/events.ts";
+import { EVENT_MAX_BODY, HOOK_ID_HEADERS, HOOK_MAX_BODY, HOOK_TYPE_HEADERS } from "./agents/events.ts";
 import { shellResponse } from "./app-shell.ts";
 
 export interface Env {
@@ -150,7 +150,7 @@ type GitHubLender = {
 };
 /** A runner's git request to an Artifacts repo: the AgentDO verifies the runner, then lends a token for that request. */
 type ArtifactsLender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write", run?: string): Promise<LentRemote> };
-type EventsListener = { eventIn(source: string, timestamp: string | null, signature: string | null, raw: string): Promise<{ status: number; body: unknown }> };
+type EventsListener = { hookIn(source: string, urlKey: string, raw: string, headers: Record<string, string>): Promise<{ status: number; body: unknown }>; eventIn(source: string, timestamp: string | null, signature: string | null, raw: string): Promise<{ status: number; body: unknown }> };
 type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
 /** What the Worker asks of the AgentDO for a signed webhook delivery: whether its branch is the agent's, then its news recorded (Today; a session's chat). */
 type GitHubListener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void>; agentBranch(repo: string, branch: string): Promise<boolean> };
@@ -258,13 +258,19 @@ export default {
 		// An event source's delivery (src/agents/events.ts). Under the /runner bypass, as pairing is, so the owner adds no
 		// Access app for it: public, so only a small JSON POST reaches the root object, which checks the source's signature.
 		if (url.pathname.startsWith("/runner/events/")) {
-			const source = decodeURIComponent(url.pathname.slice("/runner/events/".length));
+			const [source = "", urlKey, ...more] = url.pathname.slice("/runner/events/".length).split("/");
 			if (request.method !== "POST") return new Response("POST only\n", { status: 405 });
-			if (!/^src_[0-9a-f]{12}$/.test(source)) return Response.json({ error: "unauthorized" }, { status: 401 });
-			if (Number(request.headers.get("content-length") ?? "0") > EVENT_MAX_BODY) return Response.json({ error: "the body is too large" }, { status: 413 });
-			const raw = await request.text();
-			if (raw.length > EVENT_MAX_BODY) return Response.json({ error: "the body is too large" }, { status: 413 });
+			// A webhook's URL ends in its private part, which is its credential; without one the delivery is signed.
+			if (!/^src_[0-9a-f]{12}$/.test(source) || (urlKey !== undefined && !/^[0-9a-f]{48}$/.test(urlKey)) || more.length > 0) return Response.json({ error: "unauthorized" }, { status: 401 });
+			const most = urlKey === undefined ? EVENT_MAX_BODY : HOOK_MAX_BODY;
+			const raw = await readCapped(request, most);
+			if (raw === undefined) return Response.json({ error: "the body is too large" }, { status: 413 });
 			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as EventsListener;
+			if (urlKey !== undefined) {
+				const headers = Object.fromEntries(["content-type", ...HOOK_ID_HEADERS, ...HOOK_TYPE_HEADERS].flatMap((name) => (request.headers.has(name) ? [[name, request.headers.get(name)!.slice(0, 300)]] : [])));
+				const answer = await stub.hookIn(source, urlKey, raw, headers);
+				return Response.json(answer.body, { status: answer.status });
+			}
 			const answer = await stub.eventIn(source, request.headers.get("x-piterm-timestamp"), request.headers.get("x-piterm-signature"), raw);
 			return Response.json(answer.body, { status: answer.status });
 		}
