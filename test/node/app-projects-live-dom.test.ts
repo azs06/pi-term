@@ -287,3 +287,47 @@ it("marks merged sessions in the sidebar with data-pr=merged and compact violet 
 	const meta = row?.querySelector(".session-pr-meta.pr-merged");
 	expect(meta?.textContent).toBe("#391");
 });
+
+it("lists a folder's chats under it, with its files folded below them", async () => {
+	vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ files: [{ path: "scan.png", size: 1, by: "user" }], bytes: 1 })));
+	const folder = { id: "tax", name: "Tax papers", kind: "folder" as const, path: "~/cloud/projects/tax-papers", open: false, files: 1, chats: [{ conversationId: 51, title: "Older question", updatedAt: Date.now() - 60_000 }] };
+	const listFolder = (each: object) => queryClient.setQueryData(projectsQuery.queryKey, { available: true, open: null, github: true, folders: true, limits: {}, list: [each as never] });
+	listFolder(folder);
+	patch("prefs", { projectsOpen: true, sidebarOpen: true, foldedProjects: [] });
+	commit((s) => {
+		s.summaries = [
+			{ id: 1, kind: "main", title: "", updatedAt: 1, pinned: true, busy: false },
+			{ id: 52, kind: "thread", title: "When is it due?", updatedAt: Date.now(), pinned: false, busy: true, project: "tax" },
+		];
+	}, { sync: true });
+	renderSidebar();
+	const rows = () => [...host.querySelectorAll(".project-sessions a.session-link")].map((row) => [row.getAttribute("href"), row.getAttribute("data-run")]);
+	const files = () => [...host.querySelectorAll('.project-sessions .project-file-link[title="scan.png"]')];
+	expect(rows()).toEqual([["#c/52", "working"], ["#c/51", null]]);
+	expect(files()).toEqual([]);
+	const fold = host.querySelector<HTMLButtonElement>(".project-files-fold")!;
+	expect(fold.getAttribute("aria-expanded")).toBe("false");
+	act(() => fold.click());
+	await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+	expect(files()).toHaveLength(1);
+	// The project's own fold hides both.
+	act(() => host.querySelector<HTMLButtonElement>("button.project-row-fold")!.click());
+	expect(rows()).toEqual([]);
+	expect(files()).toEqual([]);
+	// With no chats, its fold is its files', closed until asked for.
+	commit((s) => void (s.summaries = []), { sync: true });
+	act(() => void listFolder({ ...folder, chats: [] }));
+	renderSidebar();
+	expect(host.querySelector(".project-files-fold")).toBeNull();
+	expect(host.querySelector("button.project-row-fold")?.getAttribute("aria-label")).toContain("files");
+});
+
+it("counts a folder's working chat when Projects is collapsed", () => {
+	queryClient.setQueryData(projectsQuery.queryKey, { available: true, open: null, github: true, folders: true, limits: {}, list: [{ id: "tax", name: "Tax papers", kind: "folder", path: "~/p", open: false, chats: [] } as never] });
+	patch("prefs", { projectsOpen: false, sidebarOpen: true, foldedProjects: [] });
+	commit((s) => {
+		s.summaries = [{ id: 52, kind: "thread", title: "When is it due?", updatedAt: Date.now(), pinned: false, busy: true, project: "tax" }];
+	}, { sync: true });
+	renderSidebar();
+	expect(host.querySelector(".projects-live-peek a.project-peek-link")?.getAttribute("href")).toBe("#c/52");
+});

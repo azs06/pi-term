@@ -47,7 +47,7 @@ export const sessionsQuery = (id: string) =>
 		queryFn: async (): Promise<Session[]> => (await api<{ sessions?: Session[] }>(`/projects/${id}/sessions`)).sessions ?? [],
 	});
 
-/** Each GitHub project's full list of chats (GET /projects/:id/chats), as sessionsQuery. */
+/** Each project's full list of chats (GET /projects/:id/chats), as sessionsQuery. */
 export const chatsQuery = (id: string) =>
 	queryOptions({
 		queryKey: qk.project(id, "chats"),
@@ -100,7 +100,7 @@ export type Shown = { url: string; name: string; type: string; seq: number; revo
  */
 export type SessionFile = { key: number; name: string; file?: Attachment; photo?: Photo };
 
-/** What a project's task box starts: a chat that reads the repo through GitHub, or a coding session. */
+/** What a project's task box starts: a chat (which reads a repo through GitHub, or a folder's files), or a coding session. */
 export type Start = "ask" | "session";
 
 type Local = {
@@ -181,7 +181,7 @@ export async function addSessionFiles(id: string, chosen: File[]): Promise<void>
 			// may have been removed, or another pick's landed, while this one went up and was shrunk.
 			const photos = (local.getState().sessionFiles[id] ?? []).flatMap((item) => (item.photo ? [item.photo] : []));
 			const photo = shrunk && photos.length < MAX_PHOTOS && photos.reduce((sum, p) => sum + p.data.length, shrunk.data.length) <= MAX_PHOTO_CHARS ? shrunk : undefined;
-			if (failure !== undefined) notify("error", photo ? `Could not attach ${each.name} as a file (${failure}): the session will see the picture, but can't save it.` : `Could not attach ${each.name}: ${failure}`);
+			if (failure !== undefined) notify("error", photo ? `Could not attach ${each.name} as a file (${failure}): the agent will see the picture, but can't save it.` : `Could not attach ${each.name}: ${failure}`);
 			if (file === undefined && photo === undefined) continue;
 			const added: SessionFile = { key: ++fileKeys, name: each.name, ...(file && { file }), ...(photo && { photo }) };
 			local.setState((s) => ({ sessionFiles: { ...s.sessionFiles, [id]: [...(s.sessionFiles[id] ?? []), added] } }));
@@ -229,7 +229,7 @@ export function startSession(project: Project, task: string): Promise<string | u
 	return start(project, task, "session");
 }
 
-/** The same for a question: a chat about the project (POST /projects/:id/chats), which starts no machine. */
+/** The same for what the box sends: a chat about the project (POST /projects/:id/chats), which starts no machine. */
 export function askProject(project: Project, question: string): Promise<string | undefined> {
 	return start(project, question, "ask");
 }

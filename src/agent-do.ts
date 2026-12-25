@@ -166,11 +166,11 @@ import { PLUGIN_CALLBACK, pluginCallback, type PluginRoutesDeps, pluginsRoute } 
 import { loadable, PLUGINS } from "./plugins/registry.ts";
 import { type Plugin, PLUGIN_EVENT_KIND } from "./plugins/types.ts";
 import { PUSH_MS, TICKER_LINES_KEY, Tickers, TICKERS_KEY } from "./ticker/tickers.ts";
-import { askInput, attachmentReadsExtension, onlyFirstMessage, PROJECT_CHAT_EXTENSIONS, PROJECT_CHAT_WITHOUT, projectChatHeader, ProjectChats, sessionProposal } from "./projects/chats.ts";
+import { askInput, attachmentReadsExtension, FOLDER_CHAT_WITHOUT, folderChatHeader, onlyFirstMessage, PROJECT_CHAT_EXTENSIONS, PROJECT_CHAT_WITHOUT, projectChatHeader, ProjectChats, sessionProposal } from "./projects/chats.ts";
 import { projectsExtension } from "./projects/extension.ts";
 import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/files.ts";
 import { fetchRepoContext } from "./projects/github.ts";
-import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
+import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, type ProjectKind, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
 import { branchWords, checkoutPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, stageReader, validBranch, withoutStages } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
@@ -288,7 +288,7 @@ const SESSION_PHOTOS_SENT_PREFIX = "session-photos-sent:";
  * title), on `pi/session` until its first message names it (nameUnnamedSession).
  */
 const SESSION_UNNAMED_PREFIX = "session-unnamed:";
-/** The chat a project page's Ask made, by its requestId, and whether its question went in (`askProject`). */
+/** The chat a project page's box made, by its requestId, and whether its message went in (`askProject`). */
 const ASK_REQUEST_PREFIX = "project-chat-request:";
 const BRANCH_PROMPT =
 	"You name git branches. Reply with a name for the coding task below: 2 to 5 lowercase English words joined by hyphens, saying what the work is (add-pricing-page, fix-login-redirect). Translate a task that isn't in English. No prefix, no quotes, nothing else.";
@@ -1226,8 +1226,8 @@ type AgentSpec = {
 	readonly temp?: boolean;
 	/** A coding session: a thread's tools, with its project's section and notes (docs/coding-sessions.md §4). */
 	readonly session?: boolean;
-	/** A chat about a GitHub project: only what runs without a machine, with the project's section (src/projects/chats.ts). */
-	readonly project?: boolean;
+	/** A chat about a project of this kind: only what runs without a machine, with the project's section (src/projects/chats.ts). */
+	readonly project?: ProjectKind;
 	/** An agent held as a scout (`agentScout`), with an integration now or not. */
 	readonly scout?: boolean;
 };
@@ -1556,6 +1556,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.approvals = new Approvals({
 				kv: ctx.storage.kv,
 				unattended: (conversationId) => this.jobs?.ofConversation(conversationId) !== undefined,
+				inFolder: (conversationId) => this.projectChats.kindOf(Number(conversationId)) === "folder",
 				autoGithubPush: () => this.branches.policy().autoGithubPush,
 				// Settings' "run without approval" is Main's: an agent skips only what its server says is read-only.
 				skipsApproval: (server, tool, scope) => (scope === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
@@ -1927,7 +1928,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Tickers run the agent's extract scripts in Dynamic Workers, as codemode does.
 			const tickerTools = env.LOADER === undefined ? undefined : tickerExtension(() => this.tickers, timeZone, ownHosts(env.PUBLIC_URL, env.FORMER_PUBLIC_URLS, env.APPS_URL, env.FORMER_APPS_URLS, env.DEMOS_URL), Date.now, chatOf);
 			// The open project (the main chat's), or the project a coding session or a chat is about (docs/coding-sessions.md §4, §8).
-			const projectTools = projectsExtension({
+			const { main: projectTools, folderChat: folderChatTools } = projectsExtension({
 				projects: () => this.projects,
 				bucket: env.FILES,
 				hasCloud: () => this.cloud !== undefined,
@@ -1935,7 +1936,9 @@ export class AgentDO extends DurableObject<Env> {
 				pushDown: (path) => this.pushDownFile(path),
 				session: (conversationId) => {
 					const about = this.chatProject(conversationId);
-					return about === undefined ? this.sessionProject(conversationId) : about === "gone" ? undefined : { project: about, header: projectChatHeader(about, approvals !== undefined) };
+					if (about === undefined) return this.sessionProject(conversationId);
+					if (about === "gone") return about;
+					return { project: about, header: about.kind === "folder" ? folderChatHeader(about, this.cloud !== undefined) : projectChatHeader(about, approvals !== undefined) };
 				},
 			});
 			// Main's coding_session: coding work in a GitHub project goes into a session of its own (docs/coding-sessions.md §5).
@@ -2164,19 +2167,28 @@ export class AgentDO extends DurableObject<Env> {
 				{ extension: remindTools },
 				...(tickerTools === undefined ? [] : [{ extension: tickerTools }]),
 			];
-			const attachmentReads = env.FILES === undefined ? undefined : attachmentReadsExtension(env.FILES);
+			const attachmentReads = env.FILES === undefined ? undefined : attachmentReadsExtension(env.FILES, (conversationId) => this.projectChats.kindOf(Number(conversationId)) === "folder");
 			if (attachmentReads !== undefined) registry.install(attachmentReads);
+			registry.install(folderChatTools);
 			const known = agentExtensionNames(this.plugins.ids());
 			const offered = new Map(chatSet.filter((each) => each.with === undefined && known.includes(each.extension.name)).map((each) => [each.extension.name, each.extension]));
 			this.agentOffer = { extensions: new Set(offered.keys()), toolsOf: (name) => (offered.get(name)?.tools ?? []).map((tool) => tool.name) };
 			this.agentSpec = (spec) => {
-				if (spec.project === true) {
-					const extensions = [...chatSet.flatMap((each) => (PROJECT_CHAT_EXTENSIONS.has(each.extension.name) ? [each.extension] : [])), ...(attachmentReads === undefined ? [] : [attachmentReads]), projectTools, sessionTools, toolFailures, today];
+				if (spec.project !== undefined) {
+					// A folder has no branches: its chat gets no coding_session, nor GitHub's tools.
+					const folder = spec.project === "folder";
+					const extensions = [
+						...chatSet.flatMap((each) => (PROJECT_CHAT_EXTENSIONS.has(each.extension.name) && !(folder && FOLDER_CHAT_WITHOUT.has(each.extension.name)) ? [each.extension] : [])),
+						...(attachmentReads === undefined ? [] : [attachmentReads]),
+						...(folder ? [folderChatTools] : [projectTools, sessionTools]),
+						toolFailures,
+						today,
+					];
 					return {
 						model: spec.model,
 						...(spec.thinkingLevel === undefined ? {} : { thinkingLevel: spec.thinkingLevel as ThinkingLevel }),
 						extensions,
-						tools: extensions.flatMap((extension) => ((extension as Extension).tools ?? []).filter((tool) => !PROJECT_CHAT_WITHOUT.has(tool.name))),
+						tools: extensions.flatMap((extension) => ((extension as Extension).tools ?? []).filter((tool) => folder || !PROJECT_CHAT_WITHOUT.has(tool.name))),
 						compaction: AUTO_COMPACT,
 					};
 				}
@@ -5124,7 +5136,7 @@ export class AgentDO extends DurableObject<Env> {
 				const id = chat.id as unknown as ConversationId;
 				const stored = await this.harness.snapshot(AgentDoc, id, context);
 				if (stored?.model === undefined) continue;
-				const made = this.agentFor({ model: stored.model, temp: chat.kind === "temp", session: chat.kind === "session", project: this.projectChats.projectOf(chat.id) !== undefined });
+				const made = this.agentFor({ model: stored.model, temp: chat.kind === "temp", session: chat.kind === "session", project: this.projectChats.kindOf(chat.id) });
 				const wanted = made.extensions as readonly Extension[];
 				// Only a project's chat lists its tools.
 				const tools = made.tools as readonly { readonly name: string }[] | undefined;
@@ -10050,8 +10062,7 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Ask about a GitHub project (its page's box): a chat of its own (src/projects/chats.ts), the question its first
-	 * message. The same requestId again is the same chat, asked once.
+	 * Send to a project from its page's box: a chat of its own (src/projects/chats.ts), what was sent its first message. The same requestId again is the same chat, asked once.
 	 */
 	private async askProject(project: Project, body: Record<string, unknown>): Promise<{ conversation: ConversationSummary }> {
 		const asked = askInput(body, [...THINKING_LEVELS, "off"]);
@@ -10075,7 +10086,7 @@ export class AgentDO extends DurableObject<Env> {
 		// Photos are made ready before the chat exists, so nothing sent from the app gets in before the question.
 		const content = photos.length === 0 ? asked.text : await this.photoContent(asked.text, photos, asked.model ?? ((await this.root.agent(context)).model as ModelRef | undefined));
 		// The repo's default branch and its CLAUDE.md/AGENTS.md/README, for the chat's prompt; without them it reads them itself.
-		if (project.context === undefined && this.github !== undefined) {
+		if (project.kind === "github" && project.context === undefined && this.github !== undefined) {
 			const fetched = await fetchRepoContext(this.github, project.repo!).catch(() => undefined);
 			if (fetched !== undefined) this.projects.setContext(project.id, fetched);
 		}
@@ -10083,9 +10094,9 @@ export class AgentDO extends DurableObject<Env> {
 		if (id === undefined) {
 			const title = plainText(asked.text).split("\n").find((line) => line.trim() && !ATTACHED_LINE.test(line)) ?? "";
 			const made = await this.conversations.createSession(
-				(model, thinkingLevel) => this.agentFor({ model, thinkingLevel, project: true }),
+				(model, thinkingLevel) => this.agentFor({ model, thinkingLevel, project: project.kind }),
 				(made) => {
-					this.projectChats.add(made, project.id);
+					this.projectChats.add(made, project);
 					kv.put(key, { id: made });
 				},
 				{ thread: true, title: title.slice(0, 60), model: asked.model, thinkingLevel: asked.thinkingLevel },

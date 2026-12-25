@@ -9,7 +9,7 @@ import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import type { GitHubApp } from "../src/github/app.ts";
 import { onlyFirstMessage } from "../src/projects/chats.ts";
 
-/** Chats about a GitHub project (src/projects/chats.ts): started from the project page. */
+/** Chats about a project (src/projects/chats.ts): started from the project page. */
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }, { id: "other" }] });
 let starts: unknown[];
@@ -153,8 +153,6 @@ describe("asking about a project", () => {
 		expect(await call(stub, `/projects/${project.id}/chats`, "POST", { text: "  " })).toMatchObject({ status: 400, body: { error: "Write a message first." } });
 		expect((await call(stub, `/projects/${project.id}/chats`, "POST", { text: "hi", model: "x" })).status).toBe(400);
 		expect((await call(stub, `/projects/${project.id}/chats`, "POST", { text: "hi", model: { provider: "faux", modelId: "none" } })).body.error).toContain("not available");
-		const folder = (await call(stub, "/projects", "POST", { kind: "folder", name: "Docs" })).body.project;
-		if (folder !== undefined) expect((await call(stub, `/projects/${folder.id}/chats`, "POST", { text: "hi" })).status).toBe(400);
 		expect((await call(stub, `/projects/${project.id}/chats`)).body.chats).toHaveLength(1);
 	});
 
@@ -308,5 +306,158 @@ describe("asking about a project", () => {
 		expect(after.tools).toEqual(before.tools);
 		expect(after.extensions).toEqual(before.extensions);
 		expect(after.extensions).not.toContain("coding-tools");
+	});
+});
+
+describe("a folder's chats", () => {
+	const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+	async function addFolder(stub: DurableObjectStub, name: string, files: Record<string, string | Uint8Array> = {}, open = false) {
+		const project = (await call(stub, "/projects", "POST", { kind: "folder", name, open })).body.project as { id: string };
+		for (const [path, body] of Object.entries(files)) {
+			const put = await stub.fetch(`https://agent/projects/${project.id}/file?path=${encodeURIComponent(path)}`, { method: "PUT", body: body as BodyInit });
+			expect(put.status).toBe(200);
+		}
+		return project;
+	}
+	const use = (name: string, args: Record<string, unknown>) => fauxAssistantMessage([fauxToolCall(name, args as Parameters<typeof fauxToolCall>[1])], { stopReason: "toolUse" });
+	const files = (args: Record<string, unknown>) => use("project_files", args);
+	const results = (seen: Seen[]) => seen.at(-1)!.messages.filter((m) => m.role === "toolResult").map((m) => JSON.stringify(m.content));
+	const ask = async (stub: DurableObjectStub, id: string, text: string) => {
+		const asked = await call(stub, `/projects/${id}/chats`, "POST", { text });
+		expect(asked.status).toBe(201);
+		await settle(stub);
+		return asked.body.conversation as { id: number; project: string; kind: string };
+	};
+	const stored = async (id: string, path: string) => (await env.FILES!.get(`projects/${id}/files/${path}`))?.text();
+
+	it("works on its own folder, not the one open in the main chat, with no machine", async () => {
+		const stub = agent("folder-own");
+		const mine = await addFolder(stub, "Tax papers", { "summary.md": "Due in April.", "scan.png": PNG, "form.pdf": "%PDF-1.7" });
+		const open = await addFolder(stub, "Recipes", { "summary.md": "Soup." }, true);
+		await call(stub, `/projects/${mine.id}`, "PUT", { instructions: "Formal tone, please." });
+		await call(stub, `/projects/${open.id}`, "PUT", { instructions: "Metric units." });
+		// A machine's copy is Main's to change: a write from here is never put on it.
+		await inside(stub, (instance) => void (instance.pushDownFile = () => Promise.reject(new Error("pushed to a machine"))));
+		const { seen } = script([
+			files({ action: "list" }),
+			files({ action: "read", path: "summary.md" }),
+			files({ action: "view", path: "scan.png" }),
+			files({ action: "read", path: "form.pdf" }),
+			files({ action: "write", path: "summary.md", content: "Due on 15 April." }),
+			files({ action: "sync" }),
+			use("project_notes", { notes: "summary.md: the dates." }),
+			fauxAssistantMessage("Done."),
+		]);
+		const chat = await ask(stub, mine.id, "When is it due?");
+		expect(chat).toMatchObject({ kind: "thread", project: mine.id });
+		const [list, read, view, pdf, wrote, sync, notes] = results(seen);
+		expect(list).toContain("scan.png");
+		expect(read).toContain("Due in April.");
+		expect(view).toContain("image/png");
+		expect(pdf).toContain("is not text");
+		expect(pdf).not.toContain("cloud machine");
+		expect(wrote).toContain("Wrote summary.md");
+		expect(wrote).not.toContain("machine");
+		expect(sync).not.toContain("Nothing to sync"); // refused by the tool's parameters: there is no such action here
+		expect(notes).toContain("Saved the notes on Tax papers");
+		expect(await stored(mine.id, "summary.md")).toBe("Due on 15 April.");
+		expect(await stored(open.id, "summary.md")).toBe("Soup.");
+		const listed = (await call(stub, "/projects")).body;
+		const byId = (id: string) => listed.projects.find((each: { id: string }) => each.id === id);
+		expect(byId(mine.id).notes).toBe("summary.md: the dates.");
+		expect(byId(open.id).notes).toBe("");
+		expect(listed.open).toBe(open.id);
+		// The replaced file waits in Recently deleted.
+		expect((await call(stub, `/projects/${mine.id}/trash`)).body.files).toMatchObject([{ path: "summary.md", reason: "replaced" }]);
+		expect(starts).toEqual([]);
+		expect((await call(stub, `/conversations/${chat.id}/machine`)).body.machine).toBeNull();
+
+		const system = JSON.stringify(seen[0].messages.filter((m) => m.role === "system"));
+		expect(system).toContain("Tax papers");
+		expect(system).toContain("Formal tone, please.");
+		expect(system).toContain("summary.md (13 B)");
+		expect(system).not.toContain("Recipes");
+		expect(system).not.toContain("Metric units.");
+	});
+
+	it("is offered no coding session, GitHub or machine tool, and told nothing of branches or pull requests", async () => {
+		const stub = agent("folder-tools");
+		const project = await addFolder(stub, "Tax papers");
+		await addRepo(stub);
+		const { seen } = script([]);
+		await ask(stub, project.id, "Hi");
+		const added = seen[0].messages.flatMap((m) => (m.toolsAdded ?? []) as { name: string; parameters?: unknown }[]);
+		const tools = added.map((tool) => tool.name);
+		expect(tools).toEqual(expect.arrayContaining(["project_files", "project_notes", "web_fetch", "read_attachment", "read_skill", "remind"]));
+		for (const other of ["coding_session", "github_api", "github_pr", "github_comment", "code_review", "deploy_status", "bash", "read", "write", "use_machine", "cloud_machine", "helper", "attachment"]) expect(tools).not.toContain(other);
+		expect(JSON.stringify(added.find((tool) => tool.name === "project_files"))).not.toContain("sync");
+		// Its prompt, and its two project tools (another tool's text may name GitHub: importing a skill from there).
+		const system = JSON.stringify([seen[0].messages.filter((m) => m.role === "system").map((m) => (m as { sections?: unknown }).sections), added.filter((tool) => tool.name.startsWith("project_"))]);
+		expect(system).not.toMatch(/coding session|coding_session|pull request|github|\bbranch|\bPRs?\b|~\/cloud|action=sync/i);
+		expect(system).toContain("Outward actions wait for the user's approval");
+		expect((await call(stub, `/projects/${project.id}/sessions`, "POST", { task: "x" })).status).toBe(400);
+	});
+
+	it("is listed with its project until it is deleted, and keeps a folder's tools at the next start", async () => {
+		const stub = agent("folder-listed");
+		const project = await addFolder(stub, "Tax papers");
+		script([]);
+		const { id } = await ask(stub, project.id, "What is in here?");
+		expect((await call(stub, `/projects/${project.id}/chats`)).body.chats).toMatchObject([{ conversationId: id, title: "What is in here?" }]);
+		const listed = (await call(stub, "/projects")).body.projects[0];
+		expect(listed.chats).toMatchObject([{ conversationId: id }]);
+		expect(listed.sessions).toBeUndefined();
+		const reapplied = () =>
+			inside(stub, async (instance) => {
+				const conversation = await instance.harness.conversation(id, BACKGROUND_CONTEXT);
+				await conversation.configure({ tools: [] }, BACKGROUND_CONTEXT);
+				await instance.reapplyChats();
+				return (await instance.harness.snapshot(AgentDoc, id, BACKGROUND_CONTEXT)) as { extensions: string[]; tools: string[] };
+			});
+		const before = await reapplied();
+		expect(before.extensions).toContain("project-folder");
+		expect(before.tools).toContain("project_files");
+		// The project removed: the chat is still a folder's, never given a repo's tools.
+		await call(stub, `/projects/${project.id}`, "DELETE");
+		expect(await reapplied()).toEqual(before);
+	});
+
+	it("says its project was removed, and never turns to the one open in the main chat", async () => {
+		const stub = agent("folder-removed");
+		const project = await addFolder(stub, "Tax papers", { "a.md": "a" });
+		const open = await addFolder(stub, "Recipes", { "a.md": "soup" }, true);
+		script([]);
+		const { id } = await ask(stub, project.id, "Hi");
+		await call(stub, `/projects/${project.id}`, "DELETE");
+		const { seen } = script([files({ action: "write", path: "a.md", content: "b" }), use("project_notes", { notes: "n" }), fauxAssistantMessage("It is gone.")]);
+		await inside(stub, async (instance) => {
+			const chat = await instance.harness.conversation(id, BACKGROUND_CONTEXT);
+			await chat.submit({ type: "input", content: "Change a.md", requestId: "later", whenBusy: "followUp" }, BACKGROUND_CONTEXT);
+		});
+		await settle(stub);
+		expect(results(seen)).toEqual([expect.stringContaining("project was removed"), expect.stringContaining("project was removed")]);
+		expect(await stored(open.id, "a.md")).toBe("soup");
+		expect((await call(stub, "/projects")).body.projects).toMatchObject([{ id: open.id, notes: "" }]);
+	});
+
+	it("tells the agent when a call keeps failing the same way", async () => {
+		const stub = agent("folder-repeats");
+		const project = await addFolder(stub, "Tax papers");
+		const missing = () => files({ action: "read", path: "none.md" });
+		const { seen } = script([missing(), missing(), missing(), missing(), fauxAssistantMessage("It isn't there.")]);
+		await ask(stub, project.id, "Read none.md");
+		const [first, , , fourth] = results(seen);
+		expect(first).toContain("There is no none.md in Tax papers.");
+		expect(fourth.length).toBeGreaterThan(first.length);
+	});
+
+	it("reads a text attachment, and says plainly that it can't open another kind", async () => {
+		const stub = agent("folder-attached");
+		const project = await addFolder(stub, "Tax papers");
+		await env.FILES!.put("attachments/DDDDDDDDDDDDDDDDDDDDDD/form.bin", new Uint8Array([1, 0, 2]));
+		const { seen } = script([use("read_attachment", { id: "DDDDDDDDDDDDDDDDDDDDDD" }), fauxAssistantMessage("done")]);
+		await ask(stub, project.id, "What is this?");
+		expect(results(seen)[0]).toContain("no machine to open it on");
+		expect(results(seen)[0]).not.toContain("coding session");
 	});
 });

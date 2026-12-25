@@ -176,7 +176,7 @@ export function ChatStatus() {
 	if (tab === "agent" && about)
 		return (
 			<span id="chat-status" className="chat-status">
-				<a className="chat-status-branch chat-status-branch-link" href={projectHash(about.id)} title={`A chat about ${about.repo ?? about.name}, read on GitHub`} aria-label={`Open the project ${about.name}`}>
+				<a className="chat-status-branch chat-status-branch-link" href={projectHash(about.id)} title={`A chat about ${about.repo ?? about.name}${about.repo ? ", read on GitHub" : "'s files"}`} aria-label={`Open the project ${about.name}`}>
 					<span className="chat-status-branch-name">{about.repo ?? about.name}</span>
 				</a>
 			</span>
