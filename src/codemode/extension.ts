@@ -17,7 +17,7 @@ import { renderDeclarations } from "@earendil-works/pi-codemode/declarations";
 import { Type } from "typebox";
 import { capText } from "../memory/log.ts";
 import { runScript, type ScriptResult, ToolBridge } from "./isolate.ts";
-import { callKey, type ScriptJournal, type ScriptStart, withMarks } from "./journal.ts";
+import { callKey, callText, type ScriptJournal, type ScriptStart, withMarks } from "./journal.ts";
 
 /**
  * Codemode: the agent writes JavaScript that calls its tools as functions, and only what the script prints or returns
@@ -178,7 +178,7 @@ export function codemodeExtension({ loader, tools, more = () => [], outward, plu
 			const running = new Set<Promise<unknown>>();
 			let attempts = 0;
 			let made = 0;
-			// How often this start of the script made each call: its nth is answered with the nth result kept.
+			// How often this start of the script asked for each call (`callText`): its nth is answered with what its nth kept.
 			const times = new Map<string, number>();
 			// Calls end with the script: when it returns, throws or runs out of time, whatever is still running is stopped.
 			// A timer cleared when the tool returns: a pending one would keep the Durable Object from hibernating.
@@ -202,8 +202,12 @@ export function codemodeExtension({ loader, tools, more = () => [], outward, plu
 				call.arguments = validateToolArguments(tool, { ...call, arguments: tool.prepareArguments ? (tool.prepareArguments(call.arguments) as ToolCall["arguments"]) : call.arguments });
 				const record: CallRecord = { name, on: callTarget(call.arguments), status: "running" };
 				calls.push(record);
+				// Counted here, before anything is waited for: a check or hook may let a later call past this one.
+				const asked = callText(name, call.arguments);
+				const nth = times.get(asked) ?? 0;
+				times.set(asked, nth + 1);
 				try {
-					const { text, kept } = await runChecked(tool, call);
+					const { text, kept } = await runChecked(tool, call, asked, nth);
 					record.status = kept ? "kept" : "ok";
 					return text;
 				} catch (error) {
@@ -214,9 +218,10 @@ export function codemodeExtension({ loader, tools, more = () => [], outward, plu
 
 			/**
 			 * A validated call: refused if it would need approval, then hooks, execution and hooks again, as a direct call. One
-			 * answered from the journal is checked the same way first, by the rules as they are now.
+			 * answered from the journal is checked the same way first, by the rules as they are now. `asked` and `nth`: the call
+			 * as the script asked for it, and which time.
 			 */
-			const runChecked = async (tool: ToolRegistration, call: ToolCall): Promise<{ text: string; kept: boolean }> => {
+			const runChecked = async (tool: ToolRegistration, call: ToolCall, asked: string, nth: number): Promise<{ text: string; kept: boolean }> => {
 				const name = tool.name;
 				const refuse = async () => {
 					const why = await outward(call, conversationId);
@@ -236,10 +241,9 @@ export function codemodeExtension({ loader, tools, more = () => [], outward, plu
 						await refuse(); // the arguments that run are the ones checked
 					}
 				}
-				const key = journal !== undefined && keeps(name) ? await callKey(name, call.arguments, account(call)) : undefined;
+				// By what was asked too, which its times are counted by: a hook may turn two different calls into the same one.
+				const key = journal !== undefined && keeps(name) ? await callKey(name, { asked, ran: call.arguments }, account(call)) : undefined;
 				if (journal !== undefined && key !== undefined) {
-					const nth = times.get(key) ?? 0;
-					times.set(key, nth + 1);
 					const found = journal.get(start.id, key, nth);
 					if (found !== undefined) {
 						if (found.hosts !== undefined) await remark(conversationId, found.hosts);
@@ -280,7 +284,7 @@ export function codemodeExtension({ loader, tools, more = () => [], outward, plu
 				const said = remarks.filter((each) => each.code !== "machine").map((each) => `[${each.message}]`);
 				const text = [textOf(result), ...said].filter(Boolean).join("\n\n");
 				if (result.isError) throw new Error(text || `${name} failed`);
-				if (journal !== undefined && key !== undefined) journal.put(start.id, key, { text, ...(hosts === undefined ? {} : { hosts }) });
+				if (journal !== undefined && key !== undefined) journal.put(start.id, key, nth, { text, ...(hosts === undefined ? {} : { hosts }) });
 				return { text, kept: false };
 			};
 			const bridge = new ToolBridge((name, argsJson) => {

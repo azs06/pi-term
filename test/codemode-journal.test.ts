@@ -21,14 +21,15 @@ const withStorage = (name: string, fn: (storage: DurableObjectStorage) => Promis
 const rows = (storage: DurableObjectStorage) => storage.sql.exec<{ n: number }>("SELECT (SELECT count(*) FROM pt_script_runs) + (SELECT count(*) FROM pt_script_results) AS n").one().n;
 
 describe("the journal", () => {
-	it("gives back a repeated call's results in order, then none, and only what was kept", async () => {
+	it("gives back each time's own result of a repeated call, whenever it was kept, and nothing for a gap", async () => {
 		await withStorage("journal-order", (storage) => {
 			const journal = new ScriptJournal(storage);
 			const { id } = journal.begin({ task: "1", conversation: "1", code: "x" });
-			journal.put(id, "a", { text: "first" });
-			journal.put(id, "b", { text: "other", hosts: ["x.example"] });
-			journal.put(id, "a", { text: "second" });
-			expect([0, 1, 2].map((nth) => journal.get(id, "a", nth)?.text)).toEqual(["first", "second", undefined]);
+			journal.put(id, "a", 3, { text: "fourth" });
+			journal.put(id, "b", 0, { text: "other", hosts: ["x.example"] });
+			journal.put(id, "a", 1, { text: "second" });
+			journal.put(id, "a", 1, { text: "again" }); // kept once
+			expect([0, 1, 2, 3, 4].map((nth) => journal.get(id, "a", nth)?.text)).toEqual([undefined, "second", undefined, "fourth", undefined]);
 			expect(journal.get(id, "b", 0)).toEqual({ text: "other", hosts: ["x.example"] });
 			expect(journal.get(id, "c", 0)).toBeUndefined();
 		});
@@ -46,7 +47,7 @@ describe("the journal", () => {
 			let now = 1_000_000;
 			const journal = new ScriptJournal(storage, () => now);
 			const { id } = journal.begin({ task: "1", conversation: "1", code: "x" });
-			journal.put(id, "a", { text: "kept" });
+			journal.put(id, "a", 0, { text: "kept" });
 			expect(() => journal.begin({ task: "2", conversation: "2", resume: id })).toThrow(`Nothing is kept under ${id}`);
 			// Resumed with the code it had, or with another.
 			expect(journal.begin({ task: "3", conversation: "1", resume: id })).toEqual({ id, code: "x", kept: 1 });
@@ -62,7 +63,7 @@ describe("the journal", () => {
 			expect(() => journal.begin({ task: "7", conversation: "1", resume: second.id, code: "x" })).toThrow(`started ${MAX_STARTS} times`);
 
 			const third = journal.begin({ task: "8", conversation: "1", code: "x" });
-			journal.put(third.id, "a", { text: "kept" });
+			journal.put(third.id, "a", 0, { text: "kept" });
 			expect(journal.nextExpiry()).toBe(now + KEEP_MS);
 			now += KEEP_MS;
 			expect(journal.get(third.id, "a", 0)).toBeUndefined();
@@ -70,12 +71,28 @@ describe("the journal", () => {
 			expect(afresh.id).not.toBe(third.id);
 			expect(afresh.note).toContain("every call was made again");
 			expect(rows(storage)).toBe(1);
-			journal.put(third.id, "a", { text: "late" }); // of a run that is gone
+			journal.put(third.id, "a", 0, { text: "late" }); // of a run that is gone
 			expect(rows(storage)).toBe(1);
 			journal.clear();
 			expect(rows(storage)).toBe(0);
 			expect(journal.nextExpiry()).toBeUndefined();
 			expect(() => journal.begin({ task: "10", conversation: "1" })).toThrow("codemode needs code");
+		});
+	});
+
+	it("counts resumes and restarts together to the starts a script has", async () => {
+		await withStorage("journal-mixed", async (storage) => {
+			const journal = new ScriptJournal(storage);
+			const { id } = journal.begin({ task: "1", conversation: "1", code: "x" });
+			journal.put(id, "a", 0, { text: "kept" });
+			for (let start = 2; start < MAX_STARTS; start++) journal.begin({ task: `${start}`, conversation: "1", resume: id });
+			const last = { task: "last", conversation: "1", resume: id, code: "y" };
+			expect(await journal.admit("last")).toBe(true);
+			expect(journal.begin(last).id).toBe(id);
+			// The object restarts under the last start: its task has restarts left, but the script has none.
+			expect(await journal.admit("last")).toBe(true);
+			expect(() => journal.begin(last)).toThrow(`started ${MAX_STARTS} times`);
+			expect(() => journal.begin(last)).toThrow(`started ${MAX_STARTS} times`); // still, if the refusal was cut off
 		});
 	});
 
@@ -85,12 +102,12 @@ describe("the journal", () => {
 			const journal = new ScriptJournal(storage, () => now);
 			const start = async (task: string) => ((await journal.admit(task)) ? journal.begin({ task, conversation: "1", code: "x" }).id : undefined);
 			// One result, then nothing new; its results expire on the way, and fetching the same again is no progress.
-			journal.put((await start("1"))!, "a", { text: "one" });
+			journal.put((await start("1"))!, "a", 0, { text: "one" });
 			expect(await start("1")).toBeDefined();
 			now += KEEP_MS;
 			const again = await start("1");
 			expect(again).toBeDefined();
-			journal.put(again!, "a", { text: "one" });
+			journal.put(again!, "a", 0, { text: "one" });
 			expect(await start("1")).toBeUndefined();
 			expect(storage.sql.exec("SELECT id FROM pt_script_runs").toArray()).toEqual([]); // nothing is kept for it
 			expect(await start("1")).toBeUndefined(); // refused still, if the refusal itself was cut off
@@ -98,7 +115,7 @@ describe("the journal", () => {
 			for (let i = 0; i <= MAX_STALLED; i++) expect(await start("2")).toBeDefined();
 			expect(await start("2")).toBeUndefined();
 			// Something new each time: up to the starts a script has.
-			for (let i = 0; i < MAX_STARTS; i++) journal.put((await start("3"))!, `call${i}`, { text: "new" });
+			for (let i = 0; i < MAX_STARTS; i++) journal.put((await start("3"))!, `call${i}`, 0, { text: "new" });
 			expect(await start("3")).toBeUndefined();
 			// One that ended by itself has nothing against it; a count left behind goes in a day.
 			await start("4");
@@ -114,9 +131,9 @@ describe("the journal", () => {
 		await withStorage("journal-size", (storage) => {
 			const journal = new ScriptJournal(storage);
 			const { id } = journal.begin({ task: "1", conversation: "1", code: "x" });
-			journal.put(id, "big", { text: "é".repeat(MAX_RESULT_BYTES / 2 + 1) }); // counted in bytes
+			journal.put(id, "big", 0, { text: "é".repeat(MAX_RESULT_BYTES / 2 + 1) }); // counted in bytes
 			expect(journal.get(id, "big", 0)).toBeUndefined();
-			for (let i = 0; i < 6; i++) journal.put(id, `part${i}`, { text: "a".repeat(MAX_RESULT_BYTES) });
+			for (let i = 0; i < 6; i++) journal.put(id, `part${i}`, 0, { text: "a".repeat(MAX_RESULT_BYTES) });
 			expect(storage.sql.exec<{ n: number }>("SELECT sum(length(text)) AS n FROM pt_script_results").one().n).toBe(MAX_RUN_BYTES);
 			for (let i = 0; i < MAX_RUNS; i++) journal.begin({ task: `n${i}`, conversation: "1", code: "x" });
 			expect(rows(storage)).toBe(MAX_RUNS); // the first went, with its results
@@ -199,6 +216,58 @@ describe("a script resumed", () => {
 			file = "new";
 			expect((await run({ resume: failed.id })).text).toContain("new issues"); // the same code, not sent again
 			expect(made.filter((each) => each.startsWith("web_fetch"))).toHaveLength(1);
+		});
+	});
+
+	it("leaves a gap for a repeated call that failed, and never gives its successor's result in its place", async () => {
+		await withStorage("resume-gap", async (storage) => {
+			let count = 0;
+			const flaky = tool("web_fetch", async () => {
+				if (++count === 1) throw new Error("502");
+				return `answer ${count}`;
+			});
+			const run = runner(new ScriptJournal(storage), [flaky]);
+			const twice = `const get = () => tools.web_fetch({ url: "a" }).catch(() => "failed"); const seen = [await get(), await get()];`;
+			const failed = await run({ code: `${twice} throw new Error(seen.join(", "))` });
+			expect(failed.text).toContain("failed, answer 2");
+			const done = await run({ resume: failed.id, code: `${twice} return seen.join(", ")` });
+			expect(done.text).toContain("answer 3, answer 2");
+			expect(done.text).toContain("- web_fetch a\n- web_fetch a (kept)");
+		});
+	});
+
+	it("gives equal calls made at once their own results back, whichever finished first", async () => {
+		await withStorage("resume-reverse", async (storage) => {
+			let count = 0;
+			let first = () => {};
+			const page = tool("web_fetch", async () => {
+				const mine = ++count;
+				if (mine === 1) await new Promise<void>((resolve) => (first = resolve));
+				else setTimeout(first, 20); // the second is done, and kept, before the first
+				return `answer ${mine}`;
+			});
+			const run = runner(new ScriptJournal(storage), [page]);
+			const both = `const seen = await Promise.all([tools.web_fetch({ url: "a" }), tools.web_fetch({ url: "a" })]);`;
+			const failed = await run({ code: `${both} throw new Error(seen.join(", "))` });
+			expect(failed.text).toContain("answer 1, answer 2");
+			expect((await run({ resume: failed.id, code: `${both} return seen.join(", ")` })).text).toContain("answer 1, answer 2");
+			expect(made).toHaveLength(2);
+		});
+	});
+
+	it("keeps a call's place by what the script asked for, when a slow check lets a later one past it", async () => {
+		await withStorage("resume-hooks", async (storage) => {
+			let asked = 0;
+			// The first call's check takes longer than the second's.
+			const outward = async () => (++asked % 2 === 1 ? void (await new Promise((resolve) => setTimeout(resolve, 20))) : undefined);
+			let count = 0;
+			const page = tool("web_fetch", async () => `answer ${++count}`);
+			const run = runner(new ScriptJournal(storage), [page], { outward });
+			const both = `const seen = await Promise.all([tools.web_fetch({ url: "a" }), tools.web_fetch({ url: "a" })]);`;
+			const failed = await run({ code: `${both} throw new Error(seen.join(", "))` });
+			expect(failed.text).toContain("answer 2, answer 1");
+			asked = 1; // and now the second's does
+			expect((await run({ resume: failed.id, code: `${both} return seen.join(", ")` })).text).toContain("answer 2, answer 1");
 		});
 	});
 

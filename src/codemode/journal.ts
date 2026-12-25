@@ -5,10 +5,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * the Durable Object restarted under it) goes on instead of starting over. Resuming runs the script again from its first
  * line; a call it already finished is answered from here, and only the others are made.
  *
- * A kept result is found by its tool, its arguments and the account it came from, never by its position: corrected code
- * makes other calls in another order, Promise.all finishes in any order, and a script that reads the clock or a random
- * number may take another path. The same call made twice has two results, given back in the order they came, and a third
- * is made afresh, so a script that polls still sees what it saw. A failed call is never kept.
+ * A kept result is found by its tool, its arguments and the account it came from, never by its position among the
+ * script's other calls: corrected code makes others in another order, and a script that reads the clock or a random
+ * number may take another path. The same call made more than once is told apart by which time it is, counted as the
+ * script asks (`callText`), before anything can overtake: each time gets its own result back, whichever finished first.
+ * One that failed, or whose result was too large, isn't kept, and leaves a gap: that time is made afresh, never answered
+ * with the next one's result.
  *
  * Only what comes over the network is kept (extension.ts `KEPT`): files and memory are quick to read again, and the agent
  * may have changed a file in between. These are raw results the chat never showed, so they go soon: with the script's
@@ -41,11 +43,12 @@ CREATE TABLE IF NOT EXISTS pt_script_runs (
 	bytes INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS pt_script_results (
-	seq INTEGER PRIMARY KEY AUTOINCREMENT,
 	run TEXT NOT NULL,
 	call TEXT NOT NULL,
+	nth INTEGER NOT NULL,
 	text TEXT NOT NULL,
-	hosts TEXT
+	hosts TEXT,
+	PRIMARY KEY (run, call, nth)
 );
 CREATE TABLE IF NOT EXISTS pt_script_tasks (
 	task TEXT PRIMARY KEY,
@@ -54,7 +57,6 @@ CREATE TABLE IF NOT EXISTS pt_script_tasks (
 	stalled INTEGER NOT NULL,
 	best INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS pt_script_results_call ON pt_script_results (run, call, seq);
 `;
 
 /** `hosts`: set when the call marked its run untrusted (`readIn`), with the hosts it linked to; giving it back marks again. */
@@ -83,6 +85,11 @@ function ordered(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(ordered);
 	if (value === null || typeof value !== "object") return value;
 	return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, each]) => [key, ordered(each)]));
+}
+
+/** A call as the script asked for it, read at once: what its times are counted by, before any check or digest is waited for. */
+export function callText(name: string, args: unknown): string {
+	return JSON.stringify([name, ordered(args)]);
 }
 
 /** A call's identity: its tool, its arguments, and `account`, what it reads as (another sign-in's results are another call's). */
@@ -136,7 +143,6 @@ export class ScriptJournal {
 		if (call.resume !== undefined) {
 			const run = this.find("id = ? AND conversation = ?", call.resume, call.conversation);
 			if (run !== undefined) {
-				if (run.starts >= MAX_STARTS) throw new Error(`This script was started ${run.starts} times, which is the most. Start a smaller one, without resume.`);
 				return this.restart(run, call.task, call.code ?? run.code);
 			}
 			if (call.code === undefined) throw new Error(`Nothing is kept under ${call.resume} (results last ${KEEP_MS / 60_000} minutes): send the script's code to run it from the start.`);
@@ -152,7 +158,9 @@ export class ScriptJournal {
 		return this.storage.sql.exec<RunRow>(`SELECT id, code, at, starts FROM pt_script_runs WHERE ${where}`, ...bindings).toArray()[0];
 	}
 
+	/** Start a run again, by a resume or a restart: both count to `MAX_STARTS` (`admit` counts one task's starts only). */
 	private restart(run: RunRow, task: string, code: string): ScriptStart {
+		if (run.starts >= MAX_STARTS) throw new Error(`This script was started ${run.starts} times, which is the most. Start a smaller one, without resume.`);
 		this.storage.sql.exec("UPDATE pt_script_runs SET task = ?, code = ?, starts = starts + 1 WHERE id = ?", task, code, run.id);
 		return { id: run.id, code, kept: this.count(run.id) };
 	}
@@ -161,27 +169,28 @@ export class ScriptJournal {
 		return this.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM pt_script_results WHERE run = ?", run).one().n;
 	}
 
-	/** The result kept for the `nth` time (from 0) this start of the script makes this call. */
+	/** The result kept for the `nth` time (from 0) the script asks for this call, or undefined: that time wasn't kept. */
 	get(run: string, call: string, nth: number): KeptResult | undefined {
 		const row = this.storage.sql.exec<{ text: string; hosts: string | null }>(
-			"SELECT r.text, r.hosts FROM pt_script_results r JOIN pt_script_runs s ON s.id = r.run WHERE r.run = ? AND r.call = ? AND s.at > ? ORDER BY r.seq LIMIT 1 OFFSET ?",
+			"SELECT r.text, r.hosts FROM pt_script_results r JOIN pt_script_runs s ON s.id = r.run WHERE r.run = ? AND r.call = ? AND r.nth = ? AND s.at > ?",
 			run,
 			call,
-			this.now() - KEEP_MS,
 			nth,
+			this.now() - KEEP_MS,
 		).toArray()[0];
 		return row === undefined ? undefined : { text: row.text, ...(row.hosts === null ? {} : { hosts: JSON.parse(row.hosts) as string[] }) };
 	}
 
-	/** Keep a finished call's result, if there is room. Never the script's problem: one not kept is fetched again. */
-	put(run: string, call: string, result: KeptResult): void {
+	/** Keep the result of the `nth` time (from 0) the script asked for this call, if there is room. Never the script's problem: one not kept is fetched again. */
+	put(run: string, call: string, nth: number, result: KeptResult): void {
 		try {
 			const bytes = new TextEncoder().encode(result.text).byteLength;
 			if (bytes > MAX_RESULT_BYTES) return;
+			if (this.storage.sql.exec("SELECT 1 FROM pt_script_results WHERE run = ? AND call = ? AND nth = ?", run, call, nth).toArray().length > 0) return;
 			// No row: the run was dropped or swept meanwhile, and nothing is kept for it any more.
 			const room = this.storage.sql.exec("UPDATE pt_script_runs SET bytes = bytes + ? WHERE id = ? AND bytes + ? <= ? RETURNING id", bytes, run, bytes, MAX_RUN_BYTES).toArray();
 			if (room.length === 0) return;
-			this.storage.sql.exec("INSERT INTO pt_script_results (run, call, text, hosts) VALUES (?, ?, ?, ?)", run, call, result.text, result.hosts === undefined ? null : JSON.stringify(result.hosts));
+			this.storage.sql.exec("INSERT INTO pt_script_results (run, call, nth, text, hosts) VALUES (?, ?, ?, ?, ?)", run, call, nth, result.text, result.hosts === undefined ? null : JSON.stringify(result.hosts));
 		} catch (error) {
 			console.warn(`codemode: a result wasn't kept: ${String(error)}`);
 		}
