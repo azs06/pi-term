@@ -508,6 +508,12 @@ it("restores the last full save and then each delta in order before the first ca
 	expect(order.findIndex((command) => command.includes("touch cloud/.pi-term-delta"))).toBeLessThan(first); // settled before it
 	// The call ran on the machine: what it changed is stored next (here the fake machine refuses it).
 	expect(order.slice(first + 1).some((command) => command.includes(".pi-term-delta.new"))).toBe(true);
+	// The start is timed stage by stage, each delta on its own with its size, and when the machine began each command.
+	const [timing] = (await run(stub, (_instance, state) => state.storage.kv.get("cloud-timings"))) as { kind: string; ok: boolean; stages: { name: string; bytes?: number; waitMs?: number }[] }[];
+	expect(timing).toMatchObject({ kind: "start", ok: true });
+	expect(timing.stages.map((each) => each.name)).toEqual(["container", "connect", "workspace", "files", "delta", "delta", "settle"]);
+	expect(timing.stages.filter((each) => each.name === "delta").map((each) => each.bytes)).toEqual([1, 1]);
+	expect(timing.stages.find((each) => each.name === "files")?.waitMs).toBeGreaterThanOrEqual(0);
 });
 
 it("sets a delta that won't restore aside with every one after it, and unpacks them into a folder of their own next time", async () => {

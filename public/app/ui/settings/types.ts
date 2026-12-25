@@ -1,3 +1,4 @@
+import type { CloudTimingView } from "./cloudTiming.ts";
 import { queryOptions } from "@tanstack/react-query";
 import { api, qk } from "../../store/queries.ts";
 
@@ -207,10 +208,13 @@ export const pluginsQuery = (open: boolean) => queryOptions({ queryKey: qk.plugi
 export const grantsQuery = (open: boolean) =>
 	queryOptions({ queryKey: qk.approvalGrants, queryFn: () => api<{ grants?: Grant[] }>("/approval-grants").catch(() => ({}) as { grants?: Grant[] }), enabled: open });
 export const branchRulesQuery = (open: boolean) => queryOptions({ queryKey: qk.branchRules, queryFn: () => api<BranchRules>("/branch-rules"), enabled: open });
-/** GET /cloud-usage: no cloud machine, or this month's awake time and estimated cost (src/cloud/awake.ts CloudUsage). */
+/**
+ * GET /cloud-usage: no cloud machine, or this month's awake time and estimated cost (src/cloud/awake.ts CloudUsage), and
+ * how long its last starts took, newest first (none from a server before they were kept).
+ */
 export type CloudUsageAnswer =
 	| { configured: false }
-	| { configured: true; month: string; timeZone: string; since: number; partial: boolean; awake: boolean; awakeMs: number; floorUsd: number; atMostUsd: number };
+	| { configured: true; month: string; timeZone: string; since: number; partial: boolean; awake: boolean; awakeMs: number; floorUsd: number; atMostUsd: number; timings?: CloudTimingView[] };
 
 // Asked again each minute while the machine is awake, as its time runs on.
 export const cloudUsageQuery = (open: boolean) =>

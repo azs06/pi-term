@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { dollars } from "../../state.js";
 import { CLOUD_ICON } from "../common/icons.ts";
+import { timingWords } from "./cloudTiming.ts";
 import { type CloudUsageAnswer, cloudUsageQuery } from "./types.ts";
 import { RowTile } from "./RowTile.tsx";
 
@@ -45,6 +46,9 @@ export function CloudUsageSection({ open }: { open: boolean }) {
 								<small>{words.awake}</small>
 								<small>{words.floor}</small>
 								{words.since && <small>{words.since}</small>}
+								{timingWords(data.configured ? data.timings : undefined).map((line) => (
+									<small key={line}>{line}</small>
+								))}
 							</span>
 							<span className="setting-value">{words.atMost}</span>
 						</>
