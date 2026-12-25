@@ -80,3 +80,18 @@ it("says so when it fails after being closed", async () => {
 	await reply({ error: "Not tidied: the model failed." }, 502);
 	expect(app.getState().ui.toast).toMatchObject({ level: "error", text: expect.stringContaining("the model failed") });
 });
+
+it("is taken up again, not started twice, after leaving the tab, and through a change of the notes", async () => {
+	await click("Tidy notes");
+	await act(async () => root.unmount());
+	root = createRoot(host);
+	await act(async () => root.render(createElement(AgentNotesUpkeep, { sheet })));
+	await act(async () => root.render(createElement(AgentNotesUpkeep, { sheet: { ...sheet, record: { ...record, notes: "More." }, fields: { notes: "More." } } as unknown as Sheet })));
+	await click("Tidying…");
+	expect(tidies).toBe(1);
+	expect(dialog().querySelector("progress")).not.toBeNull();
+	await act(async () => dialog().close());
+	await reply(tidied);
+	expect(app.getState().ui.toast?.text).toContain("ready to review");
+	expect(button("Review tidy")).toBeDefined();
+});
