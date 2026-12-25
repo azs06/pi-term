@@ -37,7 +37,7 @@ import { agentsQuery } from "../../store/queries.ts";
 import { goTo } from "../../store/route.ts";
 import type { SkillSummaryItem } from "../settings/types.ts";
 import { Icon } from "../common/Icon.tsx";
-import { AgentNotesUpkeep } from "./AgentNotes.tsx";
+import { AgentNotesUpkeep, TidyingField } from "./AgentNotes.tsx";
 import { AgentTriggers } from "./AgentTriggers.tsx";
 import { AgentHealthSection } from "./AgentHealth.tsx";
 import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
@@ -846,21 +846,24 @@ function SkillsField({ sheet }: { sheet: Sheet }) {
 
 /** The agent's own notes (settings only): they open as they read, since the agent writes them and the user mostly looks. */
 function NotesSection({ sheet }: { sheet: Sheet }) {
+	const [tidying, setTidying] = useState<number | undefined>();
 	if (sheet.fields.notes === undefined) return null;
 	return (
 		<Section title="Notes" hint="What it has learned and wants to remember. It keeps these itself; correct anything that's wrong.">
-			<LongText
-				key={sheet.record?.notes === undefined ? "unread" : "read"}
-				sheet={sheet}
-				field="notes"
-				label="Notes"
-				limit={AGENT_LIMITS.notes}
-				rows={4}
-				placeholder="None yet."
-				preview={Boolean(sheet.record?.notes?.trim())}
-				before={sheet.theirs?.notes !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.notes || "(It cleared them.)"}</span>}
-			/>
-			{sheet.mode === "settings" && <AgentNotesUpkeep sheet={sheet} />}
+			<TidyingField since={tidying}>
+				<LongText
+					key={sheet.record?.notes === undefined ? "unread" : "read"}
+					sheet={sheet}
+					field="notes"
+					label="Notes"
+					limit={AGENT_LIMITS.notes}
+					rows={4}
+					placeholder="None yet."
+					preview={Boolean(sheet.record?.notes?.trim())}
+					before={sheet.theirs?.notes !== undefined && <span className="agent-summary-note agent-notes-theirs">{sheet.theirs.notes || "(It cleared them.)"}</span>}
+				/>
+			</TidyingField>
+			{sheet.mode === "settings" && <AgentNotesUpkeep sheet={sheet} onTidying={setTidying} />}
 		</Section>
 	);
 }

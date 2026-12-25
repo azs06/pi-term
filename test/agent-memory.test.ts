@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { AGENT_BRIEF_CHARS, AGENT_NOTES_CHARS, BRIEF_ASK_MS, BRIEF_CHANGED, NOTES_CHANGED } from "../src/agents/agents.ts";
 import { agentsExtension } from "../src/agents/extension.ts";
@@ -320,6 +320,75 @@ describe("upkeep of an agent's notes", () => {
 		cheap.setResponses([() => fauxAssistantMessage("## Objectives\n- A line of notes.")]);
 		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "POST")).body.tidy).not.toBeNull();
 		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "DELETE")).body.tidy).toBeNull();
+	});
+});
+
+describe("a tidy under way", () => {
+	const notes = "A long line of notes that repeats. ".repeat(5);
+
+	it("is on the notes' record, joined by a second ask, and leaves its preview with nobody waiting", async () => {
+		const stub = agent("memory-notes-tidying");
+		const made = await make(stub);
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes });
+		let finish = false;
+		let asks = 0;
+		// The model is shared: another test's work still under way may ask it too, and isn't counted.
+		cheap.setResponses(
+			Array.from({ length: 5 }, () => async (context: any) => {
+				if (!JSON.stringify(context).includes("tidy the working notes")) return fauxAssistantMessage("Other work.");
+				asks++;
+				while (!finish) await new Promise((resolve) => setTimeout(resolve, 5));
+				return fauxAssistantMessage("## Objectives\n- A line.");
+			}),
+		);
+		// Started with no request waiting on it.
+		await inside(stub, (instance) => void instance.startTidy(instance.agents.live(made.id)));
+		const during = (await call(stub, `/agents/${made.id}/notes`)).body;
+		expect(during).toMatchObject({ tidying: expect.any(Number), tidyError: null, tidy: null });
+		expect(await inside(stub, (instance) => instance.hasPendingWork())).toBe(true);
+		const second = call(stub, `/agents/${made.id}/notes/tidy`, "POST");
+		await vi.waitFor(() => expect(asks).toBe(1));
+		finish = true;
+		expect((await second).body).toMatchObject({ tidying: null, tidyError: null, tidy: { notes: "## Objectives\n- A line." } });
+		expect(asks).toBe(1);
+	});
+
+	it("keeps why it failed, or that a restart cut it off, until the next one", async () => {
+		const stub = agent("memory-notes-tidy-failed");
+		const made = await make(stub);
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes });
+		cheap.setResponses([() => fauxAssistantMessage(`${notes} and more`)]);
+		await call(stub, `/agents/${made.id}/notes/tidy`, "POST");
+		expect((await call(stub, `/agents/${made.id}/notes`)).body).toMatchObject({ tidying: null, tidyError: expect.stringContaining("no shorter") });
+		await inside(stub, (instance) => instance.notesHistory.setTidyRun(made.id, { at: 1 }));
+		expect((await call(stub, `/agents/${made.id}/notes`)).body).toMatchObject({ tidying: null, tidyError: expect.stringContaining("restarted") });
+		cheap.setResponses([() => fauxAssistantMessage("## Objectives\n- A line.")]);
+		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "POST")).body).toMatchObject({ tidyError: null, tidy: expect.anything() });
+	});
+
+	it("leaves no preview when the notes changed, or the agent was deleted, meanwhile", async () => {
+		const stub = agent("memory-notes-tidy-changed");
+		const made = await make(stub);
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes });
+		cheap.setResponses([
+			async () => {
+				await inside(stub, (instance) => instance.replaceNotes(made.id, "New notes by the agent.", "agent"));
+				return fauxAssistantMessage("## Objectives\n- A line.");
+			},
+		]);
+		const changed = await call(stub, `/agents/${made.id}/notes/tidy`, "POST");
+		expect(changed.status).toBe(502);
+		expect(changed.body.error).toContain("changed meanwhile");
+		expect((await call(stub, `/agents/${made.id}/notes`)).body.tidy).toBeNull();
+		await call(stub, `/agents/${made.id}`, "PATCH", { notes });
+		cheap.setResponses([
+			async () => {
+				await inside(stub, (instance) => instance.deleteAgent(made.id));
+				return fauxAssistantMessage("## Objectives\n- A line.");
+			},
+		]);
+		expect((await call(stub, `/agents/${made.id}/notes/tidy`, "POST")).status).toBe(404);
+		expect(await inside(stub, (instance) => [instance.notesHistory.tidy(made.id), instance.notesHistory.tidyRun(made.id)])).toEqual([undefined, undefined]);
 	});
 });
 

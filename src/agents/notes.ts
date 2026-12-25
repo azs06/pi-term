@@ -22,6 +22,7 @@ export const NOTES_HISTORY_MAX = 20;
 export const NOTES_HISTORY_KEEP_MS = 90 * 24 * 60 * 60_000;
 const historyKey = (agentId: string) => `agent-notes-history:${agentId}`;
 const tidyKey = (agentId: string) => `agent-notes-tidy:${agentId}`;
+const tidyRunKey = (agentId: string) => `agent-notes-tidy-run:${agentId}`;
 
 type Kv = Pick<SyncKvStorage, "get" | "put" | "delete">;
 
@@ -35,6 +36,9 @@ export type NotesTidy = {
 	/** Links the rewrite dropped, put back under "Sources". */
 	readonly restoredLinks: readonly string[];
 };
+
+/** A tidy that was started and hasn't left a preview: under way (or cut off by a restart), or why it failed. */
+export type NotesTidyRun = { readonly at: number; readonly error?: string };
 
 export class NotesHistory {
 	constructor(
@@ -66,12 +70,23 @@ export class NotesHistory {
 		return this.kv.get<NotesTidy>(tidyKey(agentId));
 	}
 
+	/** A preview, its discard, or notes that replaced those it came from: how the last run went no longer matters. */
 	setTidy(agentId: string, tidy: NotesTidy | undefined): void {
+		this.kv.delete(tidyRunKey(agentId));
 		if (tidy === undefined) this.kv.delete(tidyKey(agentId));
 		else this.kv.put(tidyKey(agentId), tidy);
 	}
 
+	tidyRun(agentId: string): NotesTidyRun | undefined {
+		return this.kv.get<NotesTidyRun>(tidyRunKey(agentId));
+	}
+
+	setTidyRun(agentId: string, run: NotesTidyRun): void {
+		this.kv.put(tidyRunKey(agentId), run);
+	}
+
 	forget(agentId: string): void {
+		this.kv.delete(tidyRunKey(agentId));
 		this.kv.delete(historyKey(agentId));
 		this.kv.delete(tidyKey(agentId));
 	}
