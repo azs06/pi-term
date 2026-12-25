@@ -106,7 +106,7 @@ describe("where settings reads and revokes an agent's grants", () => {
 	it("says when they couldn't be read, rather than Nothing yet", () => {
 		expect(agentGrantsNote(undefined, true)).toContain("Couldn't load them");
 		expect(agentGrantsNote(undefined)).toBe("Loading…");
-		expect(agentGrantsNote([])).toBe("Nothing yet.");
+		expect(agentGrantsNote([])).toContain("Nothing yet");
 		expect(agentGrantsNote([{ kind: "push" }])).toBeUndefined();
 	});
 });

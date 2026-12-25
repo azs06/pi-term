@@ -274,11 +274,35 @@
 	margin: 0;
 	accent-color: var(--color-text);
 }
-/* A second setting in a card, under a rule: its events after its schedule, its skills after the brief */
-.agent-triggers {
+/* A second setting in a card, under a rule: its connectors and what is always allowed, after its tools */
+.agent-second {
 	gap: var(--space-2);
 	padding-top: var(--space-4);
 	border-top: 1px solid var(--color-border-subtle);
+}
+.agent-triggers {
+	gap: var(--space-3);
+}
+/* A long brief or notes on a page of settings: its start, until it is opened */
+.agent-fold {
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+}
+.agent-fold-text {
+	max-height: calc(5lh + var(--space-3));
+	padding: var(--space-3) var(--space-3) 0;
+	overflow: hidden;
+	font: var(--type-body);
+	-webkit-mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
+	mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
+}
+.agent-fold-text .link-copy {
+	display: none;
+}
+.agent-fold-actions {
+	display: flex;
+	gap: var(--space-4);
+	padding: var(--space-2) var(--space-3) var(--space-3);
 }
 .agent-runs {
 	gap: var(--space-2);
@@ -612,9 +636,22 @@
 	font: var(--type-small);
 }
 .agent-connectors {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(var(--size-200), 1fr));
+	gap: var(--space-2) var(--space-4);
+}
+.agent-grant-add {
+	display: grid;
+	gap: var(--space-3);
+}
+.agent-grant-actions {
 	display: flex;
-	flex-wrap: wrap;
-	gap: 0 var(--space-4);
+	gap: var(--space-2);
+}
+.agent-connector-name {
+	display: grid;
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
 @media (max-width: 640px) {
 	.agent-grant button {
@@ -1933,28 +1970,39 @@ a.setup-chip:hover {
 .event-row small {
 	white-space: pre-line;
 }
-.agent-triggers > .agent-field-head {
-	align-items: center;
-	justify-content: space-between;
-}
 /* The label's line stays as tall as its words */
-.agent-form .agent-trigger-add {
-	margin-block: calc(-1 * var(--space-2));
-	margin-right: calc(-1 * var(--space-2));
+.agent-trigger-adds {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
 }
-.agent-trigger-setup {
-	justify-self: start;
-}
-.agent-trigger-starts {
-	margin-top: var(--space-1);
-}
-.agent-form .agent-trigger-starts > .agent-chip {
+.agent-trigger-adds > button {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-1-5);
 }
+.agent-webhook-dialog {
+	width: min(var(--size-640), calc(100vw - var(--size-32)));
+}
+.agent-webhook-dialog > .connector-form {
+	padding: 0;
+}
+.webhook-signed > summary {
+	cursor: pointer;
+}
+.webhook-steps {
+	display: grid;
+	gap: var(--space-1);
+	margin: 0 0 var(--space-3);
+	padding-left: var(--space-5);
+}
+.webhook-actions {
+	display: flex;
+	flex: none;
+	gap: var(--space-2);
+}
 .agent-trigger-list {
-	margin: var(--space-1) 0 0;
+	margin: 0;
 	padding: 0;
 	list-style: none;
 	border: 1px solid var(--color-border-subtle);

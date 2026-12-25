@@ -1,11 +1,12 @@
 import { useId, useState } from "react";
-import { ago, eventStatusLine, settingsHash } from "../../state.js";
+import { ago, ANY_EVENT, eventStatusLine } from "../../state.js";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
-import { goTo } from "../../store/route.ts";
+import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { CHEVRON_DOWN_ICON, GITHUB_ICON, PLUS_ICON, PULSE_ICON } from "../common/icons.ts";
-import type { AgentTrigger, EventRecord, TriggersAnswer } from "../settings/types.ts";
+import type { AddedWebhook, AgentTrigger, EventRecord, TriggersAnswer } from "../settings/types.ts";
+import { WebhookName, WebhookUrl } from "../settings/WebhookNew.tsx";
 import { words } from "./agents.ts";
 import { readTriggers, setField, type Sheet, testTrigger } from "./sheet.ts";
 
@@ -26,32 +27,29 @@ const GITHUB_TYPES: Record<string, { label: string; note: string }> = {
 };
 
 const starterNote = (source: string, type: string) => (source === GITHUB ? (GITHUB_TYPES[type]?.note ?? "") : "");
-const eventLabel = (source: string, type: string) => (source === GITHUB ? (GITHUB_TYPES[type]?.label ?? type) : type);
+const eventLabel = (source: string, type: string) => (source === GITHUB ? (GITHUB_TYPES[type]?.label ?? type) : type === ANY_EVENT ? "Anything it sends" : type);
 
 /** The events a source is known to send: GitHub's are fixed, another's are the ones it has sent lately. */
 const knownTypes = (source: string, answer: TriggersAnswer) => (source === GITHUB ? Object.keys(GITHUB_TYPES) : (answer.types?.[source] ?? []));
 
-/** Events no trigger is on yet, for the + and the empty list's suggestions. */
-function unused(answer: TriggersAnswer, rows: readonly AgentTrigger[]): AgentTrigger[] {
-	return answer.sources.flatMap(({ id }) =>
-		knownTypes(id, answer)
-			.filter((type) => !rows.some((row) => row.source === id && row.type === type))
-			.map((type) => ({ source: id, type, note: starterNote(id, type) })),
-	);
-}
+/** The next thing to wake on, for "GitHub event": the first of GitHub's no trigger is on yet. */
+const nextGitHub = (rows: readonly AgentTrigger[]) => Object.keys(GITHUB_TYPES).find((type) => !rows.some((row) => row.source === GITHUB && row.type === type));
 
 /**
  * What wakes an agent besides its schedule and messages (src/agents/events.ts): each trigger is an event and what to do
- * when it arrives. They are fields of the page's form (sheet.ts `triggers`), saved by its Save with the rest.
+ * when it arrives. They are fields of the page's form (sheet.ts `triggers`), saved by its Save with the rest. A webhook
+ * can be made here, without leaving for Settings.
  */
 export function AgentTriggers({ sheet, id }: { sheet: Sheet; id: string }) {
 	const { key, events: answer } = sheet;
 	const rows = sheet.fields.triggers;
 	const [open, setOpen] = useState<number>();
+	/** The row a new webhook is for, or a row of its own; undefined while none is being made. */
+	const [making, setMaking] = useState<number | "row">();
+	const [added, setAdded] = useState<AddedWebhook>();
 	if (answer === "failed")
 		return (
 			<div className="agent-field agent-triggers">
-				<span className="agent-field-label">Wake on events</span>
 				<small role="alert">
 					Couldn't read its events.{" "}
 					<button type="button" className="link-button" onClick={() => void readTriggers(key, id)}>
@@ -60,51 +58,31 @@ export function AgentTriggers({ sheet, id }: { sheet: Sheet; id: string }) {
 				</small>
 			</div>
 		);
-	if (answer === undefined || rows === undefined) return null;
+	if (answer === undefined || rows === undefined) return <small className="agent-triggers">Loading…</small>;
 	const { sources } = answer;
 	const put = (next: AgentTrigger[]) => setField(key, "triggers", next);
 	const add = (row: AgentTrigger) => {
 		put([...rows, row]);
 		setOpen(rows.length);
 	};
-	const free = unused(answer, rows);
-	// A source the user added sends whatever it likes: with nothing known left to offer, its event is typed.
-	const own = sources.find((each) => each.id !== GITHUB);
-	const next = free[0] ?? (own && { source: own.id, type: "", note: "" });
+	const type = sources.some((each) => each.id === GITHUB) ? nextGitHub(rows) : undefined;
+	/** A webhook nothing here wakes on yet. */
+	const free = sources.find((each) => each.id !== GITHUB && !rows.some((row) => row.source === each.id));
+	const full = rows.length >= MOST;
 	const paused = sheet.record?.status === "paused";
-	const label = `agent-triggers-label-${key}`;
+	const made = (webhook: AddedWebhook) => {
+		setAdded(webhook);
+		if (making === "row") add({ source: webhook.id, type: ANY_EVENT, note: "" });
+		else if (making !== undefined) put(rows.map((row, at) => (at === making ? { ...row, source: webhook.id, type: ANY_EVENT, note: row.note === starterNote(row.source, row.type) ? "" : row.note } : row)));
+		// What it may now wake on, its new webhook among them; what is typed here stays.
+		void readTriggers(key, id);
+	};
+	const close = () => {
+		setMaking(undefined);
+		setAdded(undefined);
+	};
 	return (
-		<div className="agent-field agent-triggers" role="group" aria-labelledby={label}>
-			<div className="agent-field-head">
-				<span id={label} className="agent-field-label">
-					Wake on events
-				</span>
-				{next && (
-					<button type="button" className="icon-button agent-trigger-add" aria-label="Add an event" title="Add an event" disabled={rows.length >= MOST} onClick={() => add(next)}>
-						<Icon path={PLUS_ICON} size={18} />
-					</button>
-				)}
-			</div>
-			<small>
-				{sources.length === 0
-					? "Start a run when something happens elsewhere, such as a payment or a failed build. Nothing is connected to send events yet."
-					: "Start a run when something happens. Each counts toward its daily runs, and anything it does outside PiTerm still asks you."}
-			</small>
-			{sources.length === 0 && (
-				<button type="button" className="ghost agent-trigger-setup" onClick={() => goTo(settingsHash("connectors"))}>
-					Connect an event source
-				</button>
-			)}
-			{rows.length === 0 && free.length > 0 && (
-				<div className="agent-chips agent-trigger-starts" role="group" aria-label="Suggested events">
-					{free.slice(0, 4).map((row) => (
-						<button key={`${row.source}:${row.type}`} type="button" className="agent-chip" onClick={() => add(row)}>
-							<Icon path={PLUS_ICON} size={14} />
-							{eventLabel(row.source, row.type)}
-						</button>
-					))}
-				</div>
-			)}
+		<div className="agent-field agent-triggers">
 			{rows.length > 0 && (
 				<ul className="agent-trigger-list">
 					{rows.map((row, index) => (
@@ -120,6 +98,7 @@ export function AgentTriggers({ sheet, id }: { sheet: Sheet; id: string }) {
 							open={open === index}
 							onToggle={() => setOpen(open === index ? undefined : index)}
 							onChange={(change) => put(rows.map((each, at) => (at === index ? { ...each, ...change } : each)))}
+							onNewWebhook={() => setMaking(index)}
 							onRemove={() => {
 								put(rows.filter((_, at) => at !== index));
 								setOpen(undefined);
@@ -128,6 +107,18 @@ export function AgentTriggers({ sheet, id }: { sheet: Sheet; id: string }) {
 					))}
 				</ul>
 			)}
+			<div className="agent-trigger-adds" role="group" aria-label="Add an event">
+				{type !== undefined && (
+					<button type="button" className="ghost" disabled={full} onClick={() => add({ source: GITHUB, type, note: starterNote(GITHUB, type) })}>
+						<Icon path={PLUS_ICON} size={14} />
+						GitHub event
+					</button>
+				)}
+				<button type="button" className="ghost" disabled={full} onClick={() => (free ? add({ source: free.id, type: ANY_EVENT, note: "" }) : setMaking("row"))}>
+					<Icon path={PLUS_ICON} size={14} />
+					Webhook
+				</button>
+			</div>
 			{paused && rows.length > 0 && <small>While it's paused, events wait for you to resume it. Most expire after a day.</small>}
 			{sheet.errors.triggers && (
 				<small className="agent-error" role="alert">
@@ -135,11 +126,29 @@ export function AgentTriggers({ sheet, id }: { sheet: Sheet; id: string }) {
 				</small>
 			)}
 			<RecentEvents events={answer.events ?? []} />
+			<Dialog id="agent-webhook" className="token agent-webhook-dialog" aria-labelledby="agent-webhook-title" open={making !== undefined} onClose={close}>
+				<p id="agent-webhook-title" className="token-title">
+					{added ? `${added.name} is ready` : "New webhook"}
+				</p>
+				{added ? (
+					<WebhookUrl added={added} />
+				) : (
+					<>
+						<p>You get a URL to paste into another app. When that app sends something to it, this agent wakes up.</p>
+						<WebhookName onAdded={made} />
+					</>
+				)}
+				<div className="chat-delete-actions">
+					<button type="button" className="ghost" onClick={close}>
+						{added ? "Done" : "Cancel"}
+					</button>
+				</div>
+			</Dialog>
 		</div>
 	);
 }
 
-function TriggerRow({ sheet, id, answer, index, row, rows, open, onToggle, onChange, onRemove }: { sheet: Sheet; id: string; answer: TriggersAnswer; index: number; row: AgentTrigger; rows: readonly AgentTrigger[]; open: boolean; onToggle: () => void; onChange: (change: Partial<AgentTrigger>) => void; onRemove: () => void }) {
+function TriggerRow({ sheet, id, answer, index, row, rows, open, onToggle, onChange, onNewWebhook, onRemove }: { sheet: Sheet; id: string; answer: TriggersAnswer; index: number; row: AgentTrigger; rows: readonly AgentTrigger[]; open: boolean; onToggle: () => void; onChange: (change: Partial<AgentTrigger>) => void; onNewWebhook: () => void; onRemove: () => void }) {
 	const [testing, setTesting] = useState(false);
 	const ids = useId();
 	const { sources } = answer;
@@ -154,7 +163,7 @@ function TriggerRow({ sheet, id, answer, index, row, rows, open, onToggle, onCha
 	const taken = (type: string) => rows.some((each, at) => at !== index && each.source === row.source && each.type === type);
 	/** Another event: the suggested words follow it, words of the user's own stay. */
 	const pick = (to: { source: string; type: string }) => onChange({ ...to, ...(row.note.trim() === "" || row.note === starterNote(row.source, row.type) ? { note: starterNote(to.source, to.type) } : {}) });
-	const pickSource = (to: string) => pick({ source: to, type: knownTypes(to, answer).find((type) => !rows.some((each, at) => at !== index && each.source === to && each.type === type)) ?? "" });
+	const pickSource = (to: string) => pick({ source: to, type: to === GITHUB ? (nextGitHub(rows.filter((_, at) => at !== index)) ?? "") : ANY_EVENT });
 	const test = async () => {
 		setTesting(true);
 		try {
@@ -172,7 +181,7 @@ function TriggerRow({ sheet, id, answer, index, row, rows, open, onToggle, onCha
 				<Icon path={github ? GITHUB_ICON : PULSE_ICON} size={18} />
 				<span className="agent-trigger-words">
 					<span>
-						{eventLabel(row.source, row.type) || "New event"} <small>{source?.name ?? "Source no longer connected"}</small>
+						{eventLabel(row.source, row.type) || "New event"} <small>{source?.name ?? "No longer there"}</small>
 					</span>
 					{!shown && <small className="agent-trigger-note">{row.note.trim() || "Nothing said to do yet"}</small>}
 				</span>
@@ -183,13 +192,14 @@ function TriggerRow({ sheet, id, answer, index, row, rows, open, onToggle, onCha
 					<div className="agent-trigger-when">
 						<label className="agent-field">
 							<span className="agent-field-label">From</span>
-							<select value={row.source} onChange={(event) => pickSource(event.target.value)}>
-								{!source && <option value={row.source}>No longer connected</option>}
+							<select value={row.source} onChange={(event) => (event.target.value === "new" ? onNewWebhook() : pickSource(event.target.value))}>
+								{!source && <option value={row.source}>No longer there</option>}
 								{sources.map((each) => (
 									<option key={each.id} value={each.id}>
 										{each.name}
 									</option>
 								))}
+								<option value="new">New webhook…</option>
 							</select>
 						</label>
 						<div className="agent-field">
@@ -210,8 +220,8 @@ function TriggerRow({ sheet, id, answer, index, row, rows, open, onToggle, onCha
 									<input
 										id={`${ids}-type`}
 										type="text"
-										placeholder="customer.paid"
-										value={row.type}
+										placeholder="Anything it sends"
+										value={row.type === ANY_EVENT ? "" : row.type}
 										list={`${ids}-types`}
 										autoComplete="off"
 										autoCapitalize="off"
@@ -219,14 +229,14 @@ function TriggerRow({ sheet, id, answer, index, row, rows, open, onToggle, onCha
 										maxLength={64}
 										aria-invalid={typeError ? "true" : undefined}
 										aria-describedby={typeError ? `${ids}-type-error` : `${ids}-type-hint`}
-										onChange={(event) => onChange({ type: event.target.value.trim().toLowerCase() })}
+										onChange={(event) => onChange({ type: event.target.value.trim().toLowerCase() || ANY_EVENT })}
 									/>
 									<datalist id={`${ids}-types`}>
 										{knownTypes(row.source, answer).map((type) => (
 											<option key={type} value={type} />
 										))}
 									</datalist>
-									{!typeError && <small id={`${ids}-type-hint`}>The event's type, as its source sends it.</small>}
+									{!typeError && <small id={`${ids}-type-hint`}>Leave empty for everything, or name one kind of event, such as customer.paid.</small>}
 								</>
 							)}
 							{typeError && (

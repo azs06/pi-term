@@ -1234,6 +1234,8 @@ export function eventStatusLine(delivery) {
 	return reason ? `${words}. ${reason}.` : words;
 }
 
+/** A trigger on whatever its webhook sends (src/agents/events.ts). */
+export const ANY_EVENT = "*";
 const TRIGGER_TYPE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 /**
@@ -1249,9 +1251,9 @@ export function triggerErrors(triggers, sources) {
 	const seen = new Set();
 	triggers.forEach(({ source, type, note }, index) => {
 		const event = `${source}:${type}`;
-		if (!sources.some((each) => each.id === source)) errors[`trigger-${index}-type`] = "Its source is no longer connected. Pick another, or remove this trigger.";
-		else if (type === "") errors[`trigger-${index}-type`] = "Name the event, as its source sends it.";
-		else if (!TRIGGER_TYPE.test(type)) errors[`trigger-${index}-type`] = "Use lowercase letters, digits and . _ - (at most 64).";
+		if (!sources.some((each) => each.id === source)) errors[`trigger-${index}-type`] = "What sent it is no longer there. Pick another, or remove this.";
+		else if (type === "") errors[`trigger-${index}-type`] = "Pick an event.";
+		else if (type !== ANY_EVENT && !TRIGGER_TYPE.test(type)) errors[`trigger-${index}-type`] = "Use lowercase letters, digits and . _ - (at most 64).";
 		else if (seen.has(event)) errors[`trigger-${index}-type`] = "Another trigger is already on this event.";
 		seen.add(event);
 		if (note.trim() === "") errors[`trigger-${index}-note`] = "Say what it should do.";
@@ -1268,7 +1270,7 @@ export function eventTitle(event) {
 	return `${event.type} · ${event.sourceName}${about ? ` · ${about.length > 80 ? `${about.slice(0, 79)}…` : about}` : ""}`;
 }
 
-/** How a source signs a delivery, for the page that shows its secret once. */
+/** How a request to a webhook is signed, for the page that shows its secret once. */
 export const EVENT_SIGNING_NOTE = 'POST JSON {"id", "type", "text", "subject"?, "url"?, "expiresInMinutes"?} with two headers: X-PiTerm-Timestamp (Unix seconds) and X-PiTerm-Signature: sha256= then the hex HMAC-SHA256, keyed with the secret, of the timestamp, a dot, and the body exactly as sent. The same id again is the same event.';
 
 const HEALTH_LABELS = { paused: "Paused", on_demand: "On demand", blocked: "Blocked", partial: "Partial coverage", failing: "Failing", quiet: "Quiet", healthy: "Healthy" };
@@ -4034,7 +4036,7 @@ export function agentGrantsPath(agentId, kind) {
 export function agentGrantsNote(grants, failed = false) {
 	if (failed) return "Couldn't load them. Close and open its settings to try again.";
 	if (grants === undefined) return "Loading…";
-	return grants.length === 0 ? "Nothing yet." : undefined;
+	return grants.length === 0 ? "Nothing yet: it asks each time. Add something here, or choose Always allow when it asks." : undefined;
 }
 
 /**

@@ -35,19 +35,19 @@ import { toast } from "../../lib/toast.ts";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
 import { goTo } from "../../store/route.ts";
-import type { SkillSummaryItem } from "../settings/types.ts";
+import { connectorsQuery, type SkillSummaryItem } from "../settings/types.ts";
 import { Icon } from "../common/Icon.tsx";
 import { AgentNotesUpkeep } from "./AgentNotes.tsx";
 import { AgentTriggers } from "./AgentTriggers.tsx";
 import { AgentHealthSection } from "./AgentHealth.tsx";
 import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
-import { CHEVRON_RIGHT_ICON } from "../common/icons.ts";
+import { CHEVRON_RIGHT_ICON, PLUS_ICON } from "../common/icons.ts";
 import { SavePill } from "../common/SavePill.tsx";
 import { type Agent, words } from "./agents.ts";
 import { Field } from "../common/Field.tsx";
 import { AvatarPicker, type TilePick } from "./AvatarPicker.tsx";
 import { useMainName } from "./main.ts";
-import { agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, type Fields, grantsQuery, revokeGrant, setExtensionsField, setField, setImageGenField, setModelField, type Sheet } from "./sheet.ts";
+import { addGrant, agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, grantOptions, grantsQuery, revokeGrant, setExtensionsField, setField, setImageGenField, setModelField, type Sheet } from "./sheet.ts";
 
 type TextField = "name" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
 
@@ -242,27 +242,49 @@ function LimitField({ sheet, label, field, noField, placeholder, inputMode }: { 
 
 /**
  * A Markdown field under its section's heading, which names it (`label` is the same words for a screen reader).
- * `before`: text written meanwhile on the server. `preview`: opens as it reads, a tap on the pencil from editing.
+ * `before`: text written meanwhile on the server. `preview`: opens as it reads, a tap on the pencil from editing. On an
+ * agent that exists a long one shows its start only, so the settings after it are near, until it is opened to read or edit.
  */
 function LongText({ sheet, field, label, limit, rows, placeholder, before, preview = false }: { sheet: Sheet; field: "brief" | "notes"; label: string; limit: number; rows: number; placeholder?: string; before?: ReactNode; preview?: boolean }) {
 	const value = String(sheet.fields[field] ?? "");
 	const error = sheet.errors[field];
 	const count = textCount(value, limit);
+	const [open, setOpen] = useState<"write" | "preview">();
+	const long = sheet.mode === "settings" && agentTextFolds(value);
+	// A refused one opens, so Save can put focus on what is wrong; one typed in never folds under the caret.
+	const folded = long && open === undefined && !error && !before && value === String(sheet.pristine?.[field] ?? "");
 	return (
 		<div className="agent-field">
 			{before}
-			<MarkdownEditor
-				id={`agent-${field}`}
-				className="agent-long"
-				data-field={field}
-				aria-label={label}
-				rows={rows}
-				placeholder={placeholder}
-				initialMode={preview ? "preview" : "write"}
-				value={value}
-				aria-invalid={error ? "true" : undefined}
-				onChange={(event) => setField(sheet.key, field, event.target.value)}
-			/>
+			{folded ? (
+				<div className="agent-fold">
+					<div className="agent-fold-text body agent-markdown" inert dangerouslySetInnerHTML={{ __html: notesMarkdown(value) }} />
+					<div className="agent-fold-actions">
+						<button type="button" className="link-button" aria-expanded={false} aria-label={`Show all of ${label.toLowerCase()}`} onClick={() => setOpen("preview")}>
+							Show all
+						</button>
+						<button type="button" className="link-button" aria-label={`Edit ${label.toLowerCase()}`} onClick={() => setOpen("write")}>
+							Edit
+						</button>
+					</div>
+				</div>
+			) : (
+				<MarkdownEditor
+					id={`agent-${field}`}
+					className="agent-long"
+					data-field={field}
+					aria-label={label}
+					rows={rows}
+					placeholder={placeholder}
+					initialMode={open ?? (preview ? "preview" : "write")}
+					value={value}
+					aria-invalid={error ? "true" : undefined}
+					onChange={(event) => {
+						if (open === undefined) setOpen("write");
+						setField(sheet.key, field, event.target.value);
+					}}
+				/>
+			)}
 			{error && (
 				<small className="agent-error" role="alert">
 					{error}
@@ -272,6 +294,11 @@ function LongText({ sheet, field, label, limit, rows, placeholder, before, previ
 				<small className={count.over ? "agent-error" : undefined} aria-live="polite">
 					{count.text}
 				</small>
+			)}
+			{long && open !== undefined && value === String(sheet.pristine?.[field] ?? "") && (
+				<button type="button" className="link-button agent-text-more" aria-expanded={true} aria-label={`Show less of ${label.toLowerCase()}`} onClick={() => setOpen(undefined)}>
+					Show less
+				</button>
 			)}
 		</div>
 	);
@@ -290,13 +317,12 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 	const { fields, errors, key } = sheet;
 	// An integration's watch has no text to show: the field stays empty, says what it watches, and keeps it unless filled.
 	const plugin = fields.watchPlugin;
-	const help = plugin ? `Watches ${plugin.plugin} (${plugin.watch}). Enter a URL or API path to replace it.` : "URL or GitHub API path. Minimum interval: 15 min with a watch, 1 hr without.";
+	const [ticked, setWatching] = useState(false);
+	const watching = ticked || Boolean(fields.watch) || Boolean(errors.gate);
+	const help = plugin ? `Watches ${plugin.plugin} (${plugin.watch}). Enter a URL or API path to replace it.` : "A web page or a GitHub API path, such as /repos/owner/name/issues. It is checked on the schedule, as often as every 15 minutes, and the agent runs only if it changed.";
 	return (
 		<div className="agent-field agent-runs">
-			<span id={`agent-runs-label-${key}`} className="agent-field-label">
-				Schedule
-			</span>
-			<div className="segmented" role="group" aria-labelledby={`agent-runs-label-${key}`}>
+			<div className="segmented" role="group" aria-label="Schedule">
 				{RUNS.map(([value, label]) => (
 					<button key={value} type="button" aria-pressed={fields.runs === value} onClick={() => setField(key, "runs", value)}>
 						{label}
@@ -346,9 +372,26 @@ function RunsField({ sheet }: { sheet: Sheet }) {
 			)}
 			{/* The watch: only with a schedule (it is what lets a check run as often as every 15 minutes). */}
 			{fields.runs !== "message" && (
-				<Field label="Watch URL or API path (optional)" error={errors.gate} hint={help}>
-					<TextInput sheet={sheet} field="watch" invalid={Boolean(errors.gate)} placeholder="https://… or /repos/o/r/issues" autoComplete="off" inputMode="url" spellCheck={false} />
-				</Field>
+				<>
+					{!plugin && (
+						<label className="agent-check">
+							<input
+								type="checkbox"
+								checked={watching}
+								onChange={(event) => {
+									setWatching(event.target.checked);
+									if (!event.target.checked) setField(key, "watch", "");
+								}}
+							/>
+							<span>Only when a page has changed</span>
+						</label>
+					)}
+					{(watching || plugin) && (
+						<Field label="Page to watch" error={errors.gate} hint={help}>
+							<TextInput sheet={sheet} field="watch" invalid={Boolean(errors.gate)} placeholder="https://example.com/news" autoComplete="off" inputMode="url" spellCheck={false} />
+						</Field>
+					)}
+				</>
 			)}
 		</div>
 	);
@@ -867,9 +910,18 @@ function NotesSection({ sheet }: { sheet: Sheet }) {
 
 function WhenSection({ sheet }: { sheet: Sheet }) {
 	return (
-		<Section id="agent-sec-schedule" title="When it runs">
+		<Section id="agent-sec-schedule" title="Schedule">
 			<RunsField sheet={sheet} />
-			{sheet.mode === "settings" && sheet.id !== undefined && <AgentTriggers sheet={sheet} id={sheet.id} />}
+		</Section>
+	);
+}
+
+/** Apart from its schedule: what happens elsewhere starts a run, whatever the time. */
+function WakeSection({ sheet }: { sheet: Sheet }) {
+	if (sheet.mode !== "settings" || sheet.id === undefined) return null;
+	return (
+		<Section id="agent-sec-events" title="Wake on events" hint="Starts a run when something happens on GitHub or in another app.">
+			<AgentTriggers sheet={sheet} id={sheet.id} />
 		</Section>
 	);
 }
@@ -923,6 +975,7 @@ function Sections({ sheet }: { sheet: Sheet }) {
 					<BriefSection sheet={sheet} />
 					<NotesSection sheet={sheet} />
 					<WhenSection sheet={sheet} />
+					<WakeSection sheet={sheet} />
 					<MayDoSection sheet={sheet} />
 				</div>
 				<div className="agent-config-col">
@@ -938,11 +991,8 @@ function MayDoSection({ sheet }: { sheet: Sheet }) {
 	const { fields, errors, key } = sheet;
 	const settings = sheet.mode === "settings";
 	const { data } = useQuery(agentsQuery);
-	const set = <K extends keyof Fields>(field: K, value: Fields[K]) => setField(key, field, value);
 	// Tools: a chip per extension this deployment offers (GET /agents' `offered`).
-	const offered = [...new Set([...((data?.offered as string[] | undefined) ?? []), ...fields.extensions])];
-	// Which connectors it may use, once Connectors is on (§18.3): none unless ticked here.
-	const servers = agentConnectorRows(data?.connectors as string[] | undefined, fields.connectors);
+	const offered = [...new Set([...((data?.offered as string[] | undefined) ?? []), ...fields.extensions])].filter((name) => name !== "connectors");
 	const mentionsNote = connectorMentionsNote(sheet.record?.connectorMentions as { name: string; in: string[] }[] | undefined);
 	const shellNote = agentShellNote(fields.extensions);
 	return (
@@ -957,32 +1007,6 @@ function MayDoSection({ sheet }: { sheet: Sheet }) {
 						</button>
 					))}
 				</div>
-				{fields.extensions.includes("connectors") && (
-					<div className="agent-connectors" role="group" aria-label="Connectors it may use">
-						{servers.length === 0 && <small>No connectors added yet. Add them in Settings → Connectors.</small>}
-						{servers.map(({ name, checked, gone }) =>
-							gone ? (
-								// Not a tick: it can't use it. Cleared here, or by any save of its connectors.
-								<div key={name} className="agent-check agent-connector-gone" data-unavailable>
-									<span>{`${name} · no longer connected`}</span>
-									<button type="button" className="link-button" onClick={() => set("connectors", (fields.connectors ?? []).filter((each: string) => each !== name))}>
-										Clear
-									</button>
-								</div>
-							) : (
-								<label key={name} className="agent-check">
-									<input
-										type="checkbox"
-										checked={checked}
-										onChange={(event) => set("connectors", event.target.checked ? [...(fields.connectors ?? []), name] : (fields.connectors ?? []).filter((each: string) => each !== name))}
-									/>
-									<span>{name}</span>
-								</label>
-							),
-						)}
-						{servers.some((each) => each.gone) && <small className="agent-warning">A connector it was set to use is gone, so it can't use it. Connecting one with that name later won't give it back.</small>}
-					</div>
-				)}
 				<small>Write actions (sending, posting, pushing) require approval.</small>
 				{mentionsNote && <small className="agent-warning">{mentionsNote}</small>}
 				{shellNote && <small className="agent-warning">{shellNote}</small>}
@@ -994,10 +1018,74 @@ function MayDoSection({ sheet }: { sheet: Sheet }) {
 					</small>
 				)}
 			</div>
+			<ConnectorsField sheet={sheet} />
 			{settings && sheet.id && <Grants id={sheet.id} />}
 		</Section>
 	);
 }
+
+/**
+ * The connected servers it may use (§18.3), none unless ticked. The `connectors` extension, which gives it the tool they
+ * are called with, follows the ticks rather than being a tool of its own to turn on first.
+ */
+function ConnectorsField({ sheet }: { sheet: Sheet }) {
+	const { fields, key } = sheet;
+	const { data } = useQuery(agentsQuery);
+	const { data: connected } = useQuery(connectorsQuery(true));
+	const on = fields.extensions.includes("connectors");
+	const chosen = on ? (fields.connectors ?? []) : [];
+	const rows = agentConnectorRows(data?.connectors as string[] | undefined, chosen);
+	const hosts = new Map((connected?.servers ?? []).map((server) => [server.name, hostOf(server.url)]));
+	const put = (next: string[]) => {
+		setField(key, "connectors", next);
+		if (next.length > 0 !== on) setExtensionsField(key, next.length > 0 ? [...fields.extensions, "connectors"] : fields.extensions.filter((each) => each !== "connectors"));
+	};
+	return (
+		<div className="agent-field agent-second" role="group" aria-labelledby={`agent-connectors-label-${key}`}>
+			<div className="agent-field-head">
+				<span id={`agent-connectors-label-${key}`} className="agent-field-label">
+					Connectors
+				</span>
+				<button type="button" className="link-button agent-field-action" onClick={() => goTo(settingsHash("connectors"))}>
+					Manage connectors
+				</button>
+			</div>
+			<small>{rows.length === 0 ? "Apps and services you connect to PiTerm (MCP servers). None yet." : "Apps and services you connected to PiTerm (MCP servers). It can use only the ones you tick."}</small>
+			{rows.length > 0 && (
+				<div className="agent-connectors">
+					{rows.map(({ name, checked, gone }) =>
+						gone ? (
+							// Not a tick: it can't use it. Cleared here, or by any save of its connectors.
+							<div key={name} className="agent-check agent-connector-gone" data-unavailable>
+								<span>{`${name} · no longer connected`}</span>
+								<button type="button" className="link-button" onClick={() => put(chosen.filter((each: string) => each !== name))}>
+									Clear
+								</button>
+							</div>
+						) : (
+							<label key={name} className="agent-check">
+								<input type="checkbox" checked={checked} onChange={(event) => put(event.target.checked ? [...chosen, name] : chosen.filter((each: string) => each !== name))} />
+								<span className="agent-connector-name">
+									{name}
+									{hosts.get(name) && <small>{hosts.get(name)}</small>}
+								</span>
+							</label>
+						),
+					)}
+				</div>
+			)}
+			{rows.some((each) => each.gone) && <small className="agent-warning">A connector it was set to use is gone, so it can't use it. Connecting one with that name later won't give it back.</small>}
+		</div>
+	);
+}
+
+const hostOf = (url: string | undefined) => {
+	try {
+		return new URL(url ?? "").host;
+	} catch {
+		return "";
+	}
+};
 
 /** "Always allowed" (docs/threads.md §18.7): its own grants only; Main's and other agents' never reach it. */
 function Grants({ id }: { id: string }) {
@@ -1005,14 +1093,105 @@ function Grants({ id }: { id: string }) {
 	// A read that failed with none shown says so; one failing again after a revoke keeps the list it had.
 	const failed = isError && data === undefined;
 	const note = agentGrantsNote(data, failed);
+	const [adding, setAdding] = useState(false);
 	return (
-		<div className="agent-field agent-grants">
-			<span className="agent-field-label">Always allowed</span>
-			<small>All other write actions require approval.</small>
-			{note && <p className={failed ? "agent-error" : "agent-summary-note"}>{note}</p>}
+		<div className="agent-field agent-grants agent-second">
+			<div className="agent-field-head">
+				<span className="agent-field-label">Always allowed</span>
+				{!adding && !failed && (
+					<button type="button" className="ghost icon-button agent-field-action" aria-label="Always allow something" onClick={() => setAdding(true)}>
+						<Icon path={PLUS_ICON} size={16} />
+					</button>
+				)}
+			</div>
+			{adding && <GrantAdd id={id} have={agentGrantRows(data).map((grant) => grant.kind)} onDone={() => setAdding(false)} />}
+			{note && !adding && <p className={failed ? "agent-error" : "agent-summary-note"}>{note}</p>}
 			{agentGrantRows(data).map((grant) => (
 				<GrantRow key={grant.kind} id={id} kind={grant.kind} label={grant.label} />
 			))}
+		</div>
+	);
+}
+
+/** Letting it do one thing without asking: what `have` doesn't already hold, of what it has saved tools for. */
+function GrantAdd({ id, have, onDone }: { id: string; have: readonly string[]; onDone: () => void }) {
+	const { data, isError } = useQuery({ queryKey: ["agent-grant-options", id], queryFn: () => grantOptions(id), staleTime: 0, gcTime: 0, retry: false });
+	const [picked, setPicked] = useState("");
+	const [repo, setRepo] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [failure, setFailure] = useState<string>();
+	const options = (data?.options ?? []).filter((each) => !have.includes(each.key));
+	const none = data !== undefined && options.length === 0 && !data.comments;
+	const kind = picked === "github_comment" ? (repo.trim() ? `github_comment:${repo.trim().toLowerCase()}` : "") : picked;
+	const add = async () => {
+		if (busy || !kind) return;
+		setBusy(true);
+		setFailure(undefined);
+		try {
+			await addGrant(id, kind);
+			onDone();
+		} catch (error) {
+			setFailure(words(error));
+			setBusy(false);
+		}
+	};
+	return (
+		<div className="agent-grant-add">
+			{isError ? (
+				<small className="agent-error" role="alert">
+					Couldn't read what it may be allowed.
+				</small>
+			) : none ? (
+				<small>Nothing to add. Pushes, GitHub comments and most connector tools can be always allowed, once it has those tools and you've saved.</small>
+			) : (
+				<>
+					<Field label="Let it do this without asking" hint="It still asks in a run started by an event or by what it read from other people.">
+						<select value={picked} disabled={data === undefined} onChange={(event) => setPicked(event.target.value)}>
+							<option value="">{data === undefined ? "Loading…" : "Choose…"}</option>
+							{options.map((each) => (
+								<option key={each.key} value={each.key}>
+									{each.label}
+								</option>
+							))}
+							{data?.comments && <option value="github_comment">Comment on GitHub in one repository</option>}
+						</select>
+					</Field>
+					{picked === "github_comment" && (
+						<Field label="Repository">
+							<input
+								type="text"
+								value={repo}
+								placeholder="owner/name"
+								autoComplete="off"
+								autoCapitalize="off"
+								spellCheck={false}
+								onChange={(event) => setRepo(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+									// The page's own form would save instead.
+									event.preventDefault();
+									void add();
+								}}
+							/>
+						</Field>
+					)}
+				</>
+			)}
+			{failure && (
+				<small className="agent-error" role="alert">
+					{failure}
+				</small>
+			)}
+			<div className="agent-grant-actions">
+				{!none && !isError && (
+					<button type="button" disabled={busy || !kind} onClick={() => void add()}>
+						Always allow
+					</button>
+				)}
+				<button type="button" className="ghost" onClick={onDone}>
+					{none || isError ? "Close" : "Cancel"}
+				</button>
+			</div>
 		</div>
 	);
 }

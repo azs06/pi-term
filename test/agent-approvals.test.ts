@@ -312,6 +312,33 @@ describe("in the AgentDO", () => {
 		expect(await names(inbox.conversationId)).toEqual([]);
 	});
 
+	it("lets the user always allow one of the things it has tools for before it asks, and nothing else", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("agent-approvals-add"));
+		const inbox = await make(stub, { connectors: ["gmail"] });
+		expect((await call(stub, `/agents/${inbox.id}/grants`)).body.comments).toBe(false);
+		// GitHub isn't set up here, so its tool can't be given through the route.
+		await inside(stub, (instance) => {
+			const live = instance.agents.live.bind(instance.agents);
+			instance.agents.live = (id: string) => ((record) => record && { ...record, extensions: [...record.extensions, "github"] })(live(id));
+		});
+		await inside(stub, (_instance, state) =>
+			state.storage.kv.put("mcp-tools:gmail", [
+				{ name: "send", readOnly: false },
+				{ name: "search", readOnly: true },
+				{ name: "purge", readOnly: false, destructive: true },
+				{ name: "post", readOnly: false, alwaysAsks: true },
+			]),
+		);
+		await inside(stub, (_instance, state) => state.storage.kv.put("mcp-tools:slack", [{ name: "post_message", readOnly: false }]));
+		const path = `/agents/${inbox.id}/grants`;
+		expect((await call(stub, path)).body).toMatchObject({ grants: [], options: [{ key: "mcp:gmail:send", label: "Use gmail: send" }], comments: true });
+		for (const kind of ["push", "mcp:gmail:purge", "mcp:gmail:post", "mcp:slack:post_message", "github_comment:", "github_comment:a/b/c", "email", 1]) expect((await call(stub, path, "PUT", { kind })).status, String(kind)).toBe(400);
+		expect((await call(stub, path, "PUT", { kind: "mcp:gmail:send" })).status).toBe(200);
+		expect((await call(stub, path, "PUT", { kind: "github_comment:Me/Repo" })).body.grants.map((each: { kind: string }) => each.kind).sort()).toEqual(["github_comment:me/repo", "mcp:gmail:send"]);
+		// Its own only.
+		expect((await call(stub, "/approval-grants")).body.grants).toEqual([]);
+	});
+
 	it("names the agent on its card, lists and revokes its grants in its settings, and drops them when it is deleted", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("agent-approvals-routes"));
 		const inbox = await make(stub, { connectors: ["gmail"] });

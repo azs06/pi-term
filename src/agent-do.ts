@@ -126,7 +126,7 @@ import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
 import { type Gate, gateProblem, isPluginGate } from "./jobs/gate.ts";
 import { forgetInJobs, type Job, JOB_REPORT_KIND, type JobDraft, Jobs, MAX_FAILURES, TICK_INPUT_PREFIX, TICK_PREFIX } from "./jobs/jobs.ts";
-import { type Approval, approvalNotice, approvalTiming, Approvals, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
+import { type Approval, approvalNotice, Approvals, approvalTiming, callDigest, type CiRepository, eraseOnCards, forgetInPluginApprovals, type Grantable, grantFor, MAIN_SCOPE, outwardCall } from "./approvals/approvals.ts";
 import { codemodeExtension } from "./codemode/extension.ts";
 import { pushProbe } from "./approvals/shell.ts";
 import { apiProblem, apiRequest, apiTools, ApiClient, connectorClient } from "./mcp/api.ts";
@@ -138,7 +138,7 @@ import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
 import { draftKey } from "./drafts.ts";
 import { finishTidy, forgetInNotes, NotesHistory, notesNear, type NotesBy, TIDY_PROMPT, TidyError, tidyRequest } from "./agents/notes.ts";
-import { AgentEvents, checkTriggers, eventContent, EventError, type EventInput, EVENT_DEFAULT_MINUTES, EVENT_RETRY_MS, EVENT_TEXT_CHARS, EVENT_TRIES, eventRequestId, forgetInEvents, GITHUB_SOURCE, testEvent, parseEvent } from "./agents/events.ts";
+import { AgentEvents, checkTriggers, EVENT_DEFAULT_MINUTES, EVENT_RETRY_MS, EVENT_TEXT_CHARS, EVENT_TRIES, eventContent, EventError, type EventInput, eventRequestId, forgetInEvents, GITHUB_SOURCE, hookEvent, parseEvent, testEvent } from "./agents/events.ts";
 import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEALTH_MS } from "./agents/health.ts";
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
@@ -3053,7 +3053,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * (any of those fields but `briefFromMain`, and `notes`/`notesBefore`, `brief`/`briefBefore` and `paused`; a limit of
 	 * null is none; a brief is stored as the user's, dated, as `set_brief` stores Main's), `POST /agents/<id>/brief
 	 * {requestId?}` asks Main to write its brief again ("Ask Main to refresh"), `GET /agents/<id>/grants` lists its standing
-	 * grants and `DELETE /agents/<id>/grants?kind=<kind>` revokes one, and `DELETE /agents/<id>` deletes one with all it set.
+	 * grants and what else may be one, `PUT /agents/<id>/grants {kind}` adds one of those, and `DELETE /agents/<id>/grants?kind=<kind>` revokes one, and `DELETE /agents/<id>` deletes one with all it set.
 	 */
 	private async agentsRoute(request: Request, url: URL): Promise<Response> {
 		const rest = url.pathname.slice("/agents".length);
@@ -3112,7 +3112,17 @@ export class AgentDO extends DurableObject<Env> {
 				// Its standing grants (docs/threads.md §18.7), listed and revoked in its settings. Its repository approvals are
 				// standing grants too, listed and revoked with the rest (`ci:<repo>`); Main's stay in Settings → Approvals.
 				const ci = this.approvals.ciRepositories(id).map((grant) => ({ kind: `ci:${grant.repo}`, label: `Pushes to ${grant.repo} while its CI workflows stay as reviewed`, at: grant.at }));
-				if (request.method === "GET") return Response.json({ grants: [...this.approvals.grants(id), ...ci] });
+				if (request.method === "GET") return Response.json({ grants: [...this.approvals.grants(id), ...ci], ...this.grantOptions(record) });
+				if (request.method === "PUT") {
+					const { kind } = (await request.json().catch(() => ({}))) as { kind?: unknown };
+					const { options, comments } = this.grantOptions(record);
+					const repo = typeof kind === "string" ? /^github_comment:([a-z0-9][a-z0-9-]*\/[a-z0-9._-]+)$/i.exec(kind)?.[1] : undefined;
+					// Named as `grantFor` names the same grant from a card, so either one covers the call.
+					const grant = repo !== undefined && comments ? grantFor({ name: "github_comment", arguments: { repo } }, {}, id) : options.find((each) => each.key === kind);
+					if (grant === undefined) return fail("that can't be always allowed for this agent", 400);
+					this.approvals.allowGrant(grant.key, grant.label, id);
+					return Response.json({ grants: [...this.approvals.grants(id), ...ci] });
+				}
 				if (request.method === "DELETE") {
 					const kind = url.searchParams.get("kind") ?? "";
 					if (kind.startsWith("ci:")) this.approvals.revokeCiRepository(kind.slice("ci:".length), id);
@@ -3236,8 +3246,9 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Events that wake agents (docs/threads.md §18.6a, src/agents/events.ts): `GET /events` lists the sources (never
-	 * their secrets) and the events of the last two weeks with what became of each; `POST /events/sources {name}` adds a
-	 * source and answers, this once, with the secret it signs with; `DELETE /events/sources/<id>` removes one, with the
+	 * their secrets) and the events of the last two weeks with what became of each; `POST /events/sources {name}` makes
+	 * a webhook and answers, this once, with its URL's private part and the secret a sender may sign with;
+	 * `POST /events/sources/<id>/url` gives it another URL, shown once too; `DELETE /events/sources/<id>` removes one, with the
 	 * triggers on it. Its deliveries come in at `/runner/events/<id>` (`eventIn`), not here.
 	 */
 	private async eventsRoute(request: Request, url: URL): Promise<Response> {
@@ -3248,17 +3259,35 @@ export class AgentDO extends DurableObject<Env> {
 			if (rest === "/sources" && request.method === "POST") {
 				const body = (await request.json().catch(() => ({}))) as { name?: unknown };
 				const source = this.events.addSource(body.name);
-				return Response.json({ ...view(), added: { id: source.id, name: source.name, secret: source.secret } }, { status: 201 });
+				return Response.json({ ...view(), added: { id: source.id, name: source.name, secret: source.secret, urlKey: source.urlKey } }, { status: 201 });
+			}
+			const renew = /^\/sources\/([^/]+)\/url$/.exec(rest)?.[1];
+			if (renew !== undefined && request.method === "POST") {
+				const source = this.events.renewUrl(decodeURIComponent(renew));
+				if (source === undefined) return Response.json({ error: "unknown webhook" }, { status: 404 });
+				return Response.json({ ...view(), added: { id: source.id, name: source.name, secret: source.secret, urlKey: source.urlKey } });
 			}
 			if (rest.startsWith("/sources/") && request.method === "DELETE") {
 				const id = decodeURIComponent(rest.slice("/sources/".length));
-				if (this.events.source(id) === undefined) return Response.json({ error: "unknown event source" }, { status: 404 });
+				if (this.events.source(id) === undefined) return Response.json({ error: "unknown webhook" }, { status: 404 });
 				this.events.removeSource(id);
 				return Response.json(view());
 			}
 			return Response.json({ error: "not found" }, { status: 404 });
 		} catch (error) {
 			if (error instanceof EventError) return Response.json({ error: error.message }, { status: error.status });
+			throw error;
+		}
+	}
+
+	/** A post to a webhook's URL (src/index.ts), taken as an event. What sent it learns only that it was taken. */
+	async hookIn(sourceId: string, urlKey: string, raw: string, headers: Record<string, string>): Promise<{ status: number; body: unknown }> {
+		try {
+			const source = this.events.byUrl(sourceId, urlKey);
+			const taken = await this.takeEvent(source, await hookEvent(raw, headers, Date.now()));
+			return { status: taken.duplicate ? 200 : 202, body: { ok: true, ...(taken.duplicate && { duplicate: true }) } };
+		} catch (error) {
+			if (error instanceof EventError) return { status: error.status, body: { error: error.message } };
 			throw error;
 		}
 	}
@@ -3410,6 +3439,26 @@ export class AgentDO extends DurableObject<Env> {
 			...(manual ? { pausedBy: current.pausedReason === "main" ? ("main" as const) : ("user" as const) } : {}),
 			unattended: this.jobs.ofAgent(current.id) !== undefined || this.events.triggers(current.id).length > 0,
 		});
+	}
+
+	/**
+	 * What the user may always allow an agent before it asks: what `grantFor` would grant from a card, for what it has.
+	 * A connector tool that always asks, or that its server marks destructive, isn't offered: that is a choice to make
+	 * with a real call in view. `comments`: on a repository the user names.
+	 */
+	private grantOptions(record: AgentRecord): { options: Grantable[]; comments: boolean } {
+		const { kv } = this.ctx.storage;
+		const conversation = record.conversationId as unknown as ConversationId;
+		const has = (extension: string) => record.extensions.includes(extension);
+		const tools = !has("connectors")
+			? []
+			: this.mcpServersFor(conversation).flatMap(({ name: server }) =>
+					(cachedTools(kv, server) ?? [])
+						.filter((tool) => !tool.alwaysAsks && !tool.destructive && !mcpReadOnly(kv, server, tool.name))
+						.flatMap((tool) => grantFor({ name: "mcp", arguments: { action: "call", server, tool: tool.name } }, {}, record.id) ?? []),
+				);
+		const push = has("coding-tools") ? grantFor({ name: "bash", arguments: {} }, { kind: "push" }, record.id) : undefined;
+		return { options: [...(push ? [push] : []), ...tools], comments: this.agentHasTool(conversation, "github", "github_comment") };
 	}
 
 	/**
