@@ -1,3 +1,4 @@
+import { isSizeId, largerSize } from "../cloud/providers.ts";
 import type { AgentInput, AgentRecord, AgentSchedule } from "./agents.ts";
 
 /**
@@ -56,7 +57,7 @@ export function decidedText(decided: Decided): string {
  * USER.md narrow, and so does removing its schedule (it then runs only when messaged). A new model or purpose, more of
  * anything, a limit raised or removed, and a schedule or gate added or changed widen (§18.15, 6).
  */
-export const EDIT_FIELDS = ["purpose", "model", "extensions", "connectors", "dailyUsd", "runsPerDay", "whenMacSleeps", "shareUserMd", "skillMode", "skills", "schedule", "gate"] as const;
+export const EDIT_FIELDS = ["purpose", "model", "extensions", "connectors", "dailyUsd", "runsPerDay", "whenMacSleeps", "sandboxSize", "shareUserMd", "skillMode", "skills", "schedule", "gate"] as const;
 export type EditField = (typeof EDIT_FIELDS)[number];
 
 const subset = (a: readonly string[], b: readonly string[]) => a.every((each) => b.includes(each));
@@ -81,6 +82,9 @@ export function narrows(field: EditField, to: unknown, from: AgentRecord, schedu
 			return (to === null || typeof to === "number") && lower(to as number | null, from.runsPerDay);
 		case "whenMacSleeps":
 			return to === "wait" || to === from.whenMacSleeps;
+		case "sandboxSize":
+			// Without one it is the size in Settings, or any the agent asks for: only tiny is surely no bigger.
+			return to === "tiny" || (to ?? undefined) === from.sandboxSize || (isSizeId(to) && from.sandboxSize !== undefined && largerSize(to, from.sandboxSize) === from.sandboxSize);
 		case "shareUserMd":
 			return to === false || to === from.shareUserMd;
 		case "skillMode":

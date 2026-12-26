@@ -38,5 +38,6 @@ export default defineConfig({
 	plugins: [cloudflareTest({ wrangler: { configPath: testConfig() }, miniflare: { bindings: { ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "", GEMINI_API_KEY: "", RUNNER_AGENTS: "email-forged,git-route,git-push,git-branch-rules,git-ci-approval" } } })],
 	// On a CI runner (2 slow cores) a timing wait can lapse (a fake cloud start not seen within its 5 s): a test gets two more
 	// tries there, each from empty storage (test/setup.ts), none locally, where a failure should show.
-	test: { include: ["test/**/*.test.ts"], exclude: ["test/node/**"], setupFiles: ["./test/setup.ts"], testTimeout: 20_000, retry: process.env.CI ? 2 : 0 },
+	// Global setup runs in Node: it lists real folders with the project scripts, which workerd can't.
+	test: { include: ["test/**/*.test.ts"], exclude: ["test/node/**"], globalSetup: ["./test/node/project-scans.ts"], setupFiles: ["./test/setup.ts"], testTimeout: 20_000, retry: process.env.CI ? 2 : 0 },
 });

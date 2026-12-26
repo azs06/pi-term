@@ -6,30 +6,36 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
-import { dollars } from "../../state.js";
+import { dollars, sandboxSizeLabel } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { PLUS_ICON } from "../common/icons.ts";
 import { ENCRYPTION_COMMAND } from "./Connectors.tsx";
 import { CopyRow } from "./CopyRow.tsx";
 import { RowTile } from "./RowTile.tsx";
-import { type SandboxAnswer, type SandboxProvider, sandboxQuery } from "./types.ts";
+import { type SandboxAnswer, type SandboxProvider, type SandboxSize, hourlyWords, sandboxQuery } from "./types.ts";
 
 type Sandbox = Extract<SandboxAnswer, { configured: true }>;
 
 const PUBLISH_COMMAND = "npm run image -- --public ghcr.io/OWNER/pi-term-runner";
-
-/** "$0.04 to $0.18 an hour": a range only where CPU is billed by use. */
-export function hourlyWords({ floorUsd, atMostUsd }: SandboxProvider["hourly"]): string {
-	const [floor, atMost] = [dollars(floorUsd), dollars(atMostUsd)];
-	return `${floor === atMost ? `about ${atMost}` : `${floor} to ${atMost}`} an hour`;
-}
 
 /** What to say while the machine is still up somewhere other than where its next start goes. */
 export function movingWords(sandbox: Sandbox): string | undefined {
 	if (sandbox.running === null || sandbox.running === sandbox.chosen) return undefined;
 	const label = (id: string) => sandbox.providers.find((each) => each.id === id)?.label ?? id;
 	return `The cloud machine is still running on ${label(sandbox.running)}. Its next start is on ${label(sandbox.chosen)}.`;
+}
+
+const SIZE_WORDS: Record<string, string> = {
+	tiny: "Light work: notes, small scripts",
+	standard: "Most work",
+	large: "Big builds and test suites",
+};
+
+/** What to say while the machine is up at another size than its next start gets. */
+export function resizingWords({ size, runningSize }: Pick<Sandbox, "size" | "runningSize">): string | undefined {
+	if (runningSize === null || runningSize === size) return undefined;
+	return `The one running now is ${sandboxSizeLabel(runningSize)}. It stops once nothing uses it, and the next start is ${sandboxSizeLabel(size)}.`;
 }
 
 /** A setup command with what has been typed so far: `{app}` is the field of that name. */
@@ -51,8 +57,10 @@ export function SandboxSection({ open }: { open: boolean }) {
 	const added = sandbox?.providers.filter((each) => each.state !== "off") ?? [];
 	const more = sandbox?.providers.filter((each) => each.state === "off") ?? [];
 	const moving = sandbox && movingWords(sandbox);
+	const resizing = sandbox && resizingWords(sandbox);
 	const problem = failure ?? (error === null ? undefined : `Couldn't load: ${error.message}`);
 	return (
+		<>
 		<section id="setting-sandbox" data-page="sandbox" aria-labelledby="sandbox-title">
 			<h2 id="sandbox-title" className="settings-head">
 				Sandbox
@@ -87,6 +95,60 @@ export function SandboxSection({ open }: { open: boolean }) {
 				</>
 			)}
 		</section>
+		{sandbox && sandbox.sizes.length > 1 && (
+			<section id="setting-sandbox-size" data-page="sandbox" aria-labelledby="sandbox-size-title">
+				<h2 id="sandbox-size-title" className="settings-head">
+					Size
+				</h2>
+				<p className="sheet-note">
+					What each start gets. For one message, type @sandbox-tiny or @sandbox-large in it; for one agent, set its size on its page. Without either, an agent can pick another for a light or heavy task. You pay only while it is on: it stops 5 minutes after its last use, and after its longest run whatever happens.
+					{resizing !== undefined && ` ${resizing}`}
+				</p>
+				<ul id="sandbox-sizes" className="connectors-list settings-card">
+					{sandbox.sizes.map((each) => (
+						<SizeRow key={each.id} size={each} sandbox={sandbox} failed={setFailure} />
+					))}
+				</ul>
+			</section>
+		)}
+		</>
+	);
+}
+
+function SizeRow({ size: { id, size, hourly, mostUsd }, sandbox, failed }: { size: SandboxSize; sandbox: Sandbox; failed: (text: string | undefined) => void }) {
+	const [busy, setBusy] = useState(false);
+	const label = sandboxSizeLabel(id);
+	const use = async () => {
+		setBusy(true);
+		failed(undefined);
+		try {
+			await change("/sandbox", "PUT", { size: id });
+			toast("success", `The cloud machine starts at ${label} from now on.`);
+		} catch (error) {
+			failed((error as Error).message);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<li className="connector" data-size={id}>
+			<div className="setting">
+				<RowTile letter={label} online={sandbox.runningSize === id} />
+				<span className="setting-text">
+					<span>{label}</span>
+					<small>{`${hourlyWords(hourly)}, up to about ${dollars(mostUsd)} a start`.replace(/^a/, "A")}</small>
+					<small>{size}</small>
+					<small>{SIZE_WORDS[id]}</small>
+				</span>
+				{sandbox.size === id ? (
+					<span className="setting-value">In use</span>
+				) : (
+					<button type="button" className="ghost" aria-label={`Use ${label}`} disabled={busy} onClick={() => void use()}>
+						Use
+					</button>
+				)}
+			</div>
+		</li>
 	);
 }
 

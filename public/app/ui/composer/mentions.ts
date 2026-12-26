@@ -40,13 +40,15 @@ export type Candidate = {
 	tone?: DotTone;
 	mention?: Mention;
 	folder?: boolean;
+	/** Another name it is found by. */
+	aka?: string;
 	/** Its own icon, where its kind has one (a project: a folder, or a repo), else its section's. */
 	icon?: string;
 	project?: { kind?: string; repo?: string; icon?: string; color?: string };
 };
 
-export type Section = "Agents" | "Chats" | "Projects" | "Artifacts" | "Files";
-export const SECTIONS: readonly Section[] = ["Agents", "Chats", "Projects", "Artifacts", "Files"];
+export type Section = "Agents" | "Chats" | "Projects" | "Artifacts" | "Sandbox" | "Files";
+export const SECTIONS: readonly Section[] = ["Agents", "Chats", "Projects", "Artifacts", "Sandbox", "Files"];
 
 /** Main's id as a tagged agent (src/agents/mentions.ts `MAIN_MENTION`, which this must match): offered outside Main. */
 export const MAIN_TAG = "main";
@@ -85,7 +87,7 @@ export function rank(candidates: readonly Candidate[], query: string): Candidate
 	for (const section of SECTIONS) {
 		const fitting = candidates
 			.filter((c) => c.section === section)
-			.map((c, index) => ({ c, index, s: section === "Files" ? 1 : score(c.label, query) }))
+			.map((c, index) => ({ c, index, s: section === "Files" ? 1 : Math.max(score(c.label, query), c.aka ? score(c.aka, query) : 0) }))
 			.filter((x) => x.s > 0)
 			.sort((a, b) => b.s - a.s || a.index - b.index)
 			.slice(0, section === "Agents" ? undefined : PER_SECTION);
@@ -120,6 +122,18 @@ export function keptMentions(text: string, mentions: readonly Mention[] | undefi
 		seen.add(key);
 		return true;
 	});
+}
+
+/** The words after "@sandbox-", and the size each is: Settings calls the small one Tiny. */
+const SANDBOX_SIZES: Record<string, string> = { tiny: "tiny", small: "tiny", standard: "standard", large: "large" };
+
+/**
+ * The sandbox size a message asks for its work: "@sandbox-large", picked or typed out. The last one, if it names several;
+ * `label` is as typed, for its chip.
+ */
+export function sandboxTag(text: string): Extract<Mention, { kind: "sandbox" }> | undefined {
+	const last = [...text.matchAll(/(?:^|[\s(])@(sandbox-(tiny|small|standard|large))(?![\p{L}\p{N}_-])/giu)].at(-1);
+	return last && { kind: "sandbox", label: last[1]!, size: SANDBOX_SIZES[last[2]!.toLowerCase()]! };
 }
 
 /** For the Files rows: the folder to list for what was typed, and the name being typed in it. */

@@ -1,11 +1,11 @@
 /*
- * Settings → Sandbox: which provider the cloud machine starts on, and the user's accounts at the others, in the
+ * Settings → Sandbox: which provider the cloud machine starts on, at which size, and the user's accounts at the others, in the
  * AgentDO's storage. A key is stored encrypted (src/plugins/vault.ts) and never leaves again: the app is only told that
  * there is one. Only the app's routes change this, never the agent: it decides where the agent's own code runs.
  */
 import { type Sealed, Vault } from "../plugins/vault.ts";
 import { awakeCost } from "./awake.ts";
-import { isProviderId, isRemoteProviderId, lifetimeText, type ProviderId, PROVIDERS, REMOTE_PROVIDERS, type RemoteProviderId, type SandboxApi, type SandboxConfig, sizeText, type TemplateBuild } from "./providers.ts";
+import { instanceOf, isProviderId, isRemoteProviderId, isSizeId, lifetimeText, type ProviderId, PROVIDERS, REMOTE_PROVIDERS, type RemoteProviderId, type SandboxApi, type SandboxConfig, sizeAt, type SizeId, SIZES, sizeText, type TemplateBuild } from "./providers.ts";
 
 const KEY = "sandbox";
 const MAX_KEY_CHARS = 8_000;
@@ -33,8 +33,11 @@ type Template = {
 };
 
 type StoredProvider = { readonly config: SandboxConfig; readonly key: Sealed; readonly template?: Template };
-/** `revisions`: how many times each provider was set or removed, kept when it is gone, so a late write is seen as one. */
-type Stored = { readonly chosen: ProviderId; readonly providers: Partial<Record<RemoteProviderId, StoredProvider>>; readonly revisions?: Partial<Record<RemoteProviderId, number>> };
+/**
+ * `size`: what a start gets unless the agent asks for another for its task; none stored is `standard`. `revisions`: how
+ * many times each provider was set or removed, kept when it is gone, so a late write is seen as one.
+ */
+type Stored = { readonly chosen: ProviderId; readonly size?: SizeId; readonly providers: Partial<Record<RemoteProviderId, StoredProvider>>; readonly revisions?: Partial<Record<RemoteProviderId, number>> };
 
 /** One provider, as Settings shows it (GET /sandbox). */
 export type SandboxProviderView = {
@@ -69,6 +72,11 @@ export type SandboxView = {
 	/** Whether the machine's image is somewhere other providers can get it. */
 	readonly hasImage: boolean;
 	readonly providers: readonly SandboxProviderView[];
+	/** The size the next start gets, and the one it is up at now (null while it is off). */
+	readonly size: SizeId;
+	readonly runningSize: SizeId | null;
+	/** What the chosen provider offers, smallest first; one where its size is fixed. `mostUsd`: a start left on for the longest it may, every CPU busy. */
+	readonly sizes: readonly { readonly id: SizeId; readonly size: string; readonly hourly: SandboxProviderView["hourly"]; readonly mostUsd: number }[];
 };
 
 /** Something the user can put right; its message is for them. */
@@ -118,6 +126,18 @@ export class SandboxSettings {
 
 	get chosen(): ProviderId {
 		return this.stored().chosen;
+	}
+
+	get size(): SizeId {
+		return this.stored().size ?? "standard";
+	}
+
+	/** Start the next machines at this size. */
+	resize(value: unknown): void {
+		if (!isSizeId(value)) throw new SandboxInputError("unknown size");
+		const stored = this.stored();
+		if (sizeAt(PROVIDERS[stored.chosen], value) !== value) throw new SandboxInputError(`${PROVIDERS[stored.chosen].label} has one size.`);
+		this.kv.put(KEY, { ...stored, size: value } satisfies Stored);
 	}
 
 	/** What this provider's next machine starts from; undefined while there is nothing. */
@@ -253,7 +273,7 @@ export class SandboxSettings {
 		return `pi-term-${this.label.replace(/[^a-z0-9-]+/g, "-")}`.slice(0, 128);
 	}
 
-	view(running: ProviderId | null): SandboxView {
+	view(running: ProviderId | null, runningSize: SizeId | null): SandboxView {
 		const { chosen, providers } = this.stored();
 		return {
 			configured: true,
@@ -261,8 +281,15 @@ export class SandboxSettings {
 			running,
 			canStoreKeys: this.vault.canSeal,
 			hasImage: this.image !== undefined,
+			size: sizeAt(PROVIDERS[chosen], this.size),
+			runningSize,
+			sizes: SIZES.filter((id) => sizeAt(PROVIDERS[chosen], id) === id).map((id) => {
+				const instance = instanceOf(PROVIDERS[chosen], id);
+				return { id, size: sizeText(instance), hourly: awakeCost(instance, 3_600_000, chosen), mostUsd: awakeCost(instance, PROVIDERS[chosen].lifetimeMs, chosen).atMostUsd };
+			}),
 			providers: (Object.keys(PROVIDERS) as ProviderId[]).map((id) => {
-				const { label, about, size, lifetimeMs } = PROVIDERS[id];
+				const { label, about, lifetimeMs } = PROVIDERS[id];
+				const size = instanceOf(PROVIDERS[id], this.size);
 				const base = { id, label, about, size: sizeText(size), lifetime: lifetimeText(lifetimeMs), hourly: awakeCost(size, 3_600_000, id) };
 				if (id === "cloudflare") return { ...base, state: "ready" as const };
 				const { fields, key, steps } = REMOTE_PROVIDERS[id];

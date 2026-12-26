@@ -5,18 +5,21 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
+import type { InstanceSize } from "../src/cloud/providers.ts";
 import type { SandboxHost } from "../src/cloud/sandbox.ts";
 import type { RunnerHello } from "../src/runner/protocol.ts";
 import { openRunnerSocket, waitForRunner } from "./helpers.ts";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 const IMAGE = "ghcr.io/me/runner@sha256:aa";
-let starts: { token: string; host?: SandboxHost }[];
+let starts: { token: string; size?: InstanceSize; host?: SandboxHost }[];
+let stops: number;
 let asked: string[];
 let hasCloud: boolean;
 
 beforeEach(() => {
 	starts = [];
+	stops = 0;
 	asked = [];
 	hasCloud = true;
 	cloudTiming.startMs = 5_000;
@@ -35,7 +38,7 @@ beforeEach(() => {
 				if (pathname === "/v1/apps/my-box/machines") return Response.json([]);
 				return Response.json({ error: "app not found" }, { status: 404 });
 			}) as typeof fetch,
-			...(hasCloud && { cloud: { start: async (options) => void starts.push(options), touch: async () => {} } }),
+			...(hasCloud && { cloud: { start: async (options) => void starts.push(options), touch: async () => {}, stopIfIdle: async () => void stops++ } }),
 		};
 	});
 });
@@ -112,7 +115,7 @@ it("the next start goes to the provider picked, its key still sealed, and the ag
 	await call(stub, "/sandbox", "PUT", { provider: "fly" });
 	// The one that is up stays where it is.
 	expect((await call(stub, "/sandbox")).body).toMatchObject({ chosen: "fly", running: "cloudflare" });
-	expect(await context()).toContain("(Linux, 2 CPUs, 4 GiB memory, 8 GB disk, with");
+	expect(await context()).toContain("(Linux, 2 CPUs, 4 GiB memory, 8 GB disk unless started at another size, with");
 	first.close();
 	await expect.poll(async () => (await call(stub, "/sandbox")).body.running).toBeNull();
 
@@ -122,5 +125,35 @@ it("the next start goes to the provider picked, its key still sealed, and the ag
 	expect(JSON.stringify(starts[1])).not.toContain("fm2_secret");
 	await connect(stub, starts[1]!.token);
 	expect((await call(stub, "/sandbox")).body.running).toBe("fly");
-	expect(await context()).toContain("(Linux, 4 CPUs, 4 GiB memory, 8 GB disk, with");
+	expect(await context()).toContain("(Linux, 4 CPUs, 4 GiB memory, 8 GB disk unless started at another size, with");
+});
+
+it("a size picked is the next start's, and one nobody uses makes way for it at once", async () => {
+	const stub = agent("sandbox-size");
+	const start = () => inside(stub, (instance) => void instance.startCloud(undefined));
+	expect((await call(stub, "/sandbox")).body).toMatchObject({ size: "standard", runningSize: null });
+	// Nothing is up: nothing to stop.
+	await call(stub, "/sandbox", "PUT", { size: "tiny" });
+	expect(stops).toBe(0);
+	await start();
+	await expect.poll(() => starts.length).toBe(1);
+	expect(starts[0]!.size).toEqual({ vcpu: 1, memoryMib: 1024, diskMb: 8000 });
+	const first = await connect(stub, starts[0]!.token);
+	expect((await call(stub, "/sandbox", "PUT", { size: "standard" })).body).toMatchObject({ size: "standard", runningSize: "tiny" });
+	expect(stops).toBe(1);
+	// Back to what it is up at: it may stay.
+	await call(stub, "/sandbox", "PUT", { size: "tiny" });
+	expect(stops).toBe(1);
+	expect((await call(stub, "/sandbox", "PUT", { size: "huge" })).status).toBe(400);
+	first.close();
+	await expect.poll(async () => (await call(stub, "/sandbox")).body.runningSize).toBeNull();
+	// After a crash, never smaller than it was.
+	await call(stub, "/sandbox", "PUT", { size: "standard" });
+	await inside(stub, (instance) => {
+		instance.crashRestart = true;
+		void instance.startCloud(undefined);
+		instance.crashRestart = false;
+	});
+	await expect.poll(() => starts.length).toBe(2);
+	expect(starts[1]!.size).toEqual({ vcpu: 2, memoryMib: 4096, diskMb: 8000 });
 });

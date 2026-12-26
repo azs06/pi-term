@@ -5,7 +5,7 @@ import { resetBridge } from "../../public/app/store/conversation.ts";
 import { protocol } from "../../public/app/store/protocol.ts";
 import type { Mention } from "../../public/app/store/types.ts";
 import { submit } from "../../public/app/ui/composer/compose.ts";
-import { agentCandidate, type Candidate, fileQuery, insert, keptMentions, MAIN_TAG, MAX_TAGGED_AGENTS, rank, tokenAt } from "../../public/app/ui/composer/mentions.ts";
+import { agentCandidate, type Candidate, fileQuery, insert, keptMentions, MAIN_TAG, MAX_TAGGED_AGENTS, rank, sandboxTag, tokenAt } from "../../public/app/ui/composer/mentions.ts";
 import { MAIN_MENTION, MAX_MENTIONED_AGENTS, mentionHeader, mentionRefs, parseMention } from "../../src/agents/mentions.ts";
 
 beforeEach(() => {
@@ -97,6 +97,24 @@ describe("sending tags", () => {
 	it("offers as many agents as the server hands a message on to, and Main by the id it knows", () => {
 		expect(MAX_TAGGED_AGENTS).toBe(MAX_MENTIONED_AGENTS);
 		expect(MAIN_TAG).toBe(MAIN_MENTION);
+	});
+
+	it("sends the sandbox size a message names, picked or typed out, for its work", () => {
+		expect(sandboxTag("@sandbox-small tidy up")).toEqual({ kind: "sandbox", label: "sandbox-small", size: "tiny" });
+		expect(sandboxTag("Build it (@Sandbox-Large).")).toEqual({ kind: "sandbox", label: "Sandbox-Large", size: "large" });
+		expect(sandboxTag("@sandbox-tiny, no, @sandbox-standard")?.size).toBe("standard");
+		for (const none of ["@sandbox", "@sandbox-larger", "@sandbox-large-2", "me@sandbox-large", "sandbox-large"]) expect(sandboxTag(none)).toBeUndefined();
+		patch("composer", { draft: { ...app.getState().composer.draft, text: "@Writer @sandbox-large go", mentions: [writer] } });
+		submit(false);
+		const [sent] = [...protocol.outbox.values()];
+		expect(sent).toMatchObject({ mentions: { agents: ["a1b2"], sandbox: "large" } });
+		expect(splitTags(String(sent?.text))).toEqual({ text: "@Writer @sandbox-large go", tags: [{ kind: "agent", label: "Writer" }, { kind: "sandbox", label: "sandbox-large" }] });
+	});
+
+	it("finds the tiny size as small too", () => {
+		const sizes: Candidate[] = ["tiny", "standard", "large"].map((id) => ({ key: id, section: "Sandbox", label: `sandbox-${id}`, ...(id === "tiny" && { aka: "sandbox-small" }) }));
+		expect(rank(sizes, "sandbox-sm").map((c) => c.label)).toEqual(["sandbox-tiny"]);
+		expect(rank(sizes, "sand")).toHaveLength(3);
 	});
 
 	it("sends no mentions field without an agent tagged", () => {

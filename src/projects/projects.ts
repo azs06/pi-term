@@ -163,7 +163,7 @@ export type ProjectToken = {
 export type Removed = { readonly removedAt: number; readonly name: string; readonly slug?: string };
 
 const SEGMENT = /^(?!\.)[^\u0000-\u001f\u007f\\/]{1,200}$/;
-/** Names the machine's scan leaves out (sync.ts scanScript): R2 holding one would have the next sync delete it. */
+/** Names the machine's scan leaves out (sync.ts scanScript): R2 holding one would have the next sync delete it. A folder named like a half-finished download is scanned, and stays on the machine like any name refused here. */
 const UNSYNCED = /^(?:node_modules|__pycache__|.*\.pi-term-part)$/;
 const encoder = new TextEncoder();
 

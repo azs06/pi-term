@@ -189,6 +189,8 @@ export type BoxStart = {
 	readonly home: string;
 	/** The user's git identity, for commits the agent makes on the machine (the Mac's, from its hello). */
 	readonly author?: { readonly name: string; readonly email: string };
+	/** The size to start it at; the provider's standard one unless given. */
+	readonly size?: InstanceSize;
 	/** The user's account at another provider to start it on (Settings → Sandbox), rather than in this object's container. */
 	readonly host?: SandboxHost;
 };
@@ -459,7 +461,8 @@ export class Box extends DurableObject<Env> {
 	 * alarm finds the machine by its label and stops it.
 	 */
 	private async startRemote(host: SandboxHost, options: BoxStart, env: Record<string, string>): Promise<void> {
-		const { size, id: provider } = PROVIDERS[host.provider];
+		const provider = host.provider;
+		const size = options.size ?? PROVIDERS[provider].size;
 		const kv = this.ctx.storage.kv;
 		await this.inTurn(async () => {
 			const api = await this.account(host);
@@ -540,9 +543,10 @@ export class Box extends DurableObject<Env> {
 		}
 		const container = this.ctx.container;
 		if (container === undefined) throw new Error("the Box binding has no container configured");
+		const instance = options.size ?? CLOUD_INSTANCE;
 		kv.put("started-at", Date.now());
-		container.start({ image: container.images.runner, enableInternet: true, instance: CLOUD_INSTANCE, env });
-		this.awake.open(CLOUD_INSTANCE, Date.now());
+		container.start({ image: container.images.runner, enableInternet: true, instance, env });
+		this.awake.open(instance, Date.now());
 		this.watch();
 		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
 		await this.touch();
@@ -568,6 +572,15 @@ export class Box extends DurableObject<Env> {
 		this.ctx.storage.kv.delete(STOPPING);
 		this.countTouch();
 		await this.arm(idleAlarmAt(Date.now(), startedAt, machine?.lifetimeMs));
+	}
+
+	/**
+	 * The user picked another size: stop now rather than after IDLE_STOP_MS, the usual way (the alarm's: work saved first),
+	 * so the next use starts at it. A machine a run is using goes on, as at any alarm.
+	 */
+	async stopIfIdle(): Promise<void> {
+		if (this.machine() === undefined || this.ctx.storage.kv.get(STOPPING) !== undefined) return;
+		await this.arm(Date.now());
 	}
 
 	/** A stop under way sees this and ends where it is (stopIdle). */

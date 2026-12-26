@@ -564,7 +564,7 @@ describe("projects: a folder on the cloud machine", () => {
 			expect(cwd).toBe("/Users/test/cloud");
 			if (script.includes("find . -mindepth 1")) {
 				// The first scan: no folder yet. At the run's end: the user's file as given, and one the run made.
-				return scans++ === 0 ? "absent\n" : `${userMd5} 13 a.txt\n${madeMd5} 19 out/report.txt\n`;
+				return scans++ === 0 ? "absent\n" : `${userMd5} 13 a.txt\n${madeMd5} 19 out/report.txt\ndone\n`;
 			}
 			if (script.includes("curl -fsS -g -T")) {
 				// The machine sends each file to its one-time URL (here, the test does, through the DO).

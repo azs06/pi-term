@@ -63,6 +63,7 @@ export const fly: RemoteProvider = {
 	about: "A small VM in an app on your Fly.io account",
 	// Shared CPUs. A machine's disk speed goes with its CPUs, and restoring ~/cloud waits on the disk, so 4 rather than 2.
 	size: { vcpu: 4, memoryMib: 4096, diskMb: 8000 },
+	otherSizes: { tiny: { vcpu: 2, memoryMib: 1024, diskMb: 8000 }, large: { vcpu: 8, memoryMib: 12_288, diskMb: 8000 } },
 	// Shared CPUs and memory in iad, checked 2026-12-26 (https://fly.io/docs/about/pricing/); other regions cost up to
 	// about a half more. Billed all the time a machine runs, busy or not; its disk is free while it does.
 	rates: { memoryGibSecond: 0.000002316, diskGbSecond: 0, vcpuSecond: 0.000000266, cpu: "provisioned" },

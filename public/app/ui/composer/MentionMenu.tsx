@@ -11,7 +11,8 @@ import { projectsQuery } from "../../store/projects.ts";
 import type { BrowseFolder, BrowseRoots } from "../../store/projects.ts";
 import { api, sideListsReady } from "../../store/queries.ts";
 import { Avatar, FOLDER_ICON, Icon, ProjectGlyph, projectIcon, StatusDot } from "../common/Icon.tsx";
-import { ARTIFACTS_ICON, FILE_ICON } from "../common/icons.ts";
+import { ARTIFACTS_ICON, CLOUD_ICON, FILE_ICON } from "../common/icons.ts";
+import { hourlyWords, sandboxQuery } from "../settings/types.ts";
 import { galleryQuery } from "../pages/gallery.ts";
 import { mainRun, rowRun } from "../transcript/live.ts";
 import { agentCandidate, type Candidate, fileQuery, MAIN_TAG, mainCandidate, MAX_TAGGED_AGENTS, rank, type Section, type Token } from "./mentions.ts";
@@ -21,6 +22,7 @@ const ICONS: Record<Section, string> = {
 	Chats: "M4 5.5A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5v6a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3h0A1.5 1.5 0 0 1 4 11.5Z",
 	Projects: FOLDER_ICON,
 	Artifacts: ARTIFACTS_ICON,
+	Sandbox: CLOUD_ICON,
 	Files: FILE_ICON,
 };
 
@@ -39,6 +41,7 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 	// The sidebar's lists, as it has them (asked for once the socket is open, as it asks).
 	const projects = useQuery({ ...projectsQuery, enabled: () => open && sideListsReady() }).data;
 	const artifacts = useQuery({ ...galleryQuery, enabled: () => open && sideListsReady() }).data;
+	const sandbox = useQuery({ ...sandboxQuery(open), enabled: () => open && sideListsReady() }).data;
 	// Files: the agent's folders on the connected machine, the first (the workspace) unless a path is typed.
 	const roots = useQuery({ queryKey: ["mention-browse", ""], queryFn: () => api<BrowseRoots>("/browse"), enabled: open && connected, staleTime: BROWSE_STALE_MS, retry: false }).data;
 	const files = fileQuery(query, roots?.roots[0]?.path);
@@ -77,6 +80,10 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 		for (const item of artifacts ?? []) {
 			all.push({ key: `artifact:${item.kind}:${item.name}:${item.url}`, section: "Artifacts", label: item.name, detail: item.kind, mention: { kind: "artifact", label: item.name, url: item.url, what: item.kind } });
 		}
+		// Only words: what is sent is read from them (sandboxTag), typed out or picked.
+		for (const { id, hourly } of sandbox?.configured && sandbox.sizes.length > 1 ? sandbox.sizes : []) {
+			all.push({ key: `sandbox:${id}`, section: "Sandbox", label: `sandbox-${id}`, detail: hourlyWords(hourly).replace(" an hour", "/hr"), ...(id === "tiny" && { aka: "sandbox-small" }) });
+		}
 		if (files !== undefined && listing !== undefined && listing.path !== undefined) {
 			const prefix = files.prefix.toLowerCase();
 			for (const entry of listing.entries) {
@@ -87,7 +94,7 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 			}
 		}
 		return rank(all, query);
-	}, [open, query, taggedAgents, summaries, approvals, conversations, focusId, projects, artifacts, files?.prefix, files?.base, listing, roots?.machine]);
+	}, [open, query, taggedAgents, summaries, approvals, conversations, focusId, projects, artifacts, sandbox, files?.prefix, files?.base, listing, roots?.machine]);
 }
 
 export const MENU_ID = "mention-menu";

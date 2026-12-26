@@ -596,6 +596,9 @@ describe("drafts", () => {
 		expect(narrows("runsPerDay", 10, agent)).toBe(true);
 		expect(narrows("whenMacSleeps", "wait", agent)).toBe(true);
 		expect(narrows("shareUserMd", false, agent)).toBe(true);
+		// None is the size in Settings, whatever that is: only tiny is surely no bigger.
+		expect(["tiny", "standard", "large", null].map((to) => narrows("sandboxSize", to, agent))).toEqual([true, false, false, true]);
+		expect(["tiny", "standard", "large", null].map((to) => narrows("sandboxSize", to, { ...agent, sandboxSize: "standard" }))).toEqual([true, true, false, false]);
 		expect(narrows("model", { provider: "p", modelId: "other" }, agent)).toBe(false);
 		expect(narrows("purpose", "Scout", agent)).toBe(true);
 		expect(narrows("purpose", "Scout and post", agent)).toBe(false);

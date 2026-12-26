@@ -263,6 +263,36 @@ it("says so when the stored key can't be opened any more", async () => {
 	});
 });
 
+it("starts it at the size asked for, and prices it so", async () => {
+	await bench("size", async ({ box, fly, at }) => {
+		const size = { vcpu: 8, memoryMib: 12_288, diskMb: 8000 };
+		await box.start({ ...starting("fly"), size });
+		expect([...fly.machines.values()][0]!.size).toEqual(size);
+		at(60 * MINUTE);
+		expect((await box.usage("UTC")).floorUsd).toBeCloseTo(3600 * (12 * 0.000002316 + 8 * 0.000000266), 5);
+	});
+});
+
+it("makes way for another size at once when nothing uses it, its work saved, and not while a run does", async () => {
+	await bench("resize", async ({ box, fly, calls, agent, alarmAt, at }) => {
+		await box.stopIfIdle();
+		expect(alarmAt()).toBeNull();
+		await box.start(starting("fly"));
+		at(MINUTE);
+		agent.busy = true;
+		await box.stopIfIdle();
+		expect(alarmAt()).toBe(START + MINUTE);
+		await box.alarm();
+		expect(fly.machines.size).toBe(1);
+		expect(alarmAt()).toBe(START + MINUTE + IDLE_STOP_MS);
+		agent.busy = false;
+		await box.stopIfIdle();
+		await box.alarm();
+		expect(calls).toEqual(["flush", "save"]);
+		expect(fly.machines.size).toBe(0);
+	});
+});
+
 it("leaves a machine a run picks up while the stop asks the provider what to destroy, and stops it later with that run's work", async () => {
 	await bench("resumed", async ({ box, fly, calls, alarmAt, at, kv }) => {
 		await box.start(starting());
@@ -384,6 +414,20 @@ it("keeps looking for a late machine when the provider can't be asked", async ()
 		fly.refuse = {};
 		at(3 * MINUTE);
 		await box.alarm();
+		expect(fly.machines.size).toBe(0);
+	});
+});
+
+it("makes way for another size at once also while an unsure start is still looked for", async () => {
+	await bench("resize-unsure", async ({ box, fly, calls, at }) => {
+		fly.slow = true;
+		await expect(box.start(starting())).rejects.toThrow("did not answer");
+		fly.slow = false;
+		await box.start(starting());
+		at(30_000);
+		await box.stopIfIdle();
+		await box.alarm();
+		expect(calls).toEqual(["flush", "save"]);
 		expect(fly.machines.size).toBe(0);
 	});
 });
