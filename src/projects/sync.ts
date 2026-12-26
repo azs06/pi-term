@@ -25,41 +25,55 @@ export const CLONE_TIMEOUT_S = 15 * 60;
 
 const folder = (slug: string) => `${PROJECTS_FOLDER}/${slug}`;
 
+/** A folder's half-finished download (downloadScript): a file, never a folder of that name. */
+const PART = ".pi-term-part";
+/** For `find`: folders (or links to them) that are installed again. A plain file of that name is not one. */
+const INSTALLED = "\\( -name node_modules -o -name __pycache__ \\) ! -type f";
+/** For `find`: names with a line break or a carriage return, which a list of lines can't carry. */
+const BREAKS = `\\( -name "$(printf '*\\n*')" -o -name "$(printf '*\\r*')" \\)`;
+/** For `find`: print `<word> <path>` for each, its breaks as `?`. */
+const say = (word: string) => `-exec sh -c 'for f; do printf "${word} %s\\n" "$(printf %s "\${f#./}" | tr "\\n\\r" "??")"; done' sh {} +`;
+
 /**
  * List the folder's files on the machine: `<md5> <size> <path>` per line, `-` for the MD5 of a file too big to copy
- * back; `absent` when the folder isn't there. Dotfiles, node_modules and __pycache__ stay out, and so do names with a
- * line break (they would split the list) and half-downloaded files.
+ * back, `skip <path>` for a file or folder whose name has a line break; then `done`. Or only `absent`, when the folder
+ * isn't there. Dotfiles, node_modules, __pycache__ and half-finished downloads stay out. A file missing from the list
+ * is taken for one the agent deleted, so whatever can't be read (the folder, one in it, one file) fails the script; a
+ * folder it may list but not enter is checked for, as `find` can pass over its files without a word.
  */
 export function scanScript(slug: string): string {
+	const there = (path: string) => `[ -e ${path} ] || [ -L ${path} ]`;
 	return [
-		`cd ${quote(folder(slug))} 2>/dev/null || { echo absent; exit 0; };`,
-		`find . -mindepth 1 \\( -name '.*' -o -name node_modules -o -name __pycache__ -o -name '*.pi-term-part' \\) -prune -o -type f ! -name "$(printf '*\\n*')" -exec sh -c 'for f; do s=$(wc -c < "$f") || continue; if [ "$s" -gt ${MACHINE_FILE_BYTES} ]; then printf -- "- %s %s\\n" "$s" "\${f#./}"; else m=$(md5sum < "$f") && printf "%s %s %s\\n" "\${m%% *}" "$s" "\${f#./}"; fi; done' sh {} +`,
+		`cd ${quote(folder(slug))} 2>/dev/null || { if ${there(PROJECTS_FOLDER)}; then cd ${PROJECTS_FOLDER} || exit 2; if ${there(quote(`./${slug}`))}; then echo "the folder can't be opened"; exit 2; fi; fi; echo absent; exit 0; };`,
+		"export LC_ALL=C;",
+		`find . -mindepth 1 \\( -name '.*' -o ${INSTALLED} \\) -prune -o ${BREAKS} -prune ${say("skip")} -o -type f ! -name '*${PART}' -exec sh -c 'bad=0; for f; do if s=$(wc -c < "$f") && s=$((s)); then if [ "$s" -gt ${MACHINE_FILE_BYTES} ]; then printf -- "- %s %s\\n" "$s" "\${f#./}"; elif m=$(md5sum < "$f"); then printf "%s %s %s\\n" "\${m%% *}" "$s" "\${f#./}"; else bad=1; fi; else bad=1; fi; done; exit $bad' sh {} + -o -type d -exec sh -c 'bad=0; for d; do [ -r "$d" ] && [ -x "$d" ] || { echo "$d: this folder can not be opened"; bad=1; }; done; exit $bad' sh {} + &&`,
+		"echo done",
 	].join("\n");
 }
 
 /**
  * What scans of ~/cloud/projects leave out, before the machine is replaced: `dir <name>` per folder there, `skip <path>`
  * per hidden file or folder, link, special file, name with a line break, or file in no folder; then `done`. node_modules
- * and __pycache__ are left unsaid (they are installed again), and so are half-downloaded files.
+ * and __pycache__ are left unsaid (they are installed again), and so are half-finished downloads.
  */
 export function unsyncedScript(): string {
-	const say = (word: string) => `-exec sh -c 'for f; do printf "${word} %s\\n" "$(printf %s "\${f#./}" | tr "\\n" "?")"; done' sh {} +`;
-	const breaks = `-name "$(printf '*\\n*')"`;
 	return [
 		`[ -e ${PROJECTS_FOLDER} ] || [ -L ${PROJECTS_FOLDER} ] || { echo done; exit 0; };`,
 		`cd ${PROJECTS_FOLDER} || exit 2;`,
-		`find . -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! ${breaks} ${say("dir")} &&`,
-		`find . -mindepth 1 -maxdepth 1 -type f ! -name '.*' ! ${breaks} ${say("skip")} &&`,
-		`find . -mindepth 1 \\( -name node_modules -o -name __pycache__ -o -name '*.pi-term-part' \\) -prune -o \\( -name '.*' -o ${breaks} -o ! -type d ! -type f \\) -prune ${say("skip")} &&`,
+		"export LC_ALL=C;",
+		`find . -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! ${BREAKS} ${say("dir")} &&`,
+		`find . -mindepth 1 -maxdepth 1 -type f ! -name '.*' ! ${BREAKS} ${say("skip")} &&`,
+		`find . -mindepth 1 ${INSTALLED} -prune -o \\( -name '.*' -o ${BREAKS} -o ! -type d ! -type f \\) -prune ${say("skip")} &&`,
 		"echo done",
 	].join("\n");
 }
 
-/** `done`: the whole list came. */
+/** `done`: the whole list came, and nothing else did. */
 export function parseUnsynced(text: string): { readonly done: boolean; readonly folders: string[]; readonly skipped: string[] } {
-	const lines = text.split("\n").filter(Boolean);
+	const lines = text.split("\n");
+	const whole = lines.pop() === "" && lines.pop() === "done" && lines.every((line) => /^(?:dir|skip) [^]/.test(line));
 	const of = (word: string) => lines.filter((line) => line.startsWith(`${word} `)).map((line) => line.slice(word.length + 1));
-	return { done: lines.at(-1) === "done", folders: of("dir"), skipped: of("skip") };
+	return { done: whole, folders: of("dir"), skipped: of("skip") };
 }
 
 export type Scan = {
@@ -71,12 +85,20 @@ export type Scan = {
 	readonly bad: string[];
 };
 
+/** scanScript's list. Throws unless all of it came and every line reads: a file it lost would be deleted in R2. */
 export function parseScan(text: string): Scan {
 	const scan: Scan = { absent: false, files: new Map(), big: [], bad: [] };
-	for (const line of text.split("\n")) {
-		if (line.trim() === "absent") return { ...scan, absent: true };
-		const match = line.match(/^([0-9a-f]{32}|-) (\d+) (.+)$/);
-		if (match === null) continue;
+	if (text === "absent\n") return { ...scan, absent: true };
+	const lines = text.split("\n");
+	if (lines.pop() !== "" || lines.pop() !== "done") throw new Error("the list of its files is incomplete");
+	for (const line of lines) {
+		if (/^skip [^]/.test(line)) {
+			scan.bad.push(line.slice("skip ".length));
+			continue;
+		}
+		// [^], not `.`: a name may hold a character that `.` takes for a line's end.
+		const match = line.match(/^([0-9a-f]{32}|-) (\d+) ([^]+)$/);
+		if (match === null) throw new Error(`the list of its files has a line that can't be read (${JSON.stringify(line.slice(0, 200))})`);
 		const [, md5, , path] = match;
 		if (projectPath(path) === undefined) scan.bad.push(path);
 		else if (md5 === "-") scan.big.push(path);
@@ -217,7 +239,7 @@ export function downloadScript(slug: string, files: readonly { path: string; url
 		`mkdir -p ${quote(folder(slug))} && cd ${quote(folder(slug))} || exit 2;`,
 		...files.map(({ path, url }, n) => {
 			const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".";
-			const part = quote(`./${path}.pi-term-part`);
+			const part = quote(`./${path}${PART}`);
 			return `mkdir -p ${quote(`./${dir}`)} && curl -fsS -g ${quote(url)} -o ${part} && mv -f ${part} ${quote(`./${path}`)} && printf 'got %s\\n' ${n} || printf 'failed %s\\n' ${n};`;
 		}),
 		...deletes.map((path, n) => `rm -f -- ${quote(`./${path}`)} && printf 'rm %s\\n' ${n};`),

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import { projectSectionText } from "../../src/projects/extension.ts";
 import { CONTEXT_CHARS, folderSlug, type Project, PROJECT_COLORS, PROJECT_ICONS, projectPath, Projects, projectView, SECTION_BYTES, validProjectColor, validProjectIcon } from "../../src/projects/projects.ts";
 import { projectsRoute } from "../../src/projects/routes.ts";
 import { baseAfterSyncDown, cloneScript, conflictName, downloadScript, parseScan, parseUnsynced, planSyncDown, planWriteBack, scanScript, unsyncedScript, uploadScript } from "../../src/projects/sync.ts";
+import { isRoot, projectScans, REPORT } from "./project-scans.ts";
 
 const md5 = (c: string) => c.repeat(32);
 const side = (entries: Record<string, string>) => new Map(Object.entries(entries));
@@ -34,15 +36,58 @@ describe("project paths and folder names", () => {
 
 describe("folder sync with the cloud machine", () => {
 	it("reads the machine's scan: files, big files, and names a folder can't hold", () => {
-		const scan = parseScan(`${md5("a")} 12 a.docx\n${md5("b")} 3 scans/p 1.png\n- 120000000 video.mov\n${md5("c")} 1 bad\\name\n`);
+		const scan = parseScan(`${md5("a")} 12 a.docx\n${md5("b")} 3 scans/p 1.png\n- 120000000 video.mov\n${md5("c")} 1 bad\\name\nskip two?lines\ndone\n`);
 		expect(scan.absent).toBe(false);
 		expect([...scan.files]).toEqual([
 			["a.docx", md5("a")],
 			["scans/p 1.png", md5("b")],
 		]);
 		expect(scan.big).toEqual(["video.mov"]);
-		expect(scan.bad).toEqual(["bad\\name"]);
+		expect(scan.bad).toEqual(["bad\\name", "two?lines"]);
 		expect(parseScan("absent\n").absent).toBe(true);
+	});
+
+	it("refuses a scan that is cut short or has a line it can't read", () => {
+		const line = `${md5("a")} 12 a.docx\n`;
+		for (const text of ["", line, `${line}don`, `${line}done`, "done\nabsent\n", `absent\n${line}done\n`, `${line}${md5("b")} 3\ndone\n`, `sh: a.docx: Permission denied\ndone\n`, `${md5("a")}  a.docx\ndone\n`, `done\n${line}`]) {
+			expect(() => parseScan(text), JSON.stringify(text)).toThrow();
+		}
+		expect([...parseScan("done\n").files]).toEqual([]);
+	});
+
+	describe("real folders", () => {
+		const scans = projectScans();
+		const reportMd5 = createHash("md5").update(REPORT).digest("hex");
+
+		it("lists a folder whole", () => {
+			expect(scans.plain).toEqual({ unsynced: { text: "dir taxes\ndone\n", exitCode: 0 }, scan: { text: `${reportMd5} ${REPORT.length} report.txt\ndone\n`, exitCode: 0 } });
+		});
+
+		// Before: exit 0 and no such file, which a write-back takes for one the agent deleted.
+		it.skipIf(isRoot).each(["unreadable", "unlisted folder", "unreached folder", "closed folder"] as const)("fails over what it may not read: %s", (name) => {
+			const { scan } = scans[name];
+			expect(scan.exitCode).not.toBe(0);
+			expect(() => parseScan(scan.text)).toThrow();
+		});
+
+		it("fails when a file can't be hashed", () => {
+			expect(scans["hash failure"].scan.exitCode).not.toBe(0);
+			expect(() => parseScan(scans["hash failure"].scan.text)).toThrow();
+			expect(() => parseScan(scans["hash garbage"].scan.text)).toThrow("can't be read");
+		});
+
+		it("leaves out a half-finished download, but not a folder with such a name", () => {
+			expect(parseScan(scans["part folder"].scan.text)).toMatchObject({ files: new Map([["report.txt", reportMd5]]), bad: ["notes.pi-term-part/summary.txt"] });
+		});
+
+		it("says which names it can't list, and never takes one for another file", () => {
+			const cr = scans["carriage return"];
+			expect(parseScan(cr.scan.text).bad.sort()).toEqual(["dir?", "two?parts.txt"]);
+			expect(parseUnsynced(cr.unsynced.text)).toEqual({ done: true, folders: ["taxes"], skipped: expect.arrayContaining(["taxes/dir?", "taxes/two?parts.txt"]) });
+			expect(parseScan(scans["line break"].scan.text)).toMatchObject({ files: new Map([["report.txt", reportMd5]]), bad: ["report.txt?more"] });
+			expect([...parseScan(scans["line separator"].scan.text).files.keys()].sort()).toEqual(["a\u2028b.txt", "report.txt"]);
+			expect(parseScan(scans["plain file node_modules"].scan.text).bad).toEqual(["node_modules"]);
+		});
 	});
 
 	it("lists what a scan leaves out, before the machine is replaced", () => {
@@ -60,11 +105,11 @@ describe("folder sync with the cloud machine", () => {
 		} finally {
 			rmSync(cloud, { recursive: true, force: true });
 		}
-		expect(parseUnsynced("dir taxes\n").done).toBe(false);
+		for (const text of ["dir taxes\n", "dir taxes\ndone", "find: x: Permission denied\ndone\n"]) expect(parseUnsynced(text).done).toBe(false);
 	});
 
 	it("scans and moves files from ~/cloud, by relative paths, through the URLs given", () => {
-		expect(scanScript("taxes")).toMatch(/^cd 'projects\/taxes' 2>\/dev\/null \|\| \{ echo absent; exit 0; \};/);
+		expect(scanScript("taxes")).toMatch(/^cd 'projects\/taxes' 2>\/dev\/null \|\| \{ .*echo absent; exit 0; \};/);
 		expect(scanScript("taxes")).toContain("-name node_modules -o -name __pycache__");
 		const up = uploadScript("taxes", [{ path: "it's.txt", url: "https://pi/runner/project/t?path=x" }]);
 		expect(up).toContain(`curl -fsS -g -T './it'\\''s.txt' 'https://pi/runner/project/t?path=x' -o /dev/null && printf 'put %s\\n' 0 || printf 'failed %s\\n' 0;`);

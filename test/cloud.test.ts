@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import type { Message as ModelMessage, SystemMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, inject, it } from "vitest";
 import { cloudTaskTiming, cloudTiming, runnerTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { approvalTiming } from "../src/approvals/approvals.ts";
@@ -84,11 +84,11 @@ const text = (message: Message | undefined) => JSON.stringify(message?.content ?
  * connection without answering that call (1-based), as a machine that ran out of memory does.
  */
 /**
- * What a fake machine also does: `answer` gives a command's output (exit 0) before anything else looks at it; `flush`
+ * What a fake machine also does: `answer` gives a command's output (exit 0 unless it says) before anything else looks at it; `flush`
  * answers notes flushes (true: all pushed; a string: the error); `missing`: which of the files a flush asks about the
  * repo lacks ("unchecked": an older runner, which doesn't say).
  */
-type MachineScript = { answer?: (command: string) => string | undefined; flush?: true | string; missing?: string[] | "unchecked" };
+type MachineScript = { answer?: (command: string) => string | { text: string; exitCode: number; skipped?: true } | undefined; flush?: true | string; missing?: string[] | "unchecked" };
 
 async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: string, paused = false, dieOn?: number, holdSaves = false, fails?: (command: string) => boolean, script: MachineScript = {}) {
 	const socket = await openRunnerSocket(stub, hello.runnerId, token);
@@ -133,8 +133,9 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 		const answered = script.answer?.(String(frame.args[0])) ?? (String(frame.args[0]).startsWith("[ -e projects ]") && !fails?.(String(frame.args[0])) ? "done\n" : undefined);
 		if (answered !== undefined) {
 			answers.push(String(frame.args[0]));
-			socket.send(JSON.stringify({ type: "output", id: frame.id, text: answered }));
-			socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { exitCode: 0 } }));
+			const { text, exitCode, skipped } = typeof answered === "string" ? { text: answered, exitCode: 0, skipped: undefined } : answered;
+			socket.send(JSON.stringify({ type: "output", id: frame.id, text, ...(skipped && { skipped: { bytes: 60, newlines: 1, endsWithNewline: true } }) }));
+			socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { exitCode } }));
 			return;
 		}
 		if (fails?.(String(frame.args[0]))) {
@@ -2180,14 +2181,16 @@ async function growWithProjects(name: string, { listed, scans = {}, open = true,
 	return { stub, project, results, submitted, first };
 }
 const MD5 = "a".repeat(32);
+/** test/node/project-scans.ts writes it to the real folder. */
+const REPORT = "the user's report\n";
 
 it.each([
-	["a file over 95 MB", "big", { listed: "dir taxes\ndone\n", scans: { taxes: "- 120000000 video.mov\n" } }, "taxes/video.mov"],
-	["a name a project can't hold", "bad", { listed: "dir taxes\ndone\n", scans: { taxes: `${MD5} 3 bad\\name\n` } }, "taxes/bad"],
-	["a hidden file no scan lists", "hidden", { listed: "dir taxes\nskip taxes/.env\ndone\n", scans: { taxes: "" } }, "taxes/.env"],
-	["a file whose upload failed", "failed", { listed: "dir taxes\ndone\n", scans: { taxes: `${MD5} 3 made.txt\n` } }, "taxes/made.txt"],
-	["a folder of no project", "stray", { listed: "dir stray\ndone\n", scans: { stray: `${MD5} 3 notes.txt\n` } }, "stray/notes.txt"],
-	["a closed project's big file", "closed", { listed: "dir taxes\ndone\n", scans: { taxes: "- 120000000 old.mov\n" }, open: false }, "taxes/old.mov"],
+	["a file over 95 MB", "big", { listed: "dir taxes\ndone\n", scans: { taxes: "- 120000000 video.mov\ndone\n" } }, "taxes/video.mov"],
+	["a name a project can't hold", "bad", { listed: "dir taxes\ndone\n", scans: { taxes: `${MD5} 3 bad\\name\ndone\n` } }, "taxes/bad"],
+	["a hidden file no scan lists", "hidden", { listed: "dir taxes\nskip taxes/.env\ndone\n", scans: { taxes: "done\n" } }, "taxes/.env"],
+	["a file whose upload failed", "failed", { listed: "dir taxes\ndone\n", scans: { taxes: `${MD5} 3 made.txt\ndone\n` } }, "taxes/made.txt"],
+	["a folder of no project", "stray", { listed: "dir stray\ndone\n", scans: { stray: `${MD5} 3 notes.txt\ndone\n` } }, "stray/notes.txt"],
+	["a closed project's big file", "closed", { listed: "dir taxes\ndone\n", scans: { taxes: "- 120000000 old.mov\ndone\n" }, open: false }, "taxes/old.mov"],
 	["a list cut short", "cut", { listed: "dir taxes\n" }, "could not be copied back first"],
 	["a list that failed", "error", { listed: "", exitCode: 3 }, "could not be copied back first"],
 ] as const)("never replaces the machine over %s in ~/cloud/projects", async (_what, name, setup, said) => {
@@ -2200,6 +2203,47 @@ it.each([
 	expect(cpus()).toEqual([2]);
 });
 
+/**
+ * Real folders, listed by the real scripts (test/node/project-scans.ts). The base and R2 both hold report.txt, so a list
+ * that quietly lacks it reads as the agent having deleted it.
+ */
+it.each([
+	["unreadable", "report.txt"],
+	["unlisted folder", "could not be copied back first"],
+	["unreached folder", "sub: this folder can not be opened"],
+	["closed folder", "could not be copied back first"],
+	["hash failure", "md5sum: read error"],
+	["hash garbage", "can't be read"],
+	["part folder", "taxes/notes.pi-term-part/summary.txt"],
+	["carriage return", "taxes/two?parts.txt"],
+	["line break", "taxes/report.txt?more"],
+	["cut", "came incomplete"],
+] as const)("keeps R2's copy and the machine over a real folder: %s", async (name, said) => {
+	if (inject("isRoot") && (name === "unreadable" || name.endsWith("ed folder"))) return; // permissions mean nothing to root
+	const listing = inject("projectScans")[name === "cut" ? "plain" : name];
+	const stub = env.AGENT.get(env.AGENT.idFromName(`cloud-grow-real-${name}`));
+	const { project } = (await (await stub.fetch("https://agent/projects", { method: "POST", body: JSON.stringify({ kind: "folder", name: "Taxes" }) })).json()) as { project: { id: string } };
+	const file = `https://agent/projects/${project.id}/file?path=report.txt`;
+	expect((await stub.fetch(file, { method: "PUT", body: REPORT })).ok).toBe(true);
+	const stored = (await env.FILES!.head(`projects/${project.id}/files/report.txt`))!.etag;
+	await savesCloud(stub, { saved: true });
+	const results = script([bash("make"), cloudMachine("start", "large")]);
+	const submitted = submit(stub, "build it");
+	for (let i = 0; i < 500 && starts.length === 0; i++) await sleep(10);
+	await run(stub, (instance) => instance.projects.setSyncBase(project.id, { stamp: instance.tokens.stamp("cloud"), files: { "report.txt": stored } }));
+	const answer = (command: string) => (command.startsWith("[ -e projects ]") ? listing.unsynced : command.startsWith("cd 'projects/taxes'") ? { ...listing.scan, ...(name === "cut" && { skipped: true as const }) } : undefined);
+	const first = await cloudStarted(stub, false, { script: { answer } });
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(results[1]!.isError).toBe(true);
+	expect(text(results[1])).toContain(said);
+	expect(first.socket.readyState).toBe(WebSocket.OPEN);
+	expect(cpus()).toEqual([2]);
+	// R2 is as it was, with nothing in the trash, and the base still knows the file.
+	expect((await env.FILES!.list({ prefix: `projects/${project.id}/` })).objects.map((object) => object.key)).toEqual([`projects/${project.id}/files/report.txt`]);
+	expect(await (await stub.fetch(file)).text()).toBe(REPORT);
+	expect(await run(stub, (instance) => instance.projects.syncBase(project.id).files)).toEqual({ "report.txt": stored });
+});
+
 it("replaces the machine once every project file is copied back", async () => {
 	// Nothing in the folder but what the machine was given: the file is in R2 with the same content.
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-grow-projects"));
@@ -2207,7 +2251,7 @@ it("replaces the machine once every project file is copied back", async () => {
 	await savesCloud(stub, { saved: true });
 	const results = script([bash("make"), cloudMachine("start", "large")]);
 	const submitted = submit(stub, "build it");
-	const answer = (command: string) => (command.startsWith("[ -e projects ]") ? "dir taxes\ndone\n" : command.startsWith("cd 'projects/taxes'") ? `${MD5} 3 a.txt\n` : undefined);
+	const answer = (command: string) => (command.startsWith("[ -e projects ]") ? "dir taxes\ndone\n" : command.startsWith("cd 'projects/taxes'") ? `${MD5} 3 a.txt\ndone\n` : undefined);
 	for (let i = 0; i < 500 && starts.length === 0; i++) await sleep(10);
 	await run(stub, (instance) => instance.projects.setSyncBase(project.id, { stamp: instance.tokens.stamp("cloud"), files: { "a.txt": MD5 } }));
 	await cloudStarted(stub, false, { script: { answer } });

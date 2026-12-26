@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Context } from "@earendil-works/chord/context";
+import type { ShellOutputInfo } from "@earendil-works/pi-durable/env";
 import { BACKGROUND_CONTEXT, withAbortSignal, withCancel } from "@earendil-works/chord/context";
 import { cleanupSessionResources, getSupportedThinkingLevels, type ImageContent, type Models, type TextContent, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
@@ -10789,11 +10790,17 @@ export class AgentDO extends DurableObject<Env> {
 		});
 	}
 
-	private async projectExec(home: string, script: string, timeout: number): Promise<{ out: string; exitCode: number }> {
+	/** `cut`: the runner left some of the output out. */
+	private async projectExec(home: string, script: string, timeout: number): Promise<{ out: string; exitCode: number; cut: boolean }> {
 		let out = "";
-		const ran = await this.projectShell(home).exec(script, { timeout, onOutput: (text) => (out += text) }, context);
+		let cut = false;
+		const onOutput = (text: string, _context: Context, info: ShellOutputInfo) => {
+			out += text;
+			cut ||= info.skipped !== undefined;
+		};
+		const ran = await this.projectShell(home).exec(script, { timeout, onOutput }, context);
 		if (!ran.ok) throw new Error(ran.error.message);
-		return { out, exitCode: ran.value.exitCode };
+		return { out, exitCode: ran.value.exitCode, cut };
 	}
 
 	/** A one-time URL for one file of a project sync (`/runner/project/<token>`, under the runners' Access bypass). */
@@ -10807,9 +10814,15 @@ export class AgentDO extends DurableObject<Env> {
 		return new Map((await this.projects.files(id)).files.map((file) => [file.path, file.md5]));
 	}
 
+	/** The folder's files on the machine: all of them, or it throws. A file it missed would be deleted in R2 as the agent's doing. */
 	private async scanFolder(slug: string, home: string): Promise<Scan> {
 		const scanned = await this.projectExec(home, scanScript(slug), SCAN_TIMEOUT_S);
-		if (scanned.exitCode !== 0) throw new Error(`listing ~/cloud/projects/${slug} exited with ${scanned.exitCode}`);
+		if (scanned.exitCode !== 0) {
+			// What the shell said of the file it couldn't read, among the files it could.
+			const said = scanned.out.split("\n").find((line) => line.trim() !== "" && !/^(?:[0-9a-f]{32}|-) \d+ |^skip /.test(line));
+			throw new Error(`not every file in ~/cloud/projects/${slug} could be read, so none were synced: ${said?.slice(0, 300) ?? `the listing exited with ${scanned.exitCode}`}`);
+		}
+		if (scanned.cut) throw new Error(`the list of files in ~/cloud/projects/${slug} came incomplete, so none were synced`);
 		return parseScan(scanned.out);
 	}
 
@@ -10825,22 +10838,23 @@ export class AgentDO extends DurableObject<Env> {
 		try {
 			const listed = await this.projectExec(up.home, unsyncedScript(), SCAN_TIMEOUT_S);
 			const { done, folders, skipped } = parseUnsynced(listed.out);
-			if (listed.exitCode !== 0 || !done) throw new Error("listing ~/cloud/projects failed");
-			const only = [...skipped];
+			if (listed.exitCode !== 0 || listed.cut || !done) throw new Error("listing ~/cloud/projects failed");
+			const only = new Set(skipped);
 			for (const slug of folders) {
 				const project = this.projects.list().find((each) => each.kind === "folder" && each.slug === slug);
 				if (project !== undefined) await this.projectWriteBack(project, "stop");
 				// Looked at again rather than trusted: only a file as the base has it is in R2 (or came from there).
 				await this.projectTurn(async () => {
 					const scan = await this.scanFolder(slug, up.home);
+					if (scan.absent) throw new Error(`~/cloud/projects/${slug} went away while it was listed`);
 					const base = project === undefined ? undefined : this.projects.syncBase(project.id);
 					const files = base?.stamp === up.stamp ? base.files : {};
 					const unsynced = [...scan.files].filter(([path, md5]) => files[path] !== md5).map(([path]) => path);
-					only.push(...[...scan.big, ...scan.bad, ...unsynced].map((path) => `${slug}/${path}`));
+					for (const path of [...scan.big, ...scan.bad, ...unsynced]) only.add(`${slug}/${path}`);
 				});
 			}
-			if (only.length === 0) return undefined;
-			return `files in ~/cloud/projects are only on this machine and would be lost (over 95 MB, hidden, oddly named, or not copied back): ${only.slice(0, 10).join(", ")}${only.length > 10 ? `, and ${only.length - 10} more` : ""}. Those that matter can be moved elsewhere under ~/cloud, which is saved, and the rest deleted; then ask again`;
+			if (only.size === 0) return undefined;
+			return `files in ~/cloud/projects are only on this machine and would be lost (over 95 MB, hidden, oddly named, or not copied back): ${[...only].slice(0, 10).join(", ")}${only.size > 10 ? `, and ${only.size - 10} more` : ""}. Those that matter can be moved elsewhere under ~/cloud, which is saved, and the rest deleted; then ask again`;
 		} catch (error) {
 			return `the files in ~/cloud/projects could not be copied back first (${error instanceof Error ? error.message : String(error)})`;
 		}
