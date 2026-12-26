@@ -19,6 +19,7 @@ let starts: { token: string; home: string }[];
 /** Set to make the fake cloud machine's starts throw, as a Box that could not start its container does. */
 let startError: string | undefined;
 /** Set to hold the fake cloud machine's starts (and any error they throw) until it settles: a start that reports late. */
+let touches: number;
 let startHeld: Promise<void>;
 /** Set to give the agent a workspace repo (a fake one), so the cloud machine's workspace syncs and a hand-off can reach the Mac. */
 let withNotes: boolean;
@@ -28,6 +29,7 @@ let approvalsWanted: boolean | undefined;
 beforeEach(() => {
 	starts = [];
 	startError = undefined;
+	touches = 0;
 	startHeld = Promise.resolve();
 	withNotes = false;
 	approvalsWanted = undefined;
@@ -48,7 +50,7 @@ beforeEach(() => {
 					await startHeld;
 					if (startError !== undefined) throw new Error(startError);
 				},
-				touch: async () => {},
+				touch: async () => void touches++,
 			},
 			...(approvalsWanted === false && { approvals: false }),
 			...(withNotes && { notes: { credentials: async () => ({ remote: "https://artifacts.example/git/pi-term/notes.git", token: "t", expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) } }),
@@ -1078,12 +1080,31 @@ function lateStartError(stub: DurableObjectStub) {
 	startHeld = new Promise<void>((resolve) => (release = resolve));
 	startError = "the start call timed out";
 	return async () => {
-		await cloudStarted(stub);
+		const cloud = await cloudStarted(stub);
 		for (let i = 0; i < 200 && !(await run(stub, (instance) => instance.cloudReady())); i++) await sleep(10);
 		expect(await run(stub, (instance) => instance.cloudReady())).toBe(true);
 		release();
+		return cloud;
 	};
 }
+
+it("a restored start with a lost answer touches the machine and keeps the chat there when the Mac returns", async () => {
+	withNotes = true;
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-start-lost-answer"));
+	const ready = lateStartError(stub);
+	scriptBash(1);
+	const submitted = submit(stub, "work");
+	const cloud = await ready();
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(cloud.calls).toHaveLength(1);
+	expect(touches).toBeGreaterThan(0);
+	const mac = await runner(stub, MAC);
+	const results = scriptBash(1);
+	expect((await wait(stub, await submit(stub, "carry on"))).status).toBe("done");
+	expect(text(results[0])).toContain("on cloud");
+	expect(mac.calls).toHaveLength(0);
+	expect(starts).toHaveLength(1);
+});
 
 it("a start that errors after its machine is ready doesn't mark it: the run's next call uses it", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-start-late-error"));
