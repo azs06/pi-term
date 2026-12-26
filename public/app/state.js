@@ -2060,6 +2060,7 @@ const FIELD_WORDS = {
 	runsPerDay: "its limits",
 	noRunLimit: "its limits",
 	whenMacSleeps: "what it does when the Mac sleeps",
+	sandboxSize: "its sandbox size",
 	shareUserMd: "sharing your preferences",
 	briefFromMain: "Main's brief",
 	triggers: "what wakes it",
@@ -3438,6 +3439,11 @@ function limitText(field, value) {
 	return value === null ? "No run limit" : `${value} run${value === 1 ? "" : "s"} a day`;
 }
 
+/** A size of the cloud machine, as Settings → Sandbox and an agent's page name it. @param {string} id */
+export function sandboxSizeLabel(id) {
+	return { tiny: "Tiny", standard: "Standard", large: "Large" }[id] ?? id;
+}
+
 /** One setting of an agent in the words its card uses (Proposal.dc.html). */
 function settingText(field, value, choices) {
 	switch (field) {
@@ -3452,6 +3458,8 @@ function settingText(field, value, choices) {
 			return limitText(field, value);
 		case "whenMacSleeps":
 			return value === "wait" ? "Waits for the Mac" : "Uses the paid model";
+		case "sandboxSize":
+			return value ? sandboxSizeLabel(value) : "The one in Settings";
 		case "shareUserMd":
 			return value === false ? "Doesn't share your USER.md" : "Shares your USER.md";
 		default:
@@ -3459,7 +3467,7 @@ function settingText(field, value, choices) {
 	}
 }
 
-const SETTING_LABELS = { purpose: "What it's for", model: "Model", extensions: "Tools", connectors: "Connectors", dailyUsd: "A day, at most", runsPerDay: "Runs a day", whenMacSleeps: "When the Mac sleeps", shareUserMd: "Preferences" };
+const SETTING_LABELS = { purpose: "What it's for", model: "Model", extensions: "Tools", connectors: "Connectors", dailyUsd: "A day, at most", runsPerDay: "Runs a day", whenMacSleeps: "When the Mac sleeps", sandboxSize: "Sandbox size", shareUserMd: "Preferences" };
 
 /**
  * The rows of Main's proposal of a new agent (an `approvals` card of kind "agent" with `agent`, docs/threads.md §18.2),
@@ -3478,6 +3486,7 @@ export function agentProposalRows(agent, choices = []) {
 		{ label: "Runs", text: scheduleWords(agent.schedule ?? null, agent.gate ?? null) },
 		chips.length === 0 ? { label: "Tools", text: "None" } : { label: "Tools", chips },
 		{ label: "Limits", text: agent.whenMacSleeps === "wait" ? `${limits} · waits for the Mac` : limits },
+		...(agent.sandboxSize ? [{ label: "Sandbox size", text: sandboxSizeLabel(agent.sandboxSize) }] : []),
 		{ label: "Preferences", text: settingText("shareUserMd", agent.shareUserMd, choices) },
 	];
 }
@@ -3711,7 +3720,7 @@ export function agentTextConflict(error) {
  * so each mistake shows by its field, and turned into POST /agents's (or PATCH's) body. A ticked "No limit" sends null;
  * the dollar field takes "$0.50" or "0.5". When it runs is `schedule` (null: only when messaged) and `gate` (the watch).
  * @param {{ name: string, avatar: string, color: string, face?: string, purpose: string, model: string, extensions: string[], connectors?: string[],
- *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
+ *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, sandboxSize?: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
  *   noRunLimit: boolean, runs?: string, everyCount?: string, everyUnit?: string, dailyAt?: string, days?: number[], watch?: string, watchPlugin?: any }} form
  * `briefFromMain` is the New agent form's only ("Main writes it a short brief"): settings' fields have none, so a save
  * never sends it. `brief` (none for one of pi-term's scouts) and `notes` (an agent's edit only) are sent as typed,
@@ -3778,6 +3787,7 @@ export function agentPayload(form) {
 			skillMode: form.skillMode === "selected" || form.skillMode === "none" ? form.skillMode : "shared",
 			...(form.skillMode === "selected" ? { skills: [...new Set(form.skills ?? [])] } : {}),
 			whenMacSleeps: form.whenMacSleeps === "wait" ? "wait" : "fallback",
+			sandboxSize: form.sandboxSize || null,
 			dailyUsd,
 			runsPerDay,
 			schedule,
@@ -3813,6 +3823,7 @@ export function agentErrorField(message) {
 	if (/runsPerDay/.test(text)) return "runsPerDay";
 	if (/extension|\btools?\b|isn't set up|connector/i.test(text)) return "extensions";
 	if (/skill/i.test(text)) return "skillMode";
+	if (/sandboxSize/.test(text)) return "sandboxSize";
 	if (/whenMacSleeps/.test(text)) return "whenMacSleeps";
 	return "form";
 }
@@ -3844,6 +3855,7 @@ export function agentFormFields(record) {
 		// A new agent's form only, unticked: Main is asked for a brief only when the user ticks it.
 		...(record === undefined ? { briefFromMain: false } : {}),
 		whenMacSleeps: record?.whenMacSleeps === "wait" ? "wait" : "fallback",
+		sandboxSize: record?.sandboxSize ?? "",
 		// A stored limit as it is ($0.125 stays so: rounded, a save would raise it); to the cent when it has no more.
 		dailyUsd: record?.dailyUsd === null || record?.dailyUsd === undefined ? (record ? "" : AGENT_LIMITS.dailyUsd.toFixed(2)) : usdField(record.dailyUsd),
 		noDailyLimit: record !== undefined && record?.dailyUsd === null,
@@ -3882,6 +3894,8 @@ export function agentChanges(record, body, started) {
 		pickerModels: (a, b) => Array.isArray(a) === Array.isArray(b) && new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
 		thinkingLevel: (a, b) => (a === "off" ? null : (a ?? null)) === (b === "off" ? null : (b ?? null)),
 		extensions: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
+		// None on the record, null in the body: the size in Settings.
+		sandboxSize: (a, b) => (a ?? null) === (b ?? null),
 		// None given is stored as none (undefined) and typed as [].
 		connectors: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
 		skills: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),

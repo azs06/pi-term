@@ -120,6 +120,10 @@ describe("creating and editing agents", () => {
 		expect(after.tools).not.toContain("read");
 		expect(await inside(stub, (instance) => instance.conversations.row(conversationId).title)).toBe("Idea scout");
 		await call(stub, `/agents/${id}`, "PATCH", { tools: null });
+		expect((await call(stub, `/agents/${id}`, "PATCH", { sandboxSize: "large" })).body.sandboxSize).toBe("large");
+		// Kept by an edit of something else, and gone with null.
+		expect((await call(stub, `/agents/${id}`, "PATCH", { dailyUsd: 2 })).body.sandboxSize).toBe("large");
+		expect((await call(stub, `/agents/${id}`, "PATCH", { sandboxSize: null })).body.sandboxSize).toBeUndefined();
 		expect((await selected(stub, conversationId)).tools).toBeUndefined();
 
 		expect((await call(stub, `/conversations/${conversationId}`, "PATCH", { title: "Sneaky" })).status).toBe(400);
@@ -207,6 +211,7 @@ describe("creating and editing agents", () => {
 		await refused({ ...scout, avatar: "ABC" }, /avatar/);
 		await refused({ ...scout, thinkingLevel: "loud" }, /thinking level/);
 		await refused({ ...scout, whenMacSleeps: "sleep" }, /whenMacSleeps/);
+		await refused({ ...scout, sandboxSize: "huge" }, /sandboxSize must be tiny, standard or large/);
 		await refused({ ...scout, schedule: { every: "2h" } }, /schedule/);
 		await refused({ ...scout, briefFromMain: "yes" }, /briefFromMain/);
 		const missing = await inside(stub, (instance) => AGENT_EXTENSIONS.filter((name) => !instance.agentOffer.extensions.has(name)));

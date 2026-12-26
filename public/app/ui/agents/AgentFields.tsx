@@ -28,6 +28,7 @@ import {
 	THINKING_LEVEL_LABELS,
 	thinkingLevelOptions,
 	thinkingLevelSummary,
+	sandboxSizeLabel,
 } from "../../state.js";
 import { notesMarkdown } from "../../lib/markdown.ts";
 import { useNow } from "../../lib/time.ts";
@@ -35,7 +36,8 @@ import { toast } from "../../lib/toast.ts";
 import { useConv } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
 import { goTo } from "../../store/route.ts";
-import { connectorsQuery, type SkillSummaryItem } from "../settings/types.ts";
+import { hourlyWords } from "../settings/Sandbox.tsx";
+import { connectorsQuery, sandboxQuery, type SkillSummaryItem } from "../settings/types.ts";
 import { Icon } from "../common/Icon.tsx";
 import { AgentNotesUpkeep, TidyingField } from "./AgentNotes.tsx";
 import { AgentTriggers } from "./AgentTriggers.tsx";
@@ -64,7 +66,7 @@ function TextInput({ sheet, field, invalid = false, ...attributes }: { sheet: Sh
 	);
 }
 
-function Select({ sheet, field, options, invalid = false, ...attributes }: { sheet: Sheet; field: "model" | "everyUnit" | "whenMacSleeps"; options: [string, string, string?][]; invalid?: boolean; disabled?: boolean; "aria-label"?: string; "aria-labelledby"?: string; "aria-describedby"?: string; "aria-invalid"?: boolean }) {
+function Select({ sheet, field, options, invalid = false, ...attributes }: { sheet: Sheet; field: "model" | "everyUnit" | "whenMacSleeps" | "sandboxSize"; options: [string, string, string?][]; invalid?: boolean; disabled?: boolean; "aria-label"?: string; "aria-labelledby"?: string; "aria-describedby"?: string; "aria-invalid"?: boolean }) {
 	return (
 		<select
 			data-field={field}
@@ -964,6 +966,24 @@ function ModelSection({ sheet }: { sheet: Sheet }) {
 	);
 }
 
+/** The cloud machine's size for this agent, each with its price; for one with a shell, where there is a machine and a choice. */
+function SandboxSection({ sheet }: { sheet: Sheet }) {
+	const { fields, errors } = sheet;
+	const works = fields.extensions.includes("coding-tools");
+	const { data } = useQuery(sandboxQuery(works));
+	if (!works || !data?.configured || (data.sizes.length < 2 && !fields.sandboxSize)) return null;
+	const options = data.sizes.map(({ id, hourly }): [string, string] => [id, `${sandboxSizeLabel(id)}, ${hourlyWords(hourly)}`]);
+	// Set while another provider offered it.
+	if (fields.sandboxSize && !options.some(([id]) => id === fields.sandboxSize)) options.push([fields.sandboxSize, sandboxSizeLabel(fields.sandboxSize)]);
+	return (
+		<Section id="agent-sec-sandbox" title="Sandbox">
+			<Field label="Size" error={errors.sandboxSize} hint="What its work starts the cloud machine at. Every chat shares that machine: one already running bigger stays, and a smaller one is replaced once no other chat uses it. With a size set, the agent can't pick another.">
+				<Select sheet={sheet} field="sandboxSize" invalid={Boolean(errors.sandboxSize)} options={[["", `The one in Settings (${sandboxSizeLabel(data.size)}), or what a task needs`], ...options]} />
+			</Field>
+		</Section>
+	);
+}
+
 function LimitsSection({ sheet }: { sheet: Sheet }) {
 	return (
 		<Section title="Daily limits">
@@ -990,6 +1010,7 @@ function Sections({ sheet }: { sheet: Sheet }) {
 				</div>
 				<div className="agent-config-col">
 					<ModelSection sheet={sheet} />
+					<SandboxSection sheet={sheet} />
 					<LimitsSection sheet={sheet} />
 				</div>
 			</div>

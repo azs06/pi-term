@@ -1991,3 +1991,71 @@ it("never restarts it for a larger size when its work can't be saved, or another
 	expect(text(results.at(-1))).toContain("another chat is using it");
 	expect(cpus()).toEqual([2]);
 });
+
+const setSize = async (stub: DurableObjectStub, conversationId: number, sandboxSize: string | null) => {
+	const id = await run(stub, (instance) => instance.conversations.agentOf(conversationId) as string);
+	expect((await stub.fetch(`https://agent/agents/${id}`, { method: "PATCH", body: JSON.stringify({ sandboxSize }) })).status).toBe(200);
+};
+
+it("an agent's work starts the machine at the size the user set for it, and it can't pick another", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-size-agent"));
+	const builder = await newAgent(stub);
+	await setSize(stub, builder, "tiny");
+	const results = script([bash("make"), cloudMachine("start", "large")]);
+	const theirs = submitTo(stub, builder, "tidy up");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await theirs)).status).toBe("done");
+	expect(text(results[1])).toContain("The user set this agent's machine to tiny, so large was not used");
+	expect(cpus()).toEqual([1]);
+	// The main chat's start is still the size in Settings.
+	cloud.socket.close(1001, "stopped");
+	await waitForRunnerGone(stub, CLOUD.hostname);
+	scriptBash(1);
+	const mine = submit(stub, "list files");
+	await cloudStarted(stub, false, { nth: 2 });
+	expect((await wait(stub, await mine)).status).toBe("done");
+	expect(cpus()).toEqual([1, 2]);
+});
+
+it("an agent set to a larger size has the smaller machine replaced before its first tool, or uses it as it is", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-size-agent-grow"));
+	const builder = await newAgent(stub);
+	await setSize(stub, builder, "large");
+	scriptBash(1);
+	const mine = submit(stub, "list files");
+	const first = await cloudStarted(stub);
+	expect((await wait(stub, await mine)).status).toBe("done");
+	// Its work can't be saved: the agent works on what there is, and hears why.
+	await savesCloud(stub, { saved: false, error: "R2 is down" });
+	let results = scriptBash(1);
+	expect((await wait(stub, await submitTo(stub, builder, "build"))).status).toBe("done");
+	expect(text(results[0])).toContain("could not be saved first (R2 is down)");
+	expect(first.calls).toHaveLength(2);
+	expect(cpus()).toEqual([2]);
+
+	await savesCloud(stub, { saved: true });
+	results = scriptBash(1);
+	const theirs = submitTo(stub, builder, "build");
+	const second = await cloudStarted(stub, false, { nth: 2 });
+	expect((await wait(stub, await theirs)).status).toBe("done");
+	expect(text(results[0])).toContain("The user set this agent's machine to large. The cloud machine was restarted");
+	expect([first.calls.length, second.calls.length]).toEqual([2, 1]);
+	expect(cpus()).toEqual([2, 4]);
+});
+
+it("an agent's size that fails to start is its run's one start", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-size-agent-fails"));
+	const builder = await newAgent(stub);
+	await setSize(stub, builder, "large");
+	await savesCloud(stub, { saved: true });
+	scriptBash(1);
+	const mine = submit(stub, "list files");
+	await cloudStarted(stub);
+	expect((await wait(stub, await mine)).status).toBe("done");
+	startError = "no capacity for that size";
+	const results = scriptBash(1);
+	expect((await wait(stub, await submitTo(stub, builder, "build"))).status).toBe("done");
+	expect(results[0]!.isError).toBe(true);
+	expect(text(results[0])).toContain("no capacity for that size");
+	expect(cpus()).toEqual([2, 4]);
+});

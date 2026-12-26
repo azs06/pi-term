@@ -544,6 +544,7 @@ CREATE TABLE IF NOT EXISTS pt_agents (
 	picker_models TEXT,                 -- JSON list of "provider/id" its picker offers, or NULL for the list in Settings (§18.3)
 	thinking_level TEXT,
 	when_mac_sleeps TEXT NOT NULL DEFAULT 'fallback',  -- 'fallback' | 'wait' (§18.15, 4)
+	sandbox_size TEXT,  -- 'tiny' | 'standard' | 'large'; NULL: the size in Settings (cloud-machine.md, Sizes)
 	share_user_md INTEGER NOT NULL DEFAULT 1,           -- "Share my USER.md" (§18.15, 3)
 	extensions TEXT NOT NULL,           -- JSON: extension names chosen from AGENT_EXTENSIONS
 	tools TEXT,                         -- JSON allowlist inside them, or NULL for all

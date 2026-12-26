@@ -190,6 +190,7 @@ const Parameters = Type.Object({
 	dailyUsd: Limit("propose_agent, propose_edit: dollars a day it may spend on its own (default 0.50); null for no limit"),
 	runsPerDay: Limit("propose_agent, propose_edit: runs a day it may start without the user: your messages to it count, the user's don't (default 24, at least 1); null for no limit"),
 	whenMacSleeps: Type.Optional(Type.Union([Type.Literal("fallback"), Type.Literal("wait")], { description: "propose_agent, propose_edit: with a model relayed through the Mac, use the paid model (fallback) or wait for the Mac" })),
+	sandboxSize: Type.Optional(Type.Union([Type.Literal("tiny"), Type.Literal("standard"), Type.Literal("large"), Type.Null()], { description: "propose_agent, propose_edit: the size its work starts the cloud machine at, only when the user asks for one; null for the size in Settings" })),
 	shareUserMd: Type.Optional(Type.Boolean({ description: "propose_agent, propose_edit: whether it sees the user's USER.md (default true)" })),
 	skillMode: Type.Optional(Type.Union([Type.Literal("shared"), Type.Literal("selected"), Type.Literal("none")], { description: "propose_agent, propose_edit: which skills it sees: shared (all shared skills, never for scouts), selected (only the slugs in skills), or none" })),
 	skills: Type.Optional(Type.Array(Type.String(), { description: "propose_agent, propose_edit: skill slugs when skillMode is selected" })),
@@ -241,6 +242,7 @@ function inputOf(args: Args): AgentInput {
 		dailyUsd: args.dailyUsd,
 		runsPerDay: args.runsPerDay,
 		whenMacSleeps: args.whenMacSleeps,
+		sandboxSize: args.sandboxSize,
 		shareUserMd: args.shareUserMd,
 		skillMode: args.skillMode,
 		skills: args.skills,
@@ -356,8 +358,8 @@ function agentsDescription(integrations: boolean): string {
 		"list: each agent with its state and day, and proposals waiting for the user. read {agentId, around?, limit?}: its chat, a page at a time, oldest first.",
 		`message {agentId, text, defer?}: send it a request; it answers in its own chat, under its limits. While it is paused or over its limit it is refused and nothing reaches it, unless defer is true: then it is kept for up to 24 hours and delivered once it can take it. Sent is not answered: list shows your messages that aren't completed. To have its answer come in here, after your turn, ask for it back in text.${integrations ? " message {integration, text}: the same, to PiTerm's agent for that integration." : ""} pause / resume {agentId}: stop or restart the runs it starts on its own; the user can still chat with it.`,
 		`set_brief {agentId, brief}: replace its brief, what it needs from your memory for its purpose (decisions, preferences, what was tried or ruled out) and nothing else, under ${AGENT_BRIEF_CHARS.toLocaleString("en-US")} characters; it sees it at its next turn and can ask your memory more with ask_main.`,
-		"propose_agent {name, purpose, extensions, brief, model?, avatar?, connectors?, dailyUsd?, runsPerDay?, whenMacSleeps?, shareUserMd?, schedule?}: when a recurring or separate job would fit an agent better than this chat. Nothing is made: the user approves, edits or denies it on a card. With a schedule it checks on its own (prefer a watch_url or watch_github for \"tell me when\" requests: a check runs only when that changed); without one it works only when the user or you message it.",
-		"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac, not sharing USER.md or removing its schedule (schedule null) applies at once; anything else (a model, purpose, more tools, a higher limit, a new or changed schedule) goes to the user's card.",
+		"propose_agent {name, purpose, extensions, brief, model?, avatar?, connectors?, dailyUsd?, runsPerDay?, whenMacSleeps?, sandboxSize?, shareUserMd?, schedule?}: when a recurring or separate job would fit an agent better than this chat. Nothing is made: the user approves, edits or denies it on a card. With a schedule it checks on its own (prefer a watch_url or watch_github for \"tell me when\" requests: a check runs only when that changed); without one it works only when the user or you message it.",
+		"propose_edit {agentId, and only the settings to change}: removing tools or connectors, lowering a limit, waiting for the Mac, a smaller sandboxSize, not sharing USER.md or removing its schedule (schedule null) applies at once; anything else (a model, purpose, more tools, a higher limit, a new or changed schedule) goes to the user's card.",
 		"Only the user can delete an agent.",
 	].join("\n");
 }

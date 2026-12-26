@@ -6,7 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
-import { dollars } from "../../state.js";
+import { dollars, sandboxSizeLabel } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { PLUS_ICON } from "../common/icons.ts";
@@ -32,17 +32,16 @@ export function movingWords(sandbox: Sandbox): string | undefined {
 	return `The cloud machine is still running on ${label(sandbox.running)}. Its next start is on ${label(sandbox.chosen)}.`;
 }
 
-const SIZE_WORDS: Record<string, { label: string; about: string }> = {
-	tiny: { label: "Tiny", about: "Light work: notes, small scripts" },
-	standard: { label: "Standard", about: "Most work" },
-	large: { label: "Large", about: "Big builds and test suites" },
+const SIZE_WORDS: Record<string, string> = {
+	tiny: "Light work: notes, small scripts",
+	standard: "Most work",
+	large: "Big builds and test suites",
 };
-const sizeLabel = (id: string) => SIZE_WORDS[id]?.label ?? id;
 
 /** What to say while the machine is up at another size than its next start gets. */
 export function resizingWords({ size, runningSize }: Pick<Sandbox, "size" | "runningSize">): string | undefined {
 	if (runningSize === null || runningSize === size) return undefined;
-	return `The one running now is ${sizeLabel(runningSize)}. It stops once nothing uses it, and the next start is ${sizeLabel(size)}.`;
+	return `The one running now is ${sandboxSizeLabel(runningSize)}. It stops once nothing uses it, and the next start is ${sandboxSizeLabel(size)}.`;
 }
 
 /** A setup command with what has been typed so far: `{app}` is the field of that name. */
@@ -108,7 +107,7 @@ export function SandboxSection({ open }: { open: boolean }) {
 					Size
 				</h2>
 				<p className="sheet-note">
-					What each start gets. The agent can pick another for one task: Tiny for a light one, Large for a heavy one. You pay only while it is on: it stops 5 minutes after its last use, and after its longest run whatever happens.
+					What each start gets. The agent can pick another for one task: Tiny for a light one, Large for a heavy one. To fix an agent's size, set it on its page. You pay only while it is on: it stops 5 minutes after its last use, and after its longest run whatever happens.
 					{resizing !== undefined && ` ${resizing}`}
 				</p>
 				<ul id="sandbox-sizes" className="connectors-list settings-card">
@@ -124,7 +123,7 @@ export function SandboxSection({ open }: { open: boolean }) {
 
 function SizeRow({ size: { id, size, hourly, mostUsd }, sandbox, failed }: { size: SandboxSize; sandbox: Sandbox; failed: (text: string | undefined) => void }) {
 	const [busy, setBusy] = useState(false);
-	const label = sizeLabel(id);
+	const label = sandboxSizeLabel(id);
 	const use = async () => {
 		setBusy(true);
 		failed(undefined);
@@ -145,7 +144,7 @@ function SizeRow({ size: { id, size, hourly, mostUsd }, sandbox, failed }: { siz
 					<span>{label}</span>
 					<small>{`${hourlyWords(hourly)}, up to about ${dollars(mostUsd)} a start`.replace(/^a/, "A")}</small>
 					<small>{size}</small>
-					<small>{SIZE_WORDS[id]?.about}</small>
+					<small>{SIZE_WORDS[id]}</small>
 				</span>
 				{sandbox.size === id ? (
 					<span className="setting-value">In use</span>

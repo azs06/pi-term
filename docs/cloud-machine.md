@@ -61,6 +61,7 @@ Settings → Sandbox → Size picks what each start gets. Standard is the defaul
 
 - **All chats share one machine,** so its size is the machine's, not a chat's. A new pick is the next start's; a machine nobody uses stops at once for it (the usual stop: its work saved first), and one in use goes on until it is idle.
 - **For one task.** The agent's `cloud_machine` `start` takes a `size`, for that start alone: tiny before a light task's first tool, large for a heavy one. It never changes your pick, and asks nothing. A machine that is up is never made smaller. For a larger size it is replaced (`growCloud` in `src/agent-do.ts`): only with no other chat's run on it and no command running, and once the workspace is pushed and `~/cloud` saved; if any of that fails, nothing changes. Processes on it end.
+- **For one agent.** An agent with a shell has a Size on its page (`sandboxSize`): its work, its helpers' included, starts the machine at that size, and it can't pick another. Coming to a smaller machine that is up, it has it replaced under the same rules, or uses it as it is; it never shrinks a bigger one. You can also ask Main: a smaller size applies at once, a bigger one asks you on a card.
 - **After a crash** it restarts no smaller than it was.
 - **E2B has one size,** set when its template is built.
 - To change them, edit `size` and `otherSizes` in `src/cloud/providers.ts` and `fly.ts`.

@@ -1700,7 +1700,7 @@ export class AgentDO extends DurableObject<Env> {
 				(conversationId, machine, force, taskId, context) => this.useMachine(conversationId, machine, force, taskId, context).finally(() => this.clients.broadcastMachines()),
 				() => void this.saveCloud("delta").catch((error: unknown) => console.warn(`~/cloud delta not saved: ${String(error)}`)),
 				() => this.cloudUnavailable(),
-				this.cloud === undefined ? undefined : (conversationId, action, size, taskId, context) => (action === "start" ? this.wakeCloud(conversationId, taskId, context, size) : this.cloudStatus(conversationId)),
+				this.cloud === undefined ? undefined : (conversationId, action, size, taskId, context) => (action === "start" ? this.wakeCloudAt(conversationId, taskId, context, size) : this.cloudStatus(conversationId)),
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
 			const githubTools =
@@ -3181,7 +3181,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The user's dedicated agents (docs/threads.md §18.2): `GET /agents` lists them, `GET /agents/<id>` reads one,
-	 * `POST /agents {name, avatar?, color?, face?, purpose, model, pickerModels?, thinkingLevel?, imageGen?, whenMacSleeps?, shareUserMd?, extensions, tools?,
+	 * `POST /agents {name, avatar?, color?, face?, purpose, model, pickerModels?, thinkingLevel?, imageGen?, whenMacSleeps?, sandboxSize?, shareUserMd?, extensions, tools?,
 	 * connectors?, dailyUsd?, runsPerDay?, briefFromMain?, brief?, requestId?}` makes one, `PATCH /agents/<id>` edits one
 	 * (any of those fields but `briefFromMain`, and `notes`/`notesBefore`, `brief`/`briefBefore` and `paused`; a limit of
 	 * null is none; a brief is stored as the user's, dated, as `set_brief` stores Main's), `POST /agents/<id>/brief
@@ -4077,6 +4077,7 @@ export class AgentDO extends DurableObject<Env> {
 			connectors: record.connectors,
 			pickerModels: record.pickerModels,
 			thinkingLevel: record.thinkingLevel,
+			sandboxSize: record.sandboxSize,
 			pausedReason: record.pausedReason,
 		});
 	}
@@ -5254,6 +5255,7 @@ export class AgentDO extends DurableObject<Env> {
 						connectors: current.connectors,
 						pickerModels: current.pickerModels,
 						thinkingLevel: modelGone ? undefined : current.thinkingLevel,
+						sandboxSize: current.sandboxSize,
 						...(modelGone ? { model: this.defaultModel, status: "paused" as const, pausedReason: "failures" as const } : { pausedReason: current.pausedReason }),
 					});
 				}
@@ -6348,7 +6350,11 @@ export class AgentDO extends DurableObject<Env> {
 		// Marked unavailable, a chat whose work is there stays pinned to it unstarted: its tools fail, saying why and the
 		// ways out (cloudOffline), rather than run on another machine's checkout at the same path.
 		if (useCloud && this.cloudUnavailable() === undefined) {
-			const started = await this.startCloud(signal);
+			const own = this.agentSize(conversationId);
+			if (own !== undefined) await this.fitCloud(conversationId, own, signal);
+			// Marked by a failed start at its size just now: that was the run's one start.
+			const mark = this.cloudUnavailable();
+			const started: CloudStart = mark === undefined ? await this.atSize(own ?? this.askedSize, () => this.startCloud(signal)) : { up: false, reason: mark.reason, stamp: this.tokens.stamp(CLOUD_RUNNER) };
 			const up = started.up && this.link(CLOUD_RUNNER)?.alive === true;
 			// One start a run: one that failed is not tried again, and the machine is marked unavailable (its notice says
 			// why, and where the task goes now).
@@ -8408,12 +8414,39 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Do `work`, whose start of the cloud machine, if it makes one, is at this size. One already under way keeps its own. */
 	private async atSize<T>(size: SizeId | undefined, work: () => Promise<T>): Promise<T> {
+		const outer = this.askedSize;
 		this.askedSize = size;
 		try {
 			return await work();
 		} finally {
-			this.askedSize = undefined;
+			this.askedSize = outer;
 		}
+	}
+
+	/** The size the user set for the agent whose chat this is, or whose helper: its work uses that one alone. */
+	private agentSize(conversationId: ConversationId): SizeId | undefined {
+		const owner = this.machineOwner(conversationId);
+		const id = owner === undefined ? undefined : this.conversations.agentOf(owner);
+		return id === undefined ? undefined : this.agents.live(id)?.sandboxSize;
+	}
+
+	/** cloud_machine start: at the size the user set for the agent, if they did, whatever it asks for. */
+	private async wakeCloudAt(conversationId: ConversationId, taskId: string, ctx: Context, size?: SizeId): Promise<{ text: string; isError?: boolean }> {
+		const own = this.agentSize(conversationId);
+		const answer = await this.wakeCloud(conversationId, taskId, ctx, own ?? size);
+		if (own === undefined || size === undefined || size === own) return answer;
+		return { ...answer, text: `${answer.text} The user set this agent's machine to ${own}, so ${size} was not used: only they change that.` };
+	}
+
+	/**
+	 * An agent with a size of its own comes to a machine that is up and smaller: replaced if that costs nobody anything
+	 * (growCloud), else used as it is. The agent hears either.
+	 */
+	private async fitCloud(conversationId: ConversationId, size: SizeId, signal: AbortSignal | undefined): Promise<void> {
+		if (!this.link(CLOUD_RUNNER)?.alive) return;
+		const [now, wanted] = [this.cloudSize(), sizeAt(PROVIDERS[this.sandbox.chosen], size)];
+		if (wanted === now || largerSize(wanted, now) === now) return;
+		this.noticeFor(conversationId, `The user set this agent's machine to ${size}. ${(await this.growCloud(conversationId, wanted, signal)).text}`);
 	}
 
 	/** The size the cloud machine is up at, or last was. */
@@ -8435,6 +8468,8 @@ export class AgentDO extends DurableObject<Env> {
 		const stays = (why: string) => ({ text: `The cloud machine was not restarted at the ${size} size: ${why}. Nothing changed: it is up (${this.cloudSizeText()}).`, isError: true });
 		if (!this.keepsWorkspace) return stays("nothing on it is kept between starts here, so a restart would lose its work");
 		if (!(await this.cloudReady())) return stays("it is still getting ready");
+		// Before anyone's calls are held for it, and again once they are.
+		if (await this.cloudBusy(conversationId)) return stays("another chat is using it, and a restart would end what it runs there");
 		const grown = await this.holdingCloud(HANDOFF_DRAIN_MS, async (): Promise<{ text: string; isError?: boolean }> => {
 			const missing = this.restoreMissing();
 			if (missing !== undefined) return stays(missing);
@@ -9182,6 +9217,7 @@ export class AgentDO extends DurableObject<Env> {
 					dailyUsd: input.dailyUsd === undefined ? AGENT_DEFAULT_DAILY_USD : input.dailyUsd,
 					runsPerDay: input.runsPerDay === undefined ? AGENT_DEFAULT_RUNS : input.runsPerDay,
 					whenMacSleeps: input.whenMacSleeps ?? "fallback",
+					...(isSizeId(input.sandboxSize) && { sandboxSize: input.sandboxSize }),
 					shareUserMd: input.shareUserMd ?? true,
 					// The Runs row: the schedule and gate as proposed, and in words ("When you message it" with none).
 					schedule: input.schedule ?? null,

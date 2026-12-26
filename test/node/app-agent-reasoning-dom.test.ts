@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useStore } from "zustand";
 import { flush, receive, resetBridge } from "../../public/app/store/conversation.ts";
 import { agentsQuery, queryClient } from "../../public/app/store/queries.ts";
+import { sandboxQuery } from "../../public/app/ui/settings/types.ts";
 import { ConfigureTab, MainForm, ProfileTab, SaveBar } from "../../public/app/ui/agents/AgentFields.tsx";
 import { MAIN_ID, openAgentSheet, sheetStore, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 
@@ -97,6 +98,29 @@ describe("Reasoning level in Agent Settings (DOM)", () => {
 		host.remove();
 		document.body.innerHTML = "";
 		vi.unstubAllGlobals();
+	});
+
+	it("offers the sandbox's sizes with their prices to an agent with a shell, and saves the one picked", async () => {
+		const sizes = [
+			{ id: "tiny", size: "", hourly: { floorUsd: 0.011, atMostUsd: 0.083 }, mostUsd: 0.17 },
+			{ id: "large", size: "", hourly: { floorUsd: 0.113, atMostUsd: 0.401 }, mostUsd: 0.8 },
+		];
+		queryClient.setQueryData(sandboxQuery(true).queryKey, { configured: true, chosen: "cloudflare", running: null, canStoreKeys: true, hasImage: true, providers: [], size: "standard", runningSize: null, sizes } as never);
+		await openAgentSheet({ mode: "settings", agentId: "x" });
+		act(() => root.render(createElement(ConfigureHarness)));
+		const select = () => host.querySelector<HTMLSelectElement>('select[data-field="sandboxSize"]');
+		expect(select()).toBeNull();
+		act(() => root.unmount());
+		root = createRoot(host);
+		saved = { ...saved, extensions: ["web", "coding-tools"] };
+		await openAgentSheet({ mode: "settings", agentId: "x" });
+		act(() => root.render(createElement(ConfigureHarness)));
+		expect([...select()!.options].map((option) => option.textContent)).toEqual(["The one in Settings (Standard), or what a task needs", "Tiny, $0.01 to $0.08 an hour", "Large, $0.11 to $0.40 an hour"]);
+		act(() => {
+			select()!.value = "large";
+			select()!.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(host.textContent).toContain("Unsaved: sandbox size");
 	});
 
 	it("renders model-specific reasoning levels, clamps on model switch, and saves changes", async () => {

@@ -30,6 +30,8 @@ export type Agent = AgentRecord & {
 	skillMode?: "shared" | "selected" | "none";
 	skills?: string[];
 	whenMacSleeps?: string;
+	/** "tiny", "standard" or "large"; none for the size in Settings. */
+	sandboxSize?: string;
 	status?: string;
 	paused?: boolean;
 	dailyUsd?: number | null;
