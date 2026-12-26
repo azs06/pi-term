@@ -13,7 +13,7 @@ import { Dialog } from "../common/Dialog.tsx";
 import { RowTile } from "./RowTile.tsx";
 
 const TOKEN_NOTE = "Leave it empty to sign in instead, where the server offers that. A token is encrypted before it is stored, and never shown again.";
-const ENCRYPTION_COMMAND = "openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY";
+export const ENCRYPTION_COMMAND = "openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY";
 const OFF_NOTE = 'Connectors are off while approvals are off (APPROVALS = "off"): the agent can\'t use these.';
 
 const reload = () => queryClient.invalidateQueries({ queryKey: qk.connectors });
