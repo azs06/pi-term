@@ -8,35 +8,53 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/e
  * same results one it doesn't, so the run fails and the chat says so.
  */
 
+/** After one of these the run is over: a job's report ends it, and `run_outcome` is what an agent says at its end. */
+const ENDS = new Set(["job_report", "run_outcome"]);
 /** After these, saying nothing is a finished turn: a reaction stands in for a reply. */
 const SILENT = new Set(["react"]);
-/** Housekeeping: nothing to add after one is a finished turn when the message that called it had already said something. */
-const AFTER_REPLY = new Set(["react", "project_notes", "agent_notes"]);
+/** Housekeeping: nothing to add after it is a finished turn when the answer was given with it, or just before. */
+const AFTER_REPLY = new Set(["react", "project_notes", "agent_notes", "agent_report"]);
 /** Results whose empty reply was asked for again, at most this many remembered. */
 const REMEMBERED = 100;
 
 type Block = { readonly type: string; readonly text?: string };
 const says = (content: readonly Block[]) => content.some((block) => block.type === "text" && block.text?.trim());
 
-/** Whether a reply that stopped holds nothing: thinking alone says nothing to anyone. */
+/**
+ * Whether a reply that stopped holds nothing: thinking alone says nothing to anyone. One cut off at the output limit
+ * (`length`) is left as it is: asking again would likely hit the limit again, and a code review reports it (src/review/).
+ */
 function isEmpty(message: AssistantMessage): boolean {
-	const answers = message.stopReason === "stop" || message.stopReason === "length" || message.stopReason === "toolUse";
-	return answers && !says(message.content) && !message.content.some((block) => block.type === "toolCall");
+	const stopped = message.stopReason === "stop" || message.stopReason === "toolUse";
+	return stopped && !says(message.content) && !message.content.some((block) => block.type === "toolCall");
+}
+
+type Result = Extract<Message, { role: "toolResult" }>;
+
+/** The tool round `turns` ends with up to `end`: the message that made the calls, and their results. */
+function roundAt(turns: readonly Message[], end: number) {
+	const results: Result[] = [];
+	while (turns[end - 1]?.role === "toolResult") results.push(turns[--end] as Result);
+	const asked = turns[end - 1];
+	return results.length === 0 || asked?.role !== "assistant" ? undefined : { asked, results, before: end - 1 };
 }
 
 /**
- * The call id of the last tool result, when the model is owed a reply to tool results and saying nothing to them would
- * leave the task unfinished.
+ * Which tool results the model is owed a reply to, when saying nothing to them would leave the task unfinished: a name
+ * for that round, or nothing when no reply is owed.
  */
 export function owedReply(messages: readonly Message[]): string | undefined {
 	const turns = messages.filter((message) => message.role !== "system");
-	let end = turns.length;
-	const results: Extract<Message, { role: "toolResult" }>[] = [];
-	while (turns[end - 1]?.role === "toolResult") results.push(turns[--end] as (typeof results)[number]);
-	const asked = turns[end - 1];
-	if (results.length === 0 || asked?.role !== "assistant") return undefined;
-	const fine = results.every((result) => !result.isError && (SILENT.has(result.toolName) || (AFTER_REPLY.has(result.toolName) && says(asked.content))));
-	return fine ? undefined : results[0]!.toolCallId;
+	const last = roundAt(turns, turns.length);
+	if (last === undefined) return undefined;
+	const { asked, results } = last;
+	if (results.some((result) => !result.isError && ENDS.has(result.toolName)) || results.every((result) => !result.isError && SILENT.has(result.toolName))) return undefined;
+	// Back over the rounds of housekeeping: the answer may have come with an earlier one.
+	for (let round: typeof last | undefined = last; round?.results.every((result) => !result.isError && AFTER_REPLY.has(result.toolName)); round = roundAt(turns, round.before)) {
+		if (says(round.asked.content)) return undefined;
+	}
+	// Some providers use call ids again (call_0), so the time the calls were made is part of the name.
+	return `${asked.timestamp}:${results[0]!.toolCallId}`;
 }
 
 export function emptyReplyGuard(log: (line: string) => void = (line) => console.warn(line)) {
@@ -48,7 +66,6 @@ export function emptyReplyGuard(log: (line: string) => void = (line) => console.
 		const key = `${session}:${owed}`;
 		const judged = (message: AssistantMessage): AssistantMessage | undefined => {
 			if (!isEmpty(message)) {
-				// Some providers use call ids again (call_0): a later round starts over.
 				retried.delete(key);
 				return undefined;
 			}

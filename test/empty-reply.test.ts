@@ -78,15 +78,37 @@ describe("which replies are owed", () => {
 
 	it("is a reply to tool results, past the system's lines, and not to a message", () => {
 		const asked = fauxAssistantMessage([call("mcp", "1"), call("react", "2")], { stopReason: "toolUse" });
-		expect(owedReply([user, asked, result("mcp", "1"), result("react", "2"), system])).toBe("2");
+		expect(owedReply([user, asked, result("mcp", "1"), result("react", "2"), system])).toBe(`${asked.timestamp}:2`);
 		expect(owedReply([user])).toBeUndefined();
 		expect(owedReply([user, asked, result("mcp", "1"), user])).toBeUndefined();
 	});
 
-	it("lets a note be kept after the answer without another word, unless it failed or nothing was said yet", () => {
-		const after = (text: string, isError = false) => owedReply([user, fauxAssistantMessage([...(text ? [fauxText(text)] : []), call("project_notes", "1")], { stopReason: "toolUse" }), result("project_notes", "1", isError)]);
-		expect(after("Done.")).toBeUndefined();
-		expect(after("Done.", true)).toBe("1");
-		expect(after("")).toBe("1");
+	/** Rounds of one call each, as `[tool, what was said with it, whether it failed]`. */
+	const after = (...rounds: [string, string?, boolean?][]) =>
+		owedReply([user, ...rounds.flatMap(([name, text, isError], at) => [fauxAssistantMessage([...(text ? [fauxText(text)] : []), call(name, `${at}`)], { stopReason: "toolUse" }), result(name, `${at}`, isError)])]);
+
+	it("lets housekeeping follow the answer without another word, unless it failed or nothing was said yet", () => {
+		expect(after(["project_notes", "Done."])).toBeUndefined();
+		expect(after(["agent_notes", "Here it is."], ["agent_notes"])).toBeUndefined();
+		expect(after(["agent_notes", "Here it is."], ["agent_report"])).toBeUndefined();
+		expect(after(["project_notes", "Done.", true])).toBeDefined();
+		expect(after(["project_notes"])).toBeDefined();
+		expect(after(["mcp", "Saving it."])).toBeDefined();
+		// What was said with other work is no answer to it.
+		expect(after(["mcp", "Saving it."], ["project_notes"])).toBeDefined();
+	});
+
+	it("takes a job's report or an agent's word on its run as the end, whatever else was called", () => {
+		const both = fauxAssistantMessage([call("mcp", "1"), call("job_report", "2")], { stopReason: "toolUse" });
+		expect(owedReply([user, both, result("mcp", "1"), result("job_report", "2")])).toBeUndefined();
+		expect(after(["run_outcome"])).toBeUndefined();
+		expect(after(["job_report", "", true])).toBeDefined();
+	});
+
+	it("leaves a reply cut off at the output limit as it is", async () => {
+		faux.setResponses([list(), fauxAssistantMessage([fauxThinking("long")], { stopReason: "length" }), fauxAssistantMessage("not asked for")]);
+		const { settled, said } = await ask("empty-reply-length");
+		expect(settled.status).toBe("done");
+		expect(said.map((each) => each.stop)).toEqual(["toolUse", "length"]);
 	});
 });
