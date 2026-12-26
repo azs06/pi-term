@@ -82,7 +82,7 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 		}
 		// Only words: what is sent is read from them (sandboxTag), typed out or picked.
 		for (const { id, hourly } of sandbox?.configured && sandbox.sizes.length > 1 ? sandbox.sizes : []) {
-			all.push({ key: `sandbox:${id}`, section: "Sandbox", label: `sandbox-${id}`, detail: hourlyWords(hourly), ...(id === "tiny" && { aka: "sandbox-small" }) });
+			all.push({ key: `sandbox:${id}`, section: "Sandbox", label: `sandbox-${id}`, detail: hourlyWords(hourly).replace(" an hour", "/hr"), ...(id === "tiny" && { aka: "sandbox-small" }) });
 		}
 		if (files !== undefined && listing !== undefined && listing.path !== undefined) {
 			const prefix = files.prefix.toLowerCase();
