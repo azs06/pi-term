@@ -25,13 +25,17 @@ class FakeAccount implements SandboxApi {
 	listed: () => Promise<void> = async () => {};
 	/** `create` answers nothing in time and no machine is there yet: `appear` makes it later. */
 	slow = false;
-	appear(label = LABEL) {
+	/** What each start asked for, in order. */
+	asked: SandboxSpec[] = [];
+	/** The machine of the last start, or of the one before that (-2), now that it is there. */
+	appear(start = -1) {
 		const id = `m${++this.made}`;
-		this.machines.set(id, { label } as SandboxSpec);
+		this.machines.set(id, this.asked.at(start)!);
 		return id;
 	}
 	async create(spec: SandboxSpec) {
 		if (this.revoked) throw new SandboxError("Fly.io refused the key", 401);
+		this.asked.push(spec);
 		if (this.slow) throw new SandboxError("Fly.io did not answer within 120 s");
 		const id = `m${++this.made}`;
 		this.machines.set(id, spec);
@@ -92,7 +96,7 @@ it("starts the runner there with what the container gets, and a limit of its own
 		await box.start(starting());
 		expect([...fly.machines.values()]).toEqual([
 			expect.objectContaining({
-				label: LABEL,
+				label: expect.stringMatching(new RegExp(`^${LABEL}_[0-9a-f]{16}$`)),
 				source: "fly-source",
 				deadlineS: 135 * 60,
 				env: expect.objectContaining({ HOME: "/Users/me", PI_TERM_URL: "https://pi.example", PI_TERM_AGENT: "root", PI_TERM_RUNNER: "cloud", PI_TERM_RUNNER_TOKEN: "t", GIT_AUTHOR_NAME: "Me" }),
@@ -149,13 +153,17 @@ it("replaces a machine that is up, also when the next one is at another provider
 	});
 });
 
-it("starts elsewhere even when the last provider can't be reached: that one ends by itself", async () => {
-	await bench("unreachable", async ({ box, fly, e2b }) => {
+it("starts elsewhere even when the last provider can't be reached, and stops that one once it can", async () => {
+	await bench("unreachable", async ({ box, fly, e2b, at }) => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		await box.start(starting("fly"));
 		fly.refuse = { list: "down", destroy: "down" };
 		await box.start(starting("e2b"));
-		expect(e2b.machines.size).toBe(1);
+		expect([fly.machines.size, e2b.machines.size]).toEqual([1, 1]);
+		fly.refuse = {};
+		at(MINUTE);
+		await box.alarm();
+		expect([fly.machines.size, e2b.machines.size]).toEqual([0, 1]);
 	});
 });
 
@@ -315,12 +323,11 @@ it("destroys what a timed-out start made late, never the machine a newer start m
 		fly.slow = false;
 		at(30_000);
 		await box.start(starting());
-		const late = fly.appear();
-		fly.appear("another.example_root");
-		expect([...fly.machines.keys()]).toContain(late);
+		const late = fly.appear(-2);
+		expect([...fly.machines.keys()]).toEqual(["m1", late]);
 		at(MINUTE);
 		await box.alarm();
-		expect([...fly.machines.keys()]).toEqual(["m1", "m3"]);
+		expect([...fly.machines.keys()]).toEqual(["m1"]);
 		expect(alarmAt()).toBe(START + 2 * MINUTE);
 		at(2 * MINUTE);
 		await box.alarm();
@@ -330,10 +337,10 @@ it("destroys what a timed-out start made late, never the machine a newer start m
 		expect(calls).toEqual([]);
 		// Also once the newer one is at another provider.
 		await box.start(starting("e2b"));
-		fly.appear();
+		fly.appear(-2);
 		at(8 * MINUTE);
 		await box.alarm();
-		expect([...fly.machines.keys()]).toEqual(["m3"]);
+		expect(fly.machines.size).toBe(0);
 		expect(e2b.machines.size).toBe(1);
 	});
 });
@@ -377,5 +384,77 @@ it("keeps looking for a late machine when the provider can't be asked", async ()
 		at(3 * MINUTE);
 		await box.alarm();
 		expect(fly.machines.size).toBe(0);
+	});
+});
+
+it("an older unsure start's look never takes a newer unsure start's machine, which is in use", async () => {
+	await bench("two-unsure", async ({ box, fly, calls, agent, alarmAt, at, kv }) => {
+		fly.slow = true;
+		await expect(box.start(starting())).rejects.toThrow("did not answer");
+		at(30_000);
+		await expect(box.start(starting())).rejects.toThrow("did not answer");
+		expect(fly.asked[0]!.label).not.toBe(fly.asked[1]!.label);
+		at(50_000);
+		const newer = fly.appear();
+		const older = fly.appear(-2);
+		agent.busy = true;
+		await box.touch();
+		// The older start's look comes first: its own machine goes, the other stays.
+		expect(alarmAt()).toBe(START + MINUTE);
+		at(MINUTE);
+		await box.alarm();
+		expect([...fly.machines.keys()]).toEqual([newer]);
+		expect(older).not.toBe(newer);
+		expect(alarmAt()).toBe(START + 90_000);
+		at(90_000);
+		await box.alarm();
+		expect(kv.get("remote")).toMatchObject({ id: newer });
+		expect(calls).toEqual([]);
+		// Stopped like any other once nothing uses it.
+		agent.busy = false;
+		for (let i = 0; i < 9 && fly.machines.size > 0; i++) {
+			at(alarmAt()! - START);
+			await box.alarm();
+		}
+		expect(calls).toEqual(["flush", "save"]);
+		expect(fly.machines.size).toBe(0);
+	});
+});
+
+it.each(["before the start gives up", "while the start's machine is looked for", "with nobody to say what is there"])("keeps a machine that connected and is in use though its start timed out: used %s", async (when) => {
+	await bench(`timed-out-used ${when}`, async ({ box, fly, calls, agent, alarmAt, at, kv }) => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const use = async () => {
+			agent.busy = true;
+			await box.touch();
+		};
+		if (when.startsWith("while")) fly.listed = async () => void ((fly.listed = async () => {}), await use());
+		else fly.created = use;
+		fly.refuse.create = "Fly.io did not answer within 120 s";
+		if (when.startsWith("with")) fly.refuse.list = "down";
+		await expect(box.start(starting())).rejects.toThrow("did not answer");
+		expect([...fly.machines.keys()]).toEqual(["m1"]);
+		expect(calls).toEqual([]);
+		expect(kv.get("stopping")).toBeUndefined();
+		expect(await box.usage("UTC")).toMatchObject({ awake: true });
+		// The provider still not answering, or answering again: the busy run keeps it through every look.
+		for (const minute of [1, 2, 4, 5]) {
+			at(minute * MINUTE);
+			await box.alarm();
+		}
+		expect([...fly.machines.keys()]).toEqual(["m1"]);
+		fly.refuse = {};
+		at(8 * MINUTE);
+		await box.alarm();
+		expect(kv.get("remote")).toMatchObject({ id: "m1" });
+		expect(calls).toEqual([]);
+		agent.busy = false;
+		for (let i = 0; i < 9 && fly.machines.size > 0; i++) {
+			at(alarmAt()! - START);
+			await box.alarm();
+		}
+		expect(calls).toEqual(["flush", "save"]);
+		expect(fly.machines.size).toBe(0);
+		expect(await box.usage("UTC")).toMatchObject({ awake: false });
 	});
 });

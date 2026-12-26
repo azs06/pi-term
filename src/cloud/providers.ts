@@ -31,7 +31,7 @@ export type SandboxField = {
 
 /** What a machine is started with. */
 export type SandboxSpec = {
-	/** What marks our machines at the provider: this deployment and agent (machineLabel). */
+	/** What marks this machine at the provider: this deployment and agent (machineLabel), and its start (box.ts startLabel). */
 	readonly label: string;
 	/** What it starts from: the image, or the template built from it (`prepare`). */
 	readonly source: string;

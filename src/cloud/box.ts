@@ -206,11 +206,17 @@ const UNSURE = "unsure-starts";
  */
 type RemoteMachine = {
 	readonly host: SandboxHost;
+	/** This start's own (startLabel): no other machine has it. */
 	readonly label: string;
 	readonly startedAt: number;
 	/** Unknown until the provider has answered. */
 	readonly id?: string;
 };
+
+/** What marks the machine of one start: this deployment and agent, and the start, so that looking for it finds no other's. */
+function startLabel(options: BoxStart): string {
+	return `${machineLabel(options.url, options.agent)}_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+}
 
 /**
  * A start whose outcome isn't known: written before the machine is asked for, and dropped once the provider answers for
@@ -316,55 +322,66 @@ export class Box extends DurableObject<Env> {
 		return this.ctx.storage.kv.get<UnsureStart[]>(UNSURE) ?? [];
 	}
 
-	/** Replace the record of the start made at `startedAt`; undefined drops it. */
-	private setUnsure(startedAt: number, next: UnsureStart | undefined): void {
-		const all = [...this.unsure().filter((each) => each.startedAt !== startedAt), ...(next === undefined ? [] : [next])];
+	/** Replace the record of the start with this label; undefined drops it. */
+	private setUnsure(label: string, next: UnsureStart | undefined): void {
+		const all = [...this.unsure().filter((each) => each.label !== label), ...(next === undefined ? [] : [next])];
 		if (all.length === 0) this.ctx.storage.kv.delete(UNSURE);
 		else this.ctx.storage.kv.put(UNSURE, all);
 	}
 
 	/**
-	 * Look again for what an unsure start made, and destroy it. Never the machine there is now, whose id is known. One that
-	 * appeared late can still have connected and be in use (its credential is the last one minted): that one is taken on
-	 * as the machine, and stopped as any is, its work saved.
+	 * What an unsure start made, found by its own label, so never another start's: destroyed, unless a run uses it. It can
+	 * have connected before or after its start gave up (its credential is the last one minted, until a later start): then
+	 * it is taken on as the machine there is, and stopped as any is, its work saved.
 	 */
-	private async reconcile(): Promise<void> {
+	private async settle(api: SandboxApi, start: UnsureStart): Promise<void> {
 		const kv = this.ctx.storage.kv;
-		for (const { startedAt } of this.unsure().filter((each) => each.next <= Date.now())) {
+		for (const id of await api.list(start.label)) {
+			// Looked at anew for each, with nothing awaited from here to the destroy: a run may pick it up at any wait.
+			const now = this.remote();
+			if (now?.label === start.label && now.id === id) continue;
+			const latest = kv.get<number>("started-at") === start.startedAt && (now === undefined || now.label === start.label);
+			if (!latest || !this.usedSince(start)) {
+				await api.destroy(id);
+				continue;
+			}
+			kv.put(REMOTE, { host: start.host, label: start.label, startedAt: start.startedAt, id } satisfies RemoteMachine);
+			kv.delete(STOPPING);
+			if (this.awake.openId() === undefined) this.awake.open(start.size, Date.now(), start.host.provider);
+			if (kv.get(NEXT_STOP) === undefined) kv.put(NEXT_STOP, Date.now() + IDLE_STOP_MS);
+		}
+	}
+
+	/** Whether a run has used the machine since this start asked for it. */
+	private usedSince(start: UnsureStart): boolean {
+		return (this.ctx.storage.kv.get<number>(TOUCHES) ?? 0) !== start.touches;
+	}
+
+	/** Look again for what the unsure starts made (settle), those whose time it is. */
+	private async reconcile(): Promise<void> {
+		for (const { label } of this.unsure().filter((each) => each.next <= Date.now())) {
 			await this.inTurn(async () => {
-				const start = this.unsure().find((each) => each.startedAt === startedAt);
+				const start = this.unsure().find((each) => each.label === label);
 				if (start === undefined) return;
 				let looked = false;
 				try {
-					const api = await this.account(start.host);
-					for (const id of await api.list(start.label)) {
-						const now = this.remote();
-						if (id === now?.id) continue;
-						const free = now === undefined || (now.id === undefined && now.startedAt === startedAt);
-						if (free && kv.get<number>("started-at") === startedAt && (kv.get<number>(TOUCHES) ?? 0) !== start.touches) {
-							kv.put(REMOTE, { host: start.host, label: start.label, startedAt, id } satisfies RemoteMachine);
-							if (now === undefined) this.awake.open(start.size, Date.now(), start.host.provider);
-							if (kv.get(NEXT_STOP) === undefined) kv.put(NEXT_STOP, Date.now() + IDLE_STOP_MS);
-							continue;
-						}
-						await api.destroy(id);
-					}
+					await this.settle(await this.account(start.host), start);
 					looked = true;
 				} catch (error) {
 					console.error(`cloud machine: ${error instanceof Error ? error.message : String(error)}`);
 				}
 				const now = Date.now();
-				const ends = startedAt + deadlineS(PROVIDERS[start.host.provider]) * 1000;
+				const ends = start.startedAt + deadlineS(PROVIDERS[start.host.provider]) * 1000;
 				const next = now + Math.min(DESTROY_RETRY_MS * 2 ** start.tries, DESTROY_RETRY_MAX_MS);
 				// One last look at the end; one that failed then is the provider's to end.
 				if (now >= ends && !looked) console.error("cloud machine: a start that was never answered is no longer looked for");
-				this.setUnsure(startedAt, now >= ends ? undefined : { ...start, tries: start.tries + 1, next: Math.min(next, ends) });
+				this.setUnsure(label, now >= ends ? undefined : { ...start, tries: start.tries + 1, next: Math.min(next, ends) });
 			});
 		}
 	}
 
 	/**
-	 * Destroy every machine with this one's label: itself, and any left by a start that was cut off. `inUse` is asked just
+	 * Destroy the machine: by its id, and whatever has its label, which is all there is to go by when its start was cut off. `inUse` is asked just
 	 * before each, after every wait: false when it said so, and that machine was left.
 	 */
 	private async clear(api: SandboxApi, machine: RemoteMachine, inUse: () => boolean = () => false): Promise<boolean> {
@@ -383,7 +400,7 @@ export class Box extends DurableObject<Env> {
 
 	/** Forget the machine and record that its awake time ended, unless it isn't the one there now. */
 	private forget(machine: RemoteMachine, ended: (now: number) => void): void {
-		if (this.remote()?.startedAt !== machine.startedAt) return;
+		if (this.remote()?.label !== machine.label) return;
 		this.ctx.storage.kv.delete(REMOTE);
 		ended(Date.now());
 	}
@@ -399,7 +416,7 @@ export class Box extends DurableObject<Env> {
 	 */
 	private async destroyRemote(machine: RemoteMachine, inUse?: () => boolean): Promise<boolean> {
 		return this.inTurn(async () => {
-			if (this.remote()?.startedAt !== machine.startedAt) return true;
+			if (this.remote()?.label !== machine.label) return true;
 			if (!(await this.clear(await this.account(machine.host), machine, inUse))) return false;
 			this.forget(machine, (now) => this.closeAwake(now));
 			return true;
@@ -429,28 +446,28 @@ export class Box extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		await this.inTurn(async () => {
 			const api = await this.account(host);
-			const machine: RemoteMachine = { host, label: machineLabel(options.url, options.agent), startedAt: Date.now() };
+			const machine: RemoteMachine = { host, label: startLabel(options), startedAt: Date.now() };
 			kv.put(REMOTE, machine);
 			kv.put("started-at", machine.startedAt);
 			const unsure: UnsureStart = { host, label: machine.label, startedAt: machine.startedAt, size, touches: kv.get<number>(TOUCHES) ?? 0, tries: 0, next: machine.startedAt + IDLE_STOP_MS };
-			this.setUnsure(machine.startedAt, unsure);
+			this.setUnsure(machine.label, unsure);
 			await this.arm(machine.startedAt + IDLE_STOP_MS);
 			this.awake.open(size, machine.startedAt, provider);
 			try {
-				await this.clear(api, machine);
 				kv.put(REMOTE, { ...machine, id: await api.create({ label: machine.label, source: host.source, env, size, deadlineS: deadlineS(PROVIDERS[host.provider]) }) } satisfies RemoteMachine);
-				this.setUnsure(machine.startedAt, undefined);
+				this.setUnsure(machine.label, undefined);
 			} catch (error) {
-				// Unless it was refused, one may have started all the same (no answer in time), or may yet: gone now, or
-				// looked for again by the alarm.
+				// Unless it was refused, one may have started all the same (no answer in time), or may yet: gone now (or kept,
+				// if a run uses it already), or looked for again by the alarm.
 				const refused = error instanceof SandboxError && error.refused;
-				this.setUnsure(machine.startedAt, refused ? undefined : { ...unsure, next: Date.now() + DESTROY_RETRY_MS });
+				this.setUnsure(machine.label, refused ? undefined : { ...unsure, next: Date.now() + DESTROY_RETRY_MS });
 				await this.rearm();
 				try {
-					if (!refused) await this.clear(api, machine);
-					this.forget(machine, (now) => this.closeAwake(now));
+					if (!refused) await this.settle(api, unsure);
+					if (this.remote()?.id === undefined) this.forget(machine, (now) => this.closeAwake(now));
 				} catch {
-					kv.put(STOPPING, { stage: "ending" } satisfies StopMark);
+					// Nothing to save on one no run has used. One in use is stopped as usual.
+					if (!this.usedSince(unsure)) kv.put(STOPPING, { stage: "ending" } satisfies StopMark);
 				}
 				throw error;
 			}
@@ -476,8 +493,11 @@ export class Box extends DurableObject<Env> {
 			try {
 				await this.destroyRemote(remote);
 			} catch (error) {
-				// Its credential is revoked, and the provider ends it by itself: an account that is gone never blocks a start.
-				console.error(`cloud machine left to end by itself: ${error instanceof Error ? error.message : String(error)}`);
+				// Its credential is revoked, so it does nothing more: an account that is gone never blocks a start. Tried again
+				// later, until the provider has ended it by itself.
+				console.error(`cloud machine left for later: ${error instanceof Error ? error.message : String(error)}`);
+				const { host, label, startedAt } = remote;
+				this.setUnsure(label, { host, label, startedAt, size: PROVIDERS[host.provider].size, touches: kv.get<number>(TOUCHES) ?? 0, tries: 0, next: Date.now() + DESTROY_RETRY_MS });
 				this.forget(remote, (now) => this.closeAwake(now));
 			}
 		}
@@ -547,7 +567,7 @@ export class Box extends DurableObject<Env> {
 		const { host, label, startedAt } = machine;
 		if (Date.now() >= startedAt + deadlineS(PROVIDERS[host.provider]) * 1000) return this.forget(machine, (now) => this.awake.lost(now));
 		await this.inTurn(async () => {
-			if (this.remote()?.startedAt !== startedAt) return;
+			if (this.remote()?.label !== label) return;
 			try {
 				if ((await (await this.account(host)).list(label)).length === 0) this.forget(machine, (now) => this.awake.lost(now));
 				else this.awake.seen(Date.now());
