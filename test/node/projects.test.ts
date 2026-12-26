@@ -1,9 +1,13 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bytes } from "../../src/memory/view.ts";
 import { projectSectionText } from "../../src/projects/extension.ts";
 import { CONTEXT_CHARS, folderSlug, type Project, PROJECT_COLORS, PROJECT_ICONS, projectPath, Projects, projectView, SECTION_BYTES, validProjectColor, validProjectIcon } from "../../src/projects/projects.ts";
 import { projectsRoute } from "../../src/projects/routes.ts";
-import { baseAfterSyncDown, cloneScript, conflictName, downloadScript, parseScan, planSyncDown, planWriteBack, scanScript, uploadScript } from "../../src/projects/sync.ts";
+import { baseAfterSyncDown, cloneScript, conflictName, downloadScript, parseScan, parseUnsynced, planSyncDown, planWriteBack, scanScript, unsyncedScript, uploadScript } from "../../src/projects/sync.ts";
 
 const md5 = (c: string) => c.repeat(32);
 const side = (entries: Record<string, string>) => new Map(Object.entries(entries));
@@ -39,6 +43,24 @@ describe("folder sync with the cloud machine", () => {
 		expect(scan.big).toEqual(["video.mov"]);
 		expect(scan.bad).toEqual(["bad\\name"]);
 		expect(parseScan("absent\n").absent).toBe(true);
+	});
+
+	it("lists what a scan leaves out, before the machine is replaced", () => {
+		const cloud = mkdtempSync(join(tmpdir(), "pi-unsynced-"));
+		const list = () => parseUnsynced(execFileSync("sh", ["-c", unsyncedScript()], { cwd: cloud, encoding: "utf8" }));
+		try {
+			expect(list()).toEqual({ done: true, folders: [], skipped: [] });
+			for (const dir of ["taxes/.git", "taxes/node_modules/.bin", "my notes/sub", ".cache"]) mkdirSync(join(cloud, "projects", dir), { recursive: true });
+			for (const file of ["taxes/a.txt", "taxes/.env", "taxes/.git/HEAD", "taxes/node_modules/.bin/x", "taxes/b.pi-term-part", "my notes/sub/two\nlines", "my notes/sub/50%.txt", "loose.txt"]) writeFileSync(join(cloud, "projects", file), "x");
+			symlinkSync("a.txt", join(cloud, "projects/taxes/link"));
+			const found = list();
+			expect(found.done).toBe(true);
+			expect(found.folders.sort()).toEqual(["my notes", "taxes"]);
+			expect(found.skipped.sort()).toEqual([".cache", "loose.txt", "my notes/sub/two?lines", "taxes/.env", "taxes/.git", "taxes/link"]);
+		} finally {
+			rmSync(cloud, { recursive: true, force: true });
+		}
+		expect(parseUnsynced("dir taxes\n").done).toBe(false);
 	});
 
 	it("scans and moves files from ~/cloud, by relative paths, through the URLs given", () => {

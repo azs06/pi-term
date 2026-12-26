@@ -37,6 +37,31 @@ export function scanScript(slug: string): string {
 	].join("\n");
 }
 
+/**
+ * What scans of ~/cloud/projects leave out, before the machine is replaced: `dir <name>` per folder there, `skip <path>`
+ * per hidden file or folder, link, special file, name with a line break, or file in no folder; then `done`. node_modules
+ * and __pycache__ are left unsaid (they are installed again), and so are half-downloaded files.
+ */
+export function unsyncedScript(): string {
+	const say = (word: string) => `-exec sh -c 'for f; do printf "${word} %s\\n" "$(printf %s "\${f#./}" | tr "\\n" "?")"; done' sh {} +`;
+	const breaks = `-name "$(printf '*\\n*')"`;
+	return [
+		`[ -e ${PROJECTS_FOLDER} ] || [ -L ${PROJECTS_FOLDER} ] || { echo done; exit 0; };`,
+		`cd ${PROJECTS_FOLDER} || exit 2;`,
+		`find . -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! ${breaks} ${say("dir")} &&`,
+		`find . -mindepth 1 -maxdepth 1 -type f ! -name '.*' ! ${breaks} ${say("skip")} &&`,
+		`find . -mindepth 1 \\( -name node_modules -o -name __pycache__ -o -name '*.pi-term-part' \\) -prune -o \\( -name '.*' -o ${breaks} -o ! -type d ! -type f \\) -prune ${say("skip")} &&`,
+		"echo done",
+	].join("\n");
+}
+
+/** `done`: the whole list came. */
+export function parseUnsynced(text: string): { readonly done: boolean; readonly folders: string[]; readonly skipped: string[] } {
+	const lines = text.split("\n").filter(Boolean);
+	const of = (word: string) => lines.filter((line) => line.startsWith(`${word} `)).map((line) => line.slice(word.length + 1));
+	return { done: lines.at(-1) === "done", folders: of("dir"), skipped: of("skip") };
+}
+
 export type Scan = {
 	readonly absent: boolean;
 	readonly files: Map<string, string>;

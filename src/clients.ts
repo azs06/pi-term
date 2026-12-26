@@ -1005,14 +1005,14 @@ export class ClientHub {
 				const { agents: tagged, over } = mentionedAgents(message.mentions);
 				const asked = message.mentions?.sandbox;
 				const sandbox = isSizeId(asked) ? asked : undefined;
-				const unsized = sandbox === undefined || tagged.length > 0 ? undefined : await this.onSandbox(into.id, submission.id, sandbox);
+				const unsized = sandbox === undefined || tagged.length > 0 ? undefined : await this.onSandbox(into.id, submission.id, sandbox, message.steer === true);
 				if (unsized !== undefined) send(socket, { type: "error", message: unsized });
 				await this.onSubmitted(into.id);
 				// The agents tagged get it in their own chats; one that can't is said, while the message stands where it was sent.
 				if (over > 0) send(socket, { type: "error", message: `A message hands on to ${MAX_MENTIONED_AGENTS} tagged agents at most: the first ${MAX_MENTIONED_AGENTS} got it, ${over} more didn't.` });
 				if (tagged.length > 0) {
 					const ref = requestId ?? String(submission.id);
-					const refused = await this.onMentions({ origin: into.id, agentIds: tagged, text: message.text, ref, photos: photos.length > 0, submission: submission.id, ...(sandbox && { sandbox }) }).catch((error: unknown) => [`The tagged agents didn't get it: ${error instanceof Error ? error.message : String(error)}`]);
+					const refused = await this.onMentions({ origin: into.id, agentIds: tagged, text: message.text, ref, photos: photos.length > 0, submission: submission.id, ...(sandbox && { sandbox }), ...(message.steer === true && { steer: true }) }).catch((error: unknown) => [`The tagged agents didn't get it: ${error instanceof Error ? error.message : String(error)}`]);
 					for (const why of refused) send(socket, { type: "error", message: why });
 				}
 				// Proposals (a forget, a scheduled job) come from the main chat's tools, so only its messages confirm them.
@@ -1086,9 +1086,9 @@ export class ClientHub {
 	 * Set by the AgentDO: a message the user sent tagged these agents (src/agents/mentions.ts), once admitted where it was
 	 * sent. Resolves with what couldn't be done, for the sender.
 	 */
-	onMentions: (mention: { readonly origin: ConversationId; readonly agentIds: readonly string[]; readonly text: string; readonly ref: string; readonly photos: boolean; readonly submission: unknown; readonly sandbox?: SizeId }) => Promise<string[]> = async () => [];
+	onMentions: (mention: { readonly origin: ConversationId; readonly agentIds: readonly string[]; readonly text: string; readonly ref: string; readonly photos: boolean; readonly submission: unknown; readonly sandbox?: SizeId; readonly steer?: boolean }) => Promise<string[]> = async () => [];
 	/** Set by the AgentDO: a message tagged a size of the cloud machine for its work; resolves with why it did nothing. */
-	onSandbox: (conversationId: ConversationId, submission: unknown, size: SizeId) => Promise<string | undefined> = async () => undefined;
+	onSandbox: (conversationId: ConversationId, submission: unknown, size: SizeId, steer: boolean) => Promise<string | undefined> = async () => undefined;
 
 	/** Set by the AgentDO: sees each message the user sent to the main chat, once admitted (a forget confirmation). */
 	afterSubmit: (text: string, requestId?: string) => Promise<unknown> | undefined = () => undefined;

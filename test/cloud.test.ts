@@ -129,7 +129,8 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 		// Saving ~/cloud after a run (src/cloud/workspace.ts) is the machine's housekeeping, not the agent's calls.
 		// So is reading where a push goes, before it is approved.
 		const args = JSON.stringify(frame.args);
-		const answered = script.answer?.(String(frame.args[0]));
+		// Before a bigger machine replaces it: nothing in ~/cloud/projects, unless the test says otherwise.
+		const answered = script.answer?.(String(frame.args[0])) ?? (String(frame.args[0]).startsWith("[ -e projects ]") && !fails?.(String(frame.args[0])) ? "done\n" : undefined);
 		if (answered !== undefined) {
 			answers.push(String(frame.args[0]));
 			socket.send(JSON.stringify({ type: "output", id: frame.id, text: answered }));
@@ -2061,7 +2062,7 @@ it("an agent's size that fails to start is its run's one start", async () => {
 });
 
 /** A message from the app, with the frame's `mentions`: its submission, and what the sender was told went wrong. */
-async function say(stub: DurableObjectStub, conversationId: number, said: string, mentions: { agents?: string[]; sandbox?: string }, requestId = crypto.randomUUID()) {
+async function say(stub: DurableObjectStub, conversationId: number, said: string, mentions: { agents?: string[]; sandbox?: string }, requestId = crypto.randomUUID(), steer = false) {
 	const socket = (await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } })).webSocket!;
 	socket.accept();
 	const errors: string[] = [];
@@ -2072,7 +2073,7 @@ async function say(stub: DurableObjectStub, conversationId: number, said: string
 			if (message.type === "ack" && message.requestId === requestId) resolve(message.submissionId!);
 		}),
 	);
-	socket.send(JSON.stringify({ type: "submit", text: said, conversationId, requestId, mentions }));
+	socket.send(JSON.stringify({ type: "submit", text: said, conversationId, requestId, mentions, ...(steer && { steer }) }));
 	const submission = await acked;
 	socket.close();
 	return { submission, errors };
@@ -2158,4 +2159,196 @@ it("two chats starting work at once leave no size behind for a later start", asy
 		return asked;
 	});
 	expect(sizes).toEqual(["large", "standard"]);
+});
+
+/** The main chat's folder project, open, with what its scan on the machine prints, and what else is under ~/cloud/projects. */
+async function growWithProjects(name: string, { listed, scans = {}, open = true, exitCode }: { listed: string; scans?: Record<string, string>; open?: boolean; exitCode?: number }) {
+	const stub = env.AGENT.get(env.AGENT.idFromName(name));
+	const made = await stub.fetch("https://agent/projects", { method: "POST", body: JSON.stringify({ kind: "folder", name: "Taxes", open }) });
+	expect(made.status).toBe(201);
+	const { project } = (await made.json()) as { project: { id: string } };
+	await savesCloud(stub, { saved: true });
+	const results = script([bash("make"), cloudMachine("start", "large"), bash("make")]);
+	const submitted = submit(stub, "build it");
+	const answer = (command: string) => {
+		if (command.startsWith("[ -e projects ]")) return exitCode === undefined ? listed : undefined;
+		const slug = /^cd 'projects\/([^']+)'/.exec(command)?.[1];
+		return slug !== undefined && command.includes("find . -mindepth 1") ? (scans[slug] ?? "absent\n") : undefined;
+	};
+	const fails = (command: string) => exitCode !== undefined && command.startsWith("[ -e projects ]");
+	const first = await cloudStarted(stub, false, { script: { answer }, fails });
+	return { stub, project, results, submitted, first };
+}
+const MD5 = "a".repeat(32);
+
+it.each([
+	["a file over 95 MB", "big", { listed: "dir taxes\ndone\n", scans: { taxes: "- 120000000 video.mov\n" } }, "taxes/video.mov"],
+	["a name a project can't hold", "bad", { listed: "dir taxes\ndone\n", scans: { taxes: `${MD5} 3 bad\\name\n` } }, "taxes/bad"],
+	["a hidden file no scan lists", "hidden", { listed: "dir taxes\nskip taxes/.env\ndone\n", scans: { taxes: "" } }, "taxes/.env"],
+	["a file whose upload failed", "failed", { listed: "dir taxes\ndone\n", scans: { taxes: `${MD5} 3 made.txt\n` } }, "taxes/made.txt"],
+	["a folder of no project", "stray", { listed: "dir stray\ndone\n", scans: { stray: `${MD5} 3 notes.txt\n` } }, "stray/notes.txt"],
+	["a closed project's big file", "closed", { listed: "dir taxes\ndone\n", scans: { taxes: "- 120000000 old.mov\n" }, open: false }, "taxes/old.mov"],
+	["a list cut short", "cut", { listed: "dir taxes\n" }, "could not be copied back first"],
+	["a list that failed", "error", { listed: "", exitCode: 3 }, "could not be copied back first"],
+] as const)("never replaces the machine over %s in ~/cloud/projects", async (_what, name, setup, said) => {
+	const { stub, results, submitted, first } = await growWithProjects(`cloud-grow-${name}`, setup);
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(results[1]!.isError).toBe(true);
+	expect(text(results[1])).toContain("was not restarted at the large size");
+	expect(text(results[1])).toContain(said);
+	expect(first.socket.readyState).toBe(WebSocket.OPEN);
+	expect(cpus()).toEqual([2]);
+});
+
+it("replaces the machine once every project file is copied back", async () => {
+	// Nothing in the folder but what the machine was given: the file is in R2 with the same content.
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-grow-projects"));
+	const { project } = (await (await stub.fetch("https://agent/projects", { method: "POST", body: JSON.stringify({ kind: "folder", name: "Taxes" }) })).json()) as { project: { id: string } };
+	await savesCloud(stub, { saved: true });
+	const results = script([bash("make"), cloudMachine("start", "large")]);
+	const submitted = submit(stub, "build it");
+	const answer = (command: string) => (command.startsWith("[ -e projects ]") ? "dir taxes\ndone\n" : command.startsWith("cd 'projects/taxes'") ? `${MD5} 3 a.txt\n` : undefined);
+	for (let i = 0; i < 500 && starts.length === 0; i++) await sleep(10);
+	await run(stub, (instance) => instance.projects.setSyncBase(project.id, { stamp: instance.tokens.stamp("cloud"), files: { "a.txt": MD5 } }));
+	await cloudStarted(stub, false, { script: { answer } });
+	await cloudStarted(stub, false, { nth: 2 });
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(text(results[1])).toContain("restarted and is up (large");
+	expect(cpus()).toEqual([2, 4]);
+});
+
+it("a tiny agent restarts a crashed large machine at large, though it asks for tiny", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-size-crash"));
+	const builder = await newAgent(stub);
+	await setSize(stub, builder, "tiny");
+	let used = false;
+	let crashed = false;
+	// Main's run brought it up large.
+	script([cloudMachine("start", "large")]);
+	const mine = submit(stub, "build it");
+	const first = await cloudStarted(stub);
+	expect((await wait(stub, await mine)).status).toBe("done");
+	const results: Message[] = [];
+	const last = (context: { messages: unknown[] }) => results.push((context.messages as Message[]).findLast((m) => m.role === "toolResult")!);
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("bash", { command: "ls" })], { stopReason: "toolUse" }),
+		async () => {
+			used = true;
+			while (!crashed) await sleep(10);
+			return fauxAssistantMessage([fauxToolCall("cloud_machine", { action: "start", size: "tiny" })], { stopReason: "toolUse" });
+		},
+		(context: { messages: unknown[] }) => (last(context), fauxAssistantMessage("done")),
+	]);
+	const theirs = submitTo(stub, builder, "tidy up");
+	await expect.poll(() => used).toBe(true);
+	first.socket.close(1011, "out of memory");
+	await waitForRunnerGone(stub, CLOUD.hostname);
+	crashed = true;
+	await cloudStarted(stub, false, { nth: 2 });
+	expect((await wait(stub, await theirs)).status).toBe("done");
+	expect(cpus()).toEqual([4, 4]);
+	expect(text(results[0])).toContain("The cloud machine is up (large");
+	expect(text(results[0])).toContain("after a crash it restarts no smaller than it was");
+});
+
+/** A run of `chat` that has used its machine once, then waits while `steer` is sent, and calls bash again. */
+function steered(stub: DurableObjectStub, chat: number, size: string) {
+	let used = false;
+	let go = false;
+	const results: Message[] = [];
+	const step = (command: string) => (context: { messages: unknown[] }) => {
+		const last = (context.messages as Message[]).findLast((m) => m.role === "toolResult");
+		if (last) results.push(last);
+		return command === "" ? fauxAssistantMessage("done") : fauxAssistantMessage([fauxToolCall("bash", { command })], { stopReason: "toolUse" });
+	};
+	faux.setResponses([
+		step("one"),
+		async (context: { messages: unknown[] }) => {
+			used = true;
+			while (!go) await sleep(10);
+			return step("two")(context);
+		},
+		step("three"),
+		step("four"),
+		step(""),
+	]);
+	const running = submitTo(stub, chat, "build it");
+	return {
+		results,
+		running,
+		async steer() {
+			await expect.poll(() => used).toBe(true);
+			const said = await say(stub, chat, `@sandbox-${size} go on`, { sandbox: size }, crypto.randomUUID(), true);
+			go = true;
+			return said;
+		},
+	};
+}
+
+it("@sandbox-large steered into a run on the computer leaves it there, and tells the user and the agent", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tag-steer-mac"));
+	const mac = await runner(stub, MAC);
+	const chat = await newChat(stub, "thread");
+	const work = steered(stub, chat, "large");
+	const { submission, errors } = await work.steer();
+	expect((await wait(stub, await work.running)).status).toBe("done");
+	expect((await wait(stub, submission)).status).toBe("done");
+	expect(errors).toEqual([expect.stringContaining("stays there, so it doesn't use the sandbox")]);
+	expect(starts).toEqual([]);
+	expect(mac.calls).toHaveLength(4);
+	const told = work.results.filter((result) => text(result).includes("do NOT run on the cloud machine"));
+	expect(told).toHaveLength(1);
+	// The next run is on the cloud machine.
+	scriptBash(1);
+	const next = submitTo(stub, chat, "again");
+	await cloudStarted(stub);
+	expect((await wait(stub, await next)).status).toBe("done");
+	expect(cpus()).toEqual([2]);
+});
+
+it("@sandbox-large steered into a run on a smaller cloud machine has the agent ask for the bigger one", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tag-steer-cloud"));
+	const chat = await newChat(stub, "thread");
+	const work = steered(stub, chat, "large");
+	const cloud = await cloudStarted(stub);
+	const { submission, errors } = await work.steer();
+	expect((await wait(stub, await work.running)).status).toBe("done");
+	expect((await wait(stub, submission)).status).toBe("done");
+	expect(errors).toEqual([]);
+	expect(cloud.calls).toHaveLength(4);
+	const told = work.results.filter((result) => text(result).includes("already on the cloud machine at standard"));
+	expect(told).toHaveLength(1);
+	expect(cpus()).toEqual([2]);
+});
+
+it("a larger machine that doesn't get all of ~/cloud back says so, and how to recover, not that it is as it was", async () => {
+	for (const [name, broken, said] of [
+		["base", (command: string) => command.includes("--strip-components=1"), "could not be restored on it at its last start"],
+		["delta", (command: string) => command.includes("tar -xzf - -C '/Users/test' ||") || command.includes("cloud/recovered/"), "are not restored on it yet"],
+	] as const) {
+		starts.length = 0;
+		const stub = env.AGENT.get(env.AGENT.idFromName(`cloud-grow-unrestored-${name}`));
+		const results = script([bash("make"), cloudMachine("start", "large"), cloudMachine("start")]);
+		// The save leaves a full copy and a delta, which the new machine can't unpack.
+		await env.FILES!.put(`${DELTA_PREFIX}grow-${name}.tgz`, new Uint8Array([1]));
+		await run(stub, (instance) => {
+			instance.saveCloud = async () => {
+				if (starts.length === 1) {
+					instance.ctx.storage.kv.put("cloud-workspace", { savedAt: 1 });
+					instance.ctx.storage.kv.put("cloud-deltas", [`${DELTA_PREFIX}grow-${name}.tgz`]);
+				}
+				return { saved: true };
+			};
+		});
+		const submitted = submit(stub, "build it");
+		await cloudStarted(stub);
+		await cloudStarted(stub, false, { nth: 2, fails: broken });
+		expect((await wait(stub, await submitted)).status).toBe("done");
+		for (const result of [results[1], results[2]]) {
+			expect(text(result)).toContain(said);
+			expect(text(result)).toContain("To try again, leave the machine unused until it stops by itself");
+			expect(text(result)).not.toContain("back as they were");
+		}
+		expect(cpus()).toEqual([2, 4]);
+	}
 });

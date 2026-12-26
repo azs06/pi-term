@@ -858,7 +858,7 @@ export function tagLine(mention) {
 		case "file":
 			return `[Tagged file ${name}: ${mention.path}${mention.machine ? ` on ${mention.machine}` : ""}]`;
 		case "sandbox":
-			return `[Tagged sandbox ${name}: the user picked the ${mention.size} size of the cloud machine for this message's work; PiTerm starts it at that size by itself with the first command]`;
+			return `[Tagged sandbox ${name}: the user picked the ${mention.size} size of the cloud machine for this message's work; PiTerm starts it at that size by itself with a run's first command; a run already on a machine stays there, and PiTerm says so]`;
 	}
 }
 

@@ -192,7 +192,9 @@ import {
 	planWriteBack,
 	type Scan,
 	SCAN_TIMEOUT_S,
+	parseUnsynced,
 	scanScript,
+	unsyncedScript,
 	UPLOAD_TIMEOUT_S,
 	uploadScript,
 } from "./projects/sync.ts";
@@ -957,10 +959,10 @@ export type CloudMachine = {
 
 /** KV: the provider the cloud machine last started on. */
 const CLOUD_HOST_KEY = "cloud-host";
-/** KV: the size the cloud machine last started at (none: `standard`, before there were others). */
-/** The size a message tagged ("@sandbox-large"), by its submission, and when: kept as long as a tag's record. */
+/** The size a message tagged ("@sandbox-large"), by its submission, and when: kept as long as a tag's record. `told`: its run applied it, or its agent heard why not. */
 const SANDBOX_TAG_PREFIX = "sandbox-tag:";
-type SandboxTag = { readonly size: SizeId; readonly at: number };
+type SandboxTag = { readonly size: SizeId; readonly at: number; readonly told?: true };
+/** KV: the size the cloud machine last started at (none: `standard`, before there were others). */
 const CLOUD_SIZE_KEY = "cloud-size";
 
 /** A sign-in the user started (src/mcp/oauth.ts), kept sealed until their browser comes back. */
@@ -1534,7 +1536,7 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
 		this.clients.onMentions = (mention) => this.handMentions(mention);
-		this.clients.onSandbox = (conversationId, submission, size) => this.tagSandbox(conversationId, submission, size);
+		this.clients.onSandbox = (conversationId, submission, size, steer) => this.tagSandbox(conversationId, submission, size, steer);
 		this.clients.beforeInput = (conversationId, text, photos) => this.nameUnnamedSession(conversationId as unknown as number, text, photos);
 		this.clients.prepareInput = async (text, photos, conversation) => this.photoContent(text, photos, (await conversation.agent(context)).model as ModelRef);
 		this.clients.takeNotices = () => {
@@ -4500,7 +4502,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * message's requestId and the agent's id), so a resend submits nothing new and its answer finds where it goes back.
 	 * Resolves with what couldn't be done, for the sender.
 	 */
-	private async handMentions(mention: { readonly origin: ConversationId; readonly agentIds: readonly string[]; readonly text: string; readonly ref: string; readonly photos: boolean; readonly submission: unknown; readonly sandbox?: SizeId }): Promise<string[]> {
+	private async handMentions(mention: { readonly origin: ConversationId; readonly agentIds: readonly string[]; readonly text: string; readonly ref: string; readonly photos: boolean; readonly submission: unknown; readonly sandbox?: SizeId; readonly steer?: boolean }): Promise<string[]> {
 		const kv = this.ctx.storage.kv;
 		const now = Date.now();
 		for (const prefix of [MENTION_PREFIX, MENTION_INPUT_PREFIX]) for (const [key, record] of Array.from(kv.list<{ at?: number }>({ prefix }))) if (!((record?.at ?? 0) > now - MENTION_KEEP_MS)) kv.delete(key);
@@ -4513,7 +4515,7 @@ export class AgentDO extends DurableObject<Env> {
 		for (const agentId of [...new Set(mention.agentIds)].slice(0, MAX_MENTIONED_AGENTS)) {
 			// A size tagged beside agents is for their work, not the chat's it was typed in.
 			const sized = async (chat: ConversationId, submission: unknown, name?: string) => {
-				const why = mention.sandbox === undefined ? undefined : await this.tagSandbox(chat, submission, mention.sandbox);
+				const why = mention.sandbox === undefined ? undefined : await this.tagSandbox(chat, submission, mention.sandbox, name === undefined && mention.steer === true);
 				if (why !== undefined) refused.push(name === undefined ? why : `${name}: ${why}`);
 			};
 			if (agentId === own) {
@@ -6244,6 +6246,7 @@ export class AgentDO extends DurableObject<Env> {
 		await this.leaveMac(conversationId, run);
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
 		if (pin !== undefined && pin.run === run && pin.rechoose !== true) {
+			await this.tellLateTag(conversationId, pin);
 			if (pin.runnerId === CLOUD_RUNNER) void this.cloud?.touch().catch(() => {});
 			// The chat's own fallback, or its owner's for a helper (docs/threads.md §18.3), is in use.
 			if (!(await this.unattended(conversationId))) this.prefUsed(conversationId, pin.runnerId);
@@ -6365,6 +6368,9 @@ export class AgentDO extends DurableObject<Env> {
 		if (useCloud && this.cloudUnavailable() === undefined) {
 			const picked = await this.pickedSize(conversationId);
 			if (picked !== undefined) await this.fitCloud(conversationId, picked, signal);
+			// Applied here, and the agent told if it couldn't be: not again at its next call.
+			const applied = await this.runTag(conversationId);
+			if (applied !== undefined) kv.put(applied.key, { ...applied.tag, told: true } satisfies SandboxTag);
 			// Marked by a failed start at its size just now: that was the run's one start.
 			const mark = this.cloudUnavailable();
 			const started: CloudStart = mark === undefined ? await this.startCloud(signal, picked?.size ?? this.wakeSizes.get(conversationId)) : { up: false, reason: mark.reason, stamp: this.tokens.stamp(CLOUD_RUNNER) };
@@ -7580,6 +7586,14 @@ export class AgentDO extends DurableObject<Env> {
 		return undefined;
 	}
 
+	/** After a start: what of the saved ~/cloud didn't come back, and what the agent does about it; undefined if all did. */
+	private restoreWarning(): string | undefined {
+		const missing = this.restoreMissing();
+		if (missing === undefined) return undefined;
+		const unsaved = this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true ? ` Until then nothing new in ~/cloud is saved either: put what must last in ~/${WORKSPACE_FOLDER}, or push it.` : "";
+		return `not everything saved is back: ${missing}. Tell the user, and don't redo or overwrite that work. To try again, leave the machine unused until it stops by itself (a few minutes after its last use); the next tool call then starts it and restores again.${unsaved}`;
+	}
+
 	/** What the cloud machine holds that a hand-off would carry, looked at now; undefined if it couldn't look. */
 	private async inventoryCloud(): Promise<Handoff | undefined> {
 		const link = this.link(CLOUD_RUNNER);
@@ -8312,7 +8326,10 @@ export class AgentDO extends DurableObject<Env> {
 				this.crashRestart = false;
 			}
 			kv.put(key, { ...kv.get<Pin>(key)!, up: true } satisfies Pin);
-			const notice = this.keepsWorkspace
+			const missing = this.restoreWarning();
+			const notice = missing !== undefined
+				? `The cloud machine stopped responding (perhaps out of memory) and was restarted, but ${missing}`
+				: this.keepsWorkspace
 				? `The cloud machine stopped responding (perhaps out of memory) and was restarted: ~/cloud (and git repositories you had in /tmp, put back there) is back as of your last finished call; the call it died on, anything else outside ~/cloud, and files in ~/${WORKSPACE_FOLDER} not yet synced are gone. Check before relying on earlier results.`
 				: `The cloud machine stopped responding (perhaps out of memory) and was restarted empty: what this task made there is gone (clones in ~/cloud, and files in ~/${WORKSPACE_FOLDER} not yet synced). Check before relying on earlier results.`;
 			this.machineNotice(notice);
@@ -8403,6 +8420,8 @@ export class AgentDO extends DurableObject<Env> {
 			const now = this.cloudSize();
 			const wanted = size === undefined ? now : sizeAt(PROVIDERS[this.sandbox.chosen], size);
 			if (wanted !== now && largerSize(wanted, now) === wanted) return this.growCloud(conversationId, wanted, signal);
+			const missing = this.restoreWarning();
+			if (missing !== undefined) return { text: `The cloud machine is up (${this.cloudSizeText()}), but ${missing}` };
 			return { text: `The cloud machine is up${size === undefined ? "." : `: ${this.cloudSizeText()}.${size === now ? "" : largerSize(size, now) === size ? " Its provider has no larger size." : " It is bigger than you asked for, and stays as it is while it is up: carry on."}`}` };
 		}
 		const run = await this.currentRun(conversationId);
@@ -8418,7 +8437,14 @@ export class AgentDO extends DurableObject<Env> {
 		} finally {
 			this.wakeSizes.delete(conversationId);
 		}
-		if (this.link(CLOUD_RUNNER)?.alive) return { text: size === undefined ? "The cloud machine is up: carry on." : `The cloud machine is up (${this.cloudSizeText()}): carry on.` };
+		if (this.link(CLOUD_RUNNER)?.alive) {
+			const missing = this.restoreWarning();
+			if (missing !== undefined) return { text: `The cloud machine is up (${this.cloudSizeText()}), but ${missing}` };
+			if (size === undefined) return { text: "The cloud machine is up: carry on." };
+			const now = this.cloudSize();
+			const kept = size !== now && largerSize(size, now) === now ? " It is bigger than you asked for: after a crash it restarts no smaller than it was." : "";
+			return { text: `The cloud machine is up (${this.cloudSizeText()}): carry on.${kept}` };
+		}
 		if (signal?.aborted) return { text: "Stopped before the cloud machine came up.", isError: true };
 		// It started for this run and stopped again after its one crash restart: not a failed start.
 		if (this.crashedAgain(conversationId)) return { text: `The cloud machine stopped responding again after its restart in this run, so it is not restarted again in this run: tell the user (their next message starts it again).`, isError: true };
@@ -8446,9 +8472,10 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * A message the user sent with "@sandbox-tiny" (or standard, large): the run it is part of has the cloud machine at that
 	 * size (pickedSize), and a chat that would use one of the user's machines moves to the cloud machine, as from its
-	 * machine sheet. Resolves with why not, for the sender; the message stands either way.
+	 * machine sheet. Resolves with why not, for the sender; the message stands either way. `steer`: it joins the run under
+	 * way, which keeps the machine it already uses (the agent hears so at its next call: tellLateTag).
 	 */
-	private async tagSandbox(conversationId: ConversationId, submission: unknown, size: SizeId): Promise<string | undefined> {
+	private async tagSandbox(conversationId: ConversationId, submission: unknown, size: SizeId, steer = false): Promise<string | undefined> {
 		const kv = this.ctx.storage.kv;
 		const key = SANDBOX_TAG_PREFIX + String(submission);
 		// The same message sent again (a reconnect): the chat may have been moved since.
@@ -8460,10 +8487,48 @@ export class AgentDO extends DurableObject<Env> {
 		if (view === undefined || view.locked === "tools") return "This chat has no files and shell tools, so it uses no sandbox.";
 		const mark = this.cloudUnavailable();
 		if (mark !== undefined) return `The sandbox failed to start (${mark.reason}), so it isn't used until you approve another start. Ask for one in the chat.`;
-		if (view.machine === CLOUD_RUNNER) return undefined;
+		const pin = kv.get<Pin>(pinKey(conversationId));
+		const stays = steer && pin !== undefined && pin.runnerId !== CLOUD_RUNNER && pin.rechoose !== true && pin.run === (await this.currentRun(conversationId));
+		const late = stays ? `This run already works on ${this.machineShown(pin.runnerId)} and stays there, so it doesn't use the sandbox. The chat's next run does: tag the size again in that message to have it at ${size}.` : undefined;
+		if (view.machine === CLOUD_RUNNER) return late;
 		if (view.session === true) return `This session's checkout is on ${this.machineShown(view.machine)}, so it stays there. To use the sandbox, move the session to the cloud machine first.`;
 		const { status, body } = await this.moveChat(conversationId, "cloud", true);
-		return status >= 400 ? String(body.error) : undefined;
+		return status >= 400 ? String(body.error) : late;
+	}
+
+	/** The last "@sandbox-…" among the messages of this chat's own run, if one has it. */
+	private async runTag(conversationId: ConversationId): Promise<{ readonly key: string; readonly tag: SandboxTag } | undefined> {
+		const run = (await this.harness.snapshot(LiveDoc, conversationId, context))?.run;
+		for (const input of [...(run?.inputs ?? [])].reverse()) {
+			const key = SANDBOX_TAG_PREFIX + String(input);
+			const tag = this.ctx.storage.kv.get<SandboxTag>(key);
+			if (tag !== undefined) return { key, tag };
+		}
+		return undefined;
+	}
+
+	/**
+	 * A size tagged in a message that joined a run already on a machine: the run stays on it, so the agent hears, once,
+	 * that the tag's own line ("PiTerm starts it") doesn't hold for this run, and what does.
+	 */
+	private async tellLateTag(conversationId: ConversationId, pin: Pin): Promise<void> {
+		const late = await this.runTag(conversationId);
+		if (late === undefined || late.tag.told === true) return;
+		const { size } = late.tag;
+		let notice: string | undefined;
+		if (pin.runnerId !== CLOUD_RUNNER) {
+			const next = this.chatMachine(conversationId)?.machine === CLOUD_RUNNER ? " The chat's next run uses the cloud machine, at that size only if they tag it again." : "";
+			notice = `The user tagged a message with the ${size} sandbox size, but this run works on ${this.machineName(pin.runnerId)} and stays there: its commands do NOT run on the cloud machine.${next} Tell the user.`;
+		} else {
+			// Down: it is about to be started again, and this is said once it is up.
+			if (!this.link(CLOUD_RUNNER)?.alive) return;
+			const [now, wanted] = [this.cloudSize(), sizeAt(PROVIDERS[this.sandbox.chosen], size)];
+			if (wanted !== now && largerSize(wanted, now) === wanted) {
+				notice = `The user tagged a message with the ${size} sandbox size, but this run is already on the cloud machine at ${now}. Call cloud_machine with action "start" to have it replaced at that size (processes on it end), before the work that needs it.`;
+			}
+		}
+		this.ctx.storage.kv.put(late.key, { ...late.tag, told: true } satisfies SandboxTag);
+		if (notice !== undefined) this.noticeFor(conversationId, notice);
 	}
 
 	/** cloud_machine start: at the size the user picked, if they did, whatever the agent asks for. */
@@ -8497,8 +8562,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * cloud_machine start with a larger size than the machine that is up has: it is replaced, for this run. Only with no
-	 * other chat's run on it, no call running, and everything it keeps saved first (the workspace pushed, ~/cloud packed, an
-	 * open folder project copied back); anything short of that changes nothing. New calls wait meanwhile, every chat's.
+	 * other chat's run on it, no call running, and everything it keeps saved first (the workspace pushed, ~/cloud packed, folder
+	 * projects copied back, with nothing in them left only there); anything short of that changes nothing. New calls wait meanwhile, every chat's.
 	 */
 	private async growCloud(conversationId: ConversationId, size: SizeId, signal: AbortSignal | undefined): Promise<{ text: string; isError?: boolean }> {
 		const stays = (why: string) => ({ text: `The cloud machine was not restarted at the ${size} size: ${why}. Nothing changed: it is up (${this.cloudSizeText()}).`, isError: true });
@@ -8506,16 +8571,14 @@ export class AgentDO extends DurableObject<Env> {
 		if (!(await this.cloudReady())) return stays("it is still getting ready");
 		// Before anyone's calls are held for it, and again once they are.
 		if (await this.cloudBusy(conversationId)) return stays("another chat is using it, and a restart would end what it runs there");
+		let replaced = false;
 		const grown = await this.holdingCloud(HANDOFF_DRAIN_MS, async (): Promise<{ text: string; isError?: boolean }> => {
 			const missing = this.restoreMissing();
 			if (missing !== undefined) return stays(missing);
 			const flushed = await this.flushCloudNotes();
 			if (!flushed.ok) return stays(`its changes to ~/${WORKSPACE_FOLDER} could not be synced first (${flushed.error ?? "the sync failed"})`);
-			const open = this.projects.opened();
-			if (open?.kind === "folder") {
-				await this.projectWriteBack(open, "stop");
-				if (this.projects.machine(open.id)?.state === "failed") return stays(`the open project "${open.name}" could not be copied back first`);
-			}
+			const only = await this.projectsUnsaved();
+			if (only !== undefined) return stays(only);
 			const saved = await this.saveCloud("run-end");
 			if (!saved.saved && saved.error !== "unchanged") return stays(`its ~/cloud could not be saved first (${saved.error ?? "the save failed"})`);
 			// Asked last, with nothing awaited from its answer to the start: a run may have begun on it meanwhile.
@@ -8524,14 +8587,17 @@ export class AgentDO extends DurableObject<Env> {
 			this.disconnectRunner(CLOUD_RUNNER, "restarted at another size");
 			const started = await this.startCloud(signal, size);
 			if (started.up && this.link(CLOUD_RUNNER)?.alive) {
-				return { text: `The cloud machine was restarted and is up (${this.cloudSizeText()}). ~/cloud, ~/${WORKSPACE_FOLDER} and git repositories in /tmp are back as they were; processes and other files outside them are gone. Carry on.` };
+				replaced = true;
+				const lost = this.restoreWarning();
+				if (lost !== undefined) return { text: `The cloud machine was restarted and is up (${this.cloudSizeText()}), but ${lost}` };
+				return { text: `The cloud machine was restarted and is up (${this.cloudSizeText()}). ~/cloud, ~/${WORKSPACE_FOLDER} and git repositories in /tmp are back as they were; processes, packages installed in folder projects (node_modules) and other files outside them are gone. Carry on.` };
 			}
 			this.startFailed(started, signal);
 			return { text: `The cloud machine's work was saved, but it did not start at the ${size} size (${started.up ? "it stopped as soon as it started" : started.reason}).${this.unavailableText(conversationId)}`, isError: true };
 		});
 		if (grown === undefined) return stays(`a command was still running on it after ${HANDOFF_DRAIN_MS / 1000} s`);
 		// The open project's folder or clone was on the machine replaced. Its calls are held no longer.
-		if (grown.isError !== true && conversationId === ROOT_CONVERSATION_ID) await this.projectMachineUp();
+		if (replaced && conversationId === ROOT_CONVERSATION_ID) await this.projectMachineUp();
 		return grown;
 	}
 
@@ -8620,13 +8686,19 @@ export class AgentDO extends DurableObject<Env> {
 		const key = pinKey(conversationId);
 		const pin = this.ctx.storage.kv.get<Pin>(key);
 		const run = await this.currentRun(conversationId);
-		if (pin === undefined || pin.run !== run) return { text: "The cloud machine is up again, and PiTerm uses it again: carry on." };
+		if (pin === undefined || pin.run !== run) {
+			const missing = this.restoreWarning();
+			if (missing !== undefined) return { text: `The cloud machine is up again, and PiTerm uses it again, but ${missing}` };
+			return { text: "The cloud machine is up again, and PiTerm uses it again: carry on." };
+		}
 		if (pin.runnerId !== CLOUD_RUNNER && (this.link(pin.runnerId)?.alive || !this.lostToCloud(conversationId))) {
 			return { text: `The cloud machine is up again, and PiTerm uses it again from the next run that needs it; this run's tools stay on ${this.machineName(pin.runnerId)}.` };
 		}
 		// This run's tools are on it (the Mac was asleep), or go to it from the next call (they had no machine).
 		this.ctx.storage.kv.put(key, { ...pin, runnerId: CLOUD_RUNNER, run, up: true } satisfies Pin);
 		if (conversationId === ROOT_CONVERSATION_ID) await this.projectMachineUp();
+		const missing = this.restoreWarning();
+		if (missing !== undefined) return { text: `The cloud machine is up again, and this run's tools use it from now on, but ${missing}` };
 		return { text: "The cloud machine is up again: this run's tools use it from now on. It has only ~/cloud as last saved and the synced workspace; carry on." };
 	}
 
@@ -9673,9 +9745,9 @@ export class AgentDO extends DurableObject<Env> {
 					for (const each of starting.spends.splice(0)) each();
 				};
 				const clock = (this.startClock = new StageClock("start"));
-				// After a crash, perhaps for want of memory, never smaller than it was.
-				const usual = this.sandbox.size;
-				const size = asked ?? (this.crashRestart ? largerSize(usual, this.cloudSize()) : usual);
+				// After a crash, perhaps for want of memory, never smaller than it was, whatever size is asked for.
+				const wanted = asked ?? this.sandbox.size;
+				const size = this.crashRestart ? largerSize(wanted, this.cloudSize()) : wanted;
 				const booted = this.bootCloud(cloud, size, requested, clock)
 					.then((started) => {
 						recordTiming(this.ctx.storage.kv, clock.end(started.up, started.up ? undefined : started.reason));
@@ -10735,10 +10807,43 @@ export class AgentDO extends DurableObject<Env> {
 		return new Map((await this.projects.files(id)).files.map((file) => [file.path, file.md5]));
 	}
 
-	private async scanFolder(project: Project, home: string): Promise<Scan> {
-		const scanned = await this.projectExec(home, scanScript(project.slug!), SCAN_TIMEOUT_S);
-		if (scanned.exitCode !== 0) throw new Error(`listing ${projectFolder(project)} exited with ${scanned.exitCode}`);
+	private async scanFolder(slug: string, home: string): Promise<Scan> {
+		const scanned = await this.projectExec(home, scanScript(slug), SCAN_TIMEOUT_S);
+		if (scanned.exitCode !== 0) throw new Error(`listing ~/cloud/projects/${slug} exited with ${scanned.exitCode}`);
 		return parseScan(scanned.out);
+	}
+
+	/**
+	 * Copy every folder project on the cloud machine back, open or not, then look for files that exist only there: ~/cloud's
+	 * save leaves ~/cloud/projects out, and a write-back leaves files out (too big, hidden, with odd names, not copied, in
+	 * a folder of no project). Why the machine can't be replaced without losing them, or undefined when nothing would be
+	 * lost but what is installed again (node_modules, __pycache__).
+	 */
+	private async projectsUnsaved(): Promise<string | undefined> {
+		const up = this.cloudUp();
+		if (up === undefined) return "it stopped responding";
+		try {
+			const listed = await this.projectExec(up.home, unsyncedScript(), SCAN_TIMEOUT_S);
+			const { done, folders, skipped } = parseUnsynced(listed.out);
+			if (listed.exitCode !== 0 || !done) throw new Error("listing ~/cloud/projects failed");
+			const only = [...skipped];
+			for (const slug of folders) {
+				const project = this.projects.list().find((each) => each.kind === "folder" && each.slug === slug);
+				if (project !== undefined) await this.projectWriteBack(project, "stop");
+				// Looked at again rather than trusted: only a file as the base has it is in R2 (or came from there).
+				await this.projectTurn(async () => {
+					const scan = await this.scanFolder(slug, up.home);
+					const base = project === undefined ? undefined : this.projects.syncBase(project.id);
+					const files = base?.stamp === up.stamp ? base.files : {};
+					const unsynced = [...scan.files].filter(([path, md5]) => files[path] !== md5).map(([path]) => path);
+					only.push(...[...scan.big, ...scan.bad, ...unsynced].map((path) => `${slug}/${path}`));
+				});
+			}
+			if (only.length === 0) return undefined;
+			return `files in ~/cloud/projects are only on this machine and would be lost (over 95 MB, hidden, oddly named, or not copied back): ${only.slice(0, 10).join(", ")}${only.length > 10 ? `, and ${only.length - 10} more` : ""}. Those that matter can be moved elsewhere under ~/cloud, which is saved, and the rest deleted; then ask again`;
+		} catch (error) {
+			return `the files in ~/cloud/projects could not be copied back first (${error instanceof Error ? error.message : String(error)})`;
+		}
 	}
 
 	/**
@@ -10752,7 +10857,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (this.env.FILES === undefined || this.env.PUBLIC_URL === undefined) throw new Error("file storage is not set up");
 			this.projects.setMachine(project.id, { stamp: up.stamp, state: "syncing" });
 			try {
-				const scan = await this.scanFolder(project, up.home);
+				const scan = await this.scanFolder(project.slug!, up.home);
 				const base = this.projects.syncBase(project.id);
 				// A base from an earlier machine, or no folder: nothing on this one is the agent's yet.
 				const back = base?.stamp === up.stamp && !scan.absent ? await this.writeBackNow(project, up, scan, base.files) : undefined;
@@ -10778,7 +10883,7 @@ export class AgentDO extends DurableObject<Env> {
 			const base = this.projects.syncBase(project.id);
 			if (up === undefined || base?.stamp !== up.stamp || this.env.FILES === undefined || this.env.PUBLIC_URL === undefined) return undefined;
 			try {
-				const scan = await this.scanFolder(project, up.home);
+				const scan = await this.scanFolder(project.slug!, up.home);
 				if (scan.absent) return undefined;
 				const back = await this.writeBackNow(project, up, scan, base.files);
 				this.skippedNotice(project, scan, back.failed);
