@@ -3,7 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, expect, it, vi } from "vitest";
 import { Box, type BoxStart, IDLE_STOP_MS } from "../src/cloud/box.ts";
-import type { SandboxApi, SandboxSpec } from "../src/cloud/providers.ts";
+import { REMOTE_PROVIDERS, type SandboxApi, type SandboxSpec } from "../src/cloud/providers.ts";
 import { type SandboxHost, sandboxVault } from "../src/cloud/sandbox.ts";
 import { SandboxError } from "../src/cloud/sandbox-http.ts";
 import type { Env } from "../src/index.ts";
@@ -57,7 +57,7 @@ class FakeAccount implements SandboxApi {
 }
 
 class TestBox extends Box {
-	accounts!: Record<string, FakeAccount>;
+	accounts!: Record<string, SandboxApi>;
 	protected override async account(host: SandboxHost): Promise<SandboxApi> {
 		return this.accounts[host.provider]!;
 	}
@@ -500,5 +500,56 @@ it.each(["before the start gives up", "while the start's machine is looked for",
 		expect(calls).toEqual(["flush", "save"]);
 		expect(fly.machines.size).toBe(0);
 		expect(await box.usage("UTC")).toMatchObject({ awake: false });
+	});
+});
+
+/** E2B's own adapter over a fake HTTP: one sandbox, whose answer to the runner's start is lost. */
+function e2bLosing(onBoot: () => Promise<void>) {
+	const sandboxes = new Map<string, string>();
+	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const { pathname } = new URL(String(input));
+		if (pathname === "/process.Process/Start") {
+			await onBoot();
+			throw new TypeError("connection reset");
+		}
+		if (init?.method === "DELETE") return new Response(null, { status: sandboxes.delete(pathname.split("/").at(-1)!) ? 204 : 404 });
+		if (init?.method === "POST") {
+			sandboxes.set("sbx1", JSON.parse(String(init.body)).metadata.pi_term);
+			return Response.json({ sandboxID: "sbx1", envdAccessToken: "envd-token" });
+		}
+		return Response.json([...sandboxes].map(([sandboxID, label]) => ({ sandboxID, metadata: { pi_term: label } })));
+	}) as typeof fetch;
+	return { sandboxes, api: REMOTE_PROVIDERS.e2b.connect({ config: {}, key: "e2b_secret", fetch: fetcher }) };
+}
+
+it("keeps an E2B sandbox in use though the answer to its runner's start was lost, and stops it later, its work saved", async () => {
+	await bench("e2b-lost-used", async ({ box, calls, agent, alarmAt, at, kv }) => {
+		const { sandboxes, api } = e2bLosing(async () => {
+			agent.busy = true;
+			await box.touch();
+		});
+		box.accounts.e2b = api;
+		await expect(box.start(starting("e2b"))).rejects.toThrow("connection reset");
+		expect([...sandboxes.keys()]).toEqual(["sbx1"]);
+		expect(kv.get("remote")).toMatchObject({ id: "sbx1" });
+		expect(calls).toEqual([]);
+		agent.busy = false;
+		for (let i = 0; i < 9 && sandboxes.size > 0; i++) {
+			at(alarmAt()! - START);
+			await box.alarm();
+		}
+		expect(calls).toEqual(["flush", "save"]);
+		expect(sandboxes.size).toBe(0);
+	});
+});
+
+it("destroys an E2B sandbox nobody uses at once when the answer to its runner's start was lost", async () => {
+	await bench("e2b-lost-unused", async ({ box, calls, kv }) => {
+		const { sandboxes, api } = e2bLosing(async () => {});
+		box.accounts.e2b = api;
+		await expect(box.start(starting("e2b"))).rejects.toThrow("connection reset");
+		expect(sandboxes.size).toBe(0);
+		expect(kv.get("remote")).toBeUndefined();
+		expect(calls).toEqual([]);
 	});
 });

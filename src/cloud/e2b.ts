@@ -61,27 +61,35 @@ export function unwrap(bytes: Uint8Array): { end: boolean; message: unknown }[] 
 	return messages;
 }
 
-type ProcessEvent = { event?: { data?: { stderr?: string; stdout?: string }; end?: { exitCode?: number; error?: string; status?: string } } };
+type ProcessEvent = { event?: { data?: { stderr?: string; stdout?: string }; end?: { exitCode?: number; exited?: boolean; error?: string; status?: string } } };
 
-/** Why a command run through envd failed; undefined when it ended well. */
-export function failureOf(bytes: Uint8Array): string | undefined {
+/**
+ * Why a command run through envd failed; undefined when it ended well. `exited`: it ended by itself, and said so. Without
+ * that, nobody knows how far it got.
+ */
+export function failureOf(bytes: Uint8Array): { readonly why: string; readonly exited: boolean } | undefined {
 	let output = "";
-	let ended: { exitCode?: number; error?: string } | undefined;
+	let refusal: string | undefined;
+	let ended: NonNullable<ProcessEvent["event"]>["end"];
 	for (const { end, message } of unwrap(bytes)) {
 		if (end) {
 			const error = (message as { error?: { code?: string; message?: string } }).error;
-			if (error !== undefined) return error.message ?? error.code ?? "unknown error";
+			if (error !== undefined) refusal = error.message ?? error.code ?? "unknown error";
 			continue;
 		}
 		const { event } = message as ProcessEvent;
 		for (const part of [event?.data?.stdout, event?.data?.stderr]) if (part) output += new TextDecoder().decode(Uint8Array.from(atob(part), (c) => c.charCodeAt(0)));
 		if (event?.end !== undefined) ended = event.end;
 	}
-	if (ended === undefined) return "it did not say whether the command ended";
+	// How the command ended counts, whatever became of the stream after that.
+	if (ended === undefined) return { why: refusal ?? "it did not say whether the command ended", exited: false };
 	// proto3's JSON leaves out a zero.
 	if ((ended.exitCode ?? 0) === 0) return undefined;
-	return output.trim() || ended.error || `exit ${ended.exitCode}`;
+	return { why: output.trim() || ended.error || `exit ${ended.exitCode}`, exited: ended.exited === true };
 }
+
+/** The runner was surely not started: the sandbox has nothing in it, and can go at once. */
+class NotStarted extends SandboxError {}
 
 type Sandbox = { sandboxID?: unknown; envdAccessToken?: unknown; domain?: unknown };
 
@@ -103,7 +111,9 @@ function connect({ key, fetch }: SandboxAccount): SandboxApi {
 			body: envelope({ process: { cmd: "/bin/bash", args: ["-c", script], envs: { ...IMAGE_ENV, ...env, PI_TERM_BOOT: bootCommand(deadlineS) } }, stdin: false }),
 		});
 		const failure = failureOf(new Uint8Array(await response!.arrayBuffer()));
-		if (failure !== undefined) throw new SandboxError(`${NAME} could not start the runner: ${plain(failure, key)}`);
+		if (failure === undefined) return;
+		// The script starts the runner last, so one that exited with a failure never got there.
+		throw new (failure.exited ? NotStarted : SandboxError)(`${NAME} could not start the runner: ${plain(failure.why, key)}`);
 	};
 
 	const destroy = async (id: string) => {
@@ -127,11 +137,13 @@ function connect({ key, fetch }: SandboxAccount): SandboxApi {
 			const { sandboxID: id, envdAccessToken: token, domain } = sandbox;
 			if (typeof id !== "string" || !/^[a-z0-9-]+$/i.test(id)) throw new SandboxError(`${NAME} started a sandbox without saying which`);
 			try {
-				if (typeof token !== "string" || !token) throw new SandboxError(`${NAME} gave no way into the sandbox`);
+				if (typeof token !== "string" || !token) throw new NotStarted(`${NAME} gave no way into the sandbox`);
 				await boot(id, token, typeof domain === "string" && domain ? domain : "e2b.app", spec);
 			} catch (error) {
-				await destroy(id).catch(() => undefined);
-				// Without its status: there was a sandbox, so this isn't a refusal, and the Box looks for what is left.
+				// Any other failure (no answer in time, one cut short) leaves open whether the runner is up, and perhaps at work:
+				// the Box looks for the sandbox, and keeps it if a run uses it.
+				if (error instanceof NotStarted || (error instanceof SandboxError && error.refused)) await destroy(id).catch(() => undefined);
+				// Without its status: there was a sandbox, so to the Box this isn't a refusal.
 				throw new SandboxError(error instanceof Error ? error.message : String(error));
 			}
 			return id;

@@ -47,7 +47,10 @@ export type SandboxSpec = {
 
 /** One account at a provider. Each call throws an error the user can read, never holding the key. */
 export interface SandboxApi {
-	/** Start a machine; its id. */
+	/**
+	 * Start a machine; its id. One that may be running when this throws is left for the Box, which knows whether it is in
+	 * use (box.ts settle).
+	 */
 	create(spec: SandboxSpec): Promise<string>;
 	/** The ids of the machines with this label. */
 	list(label: string): Promise<string[]>;
