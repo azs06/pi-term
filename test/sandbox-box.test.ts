@@ -63,7 +63,7 @@ class TestBox extends Box {
 	}
 }
 
-type Bench = { box: TestBox; fly: FakeAccount; e2b: FakeAccount; calls: string[]; agent: { busy: boolean; flushes: boolean; check?: () => Promise<boolean> }; alarmAt: () => number | null; at: (ms: number) => void; reopen: () => TestBox; kv: SyncKvStorage };
+type Bench = { box: TestBox; fly: FakeAccount; e2b: FakeAccount; calls: string[]; agent: { busy: boolean; connected?: number; flushes: boolean; check?: () => Promise<boolean> }; alarmAt: () => number | null; at: (ms: number) => void; reopen: () => TestBox; kv: SyncKvStorage };
 
 /** A Box over a fresh object's storage; its alarm is run by hand, and the time is the test's. */
 async function bench(name: string, run: (bench: Bench) => Promise<void>) {
@@ -75,7 +75,8 @@ async function bench(name: string, run: (bench: Bench) => Promise<void>) {
 		const calls: string[] = [];
 		const agent: Bench["agent"] = { busy: false, flushes: true };
 		const stub = {
-			cloudBusy: async () => agent.check?.() ?? agent.busy,
+			cloudBusy: async () => agent.busy,
+			cloudStartConnected: async (stamp: number) => agent.check?.() ?? agent.connected === stamp,
 			flushCloudNotes: async (last?: boolean) => (calls.push(`flush${last ? " last" : ""}`), agent.flushes ? { ok: true } : { ok: false, error: "git push: rejected" }),
 			saveCloudWorkspace: async () => (calls.push("save"), { saved: true }),
 			cloudNotesUnsaved: async () => void calls.push("unsaved"),
@@ -499,7 +500,7 @@ it("keeps an E2B sandbox in use though the answer to its runner's start was lost
 	});
 });
 
-it("rechecks touches when the agent answers an earlier busy check", async () => {
+it("rechecks touches when the agent answers an earlier connection check", async () => {
 	await bench("e2b-touch-during-check", async ({ box, agent, kv }) => {
 		const { sandboxes, api } = e2bLosing(async () => {});
 		box.accounts.e2b = api;
@@ -507,14 +508,14 @@ it("rechecks touches when the agent answers an earlier busy check", async () => 
 			await box.touch();
 			return false;
 		};
-		await expect(box.start(starting("e2b"))).rejects.toThrow("connection reset");
+		await expect(box.start({ ...starting("e2b"), stamp: 42 })).rejects.toThrow("connection reset");
 		expect(sandboxes.size).toBe(1);
 		expect(kv.get("remote")).toMatchObject({ id: "sbx1" });
 	});
 });
 
-it.each(["empty", "failed"])("keeps a busy E2B sandbox without a touch after an %s first lookup", async (mode) => {
-	await bench(`e2b-lost-${mode}`, async ({ box, calls, agent, alarmAt, at, kv }) => {
+it.each(["empty", "failed", "short"])("saves a connected E2B sandbox without a touch after a lost start response (%s)", async (mode) => {
+	await bench(`e2b-lost-${mode}`, async ({ box, calls, agent, alarmAt, at, kv, reopen }) => {
 		const { sandboxes, api } = e2bLosing(async () => {});
 		const list = api.list.bind(api);
 		api.list = async () => {
@@ -523,10 +524,11 @@ it.each(["empty", "failed"])("keeps a busy E2B sandbox without a touch after an 
 			return [];
 		};
 		box.accounts.e2b = api;
-		await expect(box.start(starting("e2b"))).rejects.toThrow("connection reset");
-		agent.busy = true;
+		await expect(box.start({ ...starting("e2b"), stamp: 42 })).rejects.toThrow("connection reset");
+		agent.connected = 42;
+		agent.busy = mode !== "short";
 		at(MINUTE);
-		await box.alarm();
+		await reopen().alarm();
 		expect(sandboxes.size).toBe(1);
 		expect(kv.get("remote")).toMatchObject({ id: "sbx1" });
 		expect(calls).toEqual([]);
@@ -537,6 +539,19 @@ it.each(["empty", "failed"])("keeps a busy E2B sandbox without a touch after an 
 		}
 		expect(calls).toEqual(["flush", "save"]);
 		expect(sandboxes.size).toBe(0);
+	});
+});
+
+it("deletes a never-connected sandbox even while its run is pinned and the previous start connected", async () => {
+	await bench("e2b-pinned-unused", async ({ box, calls, agent, kv }) => {
+		const { sandboxes, api } = e2bLosing(async () => {});
+		box.accounts.e2b = api;
+		agent.busy = true;
+		agent.connected = 41;
+		await expect(box.start({ ...starting("e2b"), stamp: 42 })).rejects.toThrow("connection reset");
+		expect(sandboxes.size).toBe(0);
+		expect(kv.get("remote")).toBeUndefined();
+		expect(calls).toEqual([]);
 	});
 });
 

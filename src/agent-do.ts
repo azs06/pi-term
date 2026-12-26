@@ -839,6 +839,9 @@ const WAKE_ATTEMPT_PREFIX = "cloud-wake-attempt:";
  * credential) restores nothing.
  */
 const CLOUD_UNRESTORED_KEY = "cloud-unrestored";
+/** The first hello and cleanup race to decide whether this credential can serve work. */
+const CLOUD_HELLO_KEY = "cloud-start-hello";
+type CloudHello = { stamp: number; connected: boolean };
 /** When the cloud machine last said hello, and when its connection last closed. */
 const CLOUD_UP_KEY = "cloud-up-at";
 /** The cloud machine's home folder, frozen at its first start (`freezeCloudHome`). */
@@ -5771,7 +5774,11 @@ export class AgentDO extends DurableObject<Env> {
 		const runnerId = url.searchParams.get("runner") ?? DEFAULT_RUNNER;
 		const token = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
 		const credential = await this.tokens.verify(runnerId, token);
-		if (credential === undefined) return new Response("unauthorized runner", { status: 401 });
+		if (credential === undefined || credential !== this.tokens.stamp(runnerId)) return new Response("unauthorized runner", { status: 401 });
+		if (runnerId === CLOUD_RUNNER) {
+			const seen = this.ctx.storage.kv.get<CloudHello>(CLOUD_HELLO_KEY);
+			if (seen?.stamp === credential && !seen.connected) return new Response("cloud start ended", { status: 401 });
+		}
 		// A runner that reconnects before its old socket is noticed dead replaces it.
 		this.links.get(runnerId)?.close("replaced by a newer connection");
 		this.links.delete(runnerId);
@@ -6092,6 +6099,15 @@ export class AgentDO extends DurableObject<Env> {
 			if (frame.runnerId !== runnerId) {
 				socket.close(4002, "hello names a different runner");
 				return;
+			}
+			if (runnerId === CLOUD_RUNNER) {
+				const kv = this.ctx.storage.kv;
+				const seen = kv.get<CloudHello>(CLOUD_HELLO_KEY);
+				if (seen?.stamp === attachment.credential && !seen.connected) {
+					socket.close(4003, "cloud start ended");
+					return;
+				}
+				kv.put(CLOUD_HELLO_KEY, { stamp: attachment.credential, connected: true } satisfies CloudHello);
 			}
 			const hello = keepUnknown(this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`), sanitizeHello(frame));
 			this.ctx.storage.kv.put(`runner-hello:${runnerId}`, hello);
@@ -11306,6 +11322,21 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
+	/**
+	 * Box found a machine after an ambiguous start. A pin can predate hello and disappear before cleanup.
+	 * Decide synchronously with hello: once Box is told it can delete this machine, no late hello may use it.
+	 */
+	async cloudStartConnected(stamp: number): Promise<boolean> {
+		const kv = this.ctx.storage.kv;
+		const seen = kv.get<CloudHello>(CLOUD_HELLO_KEY);
+		if (seen?.stamp === stamp) return seen.connected;
+		if (this.tokens.stamp(CLOUD_RUNNER) === stamp) {
+			kv.put(CLOUD_HELLO_KEY, { stamp, connected: false } satisfies CloudHello);
+			this.disconnectRunner(CLOUD_RUNNER, "cloud start ended");
+		}
+		return false;
+	}
+
 	/** Whether a run of any conversation is using the cloud machine; the Box asks before stopping it for idleness. */
 	async cloudBusy(): Promise<boolean> {
 		// Being made ready for a session whose run hasn't called a tool yet, so has no pin: a stop now would cut its restore off.
@@ -11378,7 +11409,7 @@ export class AgentDO extends DurableObject<Env> {
 		const agent = this.ctx.id.name ?? "root";
 		const box = () => BOX.get(BOX.idFromName(agent));
 		return {
-			start: ({ token, home, author, host }) => box().start({ agent, token, url: PUBLIC_URL, home, author, host }),
+			start: ({ token, home, author, host }) => box().start({ agent, token, stamp: this.tokens.stamp(CLOUD_RUNNER), url: PUBLIC_URL, home, author, host }),
 			touch: () => box().touch(),
 			usage: (timeZone) => box().usage(timeZone),
 		};

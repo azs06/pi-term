@@ -95,6 +95,8 @@ export type KeptNotes = { readonly folder: string; readonly files?: number; read
 /** The AgentDO's answer to a flush; `nothingToKeep` when the last one found nothing the repo lacks. */
 export type CloudFlush = { ok: boolean; error?: string; kept?: KeptNotes; nothingToKeep?: boolean; missing?: readonly string[] };
 
+type BoxAgent = AgentStub & { cloudStartConnected(stamp: number): Promise<boolean> };
+
 export type AgentStub = {
 	cloudBusy(): Promise<boolean>;
 	flushCloudNotes(last?: boolean): Promise<CloudFlush>;
@@ -179,6 +181,8 @@ export type BoxStart = {
 	readonly agent: string;
 	/** A fresh runner credential for `cloud`; the previous one was revoked when this one was minted. */
 	readonly token: string;
+	/** Identifies this credential to the agent without persisting the secret in Box. */
+	readonly stamp?: number;
 	/** Where the runner connects (the Worker's public URL). */
 	readonly url: string;
 	/** The Mac's home path, so paths mean the same file on both machines. */
@@ -224,6 +228,7 @@ function startLabel(options: BoxStart): string {
  * again until one made then would have ended by itself.
  */
 type UnsureStart = {
+	readonly stamp?: number;
 	readonly host: SandboxHost;
 	readonly label: string;
 	readonly startedAt: number;
@@ -342,9 +347,11 @@ export class Box extends DurableObject<Env> {
 			const now = this.remote();
 			if (now?.label === start.label && now.id === id) continue;
 			const agent = latest() && !this.usedSince(start) ? this.agent() : undefined;
-			const busy = agent !== undefined && (await settled(() => agent.cloudBusy(), true, stopTiming.busyMs));
+			// Only legacy records lack a credential stamp. On RPC failure prefer a normal stop with a save.
+			const stamp = start.stamp;
+			const connected = agent !== undefined && (await settled(() => stamp === undefined ? agent.cloudBusy() : agent.cloudStartConnected(stamp), true, stopTiming.busyMs));
 			// A touch can land while the agent answers. Recheck without yielding before destroy.
-			if (!latest() || (!busy && !this.usedSince(start))) {
+			if (!latest() || (!connected && !this.usedSince(start))) {
 				await api.destroy(id);
 				continue;
 			}
@@ -355,9 +362,9 @@ export class Box extends DurableObject<Env> {
 		}
 	}
 
-	private agent(): AgentStub | undefined {
+	private agent(): BoxAgent | undefined {
 		const name = this.ctx.storage.kv.get<string>("agent");
-		return name === undefined ? undefined : (this.env.AGENT.get(this.env.AGENT.idFromName(name)) as unknown as AgentStub);
+		return name === undefined ? undefined : (this.env.AGENT.get(this.env.AGENT.idFromName(name)) as unknown as BoxAgent);
 	}
 
 	/** Whether a run has used the machine since this start asked for it. */
@@ -457,7 +464,7 @@ export class Box extends DurableObject<Env> {
 			const machine: RemoteMachine = { host, label: startLabel(options), startedAt: Date.now() };
 			kv.put(REMOTE, machine);
 			kv.put("started-at", machine.startedAt);
-			const unsure: UnsureStart = { host, label: machine.label, startedAt: machine.startedAt, size, touches: kv.get<number>(TOUCHES) ?? 0, tries: 0, next: machine.startedAt + IDLE_STOP_MS };
+			const unsure: UnsureStart = { stamp: options.stamp, host, label: machine.label, startedAt: machine.startedAt, size, touches: kv.get<number>(TOUCHES) ?? 0, tries: 0, next: machine.startedAt + IDLE_STOP_MS };
 			this.setUnsure(machine.label, unsure);
 			await this.arm(machine.startedAt + IDLE_STOP_MS);
 			this.awake.open(size, machine.startedAt, provider);
