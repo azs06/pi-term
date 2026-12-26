@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { envelope, failureOf, HARDEN, unwrap } from "../../src/cloud/e2b.ts";
 import { deadlineS, lifetimeText, machineLabel, PROVIDERS, REMOTE_PROVIDERS, type SandboxSpec, sizeText } from "../../src/cloud/providers.ts";
 import { SandboxSettings } from "../../src/cloud/sandbox.ts";
+import { SandboxError } from "../../src/cloud/sandbox-http.ts";
 
 type Asked = { method: string; url: URL; headers: Headers; body: any; raw: Uint8Array };
 let asked: Asked[];
@@ -135,6 +136,43 @@ describe("E2B", () => {
 		expect(spawnSync("bash", ["-n", "-c", script]).status).toBe(0);
 	});
 
+	it.each<[string, () => Response | Promise<Response>, string]>([
+		["the answer is lost", () => Promise.reject(new TypeError("connection reset")), "could not be reached (connection reset)"],
+		["there is no answer in time", () => Promise.reject(new DOMException("too slow", "TimeoutError")), "did not answer within 30 s"],
+		["a gateway gives up", () => new Response("", { status: 504 }), "answered 504"],
+		["the answer breaks off as it is read", () => new Response(new ReadableStream({ pull: (controller) => controller.error(new Error("cut")) })), "cut"],
+		["the answer ends early", () => stream({ message: { event: { start: { pid: 7 } } } }), "did not say whether the command ended"],
+		["the stream fails after the script began", () => stream({ message: { event: { start: { pid: 7 } } } }, { end: true, message: { error: { code: "unavailable" } } }), "unavailable"],
+		["the script was killed", () => ended({ exitCode: -1, status: "signal: killed" }), "exit -1"],
+	])("leaves the sandbox to the Box when the runner may be up: %s", async (_what, answer, said) => {
+		answers["POST /v2/sandboxes"] = () => Response.json({ sandboxID: "sbx1", envdAccessToken: "envd-token" }, { status: 201 });
+		answers[ENVD] = answer;
+		const failure = await connect().create(spec).catch((error: unknown) => error);
+		expect(failure).toBeInstanceOf(SandboxError);
+		expect((failure as SandboxError).message).toContain(said);
+		// Not a refusal, so the Box looks for it.
+		expect((failure as SandboxError).refused).toBe(false);
+		expect(ran()).toEqual(["POST /v2/sandboxes", "POST /process.Process/Start"]);
+	});
+
+	it.each<[string, () => Response]>([
+		["envd refuses the call", () => Response.json({ message: "no" }, { status: 401 })],
+		["there is no way in", () => Response.json({})],
+	])("destroys a sandbox at once when the runner surely isn't up: %s", async (what, answer) => {
+		answers["POST /v2/sandboxes"] = () => Response.json({ sandboxID: "sbx1", ...(what.startsWith("envd") && { envdAccessToken: "envd-token" }) }, { status: 201 });
+		answers[ENVD] = answer;
+		answers["DELETE /sandboxes/sbx1"] = () => new Response(null, { status: 204 });
+		const failure = await connect().create(spec).catch((error: unknown) => error);
+		expect((failure as SandboxError).refused).toBe(false);
+		expect(ran().at(-1)).toBe("DELETE /sandboxes/sbx1");
+	});
+
+	it("takes the runner for started when the script ended well, whatever became of the stream after", async () => {
+		answers["POST /v2/sandboxes"] = () => Response.json({ sandboxID: "sbx1", envdAccessToken: "envd-token" }, { status: 201 });
+		answers[ENVD] = () => stream({ message: { event: { end: { exited: true } } } }, { end: true, message: { error: { code: "unavailable" } } });
+		expect(await connect().create(spec)).toBe("sbx1");
+	});
+
 	it("destroys a sandbox whose runner could not be started", async () => {
 		answers["POST /v2/sandboxes"] = () => Response.json({ sandboxID: "sbx1", envdAccessToken: "envd-token" }, { status: 201 });
 		answers[ENVD] = () => ended({ exitCode: 1, exited: true }, { event: { data: { stderr: btoa("passwd: nope\n") } } });
@@ -153,10 +191,10 @@ describe("E2B", () => {
 			return new Uint8Array(parts.flat());
 		};
 		expect(failureOf(bytes({ message: { event: { end: { exited: true } } } }, { end: true, message: {} }))).toBeUndefined();
-		expect(failureOf(bytes({ message: { event: { end: { exitCode: 3 } } } }))).toBe("exit 3");
-		expect(failureOf(bytes({ end: true, message: { error: { code: "unauthenticated", message: "no" } } }))).toBe("no");
+		expect(failureOf(bytes({ message: { event: { end: { exitCode: 3, exited: true } } } }))).toEqual({ why: "exit 3", exited: true });
+		expect(failureOf(bytes({ end: true, message: { error: { code: "unauthenticated", message: "no" } } }))).toEqual({ why: "no", exited: false });
 		// Cut off part way.
-		expect(failureOf(bytes({ message: { event: { start: { pid: 1 } } } }).subarray(0, 9))).toContain("did not say");
+		expect(failureOf(bytes({ message: { event: { start: { pid: 1 } } } }).subarray(0, 9))).toMatchObject({ why: expect.stringContaining("did not say"), exited: false });
 	});
 
 	it("lists its own sandboxes and destroys one, already gone or not", async () => {
