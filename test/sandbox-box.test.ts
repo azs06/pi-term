@@ -63,7 +63,7 @@ class TestBox extends Box {
 	}
 }
 
-type Bench = { box: TestBox; fly: FakeAccount; e2b: FakeAccount; calls: string[]; agent: { busy: boolean; flushes: boolean }; alarmAt: () => number | null; at: (ms: number) => void; reopen: () => TestBox; kv: SyncKvStorage };
+type Bench = { box: TestBox; fly: FakeAccount; e2b: FakeAccount; calls: string[]; agent: { busy: boolean; flushes: boolean; check?: () => Promise<boolean> }; alarmAt: () => number | null; at: (ms: number) => void; reopen: () => TestBox; kv: SyncKvStorage };
 
 /** A Box over a fresh object's storage; its alarm is run by hand, and the time is the test's. */
 async function bench(name: string, run: (bench: Bench) => Promise<void>) {
@@ -73,9 +73,9 @@ async function bench(name: string, run: (bench: Bench) => Promise<void>) {
 		let alarm: number | null = null;
 		Object.assign(state.storage, { setAlarm: async (at: number) => void (alarm = at), getAlarm: async () => alarm, deleteAlarm: async () => void (alarm = null) });
 		const calls: string[] = [];
-		const agent = { busy: false, flushes: true };
+		const agent: Bench["agent"] = { busy: false, flushes: true };
 		const stub = {
-			cloudBusy: async () => agent.busy,
+			cloudBusy: async () => agent.check?.() ?? agent.busy,
 			flushCloudNotes: async (last?: boolean) => (calls.push(`flush${last ? " last" : ""}`), agent.flushes ? { ok: true } : { ok: false, error: "git push: rejected" }),
 			saveCloudWorkspace: async () => (calls.push("save"), { saved: true }),
 			cloudNotesUnsaved: async () => void calls.push("unsaved"),
@@ -531,6 +531,47 @@ it("keeps an E2B sandbox in use though the answer to its runner's start was lost
 		box.accounts.e2b = api;
 		await expect(box.start(starting("e2b"))).rejects.toThrow("connection reset");
 		expect([...sandboxes.keys()]).toEqual(["sbx1"]);
+		expect(kv.get("remote")).toMatchObject({ id: "sbx1" });
+		expect(calls).toEqual([]);
+		agent.busy = false;
+		for (let i = 0; i < 9 && sandboxes.size > 0; i++) {
+			at(alarmAt()! - START);
+			await box.alarm();
+		}
+		expect(calls).toEqual(["flush", "save"]);
+		expect(sandboxes.size).toBe(0);
+	});
+});
+
+it("rechecks touches when the agent answers an earlier busy check", async () => {
+	await bench("e2b-touch-during-check", async ({ box, agent, kv }) => {
+		const { sandboxes, api } = e2bLosing(async () => {});
+		box.accounts.e2b = api;
+		agent.check = async () => {
+			await box.touch();
+			return false;
+		};
+		await expect(box.start(starting("e2b"))).rejects.toThrow("connection reset");
+		expect(sandboxes.size).toBe(1);
+		expect(kv.get("remote")).toMatchObject({ id: "sbx1" });
+	});
+});
+
+it.each(["empty", "failed"])("keeps a busy E2B sandbox without a touch after an %s first lookup", async (mode) => {
+	await bench(`e2b-lost-${mode}`, async ({ box, calls, agent, alarmAt, at, kv }) => {
+		const { sandboxes, api } = e2bLosing(async () => {});
+		const list = api.list.bind(api);
+		api.list = async () => {
+			api.list = list;
+			if (mode === "failed") throw new Error("list failed");
+			return [];
+		};
+		box.accounts.e2b = api;
+		await expect(box.start(starting("e2b"))).rejects.toThrow("connection reset");
+		agent.busy = true;
+		at(MINUTE);
+		await box.alarm();
+		expect(sandboxes.size).toBe(1);
 		expect(kv.get("remote")).toMatchObject({ id: "sbx1" });
 		expect(calls).toEqual([]);
 		agent.busy = false;

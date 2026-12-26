@@ -339,11 +339,14 @@ export class Box extends DurableObject<Env> {
 	private async settle(api: SandboxApi, start: UnsureStart): Promise<void> {
 		const kv = this.ctx.storage.kv;
 		for (const id of await api.list(start.label)) {
-			// Looked at anew for each, with nothing awaited from here to the destroy: a run may pick it up at any wait.
+			// The first command can be running before its first touch. Only the latest start can serve it.
+			const latest = () => kv.get<number>("started-at") === start.startedAt && (this.remote()?.label ?? start.label) === start.label;
 			const now = this.remote();
 			if (now?.label === start.label && now.id === id) continue;
-			const latest = kv.get<number>("started-at") === start.startedAt && (now === undefined || now.label === start.label);
-			if (!latest || !this.usedSince(start)) {
+			const agent = latest() && !this.usedSince(start) ? this.agent() : undefined;
+			const busy = agent !== undefined && (await settled(() => agent.cloudBusy(), true, stopTiming.busyMs));
+			// A touch can land while the agent answers. Recheck without yielding before destroy.
+			if (!latest() || (!busy && !this.usedSince(start))) {
 				await api.destroy(id);
 				continue;
 			}
@@ -352,6 +355,11 @@ export class Box extends DurableObject<Env> {
 			if (this.awake.openId() === undefined) this.awake.open(start.size, Date.now(), start.host.provider);
 			if (kv.get(NEXT_STOP) === undefined) kv.put(NEXT_STOP, Date.now() + IDLE_STOP_MS);
 		}
+	}
+
+	private agent(): AgentStub | undefined {
+		const name = this.ctx.storage.kv.get<string>("agent");
+		return name === undefined ? undefined : (this.env.AGENT.get(this.env.AGENT.idFromName(name)) as unknown as AgentStub);
 	}
 
 	/** Whether a run has used the machine since this start asked for it. */
@@ -469,8 +477,7 @@ export class Box extends DurableObject<Env> {
 					if (!refused) await this.settle(api, unsure);
 					if (this.remote()?.id === undefined) this.forget(machine, (now) => this.closeAwake(now));
 				} catch {
-					// Nothing to save on one no run has used. One in use is stopped as usual.
-					if (!this.usedSince(unsure)) kv.put(STOPPING, { stage: "ending" } satisfies StopMark);
+					// Leave the regular idle stop intact. A failed lookup cannot rule out a live runner.
 				}
 				throw error;
 			}
@@ -613,8 +620,7 @@ export class Box extends DurableObject<Env> {
 		}
 		const startedAt = kv.get<number>("started-at");
 		// A long command sends no tool calls; the agent knows whether a run is still using the machine.
-		const name = kv.get<string>("agent");
-		const agent = name === undefined ? undefined : (this.env.AGENT.get(this.env.AGENT.idFromName(name)) as unknown as AgentStub);
+		const agent = this.agent();
 		// An unreachable agent cannot be using the machine. A stop already under way (cut off) is finished, not reconsidered.
 		if (kv.get(STOPPING) === undefined && !outlived(Date.now(), startedAt, machine.lifetimeMs) && agent !== undefined && (await settled(() => agent.cloudBusy(), false, stopTiming.busyMs))) {
 			await this.touch();

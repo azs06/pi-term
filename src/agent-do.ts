@@ -9809,7 +9809,14 @@ export class AgentDO extends DurableObject<Env> {
 			kv.put(CLOUD_SIZE_KEY, size);
 			// Commits the agent makes there are the user's, as on the Mac (and as notes commits are).
 			requested();
-			await cloud.start({ token, home, author: this.gitIdentity(), size: instanceOf(provider, size), ...(host && { host }) });
+			try {
+				await cloud.start({ token, home, author: this.gitIdentity(), size: instanceOf(provider, size), ...(host && { host }) });
+			} catch (error) {
+				// A lost provider response can arrive after the runner connected. Only this start's restored runner counts.
+				if (mine === undefined || mine !== this.tokens.stamp(CLOUD_RUNNER) || !(await this.cloudReady()) || mine !== this.tokens.stamp(CLOUD_RUNNER)) throw error;
+				await cloud.touch().catch(() => {});
+				if (mine !== this.tokens.stamp(CLOUD_RUNNER)) throw error;
+			}
 			// A provider's own copy of the image follows a deploy's, for the next start.
 			this.ctx.waitUntil(this.sandbox.refresh());
 			// Unless its hello came before the Box answered.

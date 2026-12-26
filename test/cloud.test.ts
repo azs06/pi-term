@@ -19,6 +19,7 @@ let starts: { token: string; home: string; size?: { vcpu: number } }[];
 /** Set to make the fake cloud machine's starts throw, as a Box that could not start its container does. */
 let startError: string | undefined;
 /** Set to hold the fake cloud machine's starts (and any error they throw) until it settles: a start that reports late. */
+let touches: number;
 let startHeld: Promise<void>;
 /** Set to give the agent a workspace repo (a fake one), so the cloud machine's workspace syncs and a hand-off can reach the Mac. */
 let withNotes: boolean;
@@ -28,6 +29,7 @@ let approvalsWanted: boolean | undefined;
 beforeEach(() => {
 	starts = [];
 	startError = undefined;
+	touches = 0;
 	startHeld = Promise.resolve();
 	withNotes = false;
 	approvalsWanted = undefined;
@@ -48,7 +50,7 @@ beforeEach(() => {
 					await startHeld;
 					if (startError !== undefined) throw new Error(startError);
 				},
-				touch: async () => {},
+				touch: async () => void touches++,
 			},
 			...(approvalsWanted === false && { approvals: false }),
 			...(withNotes && { notes: { credentials: async () => ({ remote: "https://artifacts.example/git/pi-term/notes.git", token: "t", expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) } }),
@@ -1075,17 +1077,36 @@ it("an approved wake is spent only once its start is asked of the Box: one that 
  * The next start reports an error only after its machine said hello and was readied (the machine is ready, not failed):
  * held from now; the returned function connects the machine, waits for it to be ready, then lets the error through.
  */
-function lateStartError(stub: DurableObjectStub) {
+function lateStartError(stub: DurableObjectStub, nth = 1) {
 	let release!: () => void;
 	startHeld = new Promise<void>((resolve) => (release = resolve));
 	startError = "the start call timed out";
 	return async () => {
-		await cloudStarted(stub);
+		const cloud = await cloudStarted(stub, false, { nth });
 		for (let i = 0; i < 200 && !(await run(stub, (instance) => instance.cloudReady())); i++) await sleep(10);
 		expect(await run(stub, (instance) => instance.cloudReady())).toBe(true);
 		release();
+		return cloud;
 	};
 }
+
+it("a restored start with a lost answer touches the machine and keeps the chat there when the Mac returns", async () => {
+	withNotes = true;
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-start-lost-answer"));
+	const ready = lateStartError(stub);
+	scriptBash(1);
+	const submitted = submit(stub, "work");
+	const cloud = await ready();
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(cloud.calls).toHaveLength(1);
+	expect(touches).toBeGreaterThan(0);
+	const mac = await runner(stub, MAC);
+	const results = scriptBash(1);
+	expect((await wait(stub, await submit(stub, "carry on"))).status).toBe("done");
+	expect(text(results[0])).toContain("on cloud");
+	expect(mac.calls).toHaveLength(0);
+	expect(starts).toHaveLength(1);
+});
 
 it("a start that errors after its machine is ready doesn't mark it: the run's next call uses it", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-start-late-error"));
@@ -1938,6 +1959,24 @@ it("a task asks for a tiny machine before its first tool, for that start alone",
 	await cloudStarted(stub, false, { nth: 2 });
 	expect((await wait(stub, await next)).status).toBe("done");
 	expect(cpus()).toEqual([1, 2]);
+});
+
+it("reports a restored larger machine as up when its start response was lost", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-size-grow-lost-answer"));
+	scriptBash(1);
+	const first = submit(stub, "work");
+	await cloudStarted(stub);
+	expect((await wait(stub, await first)).status).toBe("done");
+	await savesCloud(stub, { saved: true });
+	const ready = lateStartError(stub, 2);
+	const results = script([cloudMachine("start", "large"), bash("make")]);
+	const submitted = submit(stub, "build it");
+	const second = await ready();
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(text(results[0])).toContain("restarted and is up (large");
+	expect(second.calls).toHaveLength(1);
+	expect(cpus()).toEqual([2, 4]);
+	expect(await markOf(stub)).toBeUndefined();
 });
 
 it("a larger size replaces the machine once its work is saved; a smaller one leaves it", async () => {
