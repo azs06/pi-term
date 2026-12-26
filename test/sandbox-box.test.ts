@@ -75,7 +75,7 @@ async function bench(name: string, run: (bench: Bench) => Promise<void>) {
 		const calls: string[] = [];
 		const agent: Bench["agent"] = { busy: false, flushes: true };
 		const stub = {
-			cloudBusy: async () => agent.busy,
+			cloudBusy: async () => agent.check?.() ?? agent.busy,
 			cloudStartConnected: async (stamp: number) => agent.check?.() ?? agent.connected === stamp,
 			flushCloudNotes: async (last?: boolean) => (calls.push(`flush${last ? " last" : ""}`), agent.flushes ? { ok: true } : { ok: false, error: "git push: rejected" }),
 			saveCloudWorkspace: async () => (calls.push("save"), { saved: true }),
@@ -500,17 +500,19 @@ it("keeps an E2B sandbox in use though the answer to its runner's start was lost
 	});
 });
 
-it("rechecks touches when the agent answers an earlier connection check", async () => {
-	await bench("e2b-touch-during-check", async ({ box, agent, kv }) => {
+it.each([true, false])("a touch during cleanup can stand in for a hello only on legacy starts (legacy=%s)", async (legacy) => {
+	await bench(`e2b-touch-during-check-${legacy}`, async ({ box, agent, kv }) => {
 		const { sandboxes, api } = e2bLosing(async () => {});
 		box.accounts.e2b = api;
 		agent.check = async () => {
 			await box.touch();
 			return false;
 		};
-		await expect(box.start({ ...starting("e2b"), stamp: 42 })).rejects.toThrow("connection reset");
-		expect(sandboxes.size).toBe(1);
-		expect(kv.get("remote")).toMatchObject({ id: "sbx1" });
+		const options = starting("e2b");
+		await expect(box.start(legacy ? options : { ...options, stamp: 42 })).rejects.toThrow("connection reset");
+		expect(sandboxes.size).toBe(legacy ? 1 : 0);
+		if (legacy) expect(kv.get("remote")).toMatchObject({ id: "sbx1" });
+		else expect(kv.get("remote")).toBeUndefined();
 	});
 });
 
@@ -539,6 +541,20 @@ it.each(["empty", "failed", "short"])("saves a connected E2B sandbox without a t
 		}
 		expect(calls).toEqual(["flush", "save"]);
 		expect(sandboxes.size).toBe(0);
+	});
+});
+
+it("a second tool touching a failed start cannot keep a never-connected machine alive", async () => {
+	await bench("touch-after-failure", async ({ box, agent, fly, at, reopen, calls }) => {
+		fly.slow = true;
+		agent.busy = true;
+		await expect(box.start({ ...starting(), stamp: 42 })).rejects.toThrow("did not answer");
+		await box.touch();
+		fly.appear();
+		at(MINUTE);
+		await reopen().alarm();
+		expect(fly.machines.size).toBe(0);
+		expect(calls).toEqual([]);
 	});
 });
 
