@@ -70,12 +70,12 @@ export function StatusIcon({ tone }: { tone: CheckTone }) {
 	);
 }
 
-/** The app icon's tile and π (public/icon.svg), in the page's colours rather than the icon's fixed ones */
+/** The app icon's tile and π (scripts/icons/icon.svg), in the page's colours rather than the icon's fixed ones */
 export function BrandMark({ className = "brand-mark" }: { className?: string }) {
 	return (
 		<svg className={className} viewBox="0 0 512 512" aria-hidden="true">
 			<rect className="brand-mark-tile" width="512" height="512" rx="112" />
-			<path className="brand-mark-glyph" d="M128 168H384M196 168V318M316 168V298Q316 336 352 336H364" />
+			<path className="brand-mark-glyph" d="M110.3 157.4L114.6 137.5L175.5 109.9L456.7 109.9L446.6 157.4L376.3 157.4L354.1 261.9C350.3 279.9 357 288.5 375.1 288.5L399.8 288.5L400 332.2L350.6 332.2C308.8 332.2 289.5 311.3 297.3 274.2L322.2 157.4L246.2 157.4L214.7 305.6C201.4 368.3 159.1 401.6 98.3 401.6C82.2 401.6 68.3 399.6 56 394.9L56.4 348.3C68.7 353.1 81.6 355 94.9 355C132 355 153.9 336.9 161.5 300.9L192 157.4Z" />
 		</svg>
 	);
 }

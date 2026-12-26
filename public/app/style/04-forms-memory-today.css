@@ -1727,11 +1727,7 @@ body[data-swiping] :is(.sidebar, .sidebar-backdrop) {
 	fill: var(--color-primary);
 }
 .brand-mark-glyph {
-	fill: none;
-	stroke: var(--color-on-primary);
-	stroke-width: 44;
-	stroke-linecap: round;
-	stroke-linejoin: round;
+	fill: var(--color-on-primary);
 }
 @media (min-width: 960px) {
 	.bar #sidebar-toggle {

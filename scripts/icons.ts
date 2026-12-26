@@ -10,8 +10,8 @@ import { chromium } from "playwright";
 const root = fileURLToPath(new URL("..", import.meta.url).href);
 /** Each PNG in public/: its source and its size in pixels. */
 const ICONS = [
-	{ file: "icon-192.png", source: "public/icon.svg", size: 192 },
-	{ file: "icon-512.png", source: "public/icon.svg", size: 512 },
+	{ file: "icon-192.png", source: "scripts/icons/icon.svg", size: 192 },
+	{ file: "icon-512.png", source: "scripts/icons/icon.svg", size: 512 },
 	{ file: "icon-maskable-512.png", source: "scripts/icons/full-bleed.svg", size: 512 },
 	// iOS rounds the corners itself, and fills anything transparent with black.
 	{ file: "apple-touch-icon.png", source: "scripts/icons/full-bleed.svg", size: 180 },
