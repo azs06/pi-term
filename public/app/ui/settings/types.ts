@@ -232,6 +232,8 @@ export type SandboxProvider = {
 	hourly: { floorUsd: number; atMostUsd: number };
 	state: "ready" | "off" | "building" | "failed";
 	reason?: string;
+	/** Ready on the last copy of the machine while a newer one is made; `failed`: why it couldn't be. */
+	update?: { failed?: string };
 	setup?: {
 		fields: { name: string; label: string; placeholder: string; hint?: string; value?: string }[];
 		key: { label: string; placeholder: string; hint: string };
@@ -248,7 +250,7 @@ export const sandboxQuery = (open: boolean) =>
 		queryKey: qk.sandbox,
 		queryFn: () => api<SandboxAnswer>("/sandbox"),
 		enabled: open,
-		refetchInterval: (query) => (query.state.data?.configured && query.state.data.providers.some((each) => each.state === "building") ? 10_000 : false),
+		refetchInterval: (query) => (query.state.data?.configured && query.state.data.providers.some((each) => each.state === "building" || (each.update !== undefined && each.update.failed === undefined)) ? 10_000 : false),
 	});
 
 export type AdvisorModelRef = { provider: string; modelId: string };

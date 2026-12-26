@@ -289,6 +289,42 @@ describe("Settings → Sandbox's store", () => {
 		expect(of(deployed, "e2b").state).toBe("ready");
 	});
 
+	it("says an update of the copy in use failed, keeps that copy, and tries again when asked", async () => {
+		const old = settings();
+		await old.set("e2b", { key: "e2b_secret" });
+		answers["GET /templates/tpl1/builds/b1/status"] = () => Response.json({ status: "ready" });
+		await old.refresh();
+		old.choose("e2b");
+		expect(of(old, "e2b").update).toBeUndefined();
+		const store = settings({ image: "ghcr.io/me/runner@sha256:bb" });
+		// Not even begun: said, and tried again by itself.
+		answers["POST /v3/templates"] = () => Response.json({ message: "too many builds" }, { status: 429 });
+		await store.refresh();
+		await store.refresh();
+		expect(of(store, "e2b")).toMatchObject({ state: "ready", update: { failed: "E2B answered 429: too many builds" } });
+		answers["POST /v3/templates"] = () => Response.json({ templateID: "tpl1", buildID: "b2" }, { status: 202 });
+		await store.refresh();
+		expect(of(store, "e2b")).toMatchObject({ state: "ready", update: {} });
+		expect(of(store, "e2b").update).not.toHaveProperty("failed");
+		answers["GET /templates/tpl1/builds/b2/status"] = () => Response.json({ status: "error", reason: { message: "could not pull" } });
+		for (let i = 0; i < 3; i++) await store.refresh();
+		expect(of(store, "e2b")).toMatchObject({ state: "ready", update: { failed: "could not pull" } });
+		expect(store.host()).toMatchObject({ provider: "e2b", source: "tpl1" });
+		// Settings' "Try again": the details as they are, without a key.
+		await store.set("e2b", { config: {} });
+		expect(of(store, "e2b").update).toEqual({});
+		expect(store.chosen).toBe("e2b");
+		expect(store.host()).toMatchObject({ provider: "e2b", source: "tpl1" });
+		answers["GET /templates/tpl1/builds/b2/status"] = () => Response.json({ status: "ready" });
+		await store.refresh();
+		expect(of(store, "e2b")).toMatchObject({ state: "ready" });
+		expect(of(store, "e2b").update).toBeUndefined();
+		// Another key may be another account's: its copy isn't there.
+		await store.set("e2b", { key: "e2b_other" });
+		expect(of(store, "e2b").state).toBe("building");
+		expect(store.chosen).toBe("cloudflare");
+	});
+
 	it("says why a first build failed, and tries again with the key it has", async () => {
 		const store = settings();
 		await store.set("e2b", { key: "e2b_secret" });
@@ -297,6 +333,36 @@ describe("Settings → Sandbox's store", () => {
 		expect(of(store, "e2b")).toMatchObject({ state: "failed", reason: "could not pull" });
 		await store.set("e2b", {});
 		expect(of(store, "e2b").state).toBe("building");
+	});
+
+	it.each([
+		["the stored key", {}],
+		["a key typed", { key: FLY.key }],
+	])("stores nothing from a save with %s that finishes checking after the provider was removed", async (_what, key) => {
+		const store = settings();
+		await store.set("fly", FLY);
+		const machines = answers["GET /v1/apps/my-box/machines"]!;
+		answers["GET /v1/apps/my-box/machines"] = (...args) => {
+			store.remove("fly");
+			return machines(...args);
+		};
+		await expect(store.set("fly", { config: FLY.config, ...key })).rejects.toThrow("Fly.io was changed or removed meanwhile, so this wasn't saved.");
+		expect(of(store, "fly").state).toBe("off");
+		expect(JSON.stringify([...kept])).not.toContain("my-box");
+		// Removed and set up again meanwhile: the new one stands.
+		answers["GET /v1/apps/my-box/machines"] = machines;
+		await store.set("fly", FLY);
+		let late: Promise<void> | undefined;
+		answers["GET /v1/apps/my-box/machines"] = async (...args) => {
+			answers["GET /v1/apps/my-box/machines"] = machines;
+			store.remove("fly");
+			await (late = store.set("fly", { ...FLY, config: { app: "my-box", region: "iad" } }));
+			return machines(...args);
+		};
+		await expect(store.set("fly", { config: FLY.config, ...key })).rejects.toThrow("meanwhile");
+		await late;
+		store.choose("fly");
+		expect(store.host()!.config).toEqual({ app: "my-box", region: "iad" });
 	});
 
 	it("doesn't undo a removal made while a build was asked about", async () => {

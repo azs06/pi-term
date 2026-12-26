@@ -94,7 +94,7 @@ const listed = (names: string[]) => new Intl.ListFormat("en", { type: "conjuncti
 
 function ProviderRow({ provider, sandbox, failed }: { provider: SandboxProvider; sandbox: Sandbox; failed: (text: string | undefined) => void }) {
 	const [busy, setBusy] = useState(false);
-	const { id, label, about, size, lifetime, hourly, state, reason, setup } = provider;
+	const { id, label, about, size, lifetime, hourly, state, reason, update, setup } = provider;
 	const chosen = sandbox.chosen === id;
 	const act = async (run: () => Promise<unknown>, done?: string) => {
 		setBusy(true);
@@ -118,6 +118,8 @@ function ProviderRow({ provider, sandbox, failed }: { provider: SandboxProvider;
 					<small>{`${size}, up to ${lifetime} at a time, ${hourlyWords(hourly)}`}</small>
 					{state === "building" && <small>Getting its copy of the machine ready. This takes a few minutes.</small>}
 					{state === "failed" && <small className="setting-blocked">{`Its copy of the machine couldn't be made: ${reason}`}</small>}
+					{update !== undefined && update.failed === undefined && <small>Getting a newer copy of the machine ready. It starts from the last one until then.</small>}
+					{update?.failed !== undefined && <small className="setting-blocked">{`Its copy of the machine couldn't be updated: ${update.failed}. It still starts from the last one.`}</small>}
 				</span>
 				{chosen && <span className="setting-value">In use</span>}
 				{!chosen && state === "ready" && (
@@ -125,8 +127,8 @@ function ProviderRow({ provider, sandbox, failed }: { provider: SandboxProvider;
 						Use
 					</button>
 				)}
-				{state === "failed" && (
-					<button type="button" className="ghost" disabled={busy} onClick={() => void act(() => change(`/sandbox/providers/${id}`, "PUT", { config: valuesOf(setup) }))}>
+				{(state === "failed" || update?.failed !== undefined) && (
+					<button type="button" className="ghost" aria-label={update === undefined ? undefined : `Try updating ${label} again`} disabled={busy} onClick={() => void act(() => change(`/sandbox/providers/${id}`, "PUT", { config: valuesOf(setup) }))}>
 						Try again
 					</button>
 				)}

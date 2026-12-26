@@ -140,6 +140,17 @@ it("tries a failed build again with the key the server has", async () => {
 	expect(calls.at(-1)).toEqual({ path: "/sandbox/providers/fly", method: "PUT", body: { config: { app: "my-box" } } });
 });
 
+it("says an update failed while the last copy still serves, and tries again", async () => {
+	await draw(sandbox({ chosen: "fly", providers: [provider("cloudflare", "Cloudflare"), { ...ready, update: { failed: "could not pull" } }] }));
+	expect(host.textContent).toContain("couldn't be updated: could not pull. It still starts from the last one.");
+	expect(host.querySelector('[data-provider="fly"]')!.textContent).toContain("In use");
+	answer = sandbox({ chosen: "fly", providers: [provider("cloudflare", "Cloudflare"), { ...ready, update: {} }] });
+	await press("Try updating Fly.io again");
+	expect(calls.at(-1)).toEqual({ path: "/sandbox/providers/fly", method: "PUT", body: { config: { app: "my-box" } } });
+	await until(() => host.textContent!.includes("Getting a newer copy of the machine ready."));
+	expect(button("Try updating Fly.io again")).toBeUndefined();
+});
+
 it("offers no form until the image is published, nor takes a key that can't be stored", async () => {
 	await draw(sandbox({ hasImage: false }));
 	expect(host.querySelector("form")).toBeNull();
