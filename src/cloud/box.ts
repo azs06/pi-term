@@ -114,16 +114,16 @@ export type AgentStub = {
  * too, on a healthy machine whose notes may be unpushed), the stop is started again, as the last try, up to STOP_REDOS
  * times; after that, or once the save is done, this one only tells what is left to tell, and destroys. A touch at any
  * point (a run picked the machine up) ends the stop where it is: nothing more is written, nothing is destroyed, and
- * the touch's own alarm stands ("in use").
+ * the touch's own alarm stands ("in use"). `destroy` answers false when it saw such a touch itself and left the machine.
  */
-export async function stopIdle(agent: AgentStub | undefined, container: { destroy(): Promise<void> }, last: boolean, state: StopState): Promise<"retry" | "stopped" | "in use"> {
+export async function stopIdle(agent: AgentStub | undefined, container: { destroy(): Promise<unknown> }, last: boolean, state: StopState): Promise<"retry" | "stopped" | "in use"> {
 	const tell = async (unsaved: StopMark["unsaved"], saved: boolean | undefined) => {
 		if (agent !== undefined && unsaved !== undefined) await settled(() => agent.cloudNotesUnsaved(unsaved.reason, saved ? unsaved.kept : undefined), undefined, stopTiming.noticeMs);
 	};
 	/** Destroy and end, unless a touch came: then the machine is in use, and the touch's state stands. */
 	const end = async (): Promise<"stopped" | "in use"> => {
 		if (state.touched()) return "in use";
-		await container.destroy();
+		if ((await container.destroy()) === false) return "in use";
 		if (!state.touched()) await state.done();
 		return "stopped";
 	};
@@ -196,6 +196,10 @@ const REMOTE = "remote";
 /** Asking a provider to destroy a machine is tried again after this long, then twice that, up to the most. */
 const DESTROY_RETRY_MS = 60_000;
 const DESTROY_RETRY_MAX_MS = 15 * 60_000;
+/** When the Box looks at its machine next (the idle stop, or a stop's own wait). The alarm itself may be sooner, for an unsure start. */
+const NEXT_STOP = "next-stop";
+/** The starts another provider never answered for certain (UnsureStart). */
+const UNSURE = "unsure-starts";
 
 /**
  * A machine at another provider: written before it is asked for, so one whose start was cut off is still found (by its
@@ -208,6 +212,23 @@ type RemoteMachine = {
 	readonly startedAt: number;
 	/** Unknown until the provider has answered. */
 	readonly id?: string;
+};
+
+/**
+ * A start whose outcome isn't known: written before the machine is asked for, and dropped once the provider answers for
+ * certain. With no answer in time, a machine may still appear minutes later, after a list that showed none: looked for
+ * again until one made then would have ended by itself.
+ */
+type UnsureStart = {
+	readonly host: SandboxHost;
+	readonly label: string;
+	readonly startedAt: number;
+	readonly size: InstanceSize;
+	/** TOUCHES when it was asked for: a change since, with no later start, is a run using the machine that appeared. */
+	readonly touches: number;
+	readonly tries: number;
+	/** When to look next. */
+	readonly next: number;
 };
 
 /**
@@ -279,15 +300,87 @@ export class Box extends DurableObject<Env> {
 	}
 	private turn: Promise<unknown> = Promise.resolve();
 
-	/** Destroy every machine with this one's label: itself, and any left by a start that was cut off. */
-	private async clear(api: SandboxApi, machine: RemoteMachine): Promise<void> {
+	/** Set when the machine is looked at next (undefined: never), and the alarm to that or to the first unsure start's, if sooner. */
+	private async arm(at: number | undefined): Promise<void> {
+		if (at === undefined) this.ctx.storage.kv.delete(NEXT_STOP);
+		else this.ctx.storage.kv.put(NEXT_STOP, at);
+		await this.rearm();
+	}
+
+	private async rearm(): Promise<void> {
+		const stop = this.ctx.storage.kv.get<number>(NEXT_STOP);
+		const times = [...(stop === undefined ? [] : [stop]), ...this.unsure().map((each) => each.next)];
+		if (times.length === 0) await this.ctx.storage.deleteAlarm();
+		else await this.ctx.storage.setAlarm(Math.min(...times));
+	}
+
+	private unsure(): UnsureStart[] {
+		return this.ctx.storage.kv.get<UnsureStart[]>(UNSURE) ?? [];
+	}
+
+	/** Replace the record of the start made at `startedAt`; undefined drops it. */
+	private setUnsure(startedAt: number, next: UnsureStart | undefined): void {
+		const all = [...this.unsure().filter((each) => each.startedAt !== startedAt), ...(next === undefined ? [] : [next])];
+		if (all.length === 0) this.ctx.storage.kv.delete(UNSURE);
+		else this.ctx.storage.kv.put(UNSURE, all);
+	}
+
+	/**
+	 * Look again for what an unsure start made, and destroy it. Never the machine there is now, whose id is known. One that
+	 * appeared late can still have connected and be in use (its credential is the last one minted): that one is taken on
+	 * as the machine, and stopped as any is, its work saved.
+	 */
+	private async reconcile(): Promise<void> {
+		const kv = this.ctx.storage.kv;
+		for (const { startedAt } of this.unsure().filter((each) => each.next <= Date.now())) {
+			await this.inTurn(async () => {
+				const start = this.unsure().find((each) => each.startedAt === startedAt);
+				if (start === undefined) return;
+				let looked = false;
+				try {
+					const api = await this.account(start.host);
+					for (const id of await api.list(start.label)) {
+						const now = this.remote();
+						if (id === now?.id) continue;
+						const free = now === undefined || (now.id === undefined && now.startedAt === startedAt);
+						if (free && kv.get<number>("started-at") === startedAt && (kv.get<number>(TOUCHES) ?? 0) !== start.touches) {
+							kv.put(REMOTE, { host: start.host, label: start.label, startedAt, id } satisfies RemoteMachine);
+							if (now === undefined) this.awake.open(start.size, Date.now(), start.host.provider);
+							if (kv.get(NEXT_STOP) === undefined) kv.put(NEXT_STOP, Date.now() + IDLE_STOP_MS);
+							continue;
+						}
+						await api.destroy(id);
+					}
+					looked = true;
+				} catch (error) {
+					console.error(`cloud machine: ${error instanceof Error ? error.message : String(error)}`);
+				}
+				const now = Date.now();
+				const ends = startedAt + deadlineS(PROVIDERS[start.host.provider]) * 1000;
+				const next = now + Math.min(DESTROY_RETRY_MS * 2 ** start.tries, DESTROY_RETRY_MAX_MS);
+				// One last look at the end; one that failed then is the provider's to end.
+				if (now >= ends && !looked) console.error("cloud machine: a start that was never answered is no longer looked for");
+				this.setUnsure(startedAt, now >= ends ? undefined : { ...start, tries: start.tries + 1, next: Math.min(next, ends) });
+			});
+		}
+	}
+
+	/**
+	 * Destroy every machine with this one's label: itself, and any left by a start that was cut off. `inUse` is asked just
+	 * before each, after every wait: false when it said so, and that machine was left.
+	 */
+	private async clear(api: SandboxApi, machine: RemoteMachine, inUse: () => boolean = () => false): Promise<boolean> {
 		let found: string[] = [];
 		try {
 			found = await api.list(machine.label);
 		} catch (error) {
 			if (machine.id === undefined) throw error;
 		}
-		for (const id of new Set([...(machine.id === undefined ? [] : [machine.id]), ...found])) await api.destroy(id);
+		for (const id of new Set([...(machine.id === undefined ? [] : [machine.id]), ...found])) {
+			if (inUse()) return false;
+			await api.destroy(id);
+		}
+		return true;
 	}
 
 	/** Forget the machine and record that its awake time ended, unless it isn't the one there now. */
@@ -302,12 +395,16 @@ export class Box extends DurableObject<Env> {
 		if (id !== undefined) this.awake.close(id, now);
 	}
 
-	/** Destroy this machine, unless a newer start has replaced it, and record that its awake time ended. */
-	private async destroyRemote(machine: RemoteMachine): Promise<void> {
-		await this.inTurn(async () => {
-			if (this.remote()?.startedAt !== machine.startedAt) return;
-			await this.clear(await this.account(machine.host), machine);
+	/**
+	 * Destroy this machine, unless a newer start has replaced it, and record that its awake time ended. False when `inUse`
+	 * said a run picked it up while the provider was asked: it is left as it is.
+	 */
+	private async destroyRemote(machine: RemoteMachine, inUse?: () => boolean): Promise<boolean> {
+		return this.inTurn(async () => {
+			if (this.remote()?.startedAt !== machine.startedAt) return true;
+			if (!(await this.clear(await this.account(machine.host), machine, inUse))) return false;
 			this.forget(machine, (now) => this.closeAwake(now));
+			return true;
 		});
 	}
 
@@ -338,15 +435,22 @@ export class Box extends DurableObject<Env> {
 			const machine: RemoteMachine = { host, label: machineLabel(options.url, options.agent), startedAt: Date.now() };
 			kv.put(REMOTE, machine);
 			kv.put("started-at", machine.startedAt);
-			await this.ctx.storage.setAlarm(machine.startedAt + IDLE_STOP_MS);
+			const unsure: UnsureStart = { host, label: machine.label, startedAt: machine.startedAt, size, touches: kv.get<number>(TOUCHES) ?? 0, tries: 0, next: machine.startedAt + IDLE_STOP_MS };
+			this.setUnsure(machine.startedAt, unsure);
+			await this.arm(machine.startedAt + IDLE_STOP_MS);
 			this.awake.open(size, machine.startedAt, provider);
 			try {
 				await this.clear(api, machine);
 				kv.put(REMOTE, { ...machine, id: await api.create({ label: machine.label, source: host.source, env, size, deadlineS: deadlineS(PROVIDERS[host.provider]) }) } satisfies RemoteMachine);
+				this.setUnsure(machine.startedAt, undefined);
 			} catch (error) {
-				// Unless it was refused, one may have started all the same (no answer in time): gone now, or stopped by the alarm.
+				// Unless it was refused, one may have started all the same (no answer in time), or may yet: gone now, or
+				// looked for again by the alarm.
+				const refused = error instanceof SandboxError && error.refused;
+				this.setUnsure(machine.startedAt, refused ? undefined : { ...unsure, next: Date.now() + DESTROY_RETRY_MS });
+				await this.rearm();
 				try {
-					if (!(error instanceof SandboxError && error.refused)) await this.clear(api, machine);
+					if (!refused) await this.clear(api, machine);
 					this.forget(machine, (now) => this.closeAwake(now));
 				} catch {
 					kv.put(STOPPING, { stage: "ending" } satisfies StopMark);
@@ -423,14 +527,15 @@ export class Box extends DurableObject<Env> {
 		const machine = this.machine();
 		if (this.remote() !== undefined) this.awake.seen(Date.now());
 		if (machine !== undefined && outlived(Date.now(), startedAt, machine.lifetimeMs)) {
-			if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
+			// Asked of the alarm too: one set before NEXT_STOP was written down.
+			if (this.ctx.storage.kv.get(NEXT_STOP) === undefined && (this.unsure().length > 0 || (await this.ctx.storage.getAlarm()) === null)) await this.arm(Date.now());
 			return;
 		}
 		this.ctx.storage.kv.delete("flush-attempts");
 		this.ctx.storage.kv.delete("destroy-attempts");
 		this.ctx.storage.kv.delete(STOPPING);
 		this.countTouch();
-		await this.ctx.storage.setAlarm(idleAlarmAt(Date.now(), startedAt, machine?.lifetimeMs));
+		await this.arm(idleAlarmAt(Date.now(), startedAt, machine?.lifetimeMs));
 	}
 
 	/**
@@ -439,7 +544,7 @@ export class Box extends DurableObject<Env> {
 	 */
 	async stopIfIdle(): Promise<void> {
 		if (this.machine() === undefined || this.ctx.storage.kv.get(STOPPING) !== undefined) return;
-		await this.ctx.storage.setAlarm(Date.now());
+		await this.arm(Date.now());
 	}
 
 	/** A stop under way sees this and ends where it is (stopIdle). */
@@ -469,6 +574,15 @@ export class Box extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		// Counted before anything is waited for: a start or a touch from here on ends this stop (stopIdle).
 		const touches = kv.get<number>(TOUCHES) ?? 0;
+		if (this.unsure().length > 0) {
+			// It may have come for an unsure start alone: then the machine's own time is still ahead.
+			const stop = kv.get<number>(NEXT_STOP);
+			const early = stop !== undefined && stop > Date.now();
+			if (!early) kv.delete(NEXT_STOP);
+			await this.reconcile();
+			await this.rearm();
+			if (early) return;
+		} else kv.delete(NEXT_STOP);
 		const remote = this.remote();
 		if (remote === undefined) this.observe();
 		else await this.look(remote);
@@ -497,18 +611,18 @@ export class Box extends DurableObject<Env> {
 				this.observe();
 				kv.put(STOPPING, mark);
 			},
-			successor: () => this.ctx.storage.setAlarm(Date.now() + STOP_SUCCESSOR_MS),
+			successor: () => this.arm(Date.now() + STOP_SUCCESSOR_MS),
 			touched: () => (kv.get<number>(TOUCHES) ?? 0) !== touches,
 			done: async () => {
 				kv.delete(STOPPING);
 				kv.delete("flush-attempts");
 				kv.delete("destroy-attempts");
-				await this.ctx.storage.deleteAlarm();
+				await this.arm(undefined);
 			},
 		};
 		let outcome: Awaited<ReturnType<typeof stopIdle>>;
 		try {
-			outcome = await stopIdle(agent, { destroy: () => (remote === undefined ? this.destroyContainer() : this.destroyRemote(remote)) }, last, state);
+			outcome = await stopIdle(agent, { destroy: () => (remote === undefined ? this.destroyContainer() : this.destroyRemote(remote, () => state.touched())) }, last, state);
 		} catch (error) {
 			if (remote === undefined) throw error;
 			// The provider wouldn't: asked again later, until it has ended the machine by itself (look).
@@ -516,14 +630,14 @@ export class Box extends DurableObject<Env> {
 			if (state.touched()) return;
 			const tries = kv.get<number>("destroy-attempts") ?? 0;
 			kv.put("destroy-attempts", tries + 1);
-			await this.ctx.storage.setAlarm(Date.now() + Math.min(DESTROY_RETRY_MS * 2 ** tries, DESTROY_RETRY_MAX_MS));
+			await this.arm(Date.now() + Math.min(DESTROY_RETRY_MS * 2 ** tries, DESTROY_RETRY_MAX_MS));
 			return;
 		}
 		// "in use": the touch's own state stands. "stopped": stopIdle ended it.
 		if (outcome === "retry") {
 			kv.delete(STOPPING);
 			kv.put("flush-attempts", attempts);
-			await this.ctx.storage.setAlarm(Date.now() + FLUSH_RETRY_MS);
+			await this.arm(Date.now() + FLUSH_RETRY_MS);
 		}
 	}
 }

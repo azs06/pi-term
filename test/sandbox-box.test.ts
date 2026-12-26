@@ -21,8 +21,18 @@ class FakeAccount implements SandboxApi {
 	revoked = false;
 	/** Runs once a machine exists, before `create` answers. */
 	created: () => Promise<void> = async () => {};
+	/** Runs once a list is made up, before it is answered. */
+	listed: () => Promise<void> = async () => {};
+	/** `create` answers nothing in time and no machine is there yet: `appear` makes it later. */
+	slow = false;
+	appear(label = LABEL) {
+		const id = `m${++this.made}`;
+		this.machines.set(id, { label } as SandboxSpec);
+		return id;
+	}
 	async create(spec: SandboxSpec) {
 		if (this.revoked) throw new SandboxError("Fly.io refused the key", 401);
+		if (this.slow) throw new SandboxError("Fly.io did not answer within 120 s");
 		const id = `m${++this.made}`;
 		this.machines.set(id, spec);
 		await this.created();
@@ -32,7 +42,9 @@ class FakeAccount implements SandboxApi {
 	async list(label: string) {
 		if (this.revoked) throw new SandboxError("Fly.io refused the key", 401);
 		if (this.refuse.list !== undefined) throw new Error(this.refuse.list);
-		return [...this.machines].filter(([, spec]) => spec.label === label).map(([id]) => id);
+		const found = [...this.machines].filter(([, spec]) => spec.label === label).map(([id]) => id);
+		await this.listed();
+		return found;
 	}
 	async destroy(id: string) {
 		if (this.refuse.destroy !== undefined) throw new Error(this.refuse.destroy);
@@ -174,10 +186,13 @@ it("finds and stops a machine whose start was cut off or couldn't be cleared awa
 		await expect(box.start(starting())).rejects.toThrow("no answer");
 		expect(fly.machines.size).toBe(1);
 		fly.refuse = {};
-		at(5 * MINUTE);
-		expect(alarmAt()).toBe(START + 5 * MINUTE);
+		at(MINUTE);
+		expect(alarmAt()).toBe(START + MINUTE);
 		await reopen().alarm();
 		expect(fly.machines.size).toBe(0);
+		at(5 * MINUTE);
+		await reopen().alarm();
+		expect(await box.usage("UTC")).toMatchObject({ awake: false });
 		expect(calls).toEqual([]);
 	});
 });
@@ -262,6 +277,146 @@ it("makes way for another size at once when nothing uses it, its work saved, and
 		expect(fly.machines.size).toBe(1);
 		expect(alarmAt()).toBe(START + MINUTE + IDLE_STOP_MS);
 		agent.busy = false;
+		await box.stopIfIdle();
+		await box.alarm();
+		expect(calls).toEqual(["flush", "save"]);
+		expect(fly.machines.size).toBe(0);
+	});
+});
+
+it("leaves a machine a run picks up while the stop asks the provider what to destroy, and stops it later with that run's work", async () => {
+	await bench("resumed", async ({ box, fly, calls, alarmAt, at, kv }) => {
+		await box.start(starting());
+		at(5 * MINUTE);
+		let lists = 0;
+		// The first list is the alarm's look; the second comes once everything is saved.
+		fly.listed = async () => {
+			if (++lists !== 2) return;
+			expect(calls).toEqual(["flush", "save"]);
+			await box.touch();
+		};
+		await box.alarm();
+		expect(lists).toBe(2);
+		expect([...fly.machines.keys()]).toEqual(["m1"]);
+		expect(kv.get("remote")).toMatchObject({ id: "m1" });
+		expect(kv.get("stopping")).toBeUndefined();
+		expect(await box.usage("UTC")).toMatchObject({ awake: true });
+		expect(alarmAt()).toBe(START + 10 * MINUTE);
+		at(10 * MINUTE);
+		await box.alarm();
+		expect(calls).toEqual(["flush", "save", "flush", "save"]);
+		expect(fly.machines.size).toBe(0);
+		expect(alarmAt()).toBeNull();
+	});
+});
+
+it("finds a machine that appears after a start timed out and its clean-up saw nothing, however late, also after a restart of the object", async () => {
+	await bench("appears", async ({ box, fly, calls, alarmAt, at, reopen, kv }) => {
+		fly.slow = true;
+		await expect(box.start(starting())).rejects.toThrow("did not answer");
+		expect(kv.get("remote")).toBeUndefined();
+		expect(alarmAt()).toBe(START + MINUTE);
+		// Not there at the first looks, nor at the idle stop's time.
+		for (const minute of [1, 2, 4, 5]) {
+			at(minute * MINUTE);
+			await reopen().alarm();
+		}
+		fly.appear();
+		expect(alarmAt()).toBe(START + 8 * MINUTE);
+		at(8 * MINUTE);
+		await reopen().alarm();
+		expect(fly.machines.size).toBe(0);
+		expect(calls).toEqual([]);
+		// Looked for until such a machine would have ended by itself, then no more.
+		for (let i = 0; i < 40 && alarmAt() !== null; i++) {
+			at(alarmAt()! - START);
+			await box.alarm();
+		}
+		expect(alarmAt()).toBeNull();
+		expect(Date.now()).toBe(START + 135 * MINUTE);
+		expect(kv.get("unsure-starts")).toBeUndefined();
+	});
+});
+
+it("destroys what a timed-out start made late, never the machine a newer start made, whose idle stop stays when it was", async () => {
+	await bench("newer", async ({ box, fly, e2b, calls, alarmAt, at }) => {
+		fly.slow = true;
+		await expect(box.start(starting())).rejects.toThrow("did not answer");
+		fly.slow = false;
+		at(30_000);
+		await box.start(starting());
+		const late = fly.appear();
+		fly.appear("another.example_root");
+		expect([...fly.machines.keys()]).toContain(late);
+		at(MINUTE);
+		await box.alarm();
+		expect([...fly.machines.keys()]).toEqual(["m1", "m3"]);
+		expect(alarmAt()).toBe(START + 2 * MINUTE);
+		at(2 * MINUTE);
+		await box.alarm();
+		at(4 * MINUTE);
+		await box.alarm();
+		expect(alarmAt()).toBe(START + 30_000 + IDLE_STOP_MS);
+		expect(calls).toEqual([]);
+		// Also once the newer one is at another provider.
+		await box.start(starting("e2b"));
+		fly.appear();
+		at(8 * MINUTE);
+		await box.alarm();
+		expect([...fly.machines.keys()]).toEqual(["m3"]);
+		expect(e2b.machines.size).toBe(1);
+	});
+});
+
+it("takes on a machine that appeared late and is in use, rather than destroying it", async () => {
+	await bench("adopted", async ({ box, fly, calls, agent, alarmAt, at }) => {
+		fly.slow = true;
+		await expect(box.start(starting())).rejects.toThrow("did not answer");
+		const late = fly.appear();
+		// It connected, and a run uses it.
+		at(50_000);
+		await box.touch();
+		at(MINUTE);
+		await box.alarm();
+		expect([...fly.machines.keys()]).toEqual([late]);
+		expect(await box.usage("UTC")).toMatchObject({ awake: true });
+		agent.busy = true;
+		at(6 * MINUTE);
+		await box.alarm();
+		expect(fly.machines.size).toBe(1);
+		agent.busy = false;
+		at(11 * MINUTE);
+		await box.alarm();
+		expect(calls).toEqual(["flush", "save"]);
+		expect(fly.machines.size).toBe(0);
+		expect(alarmAt()).not.toBeNull(); // the start is still looked for
+	});
+});
+
+it("keeps looking for a late machine when the provider can't be asked", async () => {
+	await bench("unasked", async ({ box, fly, at }) => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		fly.slow = true;
+		await expect(box.start(starting())).rejects.toThrow("did not answer");
+		fly.appear();
+		fly.refuse.list = "down";
+		at(MINUTE);
+		await box.alarm();
+		expect(fly.machines.size).toBe(1);
+		fly.refuse = {};
+		at(3 * MINUTE);
+		await box.alarm();
+		expect(fly.machines.size).toBe(0);
+	});
+});
+
+it("makes way for another size at once also while an unsure start is still looked for", async () => {
+	await bench("resize-unsure", async ({ box, fly, calls, at }) => {
+		fly.slow = true;
+		await expect(box.start(starting())).rejects.toThrow("did not answer");
+		fly.slow = false;
+		await box.start(starting());
+		at(30_000);
 		await box.stopIfIdle();
 		await box.alarm();
 		expect(calls).toEqual(["flush", "save"]);
