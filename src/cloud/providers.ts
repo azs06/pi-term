@@ -9,6 +9,10 @@ import { fly } from "./fly.ts";
 
 export type InstanceSize = { readonly vcpu: number; readonly memoryMib: number; readonly diskMb: number };
 
+/** The sizes a machine can start at, smallest first. `standard` is each provider's own `size`, and what is used unless another is picked. */
+export const SIZES = ["tiny", "standard", "large"] as const;
+export type SizeId = (typeof SIZES)[number];
+
 /** US dollars a second. `cpu`: whether a vCPU is billed only while busy, or all the time the machine is up. */
 export type Rates = { readonly memoryGibSecond: number; readonly diskGbSecond: number; readonly vcpuSecond: number; readonly cpu: "active" | "provisioned" };
 
@@ -67,7 +71,10 @@ export type ProviderInfo = {
 	readonly label: string;
 	/** What it is, in a few words. */
 	readonly about: string;
+	/** Its standard size. */
 	readonly size: InstanceSize;
+	/** The other sizes it can start at; none where the size is fixed in advance (a template). */
+	readonly otherSizes?: Readonly<Record<Exclude<SizeId, "standard">, InstanceSize>>;
 	readonly rates: Rates;
 	/** A machine is stopped after this long whatever uses it. */
 	readonly lifetimeMs: number;
@@ -98,6 +105,10 @@ const cloudflare: ProviderInfo = {
 	label: "Cloudflare",
 	about: "Built in, on this deployment's own account",
 	size: CLOUD_INSTANCE,
+	// CPU is billed only while busy, so a tiny one saves on memory: 1 vCPU rather than less, for its start's sake. All keep
+	// at least the standard disk, which ~/cloud is restored to. Large is the most an instance may have
+	// (https://developers.cloudflare.com/containers/platform/limits/, checked 2026-12-26).
+	otherSizes: { tiny: { vcpu: 1, memoryMib: 1024, diskMb: 8000 }, large: { vcpu: 4, memoryMib: 12_288, diskMb: 20_000 } },
 	// Containers' list prices, checked 2026-12-22 (https://developers.cloudflare.com/containers/pricing/): memory and
 	// disk are billed on the provisioned size all the time a container runs, CPU on active use only.
 	rates: { memoryGibSecond: 0.0000025, diskGbSecond: 0.00000007, vcpuSecond: 0.00002, cpu: "active" },
@@ -115,9 +126,26 @@ export function isRemoteProviderId(value: unknown): value is RemoteProviderId {
 	return typeof value === "string" && Object.hasOwn(REMOTE_PROVIDERS, value);
 }
 
+export function isSizeId(value: unknown): value is SizeId {
+	return SIZES.includes(value as SizeId);
+}
+
+/** The size a start asked for `size` really gets there: the standard one where there is no other. */
+export function sizeAt(provider: ProviderInfo, size: SizeId): SizeId {
+	return provider.otherSizes === undefined ? "standard" : size;
+}
+
+export function instanceOf(provider: ProviderInfo, size: SizeId): InstanceSize {
+	return size === "standard" ? provider.size : (provider.otherSizes?.[size] ?? provider.size);
+}
+
+export function largerSize(a: SizeId, b: SizeId): SizeId {
+	return SIZES.indexOf(a) >= SIZES.indexOf(b) ? a : b;
+}
+
 /** A machine's size, as the agent and the user are told it. */
 export function sizeText(size: InstanceSize): string {
-	return `${size.vcpu} CPUs, ${size.memoryMib / 1024} GiB memory, ${size.diskMb / 1000} GB disk`;
+	return `${size.vcpu} CPU${size.vcpu === 1 ? "" : "s"}, ${size.memoryMib / 1024} GiB memory, ${size.diskMb / 1000} GB disk`;
 }
 
 /** "2 hours", "45 minutes". */

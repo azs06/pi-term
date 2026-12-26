@@ -76,7 +76,7 @@ import { type ChatMachine, CLIENT_TAG, ClientHub, type ModelChoice, type Opened,
 import type { CloudUsage } from "./cloud/awake.ts";
 import { CLOUD_RUNNER, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cloud/box.ts";
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
-import { lifetimeText, machineLabel, type ProviderId, type ProviderInfo, PROVIDERS, sizeText } from "./cloud/providers.ts";
+import { type InstanceSize, instanceOf, isSizeId, largerSize, lifetimeText, machineLabel, type ProviderId, type ProviderInfo, PROVIDERS, sizeAt, type SizeId, sizeText } from "./cloud/providers.ts";
 import { type SandboxHost, SandboxInputError, SandboxSettings } from "./cloud/sandbox.ts";
 import { cloudTimings, recordTiming, StageClock } from "./cloud/timing.ts";
 import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "./cloud/workspace.ts";
@@ -613,7 +613,7 @@ function machineExtension(
 	takeNotices: (conversationId: ConversationId) => { code: string; message: string }[],
 	keepsCloud: () => boolean,
 	/** Where the cloud machine runs, for its size and how long it may. */
-	cloudHost: () => ProviderInfo,
+	cloudHost: () => CloudHost,
 	/** The cloud machine's home folder (frozen at its first start), when one is known. */
 	cloudHome: () => string | undefined,
 	/** A machine tool's call ran there: where this conversation's tools last ran. */
@@ -624,7 +624,7 @@ function machineExtension(
 	/** The cloud machine's mark after a failed wake, for the prompt. */
 	unavailable: () => { at: number; reason: string } | undefined,
 	/** The agent's cloud_machine; undefined without a cloud machine, which leaves the tool out. */
-	cloudMachine: ((conversationId: ConversationId, action: "status" | "start", taskId: string, context: Context) => Promise<{ text: string; isError?: boolean }>) | undefined,
+	cloudMachine: ((conversationId: ConversationId, action: "status" | "start", size: SizeId | undefined, taskId: string, context: Context) => Promise<{ text: string; isError?: boolean }>) | undefined,
 ) {
 	const stay = defineTool({
 		name: "stay_on_cloud",
@@ -659,11 +659,14 @@ function machineExtension(
 			? undefined
 			: defineTool({
 					name: "cloud_machine",
-					description: `Check on the cloud machine, or ask to wake it. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). PiTerm tries one start a run by itself; once a start has failed, PiTerm stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they deny it, unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most).`,
-					parameters: Type.Object({ action: Type.Union([Type.Literal("status"), Type.Literal("start")], { description: "status: report only; start: wake it (after a failed start, ask the user to) and wait" }) }),
+					description: `Check on the cloud machine, or ask to wake it. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). PiTerm tries one start a run by itself; once a start has failed, PiTerm stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they deny it, unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most). size picks how big it is for the work at hand, and is only for this start; leave it out for the size the user chose, which suits most work. "tiny" for a light task (notes, text, a small script, a git change): only worth it before the machine is up, so call this before your first tool that uses a machine. "large" when the work needs it (a big build or test suite, heavy data or browser work, or a command that ran out of memory). One that is up is never made smaller; for a larger size its work is saved and it restarts, which takes a minute or so and ends the processes on it, and is refused while another chat uses it.`,
+					parameters: Type.Object({
+						action: Type.Union([Type.Literal("status"), Type.Literal("start")], { description: "status: report only; start: wake it (after a failed start, ask the user to) and wait" }),
+						size: Type.Optional(Type.Union([Type.Literal("tiny"), Type.Literal("standard"), Type.Literal("large")], { description: "with start: how big, when the task needs other than the user's usual size" })),
+					}),
 					replay: "safe",
 					async execute(args, api, context) {
-						const { text, isError } = await cloudMachine(api.conversationId, args.action, String(api.taskId), context);
+						const { text, isError } = await cloudMachine(api.conversationId, args.action, args.size, String(api.taskId), context);
 						return { output: [{ type: "text", text }], ...(isError ? { isError } : {}) };
 					},
 				});
@@ -704,7 +707,7 @@ function platformText(hello: RunnerHello | undefined): string | undefined {
  * `keepsCloud`: the cloud machine's ~/cloud is saved when it stops and restored when it starts. `hasCloud`: there is one
  * (it may never have started yet), and `host` where it runs. `unavailable`: a start failed, and it is not used until the user approves a wake.
  */
-function machineText(machines: readonly ListedMachine[], macHello: RunnerHello | undefined, cloud: RunnerHello | undefined, host: ProviderInfo, cloudHome: string | undefined, keepsCloud: boolean, hasCloud: boolean, unavailable: { at: number; reason: string } | undefined): string {
+function machineText(machines: readonly ListedMachine[], macHello: RunnerHello | undefined, cloud: RunnerHello | undefined, host: CloudHost, cloudHome: string | undefined, keepsCloud: boolean, hasCloud: boolean, unavailable: { at: number; reason: string } | undefined): string {
 	if (machines.length > 1) return severalMachinesText(machines, cloud, host, cloudHome, keepsCloud, hasCloud, unavailable);
 	const mac = machines[0]?.hello ?? macHello;
 	const where = mac ? `the user's computer "${mac.hostname}" (${mac.platform}, home ${mac.home})` : "the user's computer";
@@ -729,7 +732,7 @@ function machineText(machines: readonly ListedMachine[], macHello: RunnerHello |
 	return lines.join("\n");
 }
 
-function severalMachinesText(machines: readonly ListedMachine[], cloud: RunnerHello | undefined, host: ProviderInfo, cloudHome: string | undefined, keepsCloud: boolean, hasCloud: boolean, unavailable: { at: number; reason: string } | undefined): string {
+function severalMachinesText(machines: readonly ListedMachine[], cloud: RunnerHello | undefined, host: CloudHost, cloudHome: string | undefined, keepsCloud: boolean, hasCloud: boolean, unavailable: { at: number; reason: string } | undefined): string {
 	const listed = machines.map(({ id, name, primary, restricted, hello }) => {
 		const about = [`id "${id}"`, platformText(hello), hello?.home === undefined ? undefined : `home ${hello.home}`, primary ? "primary" : undefined, restricted ? "Restricted: only the file and shell tools work there (no GitHub, workspace sync, Artifacts or standing-instruction changes)" : undefined].filter((part) => part !== undefined);
 		return `- "${name}" (${about.join("; ")}): ${accessText(hello?.access)}`;
@@ -768,8 +771,11 @@ function toolUseText(): string[] {
 	];
 }
 
-function cloudText(cloud: RunnerHello, host: ProviderInfo, keepsCloud: boolean, home: string, syncedWith: string): string {
-	return `On the cloud machine (Linux, ${sizeText(host.size)}, with ${CLOUD_TOOLS}; ${home}, only what is listed): ${accessText(cloud.access)} ${shownPath(workspacePath(cloud), cloud.home)} is synced with ${syncedWith}, but without git history; anything else you create there stays on the cloud machine, so say so when it matters. The machine stops a few minutes after your turn ends (after ${lifetimeText(host.lifetimeMs)} at most). ${keepsCloud ? "~/cloud is saved when it stops and restored at its next start; the rest starts empty each time. Work in /tmp if you like, but once a task's work is done, or waits on the user (an approval, a question), copy it under ~/cloud (cp -a /tmp/x ~/cloud/x) and carry on from there. Git repositories in /tmp are kept too, and put back in /tmp at the next start; other files in /tmp are not." : "It starts empty each time it starts, so push work before your turn ends."}`;
+/** Where the cloud machine runs, with the size it usually has there. */
+type CloudHost = Pick<ProviderInfo, "lifetimeMs"> & { readonly size: InstanceSize };
+
+function cloudText(cloud: RunnerHello, host: CloudHost, keepsCloud: boolean, home: string, syncedWith: string): string {
+	return `On the cloud machine (Linux, ${sizeText(host.size)} unless started at another size, with ${CLOUD_TOOLS}; ${home}, only what is listed): ${accessText(cloud.access)} ${shownPath(workspacePath(cloud), cloud.home)} is synced with ${syncedWith}, but without git history; anything else you create there stays on the cloud machine, so say so when it matters. The machine stops a few minutes after your turn ends (after ${lifetimeText(host.lifetimeMs)} at most). ${keepsCloud ? "~/cloud is saved when it stops and restored at its next start; the rest starts empty each time. Work in /tmp if you like, but once a task's work is done, or waits on the user (an approval, a question), copy it under ~/cloud (cp -a /tmp/x ~/cloud/x) and carry on from there. Git repositories in /tmp are kept too, and put back in /tmp at the next start; other files in /tmp are not." : "It starts empty each time it starts, so push work before your turn ends."}`;
 }
 
 function embedText(machine: RunnerHello | undefined): string {
@@ -941,14 +947,18 @@ function artifactsNotes(artifacts: Artifacts): NotesHub {
 /** Starts the cloud machine. The default drives the Box container; tests connect a fake runner instead. */
 export type CloudMachine = {
 	/** `host`: the account at another provider to start it on (src/cloud/sandbox.ts); none for the Box's own container. */
-	start(options: { token: string; home: string; author?: GitIdentity; host?: SandboxHost }): Promise<void>;
+	start(options: { token: string; home: string; author?: GitIdentity; size?: InstanceSize; host?: SandboxHost }): Promise<void>;
 	touch(): Promise<void>;
+	/** Stop it now, its work saved first, unless a run is using it. */
+	stopIfIdle?(): Promise<void>;
 	/** This month's awake time and its estimated cost (src/cloud/awake.ts). */
 	usage?(timeZone: string): Promise<CloudUsage>;
 };
 
 /** KV: the provider the cloud machine last started on. */
 const CLOUD_HOST_KEY = "cloud-host";
+/** KV: the size the cloud machine last started at (none: `standard`, before there were others). */
+const CLOUD_SIZE_KEY = "cloud-size";
 
 /** A sign-in the user started (src/mcp/oauth.ts), kept sealed until their browser comes back. */
 type PendingSignIn = {
@@ -1400,6 +1410,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly preparing = new Set<ConversationId>();
 	/** The start in progress follows a crash: restartCloud's notice says what came back, not the restore's. */
 	private crashRestart = false;
+	/** The size a start made now is asked for (cloud_machine's `size`); none: the user's (Settings → Sandbox). */
+	private askedSize: SizeId | undefined;
 	/** A save of ~/cloud in progress: saves run one at a time, and the agent's cloud calls wait for it (gateCloudCall). */
 	private savingCloud: Promise<unknown> | undefined;
 	/** The agent's calls on the cloud machine running now, and who waits for there to be none. */
@@ -1688,7 +1700,7 @@ export class AgentDO extends DurableObject<Env> {
 				(conversationId, machine, force, taskId, context) => this.useMachine(conversationId, machine, force, taskId, context).finally(() => this.clients.broadcastMachines()),
 				() => void this.saveCloud("delta").catch((error: unknown) => console.warn(`~/cloud delta not saved: ${String(error)}`)),
 				() => this.cloudUnavailable(),
-				this.cloud === undefined ? undefined : (conversationId, action, taskId, context) => (action === "start" ? this.wakeCloud(conversationId, taskId, context) : this.cloudStatus(conversationId)),
+				this.cloud === undefined ? undefined : (conversationId, action, size, taskId, context) => (action === "start" ? this.wakeCloud(conversationId, taskId, context, size) : this.cloudStatus(conversationId)),
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
 			const githubTools =
@@ -8357,11 +8369,11 @@ export class AgentDO extends DurableObject<Env> {
 	 * for it (choosing the machine starts it, as a first tool call would; a crash is restarted once). Once one has failed
 	 * (the machine is marked unavailable), it starts nothing by itself: it asks the user (askWake).
 	 */
-	private async wakeCloud(conversationId: ConversationId, taskId: string, ctx: Context): Promise<{ text: string; isError?: boolean }> {
+	private async wakeCloud(conversationId: ConversationId, taskId: string, ctx: Context, size?: SizeId): Promise<{ text: string; isError?: boolean }> {
 		const signal = ctx.abortSignal;
 		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
 		// Marked unavailable: only the user's approval starts it, whatever the run's tools use.
-		if (this.cloudUnavailable() !== undefined) return this.askWake(conversationId, taskId, ctx);
+		if (this.cloudUnavailable() !== undefined) return this.askWake(conversationId, taskId, ctx, size);
 		// A run whose Mac went away moves now, so choosing below starts the cloud machine for it.
 		await this.leaveMac(conversationId);
 		if ((await this.machineOf(conversationId)) !== CLOUD_RUNNER) {
@@ -8369,17 +8381,22 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (this.link(CLOUD_RUNNER)?.alive) {
 			await this.cloud.touch();
-			return { text: "The cloud machine is up." };
+			const now = this.cloudSize();
+			const wanted = size === undefined ? now : sizeAt(PROVIDERS[this.sandbox.chosen], size);
+			if (wanted !== now && largerSize(wanted, now) === wanted) return this.growCloud(conversationId, wanted, signal);
+			return { text: `The cloud machine is up${size === undefined ? "." : `: ${this.cloudSizeText()}.${size === now ? "" : largerSize(size, now) === size ? " Its provider has no larger size." : " It is bigger than you asked for, and stays as it is while it is up: carry on."}`}` };
 		}
 		const run = await this.currentRun(conversationId);
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
 		// No machine chosen yet this run (or its machine went away midway): choosing it starts it, as a first tool call would.
-		if (pin === undefined || pin.run !== run || pin.rechoose === true) await this.machineFor(conversationId, signal);
-		else {
-			await this.restartingCloud;
-			if (!this.link(CLOUD_RUNNER)?.alive) await this.restartCloud(conversationId, signal);
-		}
-		if (this.link(CLOUD_RUNNER)?.alive) return { text: "The cloud machine is up: carry on." };
+		await this.atSize(size, async () => {
+			if (pin === undefined || pin.run !== run || pin.rechoose === true) await this.machineFor(conversationId, signal);
+			else {
+				await this.restartingCloud;
+				if (!this.link(CLOUD_RUNNER)?.alive) await this.restartCloud(conversationId, signal);
+			}
+		});
+		if (this.link(CLOUD_RUNNER)?.alive) return { text: size === undefined ? "The cloud machine is up: carry on." : `The cloud machine is up (${this.cloudSizeText()}): carry on.` };
 		if (signal?.aborted) return { text: "Stopped before the cloud machine came up.", isError: true };
 		// It started for this run and stopped again after its one crash restart: not a failed start.
 		if (this.crashedAgain(conversationId)) return { text: `The cloud machine stopped responding again after its restart in this run, so it is not restarted again in this run: tell the user (their next message starts it again).`, isError: true };
@@ -8387,6 +8404,64 @@ export class AgentDO extends DurableObject<Env> {
 		const failed = this.ctx.storage.kv.get<StartFailure>(START_FAILED_KEY);
 		if (this.cloudUnavailable() === undefined) this.markCloudUnavailable(failed?.reason ?? "it did not start");
 		return { text: `The cloud machine did not start.${this.unavailableText(conversationId)}`, isError: true };
+	}
+
+	/** Do `work`, whose start of the cloud machine, if it makes one, is at this size. One already under way keeps its own. */
+	private async atSize<T>(size: SizeId | undefined, work: () => Promise<T>): Promise<T> {
+		this.askedSize = size;
+		try {
+			return await work();
+		} finally {
+			this.askedSize = undefined;
+		}
+	}
+
+	/** The size the cloud machine is up at, or last was. */
+	private cloudSize(): SizeId {
+		const size = this.ctx.storage.kv.get(CLOUD_SIZE_KEY);
+		return isSizeId(size) ? size : "standard";
+	}
+
+	private cloudSizeText(): string {
+		return `${this.cloudSize()}, ${sizeText(instanceOf(PROVIDERS[this.cloudRunsOn() ?? this.sandbox.chosen], this.cloudSize()))}`;
+	}
+
+	/**
+	 * cloud_machine start with a larger size than the machine that is up has: it is replaced, for this run. Only with no
+	 * other chat's run on it, no call running, and everything it keeps saved first (the workspace pushed, ~/cloud packed, an
+	 * open folder project copied back); anything short of that changes nothing. New calls wait meanwhile, every chat's.
+	 */
+	private async growCloud(conversationId: ConversationId, size: SizeId, signal: AbortSignal | undefined): Promise<{ text: string; isError?: boolean }> {
+		const stays = (why: string) => ({ text: `The cloud machine was not restarted at the ${size} size: ${why}. Nothing changed: it is up (${this.cloudSizeText()}).`, isError: true });
+		if (!this.keepsWorkspace) return stays("nothing on it is kept between starts here, so a restart would lose its work");
+		if (!(await this.cloudReady())) return stays("it is still getting ready");
+		const grown = await this.holdingCloud(HANDOFF_DRAIN_MS, async (): Promise<{ text: string; isError?: boolean }> => {
+			const missing = this.restoreMissing();
+			if (missing !== undefined) return stays(missing);
+			const flushed = await this.flushCloudNotes();
+			if (!flushed.ok) return stays(`its changes to ~/${WORKSPACE_FOLDER} could not be synced first (${flushed.error ?? "the sync failed"})`);
+			const open = this.projects.opened();
+			if (open?.kind === "folder") {
+				await this.projectWriteBack(open, "stop");
+				if (this.projects.machine(open.id)?.state === "failed") return stays(`the open project "${open.name}" could not be copied back first`);
+			}
+			const saved = await this.saveCloud("run-end");
+			if (!saved.saved && saved.error !== "unchanged") return stays(`its ~/cloud could not be saved first (${saved.error ?? "the save failed"})`);
+			// Asked last, with nothing awaited from its answer to the start: a run may have begun on it meanwhile.
+			if (await this.cloudBusy(conversationId)) return stays("another chat is using it, and a restart would end what it runs there");
+			if (signal?.aborted) return stays("stopped");
+			this.disconnectRunner(CLOUD_RUNNER, "restarted at another size");
+			const started = await this.atSize(size, () => this.startCloud(signal));
+			if (started.up && this.link(CLOUD_RUNNER)?.alive) {
+				return { text: `The cloud machine was restarted and is up (${this.cloudSizeText()}). ~/cloud, ~/${WORKSPACE_FOLDER} and git repositories in /tmp are back as they were; processes and other files outside them are gone. Carry on.` };
+			}
+			this.startFailed(started, signal);
+			return { text: `The cloud machine's work was saved, but it did not start at the ${size} size (${started.up ? "it stopped as soon as it started" : started.reason}).${this.unavailableText(conversationId)}`, isError: true };
+		});
+		if (grown === undefined) return stays(`a command was still running on it after ${HANDOFF_DRAIN_MS / 1000} s`);
+		// The open project's folder or clone was on the machine replaced. Its calls are held no longer.
+		if (grown.isError !== true && conversationId === ROOT_CONVERSATION_ID) await this.projectMachineUp();
+		return grown;
 	}
 
 	/**
@@ -8398,12 +8473,12 @@ export class AgentDO extends DurableObject<Env> {
 	 * can't ask; an unanswered card parks as other approvals do, and approving it later has the agent ask again, which
 	 * goes through once (Approvals' resume).
 	 */
-	private async askWake(conversationId: ConversationId, taskId: string, ctx: Context): Promise<{ text: string; isError?: boolean }> {
+	private async askWake(conversationId: ConversationId, taskId: string, ctx: Context, size?: SizeId): Promise<{ text: string; isError?: boolean }> {
 		const signal = ctx.abortSignal;
 		// Up and ready after all (a late hello): readying it cleared the mark.
 		if (await this.cloudReady()) return this.backOnCloud(conversationId);
 		const mark = this.cloudUnavailable();
-		if (mark === undefined) return this.wakeCloud(conversationId, taskId, ctx);
+		if (mark === undefined) return this.wakeCloud(conversationId, taskId, ctx, size);
 		// Before looking for a card: from here to asking, nothing awaits, so two chats asking at once share one card.
 		const digest = await callDigest(WAKE_CALL);
 		const home = this.homeOf(conversationId);
@@ -8460,7 +8535,7 @@ export class AgentDO extends DurableObject<Env> {
 		// Spent once the start is asked of the Box, not before: a restart before that (minting its credential, say) or a call
 		// cancelled first leaves it unspent, and the call run again makes its one start.
 		const at = card?.at ?? Date.now();
-		const started = await this.startCloud(signal, () => kv.put(spent, at));
+		const started = await this.atSize(size, () => this.startCloud(signal, () => kv.put(spent, at)));
 		// Ready, though the start then reported an error: the wake worked (readying it cleared the mark).
 		if (await this.cloudReady()) return this.backOnCloud(conversationId);
 		if (signal?.aborted) return { text: "Stopped before the cloud machine came up.", isError: true };
@@ -8515,7 +8590,7 @@ export class AgentDO extends DurableObject<Env> {
 		const downAt = kv.get<number>(CLOUD_DOWN_KEY);
 		const lines = [
 			this.link(CLOUD_RUNNER)?.alive
-				? `The cloud machine is up${upAt === undefined ? "" : ` (since ${when(upAt)})`}.`
+				? `The cloud machine is up${upAt === undefined ? "" : ` (since ${when(upAt)})`}: ${this.cloudSizeText()}.`
 				: this.startingCloud !== undefined
 					? `The cloud machine is starting (since ${when(this.startingCloud.since)}).`
 					: `The cloud machine is stopped${downAt === undefined ? "" : ` (since ${when(downAt)})`}.`,
@@ -9526,7 +9601,10 @@ export class AgentDO extends DurableObject<Env> {
 					for (const each of starting.spends.splice(0)) each();
 				};
 				const clock = (this.startClock = new StageClock("start"));
-				const booted = this.bootCloud(cloud, requested, clock)
+				// After a crash, perhaps for want of memory, never smaller than it was.
+				const usual = this.sandbox.size;
+				const size = this.askedSize ?? (this.crashRestart ? largerSize(usual, this.cloudSize()) : usual);
+				const booted = this.bootCloud(cloud, size, requested, clock)
 					.then((started) => {
 						recordTiming(this.ctx.storage.kv, clock.end(started.up, started.up ? undefined : started.reason));
 						return started;
@@ -9560,7 +9638,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * must not leave the next run free to start it again): unless a later start replaced its credential, or the machine
 	 * is up and ready after all. `requested` runs just before the Box's start is called, with nothing awaited between.
 	 */
-	private async bootCloud(cloud: CloudMachine, requested: () => void, clock: StageClock): Promise<CloudStart> {
+	private async bootCloud(cloud: CloudMachine, asked: SizeId, requested: () => void, clock: StageClock): Promise<CloudStart> {
 		const kv = this.ctx.storage.kv;
 		clock.stage("container");
 		let mine = this.tokens.stamp(CLOUD_RUNNER);
@@ -9580,10 +9658,13 @@ export class AgentDO extends DurableObject<Env> {
 			this.disconnectRunner(CLOUD_RUNNER, "credential replaced");
 			const home = this.freezeCloudHome();
 			const host = this.sandbox.host();
-			kv.put(CLOUD_HOST_KEY, host?.provider ?? "cloudflare");
+			const provider = PROVIDERS[host?.provider ?? "cloudflare"];
+			const size = sizeAt(provider, asked);
+			kv.put(CLOUD_HOST_KEY, provider.id);
+			kv.put(CLOUD_SIZE_KEY, size);
 			// Commits the agent makes there are the user's, as on the Mac (and as notes commits are).
 			requested();
-			await cloud.start({ token, home, author: this.gitIdentity(), ...(host && { host }) });
+			await cloud.start({ token, home, author: this.gitIdentity(), size: instanceOf(provider, size), ...(host && { host }) });
 			// A provider's own copy of the image follows a deploy's, for the next start.
 			this.ctx.waitUntil(this.sandbox.refresh());
 			// Unless its hello came before the Box answered.
@@ -11299,12 +11380,12 @@ export class AgentDO extends DurableObject<Env> {
 		}
 	}
 
-	/** Whether a run of any conversation is using the cloud machine; the Box asks before stopping it for idleness. */
-	async cloudBusy(): Promise<boolean> {
+	/** Whether a run of any conversation (but `except`) is using the cloud machine; the Box asks before stopping it for idleness. */
+	async cloudBusy(except?: ConversationId): Promise<boolean> {
 		// Being made ready for a session whose run hasn't called a tool yet, so has no pin: a stop now would cut its restore off.
-		if (this.earlyStarts.size > 0) return true;
+		if ([...this.earlyStarts].some((id) => id !== except)) return true;
 		for (const [key, pin] of this.ctx.storage.kv.list<Pin>({ prefix: PIN_PREFIX })) {
-			if (pin.runnerId !== CLOUD_RUNNER || pin.run === undefined) continue;
+			if (pin.runnerId !== CLOUD_RUNNER || pin.run === undefined || pinned(key) === except) continue;
 			if (pin.run === (await this.currentRun(pinned(key)))) return true;
 		}
 		return false;
@@ -11328,9 +11409,13 @@ export class AgentDO extends DurableObject<Env> {
 		return owner === undefined ? undefined : { scope: this.approvals.scopeOf(String(owner)), conversationId: owner as ConversationId };
 	}
 
-	/** Where the cloud machine runs: the provider it is up at, else the one its next start goes to. */
-	private cloudHost(): ProviderInfo {
-		return PROVIDERS[this.cloudRunsOn() ?? this.sandbox.chosen];
+	/**
+	 * Where the cloud machine runs: the provider it is up at, else the one its next start goes to. With the user's size,
+	 * not the one a task asked for: the system prompt says it, and must not change from start to start.
+	 */
+	private cloudHost(): CloudHost {
+		const provider = PROVIDERS[this.cloudRunsOn() ?? this.sandbox.chosen];
+		return { lifetimeMs: provider.lifetimeMs, size: instanceOf(provider, this.sandbox.size) };
 	}
 
 	private cloudRunsOn(): ProviderId | null {
@@ -11339,7 +11424,7 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Settings → Sandbox (src/cloud/sandbox.ts): GET /sandbox; PUT /sandbox `{provider}` picks where the next starts go;
+	 * Settings → Sandbox (src/cloud/sandbox.ts): GET /sandbox; PUT /sandbox `{provider}` or `{size}` picks where the next starts go, and how big;
 	 * PUT and DELETE /sandbox/providers/<id> set an account up (`{config, key}`) and forget it. Each answers the view.
 	 */
 	private async sandboxRoute(request: Request, url: URL): Promise<Response> {
@@ -11349,12 +11434,16 @@ export class AgentDO extends DurableObject<Env> {
 		const body = async () => {
 			const given: unknown = await request.json().catch(() => undefined);
 			if (given === null || typeof given !== "object" || Array.isArray(given)) throw new BadRequest("a JSON object is needed");
-			return given as { provider?: unknown; config?: unknown; key?: unknown };
+			return given as { provider?: unknown; size?: unknown; config?: unknown; key?: unknown };
 		};
 		try {
 			if (request.method === "PUT") {
 				const given = await body();
-				if (id === undefined) this.sandbox.choose(given.provider);
+				if (id === undefined && given.size !== undefined) {
+					this.sandbox.resize(given.size);
+					// One nobody uses makes way now, its work saved, so the next use is at the new size.
+					if (this.cloudRunsOn() !== null && this.cloudSize() !== this.sandbox.size) await this.cloud.stopIfIdle?.();
+				} else if (id === undefined) this.sandbox.choose(given.provider);
 				else await this.sandbox.set(id, given);
 			} else if (request.method === "DELETE" && id !== undefined) this.sandbox.remove(id);
 			else if (request.method !== "GET" || id !== undefined) return Response.json({ error: "not found" }, { status: 404 });
@@ -11362,7 +11451,7 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			throw error instanceof SandboxInputError ? new BadRequest(error.message) : error;
 		}
-		return Response.json(this.sandbox.view(this.cloudRunsOn()));
+		return Response.json(this.sandbox.view(this.cloudRunsOn(), this.cloudRunsOn() === null ? null : this.cloudSize()));
 	}
 
 	private boxCloud(): CloudMachine | undefined {
@@ -11371,8 +11460,9 @@ export class AgentDO extends DurableObject<Env> {
 		const agent = this.ctx.id.name ?? "root";
 		const box = () => BOX.get(BOX.idFromName(agent));
 		return {
-			start: ({ token, home, author, host }) => box().start({ agent, token, url: PUBLIC_URL, home, author, host }),
+			start: ({ token, home, author, size, host }) => box().start({ agent, token, url: PUBLIC_URL, home, author, size, host }),
 			touch: () => box().touch(),
+			stopIfIdle: () => box().stopIfIdle(),
 			usage: (timeZone) => box().usage(timeZone),
 		};
 	}

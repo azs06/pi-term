@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../../public/app/store/app.ts";
 import { queryClient } from "../../public/app/store/queries.ts";
 import { confirming, confirmNow } from "../../public/app/ui/common/confirm.ts";
-import { commandWith, hourlyWords, movingWords, SandboxSection } from "../../public/app/ui/settings/Sandbox.tsx";
+import { commandWith, hourlyWords, movingWords, resizingWords, SandboxSection } from "../../public/app/ui/settings/Sandbox.tsx";
 import type { SandboxAnswer, SandboxProvider } from "../../public/app/ui/settings/types.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -19,7 +19,12 @@ const setup = {
 	key: { label: "Deploy token", placeholder: "FlyV1", hint: "Stored encrypted." },
 	steps: [{ text: "Create the app.", command: "fly apps create {app} --network {app}" }],
 };
-const sandbox = (more: Partial<Sandbox> = {}): Sandbox => ({ configured: true, chosen: "cloudflare", running: null, canStoreKeys: true, hasImage: true, providers: [provider("cloudflare", "Cloudflare"), provider("fly", "Fly.io", { state: "off", setup })], ...more });
+const SIZES = [
+	{ id: "tiny", size: "1 CPU", hourly: { floorUsd: 0.011, atMostUsd: 0.083 }, mostUsd: 0.166 },
+	{ id: "standard", size: "2 CPUs", hourly: { floorUsd: 0.038, atMostUsd: 0.182 }, mostUsd: 0.364 },
+	{ id: "large", size: "4 CPUs", hourly: { floorUsd: 0.113, atMostUsd: 0.401 }, mostUsd: 0.802 },
+];
+const sandbox = (more: Partial<Sandbox> = {}): Sandbox => ({ configured: true, chosen: "cloudflare", running: null, canStoreKeys: true, hasImage: true, providers: [provider("cloudflare", "Cloudflare"), provider("fly", "Fly.io", { state: "off", setup })], size: "standard", runningSize: null, sizes: SIZES, ...more });
 const ready = provider("fly", "Fly.io", { setup: { ...setup, fields: [{ ...setup.fields[0]!, value: "my-box" }] } });
 
 let host: HTMLDivElement;
@@ -130,6 +135,26 @@ it("picks a provider, and asks before removing the one in use", async () => {
 	expect(calls.at(-1)!.method).toBe("PUT");
 	await act(async () => void (await confirmNow()));
 	expect(calls.at(-1)).toMatchObject({ path: "/sandbox/providers/fly", method: "DELETE" });
+});
+
+it("shows what each size costs, an hour and at most, and picks one", async () => {
+	await draw(sandbox());
+	const row = (id: string) => host.querySelector(`[data-size="${id}"]`)!.textContent;
+	expect(row("tiny")).toContain("$0.01 to $0.08 an hour, up to about $0.17 a start");
+	expect(row("standard")).toContain("$0.04 to $0.18 an hour, up to about $0.36 a start");
+	expect(row("standard")).toContain("In use");
+	expect(row("large")).toContain("$0.11 to $0.40 an hour, up to about $0.80 a start");
+	answer = sandbox({ size: "large", runningSize: "standard" });
+	await press("Use Large");
+	expect(calls.at(-1)).toEqual({ path: "/sandbox", method: "PUT", body: { size: "large" } });
+	await until(() => button("Use Standard"));
+	expect(host.textContent).toContain("The one running now is Standard. It stops once nothing uses it, and the next start is Large.");
+	expect(resizingWords({ size: "large", runningSize: "large" })).toBeUndefined();
+});
+
+it("offers no size where the provider has one", async () => {
+	await draw(sandbox({ sizes: [SIZES[1]!] }));
+	expect(host.querySelector("#sandbox-sizes")).toBeNull();
 });
 
 it("tries a failed build again with the key the server has", async () => {

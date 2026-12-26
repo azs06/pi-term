@@ -238,3 +238,33 @@ it("says so when the stored key can't be opened any more", async () => {
 		expect(kv.get("remote")).toBeUndefined();
 	});
 });
+
+it("starts it at the size asked for, and prices it so", async () => {
+	await bench("size", async ({ box, fly, at }) => {
+		const size = { vcpu: 8, memoryMib: 12_288, diskMb: 8000 };
+		await box.start({ ...starting("fly"), size });
+		expect([...fly.machines.values()][0]!.size).toEqual(size);
+		at(60 * MINUTE);
+		expect((await box.usage("UTC")).floorUsd).toBeCloseTo(3600 * (12 * 0.000002316 + 8 * 0.000000266), 5);
+	});
+});
+
+it("makes way for another size at once when nothing uses it, its work saved, and not while a run does", async () => {
+	await bench("resize", async ({ box, fly, calls, agent, alarmAt, at }) => {
+		await box.stopIfIdle();
+		expect(alarmAt()).toBeNull();
+		await box.start(starting("fly"));
+		at(MINUTE);
+		agent.busy = true;
+		await box.stopIfIdle();
+		expect(alarmAt()).toBe(START + MINUTE);
+		await box.alarm();
+		expect(fly.machines.size).toBe(1);
+		expect(alarmAt()).toBe(START + MINUTE + IDLE_STOP_MS);
+		agent.busy = false;
+		await box.stopIfIdle();
+		await box.alarm();
+		expect(calls).toEqual(["flush", "save"]);
+		expect(fly.machines.size).toBe(0);
+	});
+});

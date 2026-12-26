@@ -196,7 +196,7 @@ describe("Settings → Sandbox's store", () => {
 			image: "image" in options ? options.image : IMAGE,
 			fetch: fakeFetch,
 		});
-	const of = (store: SandboxSettings, id: string) => store.view(null).providers.find((each) => each.id === id)!;
+	const of = (store: SandboxSettings, id: string) => store.view(null, null).providers.find((each) => each.id === id)!;
 	const FLY = { config: { app: "my-box", region: "sin" }, key: "FlyV1 fm2_secret" };
 
 	beforeEach(() => {
@@ -212,10 +212,30 @@ describe("Settings → Sandbox's store", () => {
 	it("starts on Cloudflare, with nothing set up", () => {
 		const store = settings();
 		expect(store.host()).toBeUndefined();
-		expect(store.view(null)).toMatchObject({ chosen: "cloudflare", running: null, canStoreKeys: true, hasImage: true });
-		expect(store.view(null).providers.map(({ id, state }) => [id, state])).toEqual([["cloudflare", "ready"], ["fly", "off"], ["e2b", "off"]]);
+		expect(store.view(null, null)).toMatchObject({ chosen: "cloudflare", running: null, canStoreKeys: true, hasImage: true });
+		expect(store.view(null, null).providers.map(({ id, state }) => [id, state])).toEqual([["cloudflare", "ready"], ["fly", "off"], ["e2b", "off"]]);
 		expect(() => store.choose("fly")).toThrow("Set up Fly.io first.");
 		expect(() => store.choose("constructor")).toThrow("unknown sandbox provider");
+	});
+
+	it("keeps the size picked across providers and their set-up, and prices each", async () => {
+		const store = settings();
+		expect(store.view(null, null)).toMatchObject({ size: "standard", runningSize: null });
+		expect(store.view(null, null).sizes.map(({ id, size, hourly, mostUsd }) => [id, size, ...[hourly.floorUsd, hourly.atMostUsd, mostUsd].map((usd) => usd.toFixed(2))])).toEqual([
+			["tiny", "1 CPU, 1 GiB memory, 8 GB disk", "0.01", "0.08", "0.17"],
+			["standard", "2 CPUs, 4 GiB memory, 8 GB disk", "0.04", "0.18", "0.36"],
+			["large", "4 CPUs, 12 GiB memory, 20 GB disk", "0.11", "0.40", "0.80"],
+		]);
+		store.resize("large");
+		await store.set("fly", FLY);
+		store.choose("fly");
+		expect(store.view(null, null)).toMatchObject({ chosen: "fly", size: "large" });
+		expect(of(store, "fly").size).toBe("8 CPUs, 12 GiB memory, 8 GB disk");
+		// E2B's is fixed when its template is built: one size, and the one picked is there again on another provider.
+		expect(of(store, "e2b").size).toBe("2 CPUs, 4 GiB memory, 10 GB disk");
+		store.remove("fly");
+		expect(store.view(null, null)).toMatchObject({ chosen: "cloudflare", size: "large" });
+		expect(() => store.resize("huge")).toThrow("unknown size");
 	});
 
 	it("checks an account before storing it, stores the key sealed, and gives it to the Box still sealed", async () => {
@@ -227,7 +247,7 @@ describe("Settings → Sandbox's store", () => {
 		store.choose("fly");
 		const host = store.host()!;
 		expect(host).toMatchObject({ provider: "fly", config: FLY.config, source: IMAGE });
-		expect(JSON.stringify([...kept, host, store.view(null)])).not.toContain("fm2_secret");
+		expect(JSON.stringify([...kept, host, store.view(null, null)])).not.toContain("fm2_secret");
 		expect(of(store, "fly").setup!.fields.map((field) => field.value)).toEqual(["my-box", "sin"]);
 	});
 

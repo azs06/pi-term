@@ -239,8 +239,11 @@ export type SandboxProvider = {
 	};
 };
 
+/** A size the chosen provider offers: "tiny", "standard" or "large". `mostUsd`: the most one start can cost before it is stopped. */
+export type SandboxSize = { id: string; size: string; hourly: SandboxProvider["hourly"]; mostUsd: number };
+
 /** GET /sandbox: no cloud machine, or where it starts (`chosen`) and is up now (`running`), and the providers there are. */
-export type SandboxAnswer = { configured: false } | { configured: true; chosen: string; running: string | null; canStoreKeys: boolean; hasImage: boolean; providers: SandboxProvider[] };
+export type SandboxAnswer = { configured: false } | { configured: true; chosen: string; running: string | null; canStoreKeys: boolean; hasImage: boolean; providers: SandboxProvider[]; size: string; runningSize: string | null; sizes: SandboxSize[] };
 
 // Asked again while a provider builds its copy of the machine: asking is what follows the build.
 export const sandboxQuery = (open: boolean) =>

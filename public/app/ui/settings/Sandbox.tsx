@@ -13,7 +13,7 @@ import { PLUS_ICON } from "../common/icons.ts";
 import { ENCRYPTION_COMMAND } from "./Connectors.tsx";
 import { CopyRow } from "./CopyRow.tsx";
 import { RowTile } from "./RowTile.tsx";
-import { type SandboxAnswer, type SandboxProvider, sandboxQuery } from "./types.ts";
+import { type SandboxAnswer, type SandboxProvider, type SandboxSize, sandboxQuery } from "./types.ts";
 
 type Sandbox = Extract<SandboxAnswer, { configured: true }>;
 
@@ -30,6 +30,19 @@ export function movingWords(sandbox: Sandbox): string | undefined {
 	if (sandbox.running === null || sandbox.running === sandbox.chosen) return undefined;
 	const label = (id: string) => sandbox.providers.find((each) => each.id === id)?.label ?? id;
 	return `The cloud machine is still running on ${label(sandbox.running)}. Its next start is on ${label(sandbox.chosen)}.`;
+}
+
+const SIZE_WORDS: Record<string, { label: string; about: string }> = {
+	tiny: { label: "Tiny", about: "Light work: notes, small scripts" },
+	standard: { label: "Standard", about: "Most work" },
+	large: { label: "Large", about: "Big builds and test suites" },
+};
+const sizeLabel = (id: string) => SIZE_WORDS[id]?.label ?? id;
+
+/** What to say while the machine is up at another size than its next start gets. */
+export function resizingWords({ size, runningSize }: Pick<Sandbox, "size" | "runningSize">): string | undefined {
+	if (runningSize === null || runningSize === size) return undefined;
+	return `The one running now is ${sizeLabel(runningSize)}. It stops once nothing uses it, and the next start is ${sizeLabel(size)}.`;
 }
 
 /** A setup command with what has been typed so far: `{app}` is the field of that name. */
@@ -51,8 +64,10 @@ export function SandboxSection({ open }: { open: boolean }) {
 	const added = sandbox?.providers.filter((each) => each.state !== "off") ?? [];
 	const more = sandbox?.providers.filter((each) => each.state === "off") ?? [];
 	const moving = sandbox && movingWords(sandbox);
+	const resizing = sandbox && resizingWords(sandbox);
 	const problem = failure ?? (error === null ? undefined : `Couldn't load: ${error.message}`);
 	return (
+		<>
 		<section id="setting-sandbox" data-page="sandbox" aria-labelledby="sandbox-title">
 			<h2 id="sandbox-title" className="settings-head">
 				Sandbox
@@ -87,6 +102,60 @@ export function SandboxSection({ open }: { open: boolean }) {
 				</>
 			)}
 		</section>
+		{sandbox && sandbox.sizes.length > 1 && (
+			<section id="setting-sandbox-size" data-page="sandbox" aria-labelledby="sandbox-size-title">
+				<h2 id="sandbox-size-title" className="settings-head">
+					Size
+				</h2>
+				<p className="sheet-note">
+					What each start gets. The agent can pick another for one task: Tiny for a light one, Large for a heavy one. You pay only while it is on: it stops 5 minutes after its last use, and after its longest run whatever happens.
+					{resizing !== undefined && ` ${resizing}`}
+				</p>
+				<ul id="sandbox-sizes" className="connectors-list settings-card">
+					{sandbox.sizes.map((each) => (
+						<SizeRow key={each.id} size={each} sandbox={sandbox} failed={setFailure} />
+					))}
+				</ul>
+			</section>
+		)}
+		</>
+	);
+}
+
+function SizeRow({ size: { id, size, hourly, mostUsd }, sandbox, failed }: { size: SandboxSize; sandbox: Sandbox; failed: (text: string | undefined) => void }) {
+	const [busy, setBusy] = useState(false);
+	const label = sizeLabel(id);
+	const use = async () => {
+		setBusy(true);
+		failed(undefined);
+		try {
+			await change("/sandbox", "PUT", { size: id });
+			toast("success", `The cloud machine starts at ${label} from now on.`);
+		} catch (error) {
+			failed((error as Error).message);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<li className="connector" data-size={id}>
+			<div className="setting">
+				<RowTile letter={label} online={sandbox.runningSize === id} />
+				<span className="setting-text">
+					<span>{label}</span>
+					<small>{`${hourlyWords(hourly)}, up to about ${dollars(mostUsd)} a start`.replace(/^a/, "A")}</small>
+					<small>{size}</small>
+					<small>{SIZE_WORDS[id]?.about}</small>
+				</span>
+				{sandbox.size === id ? (
+					<span className="setting-value">In use</span>
+				) : (
+					<button type="button" className="ghost" aria-label={`Use ${label}`} disabled={busy} onClick={() => void use()}>
+						Use
+					</button>
+				)}
+			</div>
+		</li>
 	);
 }
 
