@@ -29,6 +29,11 @@ let answer: SandboxAnswer;
 let refusal: string | undefined;
 
 const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+/** An answer is drawn a timer or two after it is in: wait for what it shows, not for a number of them. */
+async function until(shown: () => unknown) {
+	for (let i = 0; i < 200 && !shown(); i++) await act(async () => await new Promise((resolve) => setTimeout(resolve, 5)));
+	expect(shown()).toBeTruthy();
+}
 const button = (name: string) => [...host.querySelectorAll("button")].find((each) => (each.getAttribute("aria-label") ?? each.textContent) === name);
 const press = async (name: string) => {
 	act(() => button(name)!.click());
@@ -43,8 +48,7 @@ const type = (name: string, value: string) =>
 async function draw(first: SandboxAnswer) {
 	answer = first;
 	act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(SandboxSection, { open: true }))));
-	await settle();
-	await settle();
+	await until(() => host.querySelector("#sandbox-list") ?? host.textContent!.includes("no cloud machine"));
 }
 
 beforeEach(() => {
@@ -98,9 +102,9 @@ it("sets a provider up with what was typed, and forgets the key at once", async 
 	answer = sandbox({ providers: [provider("cloudflare", "Cloudflare"), ready] });
 	await press("Set up Fly.io");
 	expect(calls.at(-1)).toEqual({ path: "/sandbox/providers/fly", method: "PUT", body: { config: { app: "my-box" }, key: "FlyV1 secret" } });
-	expect(key.value).toBe("");
+	await until(() => key.value === "");
 	// Set up is not in use: that is its own choice.
-	expect(button("Use Fly.io")).toBeDefined();
+	await until(() => button("Use Fly.io"));
 });
 
 it("keeps what was typed when the provider refuses it, and says why", async () => {
@@ -109,6 +113,7 @@ it("keeps what was typed when the provider refuses it, and says why", async () =
 	type("key", "FlyV1 secret");
 	refusal = "Fly.io refused the key: unauthorized";
 	await press("Set up Fly.io");
+	await until(() => host.querySelector('[role="alert"]'));
 	expect(host.querySelector('[role="alert"]')!.textContent).toBe(refusal);
 	expect(host.querySelector<HTMLInputElement>('input[name="key"]')!.value).toBe("FlyV1 secret");
 });
@@ -119,7 +124,7 @@ it("picks a provider, and asks before removing the one in use", async () => {
 	answer = sandbox({ providers, chosen: "fly" });
 	await press("Use Fly.io");
 	expect(calls.at(-1)).toEqual({ path: "/sandbox", method: "PUT", body: { provider: "fly" } });
-	expect(button("Use Cloudflare")).toBeDefined();
+	await until(() => button("Use Cloudflare"));
 	await press("Remove Fly.io");
 	expect(confirming.getState().ask!.body).toContain("The cloud machine starts on Cloudflare from now on.");
 	expect(calls.at(-1)!.method).toBe("PUT");
