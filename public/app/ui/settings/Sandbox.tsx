@@ -13,17 +13,11 @@ import { PLUS_ICON } from "../common/icons.ts";
 import { ENCRYPTION_COMMAND } from "./Connectors.tsx";
 import { CopyRow } from "./CopyRow.tsx";
 import { RowTile } from "./RowTile.tsx";
-import { type SandboxAnswer, type SandboxProvider, type SandboxSize, sandboxQuery } from "./types.ts";
+import { type SandboxAnswer, type SandboxProvider, type SandboxSize, hourlyWords, sandboxQuery } from "./types.ts";
 
 type Sandbox = Extract<SandboxAnswer, { configured: true }>;
 
 const PUBLISH_COMMAND = "npm run image -- --public ghcr.io/OWNER/pi-term-runner";
-
-/** "$0.04 to $0.18 an hour": a range only where CPU is billed by use. */
-export function hourlyWords({ floorUsd, atMostUsd }: SandboxProvider["hourly"]): string {
-	const [floor, atMost] = [dollars(floorUsd), dollars(atMostUsd)];
-	return `${floor === atMost ? `about ${atMost}` : `${floor} to ${atMost}`} an hour`;
-}
 
 /** What to say while the machine is still up somewhere other than where its next start goes. */
 export function movingWords(sandbox: Sandbox): string | undefined {
@@ -107,7 +101,7 @@ export function SandboxSection({ open }: { open: boolean }) {
 					Size
 				</h2>
 				<p className="sheet-note">
-					What each start gets. The agent can pick another for one task: Tiny for a light one, Large for a heavy one. To fix an agent's size, set it on its page. You pay only while it is on: it stops 5 minutes after its last use, and after its longest run whatever happens.
+					What each start gets. For one message, type @sandbox-tiny or @sandbox-large in it; for one agent, set its size on its page. Without either, an agent can pick another for a light or heavy task. You pay only while it is on: it stops 5 minutes after its last use, and after its longest run whatever happens.
 					{resizing !== undefined && ` ${resizing}`}
 				</p>
 				<ul id="sandbox-sizes" className="connectors-list settings-card">

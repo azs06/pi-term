@@ -1,5 +1,6 @@
 import type { CloudTimingView } from "./cloudTiming.ts";
 import { queryOptions } from "@tanstack/react-query";
+import { dollars } from "../../state.js";
 import { api, qk } from "../../store/queries.ts";
 
 export type ConnectorTool = { name: string; description?: string; readOnly?: boolean; ask: boolean; chosen?: boolean; /** An API's tool that changes things: it asks every time. */ alwaysAsks?: boolean };
@@ -244,6 +245,12 @@ export type SandboxSize = { id: string; size: string; hourly: SandboxProvider["h
 
 /** GET /sandbox: no cloud machine, or where it starts (`chosen`) and is up now (`running`), and the providers there are. */
 export type SandboxAnswer = { configured: false } | { configured: true; chosen: string; running: string | null; canStoreKeys: boolean; hasImage: boolean; providers: SandboxProvider[]; size: string; runningSize: string | null; sizes: SandboxSize[] };
+
+/** "$0.04 to $0.18 an hour": a range only where CPU is billed by use. */
+export function hourlyWords({ floorUsd, atMostUsd }: SandboxProvider["hourly"]): string {
+	const [floor, atMost] = [dollars(floorUsd), dollars(atMostUsd)];
+	return `${floor === atMost ? `about ${atMost}` : `${floor} to ${atMost}`} an hour`;
+}
 
 // Asked again while a provider builds its copy of the machine: asking is what follows the build.
 export const sandboxQuery = (open: boolean) =>

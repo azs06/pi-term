@@ -117,7 +117,9 @@ export type Mention =
 	| { kind: "chat"; id: number; label: string }
 	| { kind: "project"; id: string; label: string; repo?: string }
 	| { kind: "artifact"; label: string; url: string; what: string }
-	| { kind: "file"; label: string; path: string; machine?: string };
+	| { kind: "file"; label: string; path: string; machine?: string }
+	/** Read from the words as they are sent (sandboxTag), so never kept with a draft. */
+	| { kind: "sandbox"; label: string; size: string };
 
 /**
  * `key` is a draft's identity: a file still uploading lands in the draft it was added to even after another chat is

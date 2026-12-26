@@ -14,7 +14,7 @@ import { draftSent, heardAt } from "../../store/drafts.ts";
 import { commit, current, notify } from "../../store/conversation.ts";
 import { authHeaders } from "../../store/queries.ts";
 import type { Attachment, Draft, Mention, Photo } from "../../store/types.ts";
-import { keptMentions } from "./mentions.ts";
+import { keptMentions, sandboxTag } from "./mentions.ts";
 
 /**
  * The composer's placeholder, short enough for a phone's one line. While a task runs, a message steers it (after its
@@ -72,11 +72,12 @@ export function submit(steer: boolean): void {
 	// Tags whose "@name" is still in the text; the agents among them get it in their own chats too.
 	const mentions = keptMentions(typed, draft.mentions);
 	const agents = mentions.flatMap((m) => (m.kind === "agent" ? [m.id] : []));
-	const text = submitText(typed, draft.attachments, mentions);
+	const sandbox = sandboxTag(typed);
+	const text = submitText(typed, draft.attachments, sandbox ? [...mentions, sandbox] : mentions);
 	const requestId = crypto.randomUUID();
 	// `clearsDraft`: the chat's draft is used up on every device, unless written on another since this page heard it
 	// (src/clients.ts draftSent), so sending it again (the socket closed before its ack, a reload) empties nothing newer.
-	const sent = send({ type: "submit", text, steer, requestId, clearsDraft: heardAt(current().focusId), ...(images.length > 0 && { images }), ...(agents.length > 0 && { mentions: { agents } }) });
+	const sent = send({ type: "submit", text, steer, requestId, clearsDraft: heardAt(current().focusId), ...(images.length > 0 && { images }), ...((agents.length > 0 || sandbox) && { mentions: { ...(agents.length > 0 && { agents }), ...(sandbox && { sandbox: sandbox.size }) } }) });
 	// In the chat at once, not after the round trip to the agent. One held for a new chat not made yet isn't shown.
 	const conversationId = sent?.conversationId;
 	const photos = draft.photos.map((p) => p.url);

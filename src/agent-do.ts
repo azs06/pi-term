@@ -958,6 +958,9 @@ export type CloudMachine = {
 /** KV: the provider the cloud machine last started on. */
 const CLOUD_HOST_KEY = "cloud-host";
 /** KV: the size the cloud machine last started at (none: `standard`, before there were others). */
+/** The size a message tagged ("@sandbox-large"), by its submission, and when: kept as long as a tag's record. */
+const SANDBOX_TAG_PREFIX = "sandbox-tag:";
+type SandboxTag = { readonly size: SizeId; readonly at: number };
 const CLOUD_SIZE_KEY = "cloud-size";
 
 /** A sign-in the user started (src/mcp/oauth.ts), kept sealed until their browser comes back. */
@@ -1410,8 +1413,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly preparing = new Set<ConversationId>();
 	/** The start in progress follows a crash: restartCloud's notice says what came back, not the restore's. */
 	private crashRestart = false;
-	/** The size a start made now is asked for (cloud_machine's `size`); none: the user's (Settings → Sandbox). */
-	private askedSize: SizeId | undefined;
+	/** The size a chat's cloud_machine call asks for, while that call has its machine chosen or restarted (wakeCloud). */
+	private readonly wakeSizes = new Map<ConversationId, SizeId>();
 	/** A save of ~/cloud in progress: saves run one at a time, and the agent's cloud calls wait for it (gateCloudCall). */
 	private savingCloud: Promise<unknown> | undefined;
 	/** The agent's calls on the cloud machine running now, and who waits for there to be none. */
@@ -1531,6 +1534,7 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
 		this.clients.onMentions = (mention) => this.handMentions(mention);
+		this.clients.onSandbox = (conversationId, submission, size) => this.tagSandbox(conversationId, submission, size);
 		this.clients.beforeInput = (conversationId, text, photos) => this.nameUnnamedSession(conversationId as unknown as number, text, photos);
 		this.clients.prepareInput = async (text, photos, conversation) => this.photoContent(text, photos, (await conversation.agent(context)).model as ModelRef);
 		this.clients.takeNotices = () => {
@@ -4496,7 +4500,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * message's requestId and the agent's id), so a resend submits nothing new and its answer finds where it goes back.
 	 * Resolves with what couldn't be done, for the sender.
 	 */
-	private async handMentions(mention: { readonly origin: ConversationId; readonly agentIds: readonly string[]; readonly text: string; readonly ref: string; readonly photos: boolean }): Promise<string[]> {
+	private async handMentions(mention: { readonly origin: ConversationId; readonly agentIds: readonly string[]; readonly text: string; readonly ref: string; readonly photos: boolean; readonly submission: unknown; readonly sandbox?: SizeId }): Promise<string[]> {
 		const kv = this.ctx.storage.kv;
 		const now = Date.now();
 		for (const prefix of [MENTION_PREFIX, MENTION_INPUT_PREFIX]) for (const [key, record] of Array.from(kv.list<{ at?: number }>({ prefix }))) if (!((record?.at ?? 0) > now - MENTION_KEEP_MS)) kv.delete(key);
@@ -4507,7 +4511,15 @@ export class AgentDO extends DurableObject<Env> {
 		const from = origin === undefined ? "Main" : origin.kind === "agent" ? (this.agents.live(origin.agentId ?? "")?.name ?? "an agent's chat") : origin.kind === "temp" ? "a temporary chat" : origin.title || "a new chat";
 		const refused: string[] = [];
 		for (const agentId of [...new Set(mention.agentIds)].slice(0, MAX_MENTIONED_AGENTS)) {
-			if (agentId === own) continue;
+			// A size tagged beside agents is for their work, not the chat's it was typed in.
+			const sized = async (chat: ConversationId, submission: unknown, name?: string) => {
+				const why = mention.sandbox === undefined ? undefined : await this.tagSandbox(chat, submission, mention.sandbox);
+				if (why !== undefined) refused.push(name === undefined ? why : `${name}: ${why}`);
+			};
+			if (agentId === own) {
+				await sized(mention.origin, mention.submission);
+				continue;
+			}
 			const agent = agentId === MAIN_MENTION ? { id: MAIN_MENTION, name: "Main", conversationId: ROOT_CONVERSATION_ID as unknown as number } : this.agents.live(agentId);
 			if (agent === undefined) {
 				refused.push("A tagged agent is no longer there, so it didn't get the message.");
@@ -4523,6 +4535,7 @@ export class AgentDO extends DurableObject<Env> {
 				const submission = await into.submit({ type: "input", content: `${mentionHeader(from, ref, mention.photos)}\n\n${mention.text}`, requestId, whenBusy: "followUp" }, context);
 				// A run's end names its inputs by submission: the ref it answered is found by it (`answerMentions`).
 				kv.put(`${MENTION_INPUT_PREFIX}${String(submission.id)}`, { ref, at: now } satisfies MentionInput);
+				await sized(into.id, submission.id, agent.name);
 				await this.submitted(into.id);
 			} catch (error) {
 				kv.delete(requestId);
@@ -6350,11 +6363,11 @@ export class AgentDO extends DurableObject<Env> {
 		// Marked unavailable, a chat whose work is there stays pinned to it unstarted: its tools fail, saying why and the
 		// ways out (cloudOffline), rather than run on another machine's checkout at the same path.
 		if (useCloud && this.cloudUnavailable() === undefined) {
-			const own = this.agentSize(conversationId);
-			if (own !== undefined) await this.fitCloud(conversationId, own, signal);
+			const picked = await this.pickedSize(conversationId);
+			if (picked !== undefined) await this.fitCloud(conversationId, picked, signal);
 			// Marked by a failed start at its size just now: that was the run's one start.
 			const mark = this.cloudUnavailable();
-			const started: CloudStart = mark === undefined ? await this.atSize(own ?? this.askedSize, () => this.startCloud(signal)) : { up: false, reason: mark.reason, stamp: this.tokens.stamp(CLOUD_RUNNER) };
+			const started: CloudStart = mark === undefined ? await this.startCloud(signal, picked?.size ?? this.wakeSizes.get(conversationId)) : { up: false, reason: mark.reason, stamp: this.tokens.stamp(CLOUD_RUNNER) };
 			const up = started.up && this.link(CLOUD_RUNNER)?.alive === true;
 			// One start a run: one that failed is not tried again, and the machine is marked unavailable (its notice says
 			// why, and where the task goes now).
@@ -8293,7 +8306,7 @@ export class AgentDO extends DurableObject<Env> {
 			kv.put(key, { ...pin, up: false, restarted: true, tried: Date.now() } satisfies Pin);
 			this.crashRestart = true;
 			try {
-				const started = await this.startCloud(signal);
+				const started = await this.startCloud(signal, this.wakeSizes.get(conversationId));
 				if (!started.up || !this.link(CLOUD_RUNNER)?.alive) return this.startFailed(started, signal);
 			} finally {
 				this.crashRestart = false;
@@ -8395,13 +8408,16 @@ export class AgentDO extends DurableObject<Env> {
 		const run = await this.currentRun(conversationId);
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
 		// No machine chosen yet this run (or its machine went away midway): choosing it starts it, as a first tool call would.
-		await this.atSize(size, async () => {
+		if (size !== undefined) this.wakeSizes.set(conversationId, size);
+		try {
 			if (pin === undefined || pin.run !== run || pin.rechoose === true) await this.machineFor(conversationId, signal);
 			else {
 				await this.restartingCloud;
 				if (!this.link(CLOUD_RUNNER)?.alive) await this.restartCloud(conversationId, signal);
 			}
-		});
+		} finally {
+			this.wakeSizes.delete(conversationId);
+		}
 		if (this.link(CLOUD_RUNNER)?.alive) return { text: size === undefined ? "The cloud machine is up: carry on." : `The cloud machine is up (${this.cloudSizeText()}): carry on.` };
 		if (signal?.aborted) return { text: "Stopped before the cloud machine came up.", isError: true };
 		// It started for this run and stopped again after its one crash restart: not a failed start.
@@ -8412,41 +8428,61 @@ export class AgentDO extends DurableObject<Env> {
 		return { text: `The cloud machine did not start.${this.unavailableText(conversationId)}`, isError: true };
 	}
 
-	/** Do `work`, whose start of the cloud machine, if it makes one, is at this size. One already under way keeps its own. */
-	private async atSize<T>(size: SizeId | undefined, work: () => Promise<T>): Promise<T> {
-		const outer = this.askedSize;
-		this.askedSize = size;
-		try {
-			return await work();
-		} finally {
-			this.askedSize = outer;
-		}
-	}
-
-	/** The size the user set for the agent whose chat this is, or whose helper: its work uses that one alone. */
-	private agentSize(conversationId: ConversationId): SizeId | undefined {
+	/**
+	 * The size the user picked for what this chat (or the one it helps) does now, which nothing else overrides: the last
+	 * "@sandbox-…" among its run's messages (tagSandbox), else the one set for its agent.
+	 */
+	private async pickedSize(conversationId: ConversationId): Promise<{ readonly size: SizeId; readonly said: string } | undefined> {
 		const owner = this.machineOwner(conversationId);
-		const id = owner === undefined ? undefined : this.conversations.agentOf(owner);
-		return id === undefined ? undefined : this.agents.live(id)?.sandboxSize;
-	}
-
-	/** cloud_machine start: at the size the user set for the agent, if they did, whatever it asks for. */
-	private async wakeCloudAt(conversationId: ConversationId, taskId: string, ctx: Context, size?: SizeId): Promise<{ text: string; isError?: boolean }> {
-		const own = this.agentSize(conversationId);
-		const answer = await this.wakeCloud(conversationId, taskId, ctx, own ?? size);
-		if (own === undefined || size === undefined || size === own) return answer;
-		return { ...answer, text: `${answer.text} The user set this agent's machine to ${own}, so ${size} was not used: only they change that.` };
+		if (owner === undefined) return undefined;
+		const run = (await this.harness.snapshot(LiveDoc, owner, context))?.run;
+		const tagged = (run?.inputs ?? []).map((input) => this.ctx.storage.kv.get<SandboxTag>(SANDBOX_TAG_PREFIX + String(input))?.size).findLast((size) => size !== undefined);
+		if (tagged !== undefined) return { size: tagged, said: `The user tagged this message with the ${tagged} size.` };
+		const id = this.conversations.agentOf(owner);
+		const size = id === undefined ? undefined : this.agents.live(id)?.sandboxSize;
+		return size === undefined ? undefined : { size, said: `The user set this agent's machine to ${size}.` };
 	}
 
 	/**
-	 * An agent with a size of its own comes to a machine that is up and smaller: replaced if that costs nobody anything
+	 * A message the user sent with "@sandbox-tiny" (or standard, large): the run it is part of has the cloud machine at that
+	 * size (pickedSize), and a chat that would use one of the user's machines moves to the cloud machine, as from its
+	 * machine sheet. Resolves with why not, for the sender; the message stands either way.
+	 */
+	private async tagSandbox(conversationId: ConversationId, submission: unknown, size: SizeId): Promise<string | undefined> {
+		const kv = this.ctx.storage.kv;
+		const key = SANDBOX_TAG_PREFIX + String(submission);
+		// The same message sent again (a reconnect): the chat may have been moved since.
+		if (kv.get(key) !== undefined) return undefined;
+		for (const [old, tag] of [...kv.list<SandboxTag>({ prefix: SANDBOX_TAG_PREFIX })]) if (!(tag.at > Date.now() - MENTION_KEEP_MS)) kv.delete(old);
+		if (this.cloud === undefined) return "There is no sandbox here, so the size you tagged did nothing.";
+		kv.put(key, { size, at: Date.now() } satisfies SandboxTag);
+		const view = this.chatMachine(conversationId);
+		if (view === undefined || view.locked === "tools") return "This chat has no files and shell tools, so it uses no sandbox.";
+		const mark = this.cloudUnavailable();
+		if (mark !== undefined) return `The sandbox failed to start (${mark.reason}), so it isn't used until you approve another start. Ask for one in the chat.`;
+		if (view.machine === CLOUD_RUNNER) return undefined;
+		if (view.session === true) return `This session's checkout is on ${this.machineShown(view.machine)}, so it stays there. To use the sandbox, move the session to the cloud machine first.`;
+		const { status, body } = await this.moveChat(conversationId, "cloud", true);
+		return status >= 400 ? String(body.error) : undefined;
+	}
+
+	/** cloud_machine start: at the size the user picked, if they did, whatever the agent asks for. */
+	private async wakeCloudAt(conversationId: ConversationId, taskId: string, ctx: Context, size?: SizeId): Promise<{ text: string; isError?: boolean }> {
+		const picked = await this.pickedSize(conversationId);
+		const answer = await this.wakeCloud(conversationId, taskId, ctx, picked?.size ?? size);
+		if (picked === undefined || size === undefined || size === picked.size) return answer;
+		return { ...answer, text: `${answer.text} ${picked.said} So ${size} was not used: only they change that.` };
+	}
+
+	/**
+	 * A run whose size the user picked comes to a machine that is up and smaller: replaced if that costs nobody anything
 	 * (growCloud), else used as it is. The agent hears either.
 	 */
-	private async fitCloud(conversationId: ConversationId, size: SizeId, signal: AbortSignal | undefined): Promise<void> {
+	private async fitCloud(conversationId: ConversationId, picked: { readonly size: SizeId; readonly said: string }, signal: AbortSignal | undefined): Promise<void> {
 		if (!this.link(CLOUD_RUNNER)?.alive) return;
-		const [now, wanted] = [this.cloudSize(), sizeAt(PROVIDERS[this.sandbox.chosen], size)];
+		const [now, wanted] = [this.cloudSize(), sizeAt(PROVIDERS[this.sandbox.chosen], picked.size)];
 		if (wanted === now || largerSize(wanted, now) === now) return;
-		this.noticeFor(conversationId, `The user set this agent's machine to ${size}. ${(await this.growCloud(conversationId, wanted, signal)).text}`);
+		this.noticeFor(conversationId, `${picked.said} ${(await this.growCloud(conversationId, wanted, signal)).text}`);
 	}
 
 	/** The size the cloud machine is up at, or last was. */
@@ -8486,7 +8522,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (await this.cloudBusy(conversationId)) return stays("another chat is using it, and a restart would end what it runs there");
 			if (signal?.aborted) return stays("stopped");
 			this.disconnectRunner(CLOUD_RUNNER, "restarted at another size");
-			const started = await this.atSize(size, () => this.startCloud(signal));
+			const started = await this.startCloud(signal, size);
 			if (started.up && this.link(CLOUD_RUNNER)?.alive) {
 				return { text: `The cloud machine was restarted and is up (${this.cloudSizeText()}). ~/cloud, ~/${WORKSPACE_FOLDER} and git repositories in /tmp are back as they were; processes and other files outside them are gone. Carry on.` };
 			}
@@ -8570,7 +8606,7 @@ export class AgentDO extends DurableObject<Env> {
 		// Spent once the start is asked of the Box, not before: a restart before that (minting its credential, say) or a call
 		// cancelled first leaves it unspent, and the call run again makes its one start.
 		const at = card?.at ?? Date.now();
-		const started = await this.atSize(size, () => this.startCloud(signal, () => kv.put(spent, at)));
+		const started = await this.startCloud(signal, size, () => kv.put(spent, at));
 		// Ready, though the start then reported an error: the wake worked (readying it cleared the mark).
 		if (await this.cloudReady()) return this.backOnCloud(conversationId);
 		if (signal?.aborted) return { text: "Stopped before the cloud machine came up.", isError: true };
@@ -9616,10 +9652,10 @@ export class AgentDO extends DurableObject<Env> {
 	 * Start the cloud machine unless it is already connected, and wait for its hello (or give up; tools then say offline).
 	 * One start at a time, whoever asks: a second would revoke the first's credential. An abort stops only this caller's
 	 * wait; the start goes on (it is already billed), and still restores ~/cloud once the machine says hello. A caller
-	 * already aborted starts nothing. `spend` runs once the start is asked of the Box (at once if it was, or the machine
+	 * already aborted starts nothing. `asked`: the size, else the user's (Settings → Sandbox). `spend` runs once the start is asked of the Box (at once if it was, or the machine
 	 * is up): never for a start that ends before it, so a restart meanwhile leaves nothing spent.
 	 */
-	private async startCloud(signal: AbortSignal | undefined, spend?: () => void): Promise<CloudStart> {
+	private async startCloud(signal: AbortSignal | undefined, asked?: SizeId, spend?: () => void): Promise<CloudStart> {
 		if (signal?.aborted) return { up: false, reason: "stopped" };
 		const cloud = this.cloud!;
 		let done: Promise<CloudStart>;
@@ -9639,7 +9675,7 @@ export class AgentDO extends DurableObject<Env> {
 				const clock = (this.startClock = new StageClock("start"));
 				// After a crash, perhaps for want of memory, never smaller than it was.
 				const usual = this.sandbox.size;
-				const size = this.askedSize ?? (this.crashRestart ? largerSize(usual, this.cloudSize()) : usual);
+				const size = asked ?? (this.crashRestart ? largerSize(usual, this.cloudSize()) : usual);
 				const booted = this.bootCloud(cloud, size, requested, clock)
 					.then((started) => {
 						recordTiming(this.ctx.storage.kv, clock.end(started.up, started.up ? undefined : started.reason));
@@ -10526,6 +10562,7 @@ export class AgentDO extends DurableObject<Env> {
 		// Asked now, as a run choosing does: a computer that looks connected may be asleep.
 		const home = this.homeOf(conversationId);
 		const homeAlive = home !== CLOUD_RUNNER && (await this.link(home)?.check()) === true;
+		const picked = await this.pickedSize(conversationId);
 		// From here to the start nothing awaits, so what is read is what the start goes by.
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
 		if ((pin?.run === run && pin.rechoose !== true) || this.pinning.has(conversationId) || this.earlyStarts.has(conversationId)) return;
@@ -10534,7 +10571,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.earlyStarts.add(conversationId);
 		const wasUp = this.link(CLOUD_RUNNER)?.alive === true;
 		const before = this.startClock;
-		const starting = this.startCloud(undefined);
+		const starting = this.startCloud(undefined, picked?.size);
 		if (this.startClock !== undefined && this.startClock !== before) this.startClock.early = true;
 		const started = await starting;
 		if (!started.up || this.link(CLOUD_RUNNER)?.alive !== true) {

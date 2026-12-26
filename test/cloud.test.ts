@@ -2005,7 +2005,7 @@ it("an agent's work starts the machine at the size the user set for it, and it c
 	const theirs = submitTo(stub, builder, "tidy up");
 	const cloud = await cloudStarted(stub);
 	expect((await wait(stub, await theirs)).status).toBe("done");
-	expect(text(results[1])).toContain("The user set this agent's machine to tiny, so large was not used");
+	expect(text(results[1])).toContain("The user set this agent's machine to tiny. So large was not used");
 	expect(cpus()).toEqual([1]);
 	// The main chat's start is still the size in Settings.
 	cloud.socket.close(1001, "stopped");
@@ -2058,4 +2058,104 @@ it("an agent's size that fails to start is its run's one start", async () => {
 	expect(results[0]!.isError).toBe(true);
 	expect(text(results[0])).toContain("no capacity for that size");
 	expect(cpus()).toEqual([2, 4]);
+});
+
+/** A message from the app, with the frame's `mentions`: its submission, and what the sender was told went wrong. */
+async function say(stub: DurableObjectStub, conversationId: number, said: string, mentions: { agents?: string[]; sandbox?: string }, requestId = crypto.randomUUID()) {
+	const socket = (await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } })).webSocket!;
+	socket.accept();
+	const errors: string[] = [];
+	const acked = new Promise<number>((resolve) =>
+		socket.addEventListener("message", (event) => {
+			const message = JSON.parse(event.data as string) as { type: string; requestId?: string; submissionId?: number; message?: string };
+			if (message.type === "error") errors.push(message.message ?? "");
+			if (message.type === "ack" && message.requestId === requestId) resolve(message.submissionId!);
+		}),
+	);
+	socket.send(JSON.stringify({ type: "submit", text: said, conversationId, requestId, mentions }));
+	const submission = await acked;
+	socket.close();
+	return { submission, errors };
+}
+
+
+it("@sandbox-tiny starts the machine at that size for its message alone, over the agent's own size and its pick", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tag"));
+	const builder = await newAgent(stub);
+	await setSize(stub, builder, "large");
+	const results = script([cloudMachine("start", "standard"), bash("ls")]);
+	const said = say(stub, builder, "@sandbox-small list files", { sandbox: "tiny" });
+	const cloud = await cloudStarted(stub);
+	const { submission, errors } = await said;
+	expect((await wait(stub, submission)).status).toBe("done");
+	expect(errors).toEqual([]);
+	expect(text(results[0])).toContain("The user tagged this message with the tiny size. So standard was not used");
+	cloud.socket.close(1001, "stopped");
+	await waitForRunnerGone(stub, CLOUD.hostname);
+	// The next message, with no tag, has the agent's own size.
+	scriptBash(1);
+	const next = submitTo(stub, builder, "build");
+	await cloudStarted(stub, false, { nth: 2 });
+	expect((await wait(stub, await next)).status).toBe("done");
+	expect(cpus()).toEqual([1, 4]);
+});
+
+it("@sandbox-large moves a chat on the awake Mac to the cloud machine, where it stays", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tag-mac"));
+	const mac = await runner(stub, MAC);
+	const chat = await newChat(stub, "thread");
+	const results = script([bash("make")]);
+	const said = say(stub, chat, "@sandbox-large build it", { sandbox: "large" }, "same");
+	await cloudStarted(stub);
+	const { submission, errors } = await said;
+	expect((await wait(stub, submission)).status).toBe("done");
+	expect(errors).toEqual([]);
+	expect(mac.calls).toEqual([]);
+	expect(text(results[0])).toContain("Ran on the cloud machine.");
+	expect(cpus()).toEqual([4]);
+	expect(await kvGet(stub, `machine-pref:${chat}`)).toMatchObject({ machine: "cloud" });
+});
+
+it("a size tagged beside an agent is for the agent's chat, not the one it was typed in", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tag-agent"));
+	await runner(stub, MAC);
+	const builder = await newAgent(stub);
+	const id = await run(stub, (instance) => instance.conversations.agentOf(builder) as string);
+	faux.setResponses(Array.from({ length: 6 }, () => () => fauxAssistantMessage("ok")));
+	const chat = await newChat(stub, "thread");
+	const { submission, errors } = await say(stub, chat, "@Builder @sandbox-large build it", { agents: [id], sandbox: "large" });
+	expect((await wait(stub, submission)).status).toBe("done");
+	expect(errors).toEqual([]);
+	expect(await kvGet(stub, `machine-pref:${builder}`)).toMatchObject({ kind: "pin", machine: "cloud" });
+	expect(await kvGet(stub, `machine-pref:${chat}`)).toBeUndefined();
+	expect(await kvGet(stub, `sandbox-tag:${submission}`)).toBeUndefined();
+});
+
+it("says why a tagged size did nothing, and keeps the message", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tag-refused"));
+	await mark(stub, 1000, "no capacity");
+	faux.setResponses([() => fauxAssistantMessage("ok")]);
+	const { submission, errors } = await say(stub, 1, "@sandbox-large hi", { sandbox: "large" });
+	expect(errors).toEqual(["The sandbox failed to start (no capacity), so it isn't used until you approve another start. Ask for one in the chat."]);
+	expect((await wait(stub, submission)).status).toBe("done");
+	// Not a size: ignored, as an unknown agent is.
+	faux.setResponses([() => fauxAssistantMessage("ok")]);
+	const odd = await say(stub, 1, "hi", { sandbox: "huge" });
+	expect(odd.errors).toEqual([]);
+	expect(await kvGet(stub, `sandbox-tag:${odd.submission}`)).toBeUndefined();
+});
+
+it("two chats starting work at once leave no size behind for a later start", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-size-two"));
+	const sizes = await run(stub, async (instance) => {
+		const asked: unknown[] = [];
+		const boot = instance.bootCloud;
+		instance.bootCloud = async (_cloud: unknown, size: unknown) => (asked.push(size), { up: false, reason: "test" });
+		const both = [instance.startCloud(undefined, "large"), instance.startCloud(undefined, "tiny")];
+		await Promise.all(both);
+		await instance.startCloud(undefined);
+		instance.bootCloud = boot;
+		return asked;
+	});
+	expect(sizes).toEqual(["large", "standard"]);
 });

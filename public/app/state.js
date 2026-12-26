@@ -840,7 +840,7 @@ export function agentMessageFor(text) {
 
 /**
  * The line under a message naming what it tagged with "@" (ui/composer/mentions.ts), for the model: an agent (which
- * gets the message in its own chat: src/agents/mentions.ts), a chat, a project, an artifact or a file.
+ * gets the message in its own chat: src/agents/mentions.ts), a chat, a project, an artifact, a file or a sandbox size.
  * @param {import("./store/types.ts").Mention} mention
  */
 export function tagLine(mention) {
@@ -857,10 +857,12 @@ export function tagLine(mention) {
 			return `[Tagged artifact ${name} (${mention.what}): ${mention.url}]`;
 		case "file":
 			return `[Tagged file ${name}: ${mention.path}${mention.machine ? ` on ${mention.machine}` : ""}]`;
+		case "sandbox":
+			return `[Tagged sandbox ${name}: the user picked the ${mention.size} size of the cloud machine for this message's work; PiTerm starts it at that size by itself with the first command]`;
 	}
 }
 
-const TAG_LINE = /^\[Tagged (agent|chat|project|artifact|file) ("(?:[^"\\]|\\.)*")[^\n]*\]$/;
+const TAG_LINE = /^\[Tagged (agent|chat|project|artifact|file|sandbox) ("(?:[^"\\]|\\.)*")[^\n]*\]$/;
 
 /**
  * A user message's words and what it tagged: the tag lines at its end (`tagLine`) come off, as `{ kind, label }`.

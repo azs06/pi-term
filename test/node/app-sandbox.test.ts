@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../../public/app/store/app.ts";
 import { queryClient } from "../../public/app/store/queries.ts";
 import { confirming, confirmNow } from "../../public/app/ui/common/confirm.ts";
-import { commandWith, hourlyWords, movingWords, resizingWords, SandboxSection } from "../../public/app/ui/settings/Sandbox.tsx";
-import type { SandboxAnswer, SandboxProvider } from "../../public/app/ui/settings/types.ts";
+import { commandWith, movingWords, resizingWords, SandboxSection } from "../../public/app/ui/settings/Sandbox.tsx";
+import { hourlyWords, type SandboxAnswer, type SandboxProvider } from "../../public/app/ui/settings/types.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
