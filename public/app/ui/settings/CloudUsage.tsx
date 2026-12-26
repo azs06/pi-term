@@ -1,4 +1,4 @@
-/* The cloud machine's awake time and estimated cost this month, under Machines. Hidden where there is no cloud machine */
+/* The cloud machine's awake time and estimated cost this month, under Sandbox. Hidden where there is no cloud machine */
 import { useQuery } from "@tanstack/react-query";
 import { dollars } from "../../state.js";
 import { CLOUD_ICON } from "../common/icons.ts";
@@ -13,15 +13,15 @@ export function awakeWords(ms: number): string {
 	return hours === 0 ? `${minutes} min` : `${hours} h${minutes % 60 === 0 ? "" : ` ${minutes % 60} min`}`;
 }
 
-/** The row's words for a month's usage: the cost is an upper bound, since the CPU's busy time isn't measured. */
-export function cloudUsageWords(usage: Extract<CloudUsageAnswer, { configured: true }>): { month: string; awake: string; atMost: string; floor: string; since?: string } {
+/** The row's words for a month's usage: the cost is an upper bound, since a CPU's busy time isn't measured where it is billed by use. */
+export function cloudUsageWords(usage: Extract<CloudUsageAnswer, { configured: true }>): { month: string; awake: string; atMost: string; floor?: string; since?: string } {
 	const [year, month] = usage.month.split("-").map(Number) as [number, number];
 	const name = new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString("en-GB", { month: "long", timeZone: "UTC" });
 	return {
 		month: name,
 		awake: `${awakeWords(usage.awakeMs)} awake${usage.awake ? " · running now" : ""}`,
 		atMost: `at most ${dollars(usage.atMostUsd)}`,
-		floor: `${dollars(usage.floorUsd)} of it at least (memory and disk)`,
+		...(dollars(usage.floorUsd) !== dollars(usage.atMostUsd) && { floor: `at least ${dollars(usage.floorUsd)}` }),
 		...(usage.partial && { since: `Counted since ${new Date(usage.since).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: usage.timeZone })}, so ${name} is partial.` }),
 	};
 }
@@ -31,11 +31,11 @@ export function CloudUsageSection({ open }: { open: boolean }) {
 	if (data?.configured === false || (data === undefined && !error)) return null;
 	const words = data && cloudUsageWords(data);
 	return (
-		<section id="setting-cloud-usage" data-page="general" aria-labelledby="cloud-usage-title">
+		<section id="setting-cloud-usage" data-page="sandbox" aria-labelledby="cloud-usage-title">
 			<h2 id="cloud-usage-title" className="settings-head">
-				Cloud machine
+				This month
 			</h2>
-			<p className="sheet-note">An estimate at Cloudflare's list prices, not its bill.</p>
+			<p className="sheet-note">An estimate at list prices, not a bill.</p>
 			<div className="settings-card">
 				<div className="setting">
 					<RowTile icon={CLOUD_ICON} online={data?.awake} />
@@ -44,7 +44,7 @@ export function CloudUsageSection({ open }: { open: boolean }) {
 							<span className="setting-text">
 								<span>{words.month}</span>
 								<small>{words.awake}</small>
-								<small>{words.floor}</small>
+								{words.floor && <small>{words.floor}</small>}
 								{words.since && <small>{words.since}</small>}
 								{timingWords(data.configured ? data.timings : undefined).map((line) => (
 									<small key={line}>{line}</small>
@@ -59,7 +59,7 @@ export function CloudUsageSection({ open }: { open: boolean }) {
 						</span>
 					)}
 				</div>
-				<p className="sheet-note">The upper figure has every CPU busy all the time awake. Workers Paid's included usage isn't taken off, and network egress and Workers charges aren't counted.</p>
+				<p className="sheet-note">On Cloudflare, the upper figure has every CPU busy all the time awake. What a plan includes isn't taken off, and network and other charges aren't counted.</p>
 			</div>
 		</section>
 	);

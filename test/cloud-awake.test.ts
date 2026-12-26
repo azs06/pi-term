@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { AwakeLog, awakeCost, monthOf, monthUsage } from "../src/cloud/awake.ts";
-import { CLOUD_INSTANCE } from "../src/cloud/box.ts";
+import { CLOUD_INSTANCE, PROVIDERS } from "../src/cloud/providers.ts";
 
 const HALF = { vcpu: 0.5, memoryMib: 4096, diskMb: 8000 };
 const MINUTE = 60_000;
@@ -73,6 +73,34 @@ describe("the cloud machine's awake time and cost", () => {
 	it("remembers since when it counts across the object's restarts", async () => {
 		await withLog("since", (_log, storage) => {
 			expect(new AwakeLog(storage, UNSEEN, START + HOUR).usage(START + 2 * HOUR, "UTC").since).toBe(START);
+		});
+	});
+
+	it("prices a stretch at its provider's rates: E2B and Fly.io bill CPU whether or not it is busy", () => {
+		const e2b = awakeCost(PROVIDERS.e2b.size, HOUR, "e2b");
+		expect(e2b.floorUsd).toBeCloseTo(0.1656, 6);
+		expect(e2b.atMostUsd).toBe(e2b.floorUsd);
+		expect(awakeCost(PROVIDERS.fly.size, HOUR, "fly").floorUsd).toBeCloseTo(0.03718, 5);
+		const intervals = [
+			{ ...CLOUD_INSTANCE, startedAt: START, endedAt: START + HOUR },
+			{ ...PROVIDERS.e2b.size, provider: "e2b" as const, startedAt: START + HOUR, endedAt: START + 2 * HOUR },
+		];
+		expect(monthUsage(intervals, START + 4 * HOUR, "UTC", START)).toMatchObject({ awakeMs: 2 * HOUR, floorUsd: expect.closeTo(0.038016 + 0.1656, 6), atMostUsd: expect.closeTo(0.182016 + 0.1656, 6) });
+	});
+
+	it("keeps where each stretch ran, and takes a table from before there were providers", async () => {
+		await runInDurableObject(env.AGENT.get(env.AGENT.idFromName("awake-providers")), (_agent, { storage }) => {
+			storage.sql.exec("DROP TABLE IF EXISTS awake");
+			storage.sql.exec("CREATE TABLE awake (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at INTEGER NOT NULL, seen_at INTEGER NOT NULL, ended_at INTEGER, vcpu REAL NOT NULL, memory_mib INTEGER NOT NULL, disk_mb INTEGER NOT NULL)");
+			storage.sql.exec("INSERT INTO awake (started_at, seen_at, ended_at, vcpu, memory_mib, disk_mb) VALUES (?, ?, ?, 2, 4096, 8000)", START, START, START + HOUR);
+			new AwakeLog(storage, UNSEEN, START);
+			// Again, as at each of the object's restarts.
+			const log = new AwakeLog(storage, UNSEEN, START);
+			log.open(PROVIDERS.e2b.size, START + HOUR, "e2b");
+			log.close(log.openId()!, START + 2 * HOUR);
+			expect(log.usage(START + 3 * HOUR, "UTC").atMostUsd).toBeCloseTo(0.182016 + 0.1656, 6);
+			// What a container found running is taken to be: never another provider's size.
+			expect(log.lastSize()).toEqual(CLOUD_INSTANCE);
 		});
 	});
 });

@@ -13,7 +13,7 @@ import { askToConfirm } from "../common/confirm.ts";
 import { LEGEND, pausedMeans, STATE_TONE, STATE_WORDS } from "../common/dots.ts";
 import { useMainName } from "../agents/main.ts";
 import { Icon, StatusDot } from "../common/Icon.tsx";
-import { BRANCH_ICON, CHEVRON_RIGHT_ICON, LOCK_ICON, MODEL_ICON, MOON_ICON, PLUG_ICON, SKILLS_ICON, SUN_ICON } from "../common/icons.ts";
+import { BRANCH_ICON, CHEVRON_RIGHT_ICON, CLOUD_ICON, LOCK_ICON, MODEL_ICON, MOON_ICON, PLUG_ICON, SKILLS_ICON, SUN_ICON } from "../common/icons.ts";
 import { AlertsRow } from "../pages/AlertsSection.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { ExperimentalRow } from "../sidebar/Experimental.tsx";
@@ -29,8 +29,9 @@ import { DevicesSection } from "./Devices.tsx";
 import { ModelsSection } from "./Models.tsx";
 import { IntegrationPage, IntegrationsGroup, IntegrationsProvider, reloadIntegrations } from "./Integrations.tsx";
 import { RowTile } from "./RowTile.tsx";
+import { SandboxSection } from "./Sandbox.tsx";
 import { SkillsSection } from "./SkillsSection.tsx";
-import { connectorsQuery, type IntegrationNotice, pluginsQuery, skillsQuery } from "./types.ts";
+import { connectorsQuery, type IntegrationNotice, pluginsQuery, sandboxQuery, skillsQuery } from "./types.ts";
 import { useSettingsAt } from "./where.ts";
 
 /** The sections the tabs pick between (a built-in connector's page is Connectors'; the token is a phone's only). */
@@ -39,6 +40,7 @@ const SECTIONS: [SettingsSection, string][] = [
 	["models", "Models"],
 	["skills", "Skills"],
 	["connectors", "Connectors"],
+	["sandbox", "Sandbox"],
 	["approvals", "Git"],
 ];
 const THEME_OPTIONS: [Theme, string][] = [
@@ -65,6 +67,8 @@ export function SettingsPage() {
 	const plugins = useQuery(pluginsQuery(ready));
 	const connectors = useQuery(connectorsQuery(ready));
 	const skillsRes = useQuery(skillsQuery(ready));
+	const sandbox = useQuery(sandboxQuery(ready)).data;
+	const sandboxOn = sandbox?.configured ? sandbox.providers.find((each) => each.id === sandbox.chosen)?.label : undefined;
 	const models = useConv((c) => (c.choices.length > 0 ? `${modelsOn(c.choices).length} of ${c.choices.length}` : ""));
 	const count = connectors.data?.servers.length ?? 0;
 	const skillCount = skillsRes.data?.skills.length ?? 0;
@@ -137,6 +141,7 @@ export function SettingsPage() {
 		if (!shown) return;
 		const back = () => {
 			if (document.visibilityState !== "visible") return;
+			if (section === "sandbox") void queryClient.invalidateQueries({ queryKey: qk.sandbox });
 			if (section === "skills") void queryClient.invalidateQueries({ queryKey: qk.skills });
 			if (section === "connectors") void queryClient.invalidateQueries({ queryKey: qk.connectors });
 			if (section === "connectors") void queryClient.invalidateQueries({ queryKey: qk.events });
@@ -204,7 +209,6 @@ export function SettingsPage() {
 						</section>
 						<AdvisorSection open={ready} />
 						<MachinesSection />
-						<CloudUsageSection open={ready} />
 						<DevicesSection open={ready} />
 						{!twoPanes && (
 							<section className="settings-agent" data-page="general" aria-labelledby="agent-title">
@@ -233,6 +237,14 @@ export function SettingsPage() {
 										<span className="setting-text">Connectors</span>
 										<span id="settings-connectors-count" className="setting-value">
 											{count > 0 ? String(count) : ""}
+										</span>
+										{CHEVRON}
+									</button>
+									<button type="button" className="setting setting-link" data-page="sandbox" onClick={() => goTo(settingsHash("sandbox"))}>
+										<RowTile icon={CLOUD_ICON} />
+										<span className="setting-text">Sandbox</span>
+										<span id="settings-sandbox-on" className="setting-value">
+											{sandboxOn}
 										</span>
 										{CHEVRON}
 									</button>
@@ -318,6 +330,8 @@ export function SettingsPage() {
 					<section id="integration-page" className="integration-page" data-page="integration">
 						{section === "integration" && shownPlugin !== undefined && <IntegrationPage key={shownPlugin} />}
 					</section>
+					<SandboxSection open={ready} />
+					<CloudUsageSection open={ready} />
 					<ApprovalsSection open={ready} />
 				</IntegrationsProvider>
 			</div>

@@ -74,12 +74,15 @@ import { mistralWithV5 } from "./mistral-models.ts";
 import { opencodeGoClientProvider } from "./opencode-go-models.ts";
 import { type ChatMachine, CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
 import type { CloudUsage } from "./cloud/awake.ts";
-import { CLOUD_RUNNER, CLOUD_SIZE, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cloud/box.ts";
+import { CLOUD_RUNNER, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cloud/box.ts";
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
+import { lifetimeText, machineLabel, type ProviderId, type ProviderInfo, PROVIDERS, sizeText } from "./cloud/providers.ts";
+import { type SandboxHost, SandboxInputError, SandboxSettings } from "./cloud/sandbox.ts";
 import { cloudTimings, recordTiming, StageClock } from "./cloud/timing.ts";
 import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
+import runnerImage from "../cloud/runner-image.json";
 import { serveFile } from "./file-route.ts";
 import { type Photo, photoInput, validPhotos } from "./photos.ts";
 import { ATTACHED_LINE, attachmentsExtension, pruneAttachments } from "./attachments.ts";
@@ -609,6 +612,8 @@ function machineExtension(
 	machineName: (runnerId: string) => string,
 	takeNotices: (conversationId: ConversationId) => { code: string; message: string }[],
 	keepsCloud: () => boolean,
+	/** Where the cloud machine runs, for its size and how long it may. */
+	cloudHost: () => ProviderInfo,
 	/** The cloud machine's home folder (frozen at its first start), when one is known. */
 	cloudHome: () => string | undefined,
 	/** A machine tool's call ran there: where this conversation's tools last ran. */
@@ -665,7 +670,7 @@ function machineExtension(
 	return defineExtension({
 		name: "machine",
 		tools: machineTool === undefined ? [stay, use] : [stay, use, machineTool],
-		sections: [section("machine", () => machineText(machines(), hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER), cloudHome(), keepsCloud(), cloudMachine !== undefined, unavailable()))],
+		sections: [section("machine", () => machineText(machines(), hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER), cloudHost(), cloudHome(), keepsCloud(), cloudMachine !== undefined, unavailable()))],
 		hooks: [
 			hook(ToolTask, {
 				afterTool(call, result, api) {
@@ -697,10 +702,10 @@ function platformText(hello: RunnerHello | undefined): string | undefined {
  * names: "the user's computer". With several, each is listed with its name, id, platform, home, folders and whether it is
  * the primary or Restricted, and never whether it is awake, which changes too often for the cached prompt.
  * `keepsCloud`: the cloud machine's ~/cloud is saved when it stops and restored when it starts. `hasCloud`: there is one
- * (it may never have started yet). `unavailable`: a start failed, and it is not used until the user approves a wake.
+ * (it may never have started yet), and `host` where it runs. `unavailable`: a start failed, and it is not used until the user approves a wake.
  */
-function machineText(machines: readonly ListedMachine[], macHello: RunnerHello | undefined, cloud: RunnerHello | undefined, cloudHome: string | undefined, keepsCloud: boolean, hasCloud: boolean, unavailable: { at: number; reason: string } | undefined): string {
-	if (machines.length > 1) return severalMachinesText(machines, cloud, cloudHome, keepsCloud, hasCloud, unavailable);
+function machineText(machines: readonly ListedMachine[], macHello: RunnerHello | undefined, cloud: RunnerHello | undefined, host: ProviderInfo, cloudHome: string | undefined, keepsCloud: boolean, hasCloud: boolean, unavailable: { at: number; reason: string } | undefined): string {
+	if (machines.length > 1) return severalMachinesText(machines, cloud, host, cloudHome, keepsCloud, hasCloud, unavailable);
 	const mac = machines[0]?.hello ?? macHello;
 	const where = mac ? `the user's computer "${mac.hostname}" (${mac.platform}, home ${mac.home})` : "the user's computer";
 	const rule = `Other paths fail with "permission_denied": do not try to work around it; tell the user, who can grant a folder in the runner's access config.`;
@@ -710,7 +715,7 @@ function machineText(machines: readonly ListedMachine[], macHello: RunnerHello |
 		...(mac?.platform === "darwin" ? [bsdText("The user's computer is a Mac, so its shell tools are BSD's")] : []),
 		...toolUseText(),
 	];
-	if (cloud !== undefined) lines.push(cloudText(cloud, keepsCloud, "same home path", "the user's computer (it arrives there when the computer wakes)"));
+	if (cloud !== undefined) lines.push(cloudText(cloud, host, keepsCloud, "same home path", "the user's computer (it arrives there when the computer wakes)"));
 	lines.push(
 		rule,
 		!hasCloud
@@ -724,7 +729,7 @@ function machineText(machines: readonly ListedMachine[], macHello: RunnerHello |
 	return lines.join("\n");
 }
 
-function severalMachinesText(machines: readonly ListedMachine[], cloud: RunnerHello | undefined, cloudHome: string | undefined, keepsCloud: boolean, hasCloud: boolean, unavailable: { at: number; reason: string } | undefined): string {
+function severalMachinesText(machines: readonly ListedMachine[], cloud: RunnerHello | undefined, host: ProviderInfo, cloudHome: string | undefined, keepsCloud: boolean, hasCloud: boolean, unavailable: { at: number; reason: string } | undefined): string {
 	const listed = machines.map(({ id, name, primary, restricted, hello }) => {
 		const about = [`id "${id}"`, platformText(hello), hello?.home === undefined ? undefined : `home ${hello.home}`, primary ? "primary" : undefined, restricted ? "Restricted: only the file and shell tools work there (no GitHub, workspace sync, Artifacts or standing-instruction changes)" : undefined].filter((part) => part !== undefined);
 		return `- "${name}" (${about.join("; ")}): ${accessText(hello?.access)}`;
@@ -738,7 +743,7 @@ function severalMachinesText(machines: readonly ListedMachine[], cloud: RunnerHe
 		...(macs.length > 0 ? [bsdText(`${macs.join(", ")} ${macs.length === 1 ? "is a Mac, so its" : "are Macs, so their"} shell tools are BSD's`)] : []),
 		...toolUseText(),
 	];
-	if (cloud !== undefined) lines.push(cloudText(cloud, keepsCloud, `home ${cloudHome ?? cloud.home}`, "the user's machines that sync it (it arrives on each when it wakes)"));
+	if (cloud !== undefined) lines.push(cloudText(cloud, host, keepsCloud, `home ${cloudHome ?? cloud.home}`, "the user's machines that sync it (it arrives on each when it wakes)"));
 	lines.push(
 		`Other paths fail with "permission_denied": do not try to work around it; tell the user, who can grant a folder in that machine's runner access config.`,
 		!hasCloud
@@ -763,8 +768,8 @@ function toolUseText(): string[] {
 	];
 }
 
-function cloudText(cloud: RunnerHello, keepsCloud: boolean, home: string, syncedWith: string): string {
-	return `On the cloud machine (Linux, ${CLOUD_SIZE}, with ${CLOUD_TOOLS}; ${home}, only what is listed): ${accessText(cloud.access)} ${shownPath(workspacePath(cloud), cloud.home)} is synced with ${syncedWith}, but without git history; anything else you create there stays on the cloud machine, so say so when it matters. The machine stops a few minutes after your turn ends (after 2 hours at most). ${keepsCloud ? "~/cloud is saved when it stops and restored at its next start; the rest starts empty each time. Work in /tmp if you like, but once a task's work is done, or waits on the user (an approval, a question), copy it under ~/cloud (cp -a /tmp/x ~/cloud/x) and carry on from there. Git repositories in /tmp are kept too, and put back in /tmp at the next start; other files in /tmp are not." : "It starts empty each time it starts, so push work before your turn ends."}`;
+function cloudText(cloud: RunnerHello, host: ProviderInfo, keepsCloud: boolean, home: string, syncedWith: string): string {
+	return `On the cloud machine (Linux, ${sizeText(host.size)}, with ${CLOUD_TOOLS}; ${home}, only what is listed): ${accessText(cloud.access)} ${shownPath(workspacePath(cloud), cloud.home)} is synced with ${syncedWith}, but without git history; anything else you create there stays on the cloud machine, so say so when it matters. The machine stops a few minutes after your turn ends (after ${lifetimeText(host.lifetimeMs)} at most). ${keepsCloud ? "~/cloud is saved when it stops and restored at its next start; the rest starts empty each time. Work in /tmp if you like, but once a task's work is done, or waits on the user (an approval, a question), copy it under ~/cloud (cp -a /tmp/x ~/cloud/x) and carry on from there. Git repositories in /tmp are kept too, and put back in /tmp at the next start; other files in /tmp are not." : "It starts empty each time it starts, so push work before your turn ends."}`;
 }
 
 function embedText(machine: RunnerHello | undefined): string {
@@ -935,11 +940,15 @@ function artifactsNotes(artifacts: Artifacts): NotesHub {
 
 /** Starts the cloud machine. The default drives the Box container; tests connect a fake runner instead. */
 export type CloudMachine = {
-	start(options: { token: string; home: string; author?: GitIdentity }): Promise<void>;
+	/** `host`: the account at another provider to start it on (src/cloud/sandbox.ts); none for the Box's own container. */
+	start(options: { token: string; home: string; author?: GitIdentity; host?: SandboxHost }): Promise<void>;
 	touch(): Promise<void>;
 	/** This month's awake time and its estimated cost (src/cloud/awake.ts). */
 	usage?(timeZone: string): Promise<CloudUsage>;
 };
+
+/** KV: the provider the cloud machine last started on. */
+const CLOUD_HOST_KEY = "cloud-host";
 
 /** A sign-in the user started (src/mcp/oauth.ts), kept sealed until their browser comes back. */
 type PendingSignIn = {
@@ -992,6 +1001,9 @@ export type AgentDeps = {
 	mcpFetch?: typeof fetch;
 	/** The key connector credentials are encrypted with (default: the CONNECTORS_KEY secret); tests supply one. */
 	connectorsKey?: string;
+	/** Where sandbox providers get the cloud machine's image (default: cloud/runner-image.json's `public`), and how they are reached; tests supply fakes. */
+	sandboxImage?: string;
+	sandboxFetch?: typeof fetch;
 	/** The user's Telegram bot; tests supply one with a fake API (default: from the TELEGRAM_* secrets). */
 	telegram?: Telegram;
 	/** How notifications reach the push services; tests supply a fake one. */
@@ -1352,6 +1364,7 @@ export class AgentDO extends DurableObject<Env> {
 	/** Each connector's token reads and renewals, one at a time. */
 	private readonly tokenTurns = new TokenTurns();
 	private cloud: CloudMachine | undefined;
+	private sandbox!: SandboxSettings;
 	private notes: NotesHub | undefined;
 	/** The agent's GitHub access (docs/github-app.md); undefined until the App's secrets are set. */
 	private github: GitHubApp | undefined;
@@ -1519,7 +1532,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
 			this.migrateCloudTasks();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -1529,6 +1542,13 @@ export class AgentDO extends DurableObject<Env> {
 			this.defaultAdvisorModel = advisorModel;
 			this.fallbackModels = fallbacks;
 			this.cloud = cloud ?? this.boxCloud();
+			this.sandbox = new SandboxSettings({
+				kv: ctx.storage.kv,
+				keyMaterial: connectorsKey ?? env.CONNECTORS_KEY,
+				label: machineLabel(env.PUBLIC_URL ?? "https://pi-term.invalid", ctx.id.name ?? "root"),
+				image: sandboxImage ?? (runnerImage as { public?: string }).public,
+				fetch: sandboxFetch,
+			});
 			this.notes = notesHub ?? (env.ARTIFACTS ? artifactsNotes(env.ARTIFACTS) : undefined);
 			for (const relayed of RELAYED_PROVIDERS) {
 				models.setProvider(
@@ -1660,6 +1680,7 @@ export class AgentDO extends DurableObject<Env> {
 						return notices.map((message) => ({ code: key.startsWith("session:") ? "session" : key.startsWith("chat:") ? "machine" : key, message }));
 					}),
 				() => this.keepsWorkspace,
+				() => this.cloudHost(),
 				() => this.cloudHome(),
 				(conversationId, runnerId) => this.ranOn(conversationId, runnerId),
 				// A move the agent makes shows on the chip at once, not when the run ends.
@@ -2778,6 +2799,7 @@ export class AgentDO extends DurableObject<Env> {
 				// With how long its last starts and checkouts took, stage by stage, newest first.
 				return Response.json({ configured: true, ...(await this.cloud.usage(this.reminders.timeZone)), timings: cloudTimings(this.ctx.storage.kv).reverse() });
 			}
+			if (url.pathname === "/sandbox" || url.pathname.startsWith("/sandbox/")) return await this.sandboxRoute(request, url);
 			// Where pi-term's deploys stand (Settings' Deployment section); `configured: false` without the App or DEPLOY_REPO.
 			if (request.method === "GET" && url.pathname === "/deploys") {
 				if (this.deployRepo === undefined) return Response.json({ configured: false });
@@ -9557,9 +9579,13 @@ export class AgentDO extends DurableObject<Env> {
 			kv.put(CLOUD_UNRESTORED_KEY, mine);
 			this.disconnectRunner(CLOUD_RUNNER, "credential replaced");
 			const home = this.freezeCloudHome();
+			const host = this.sandbox.host();
+			kv.put(CLOUD_HOST_KEY, host?.provider ?? "cloudflare");
 			// Commits the agent makes there are the user's, as on the Mac (and as notes commits are).
 			requested();
-			await cloud.start({ token, home, author: this.gitIdentity() });
+			await cloud.start({ token, home, author: this.gitIdentity(), ...(host && { host }) });
+			// A provider's own copy of the image follows a deploy's, for the next start.
+			this.ctx.waitUntil(this.sandbox.refresh());
 			// Unless its hello came before the Box answered.
 			if (clock.current === "container") clock.stage("connect");
 		} catch (error) {
@@ -11302,13 +11328,50 @@ export class AgentDO extends DurableObject<Env> {
 		return owner === undefined ? undefined : { scope: this.approvals.scopeOf(String(owner)), conversationId: owner as ConversationId };
 	}
 
+	/** Where the cloud machine runs: the provider it is up at, else the one its next start goes to. */
+	private cloudHost(): ProviderInfo {
+		return PROVIDERS[this.cloudRunsOn() ?? this.sandbox.chosen];
+	}
+
+	private cloudRunsOn(): ProviderId | null {
+		if (!this.link(CLOUD_RUNNER)?.alive) return null;
+		return this.ctx.storage.kv.get<ProviderId>(CLOUD_HOST_KEY) ?? "cloudflare";
+	}
+
+	/**
+	 * Settings → Sandbox (src/cloud/sandbox.ts): GET /sandbox; PUT /sandbox `{provider}` picks where the next starts go;
+	 * PUT and DELETE /sandbox/providers/<id> set an account up (`{config, key}`) and forget it. Each answers the view.
+	 */
+	private async sandboxRoute(request: Request, url: URL): Promise<Response> {
+		if (this.cloud === undefined) return Response.json({ configured: false });
+		const id = url.pathname.startsWith("/sandbox/providers/") ? decodeURIComponent(url.pathname.slice("/sandbox/providers/".length)) : undefined;
+		if (id === undefined && url.pathname !== "/sandbox") return Response.json({ error: "not found" }, { status: 404 });
+		const body = async () => {
+			const given: unknown = await request.json().catch(() => undefined);
+			if (given === null || typeof given !== "object" || Array.isArray(given)) throw new BadRequest("a JSON object is needed");
+			return given as { provider?: unknown; config?: unknown; key?: unknown };
+		};
+		try {
+			if (request.method === "PUT") {
+				const given = await body();
+				if (id === undefined) this.sandbox.choose(given.provider);
+				else await this.sandbox.set(id, given);
+			} else if (request.method === "DELETE" && id !== undefined) this.sandbox.remove(id);
+			else if (request.method !== "GET" || id !== undefined) return Response.json({ error: "not found" }, { status: 404 });
+			else await this.sandbox.refresh();
+		} catch (error) {
+			throw error instanceof SandboxInputError ? new BadRequest(error.message) : error;
+		}
+		return Response.json(this.sandbox.view(this.cloudRunsOn()));
+	}
+
 	private boxCloud(): CloudMachine | undefined {
 		const { BOX, PUBLIC_URL } = this.env;
 		if (BOX === undefined || PUBLIC_URL === undefined) return undefined;
 		const agent = this.ctx.id.name ?? "root";
 		const box = () => BOX.get(BOX.idFromName(agent));
 		return {
-			start: ({ token, home, author }) => box().start({ agent, token, url: PUBLIC_URL, home, author }),
+			start: ({ token, home, author, host }) => box().start({ agent, token, url: PUBLIC_URL, home, author, host }),
 			touch: () => box().touch(),
 			usage: (timeZone) => box().usage(timeZone),
 		};

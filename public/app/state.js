@@ -1963,7 +1963,7 @@ export function parseRoute(hash, known = {}) {
 }
 
 /** Settings' sections as its URL names them; the token is a section of its own on a phone only. */
-export const SETTINGS_SECTIONS = ["general", "models", "skills", "connectors", "approvals", "token"];
+export const SETTINGS_SECTIONS = ["general", "models", "skills", "connectors", "sandbox", "approvals", "token"];
 
 /**
  * What a Settings URL names (its hash's name, without the `#` or a query): `settings` is General, `settings/<section>`
@@ -1972,7 +1972,7 @@ export const SETTINGS_SECTIONS = ["general", "models", "skills", "connectors", "
  * newer form in its place). A section it doesn't know is General (`fallback`, also put right in the URL). Undefined
  * for any other route.
  * @param {string} name
- * @returns {{ section: "general" | "models" | "skills" | "connectors" | "approvals" | "token" | "integration", plugin?: string, legacy?: true, fallback?: true } | undefined}
+ * @returns {{ section: "general" | "models" | "skills" | "connectors" | "sandbox" | "approvals" | "token" | "integration", plugin?: string, legacy?: true, fallback?: true } | undefined}
  */
 export function settingsRoute(name) {
 	if (name === "settings") return { section: "general" };
@@ -1980,7 +1980,7 @@ export function settingsRoute(name) {
 	const plugin = setupTarget(`#${name}`);
 	if (plugin !== undefined) return { section: "integration", plugin, ...(name.startsWith("settings/integrations/") ? { legacy: true } : {}) };
 	const section = name.slice("settings/".length);
-	if (section !== "general" && SETTINGS_SECTIONS.includes(section)) return { section: /** @type {"models" | "skills" | "connectors" | "approvals" | "token"} */ (section) };
+	if (section !== "general" && SETTINGS_SECTIONS.includes(section)) return { section: /** @type {"models" | "skills" | "connectors" | "sandbox" | "approvals" | "token"} */ (section) };
 	return { section: "general", fallback: true };
 }
 

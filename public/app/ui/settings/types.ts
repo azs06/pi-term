@@ -222,6 +222,35 @@ export type CloudUsageAnswer =
 export const cloudUsageQuery = (open: boolean) =>
 	queryOptions({ queryKey: qk.cloudUsage, queryFn: () => api<CloudUsageAnswer>("/cloud-usage"), enabled: open, refetchInterval: (query) => (query.state.data?.configured && query.state.data.awake ? 60_000 : false) });
 
+/** One place the cloud machine can run (src/cloud/sandbox.ts SandboxProviderView). `setup`: none for the built-in one. */
+export type SandboxProvider = {
+	id: string;
+	label: string;
+	about: string;
+	size: string;
+	lifetime: string;
+	hourly: { floorUsd: number; atMostUsd: number };
+	state: "ready" | "off" | "building" | "failed";
+	reason?: string;
+	setup?: {
+		fields: { name: string; label: string; placeholder: string; hint?: string; value?: string }[];
+		key: { label: string; placeholder: string; hint: string };
+		steps: { text: string; command?: string }[];
+	};
+};
+
+/** GET /sandbox: no cloud machine, or where it starts (`chosen`) and is up now (`running`), and the providers there are. */
+export type SandboxAnswer = { configured: false } | { configured: true; chosen: string; running: string | null; canStoreKeys: boolean; hasImage: boolean; providers: SandboxProvider[] };
+
+// Asked again while a provider builds its copy of the machine: asking is what follows the build.
+export const sandboxQuery = (open: boolean) =>
+	queryOptions({
+		queryKey: qk.sandbox,
+		queryFn: () => api<SandboxAnswer>("/sandbox"),
+		enabled: open,
+		refetchInterval: (query) => (query.state.data?.configured && query.state.data.providers.some((each) => each.state === "building") ? 10_000 : false),
+	});
+
 export type AdvisorModelRef = { provider: string; modelId: string };
 export type AdvisorModelOption = {
 	value: string;

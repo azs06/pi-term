@@ -192,6 +192,7 @@ a.side-row > * {
 .settings[data-page="skills"] .settings-body > :not([data-page="skills"]),
 .settings[data-page="approvals"] .settings-body > :not([data-page="approvals"]),
 .settings[data-page="connectors"] .settings-body > :not([data-page="connectors"]),
+.settings[data-page="sandbox"] .settings-body > :not([data-page="sandbox"]),
 .settings[data-page="integration"] .settings-body > :not([data-page="integration"]),
 .settings[data-page="token"] .settings-body > :not([data-page~="token"]),
 .settings[data-page="token"] .settings-general-rail > :not([data-page~="token"]) {
@@ -591,6 +592,15 @@ label.setting {
 	font: var(--type-small);
 	color: var(--color-text-muted);
 	overflow-wrap: anywhere;
+}
+.sandbox-step {
+	display: grid;
+	gap: var(--space-1-5);
+}
+.sandbox-step > p {
+	font: var(--type-body);
+	color: var(--color-text);
+	margin: 0;
 }
 .connector-error {
 	font: var(--type-body);

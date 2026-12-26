@@ -1,0 +1,240 @@
+/** The Box with its machine at another provider (src/cloud/box.ts): started, watched, stopped, and never left behind. */
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { afterEach, expect, it, vi } from "vitest";
+import { Box, type BoxStart, IDLE_STOP_MS } from "../src/cloud/box.ts";
+import type { SandboxApi, SandboxSpec } from "../src/cloud/providers.ts";
+import { type SandboxHost, sandboxVault } from "../src/cloud/sandbox.ts";
+import { SandboxError } from "../src/cloud/sandbox-http.ts";
+import type { Env } from "../src/index.ts";
+
+const MINUTE = 60_000;
+const START = Date.parse("2026-12-10T00:00:00Z");
+const LABEL = "pi.example_root";
+
+/** A provider's account: the machines on it, and what goes wrong. */
+class FakeAccount implements SandboxApi {
+	machines = new Map<string, SandboxSpec>();
+	made = 0;
+	refuse: Partial<Record<"create" | "list" | "destroy", string>> = {};
+	/** Every call is refused, as with a revoked key. */
+	revoked = false;
+	/** Runs once a machine exists, before `create` answers. */
+	created: () => Promise<void> = async () => {};
+	async create(spec: SandboxSpec) {
+		if (this.revoked) throw new SandboxError("Fly.io refused the key", 401);
+		const id = `m${++this.made}`;
+		this.machines.set(id, spec);
+		await this.created();
+		if (this.refuse.create !== undefined) throw new Error(this.refuse.create);
+		return id;
+	}
+	async list(label: string) {
+		if (this.revoked) throw new SandboxError("Fly.io refused the key", 401);
+		if (this.refuse.list !== undefined) throw new Error(this.refuse.list);
+		return [...this.machines].filter(([, spec]) => spec.label === label).map(([id]) => id);
+	}
+	async destroy(id: string) {
+		if (this.refuse.destroy !== undefined) throw new Error(this.refuse.destroy);
+		this.machines.delete(id);
+	}
+}
+
+class TestBox extends Box {
+	accounts!: Record<string, FakeAccount>;
+	protected override async account(host: SandboxHost): Promise<SandboxApi> {
+		return this.accounts[host.provider]!;
+	}
+}
+
+type Bench = { box: TestBox; fly: FakeAccount; e2b: FakeAccount; calls: string[]; agent: { busy: boolean; flushes: boolean }; alarmAt: () => number | null; at: (ms: number) => void; reopen: () => TestBox; kv: SyncKvStorage };
+
+/** A Box over a fresh object's storage; its alarm is run by hand, and the time is the test's. */
+async function bench(name: string, run: (bench: Bench) => Promise<void>) {
+	let now = START;
+	vi.spyOn(Date, "now").mockImplementation(() => now);
+	await runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName(`box-${name}`)), async (_probe, state) => {
+		let alarm: number | null = null;
+		Object.assign(state.storage, { setAlarm: async (at: number) => void (alarm = at), getAlarm: async () => alarm, deleteAlarm: async () => void (alarm = null) });
+		const calls: string[] = [];
+		const agent = { busy: false, flushes: true };
+		const stub = {
+			cloudBusy: async () => agent.busy,
+			flushCloudNotes: async (last?: boolean) => (calls.push(`flush${last ? " last" : ""}`), agent.flushes ? { ok: true } : { ok: false, error: "git push: rejected" }),
+			saveCloudWorkspace: async () => (calls.push("save"), { saved: true }),
+			cloudNotesUnsaved: async () => void calls.push("unsaved"),
+		};
+		const accounts = { fly: new FakeAccount(), e2b: new FakeAccount() };
+		const reopen = () => Object.assign(new TestBox(state, { ...env, AGENT: { idFromName: (id: string) => id, get: () => stub } } as unknown as Env), { accounts });
+		await run({ box: reopen(), ...accounts, calls, agent, alarmAt: () => alarm, at: (ms) => (now = START + ms), reopen, kv: state.storage.kv });
+	});
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+const host = (provider: "fly" | "e2b"): SandboxHost => ({ provider, config: {}, key: { iv: "", data: "" }, source: `${provider}-source` });
+const starting = (provider: "fly" | "e2b" = "fly"): BoxStart => ({ agent: "root", token: "t", url: "https://pi.example", home: "/Users/me", author: { name: "Me", email: "me@example.com" }, host: host(provider) });
+
+it("starts the runner there with what the container gets, and a limit of its own", async () => {
+	await bench("start", async ({ box, fly, alarmAt }) => {
+		await box.start(starting());
+		expect([...fly.machines.values()]).toEqual([
+			expect.objectContaining({
+				label: LABEL,
+				source: "fly-source",
+				deadlineS: 135 * 60,
+				env: expect.objectContaining({ HOME: "/Users/me", PI_TERM_URL: "https://pi.example", PI_TERM_AGENT: "root", PI_TERM_RUNNER: "cloud", PI_TERM_RUNNER_TOKEN: "t", GIT_AUTHOR_NAME: "Me" }),
+			}),
+		]);
+		expect(alarmAt()).toBe(START + IDLE_STOP_MS);
+	});
+});
+
+it("stops one nobody uses, once its work is saved, and counts its time at the provider's price", async () => {
+	await bench("idle", async ({ box, fly, calls, agent, alarmAt, at }) => {
+		await box.start(starting("fly"));
+		at(5 * MINUTE);
+		agent.busy = true;
+		await box.alarm();
+		expect(fly.machines.size).toBe(1);
+		expect(alarmAt()).toBe(START + 10 * MINUTE);
+		at(10 * MINUTE);
+		agent.busy = false;
+		await box.alarm();
+		expect(calls).toEqual(["flush", "save"]);
+		expect(fly.machines.size).toBe(0);
+		expect(alarmAt()).toBeNull();
+		at(60 * MINUTE);
+		const usage = await box.usage("UTC");
+		expect(usage).toMatchObject({ awake: false, awakeMs: 10 * MINUTE });
+		expect(usage.floorUsd).toBeCloseTo(0.03718 / 6, 5);
+	});
+});
+
+it("stops one at its provider's own lifetime, whatever uses it", async () => {
+	await bench("lifetime", async ({ box, e2b, calls, agent, alarmAt, at }) => {
+		await box.start(starting("e2b"));
+		agent.busy = true;
+		// Nor does it wait for its notes to go through: the provider ends it soon after.
+		agent.flushes = false;
+		at(43 * MINUTE);
+		await box.touch();
+		expect(alarmAt()).toBe(START + 45 * MINUTE);
+		at(45 * MINUTE);
+		await box.alarm();
+		expect(calls).toEqual(["flush last", "save", "unsaved"]);
+		expect(e2b.machines.size).toBe(0);
+	});
+});
+
+it("replaces a machine that is up, also when the next one is at another provider", async () => {
+	await bench("replace", async ({ box, fly, e2b }) => {
+		await box.start(starting("fly"));
+		await box.start(starting("fly"));
+		expect([...fly.machines.keys()]).toEqual(["m2"]);
+		await box.start(starting("e2b"));
+		expect([fly.machines.size, e2b.machines.size]).toEqual([0, 1]);
+	});
+});
+
+it("starts elsewhere even when the last provider can't be reached: that one ends by itself", async () => {
+	await bench("unreachable", async ({ box, fly, e2b }) => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		await box.start(starting("fly"));
+		fly.refuse = { list: "down", destroy: "down" };
+		await box.start(starting("e2b"));
+		expect(e2b.machines.size).toBe(1);
+	});
+});
+
+it("clears away what a failed start left, and says why it failed", async () => {
+	await bench("failed", async ({ box, fly, kv }) => {
+		fly.refuse.create = "Fly.io did not answer within 120 s";
+		await expect(box.start(starting())).rejects.toThrow("did not answer");
+		expect(fly.machines.size).toBe(0);
+		expect(kv.get("remote")).toBeUndefined();
+		expect(await box.usage("UTC")).toMatchObject({ awake: false });
+	});
+});
+
+it("counts nothing for a start refused outright: no machine is looked for afterwards", async () => {
+	await bench("refused", async ({ box, fly, at, kv }) => {
+		fly.revoked = true;
+		await expect(box.start(starting())).rejects.toThrow("refused the key");
+		expect(kv.get("remote")).toBeUndefined();
+		at(60 * MINUTE);
+		expect(await box.usage("UTC")).toMatchObject({ awake: false, awakeMs: 0 });
+	});
+});
+
+it("finds and stops a machine whose start was cut off or couldn't be cleared away, without saving or telling", async () => {
+	await bench("cut-off", async ({ box, fly, calls, alarmAt, at, reopen }) => {
+		fly.refuse = { create: "no answer" };
+		fly.created = async () => void (fly.refuse.list = "down");
+		await expect(box.start(starting())).rejects.toThrow("no answer");
+		expect(fly.machines.size).toBe(1);
+		fly.refuse = {};
+		at(5 * MINUTE);
+		expect(alarmAt()).toBe(START + 5 * MINUTE);
+		await reopen().alarm();
+		expect(fly.machines.size).toBe(0);
+		expect(calls).toEqual([]);
+	});
+});
+
+it("asks again when the provider won't destroy one, telling nothing twice, until it has ended by itself", async () => {
+	await bench("refusing", async ({ box, fly, calls, alarmAt, at, kv }) => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		await box.start(starting());
+		fly.refuse.destroy = "down";
+		at(5 * MINUTE);
+		await box.alarm();
+		expect(alarmAt()).toBe(START + 6 * MINUTE);
+		at(6 * MINUTE);
+		await box.alarm();
+		expect(alarmAt()).toBe(START + 8 * MINUTE);
+		expect(calls).toEqual(["flush", "save"]);
+		expect(await box.usage("UTC")).toMatchObject({ awake: true });
+		// Used meanwhile: it is in use again, and stopped as usual later.
+		await box.touch();
+		expect(alarmAt()).toBe(START + 11 * MINUTE);
+		at(136 * MINUTE);
+		await box.alarm();
+		expect(kv.get("remote")).toBeUndefined();
+	});
+});
+
+it("forgets a machine that ended by itself, counting its time only to soon after it was last seen", async () => {
+	await bench("gone", async ({ box, fly, calls, at }) => {
+		await box.start(starting());
+		fly.machines.clear();
+		at(20 * MINUTE);
+		await box.alarm();
+		expect(calls).toEqual([]);
+		expect(await box.usage("UTC")).toMatchObject({ awake: false, awakeMs: 7 * MINUTE });
+	});
+});
+
+it("a stop that is late never takes the machine a newer start made", async () => {
+	await bench("late", async ({ box, fly, at, alarmAt }) => {
+		await box.start(starting());
+		at(5 * MINUTE);
+		// The alarm's stop is destroying as a run starts the machine again.
+		const [, second] = await Promise.all([box.alarm(), box.start(starting())]);
+		expect(second).toBeUndefined();
+		expect([...fly.machines.keys()]).toEqual(["m2"]);
+		expect(alarmAt()).toBe(START + 10 * MINUTE);
+	});
+});
+
+it("says so when the stored key can't be opened any more", async () => {
+	await bench("key", async ({ kv }) => {
+		await runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName("box-key-real")), async (_probe, state) => {
+			Object.assign(state.storage, { setAlarm: async () => {}, getAlarm: async () => null, deleteAlarm: async () => {} });
+			const box = new Box(state, { ...env, CONNECTORS_KEY: "another" } as unknown as Env);
+			const key = await sandboxVault("one").seal("fly", "FlyV1 secret");
+			await expect(box.start({ ...starting(), host: { ...host("fly"), key } })).rejects.toThrow("can't be read any more");
+		});
+		expect(kv.get("remote")).toBeUndefined();
+	});
+});

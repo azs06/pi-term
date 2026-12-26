@@ -41,7 +41,7 @@ export type ChatRoute =
 	| { kind: "unknown"; name: string };
 
 /** Settings' sections, and a built-in connector's own page under Connectors. */
-export type SettingsSection = "general" | "models" | "skills" | "connectors" | "approvals" | "token" | "integration";
+export type SettingsSection = "general" | "models" | "skills" | "connectors" | "sandbox" | "approvals" | "token" | "integration";
 
 export type Route = { hash: string; name: string; params: URLSearchParams; chat: ChatRoute };
 

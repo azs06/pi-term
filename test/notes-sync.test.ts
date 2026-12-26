@@ -293,11 +293,14 @@ function stopAgent(flush: CloudFlush, saved: { saved: boolean; error?: string })
 const KEPT: KeptNotes = { folder: "/Users/test/cloud/recovered-notes/x", files: 2, notKept: 0 };
 
 function fresh(mark?: StopMark) {
-	const state = { stored: mark, successors: 0, touches: 0, done: 0 } as { stored: StopMark | undefined; successors: number; touches: number; done: number };
+	const state = { stored: mark, marks: [] as StopMark[], successors: 0, touches: 0, done: 0 } as { stored: StopMark | undefined; marks: StopMark[]; successors: number; touches: number; done: number };
 	return Object.assign(
 		{
 			mark: () => state.stored,
-			set: (next: StopMark) => void (state.stored = next),
+			set: (next: StopMark) => {
+				state.stored = next;
+				state.marks.push(next);
+			},
 			successor: async () => void state.successors++,
 			touched: () => state.touches > 0,
 			done: async () => void state.done++,
@@ -368,8 +371,21 @@ it("the Box arms a successor before the long waits, and records how far the stop
 	const state = fresh();
 	expect(await stopIdle(agent, container, true, state)).toBe("stopped");
 	expect(state.state.successors).toBe(1);
-	expect(state.state.stored).toEqual({ stage: "telling", unsaved: { reason: "git push: rejected", kept: KEPT }, saved: true });
+	const unsaved = { reason: "git push: rejected", kept: KEPT };
+	expect(state.state.marks).toEqual([{ stage: "flushing" }, { stage: "saving", unsaved }, { stage: "telling", unsaved, saved: true }, { stage: "ending" }]);
 	expect(calls).toEqual(["flush last", "save", `unsaved git push: rejected kept ${KEPT.folder} (2)`, "destroy"]);
+});
+
+it("a stop whose destroy failed only destroys the next time: nothing is saved or told again", async () => {
+	const { agent, calls } = stopAgent({ ok: false, error: "git push: rejected", kept: KEPT }, { saved: true });
+	const state = fresh();
+	const refusing = { destroy: () => Promise.reject(new Error("the provider is down")) };
+	await expect(stopIdle(agent, refusing, true, state)).rejects.toThrow("the provider is down");
+	expect(state.state).toMatchObject({ stored: { stage: "ending" }, done: 0 });
+	const told = calls.length;
+	expect(await stopIdle(agent, { destroy: async () => void calls.push("destroy") }, false, state)).toBe("stopped");
+	expect(calls.slice(told)).toEqual(["destroy"]);
+	expect(state.state.done).toBe(1);
 });
 
 it("a successor that already redid a stop cut off only tells and destroys, and never flushes, keeps or saves again", async () => {

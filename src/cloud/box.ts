@@ -1,19 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../index.ts";
-import { AwakeLog, type CloudUsage, type InstanceSize } from "./awake.ts";
+import { AwakeLog, type CloudUsage } from "./awake.ts";
+import { CLOUD_INSTANCE, deadlineS, type InstanceSize, machineLabel, PROVIDERS, REMOTE_PROVIDERS, type SandboxApi } from "./providers.ts";
+import { type SandboxHost, sandboxVault } from "./sandbox.ts";
+import { SandboxError } from "./sandbox-http.ts";
 
 export const CLOUD_RUNNER = "cloud";
 
-/**
- * The cloud machine's size, a custom instance type (the durable_object scheduling policy allows one; wrangler.jsonc):
- * `standard-1`'s memory and disk (diskMb 8000 is its 8 GB) with 2 vCPUs for its half. `lite` (256 MiB) ran out of memory
- * installing a TypeScript project's packages.
- */
-export const CLOUD_INSTANCE = { vcpu: 2, memoryMib: 4096, diskMb: 8000 } as const satisfies ContainerStartResources;
 /** What a container found running with no record of its start was started as: the size before awake time was recorded. */
 const UNRECORDED_INSTANCE: InstanceSize = { vcpu: 0.5, memoryMib: 4096, diskMb: 8000 };
-/** The same size, as the agent is told it. */
-export const CLOUD_SIZE = `${CLOUD_INSTANCE.vcpu} CPUs, ${CLOUD_INSTANCE.memoryMib / 1024} GiB memory, ${CLOUD_INSTANCE.diskMb / 1000} GB disk`;
 /** What cloud/Dockerfile installs, and where the agent can add more (cloud/entrypoint.sh), as the agent is told it. */
 export const CLOUD_TOOLS =
 	"Node (npm), Python 3 (uv, venv), Go, gcc/make, git, curl, jq, ripgrep, fd, headless Chromium at /usr/bin/chromium (the screenshot tool uses it; for scripted clicks, npm install playwright-core in the project and launch it with executablePath /usr/bin/chromium); no root, so install more with npm -g, go install, or uv tool (they land in ~/cloud/.local/bin, on PATH)";
@@ -21,20 +16,23 @@ export const CLOUD_TOOLS =
 /** A cloud machine nobody has used for this long is stopped; containers bill for every 10ms they run. */
 export const IDLE_STOP_MS = 5 * 60_000;
 
-/** Stopped after this long whatever the agent says, so a wedged run cannot keep a billed container up indefinitely. */
-export const MAX_LIFETIME_MS = 2 * 60 * 60_000;
+/**
+ * Stopped after this long whatever the agent says, so a wedged run cannot keep a billed machine up indefinitely. Another
+ * provider may have a shorter one of its own (ProviderInfo.lifetimeMs).
+ */
+export const MAX_LIFETIME_MS = PROVIDERS.cloudflare.lifetimeMs;
 
 /**
  * When a touch at `now` sets the Box's alarm: the idle stop, but never later than the machine's lifetime, which is a cap
  * (a run's use, however frequent, doesn't put it off). No start recorded: the idle stop alone.
  */
-export function idleAlarmAt(now: number, startedAt: number | undefined): number {
-	return startedAt === undefined ? now + IDLE_STOP_MS : Math.min(now + IDLE_STOP_MS, startedAt + MAX_LIFETIME_MS);
+export function idleAlarmAt(now: number, startedAt: number | undefined, lifetimeMs = MAX_LIFETIME_MS): number {
+	return startedAt === undefined ? now + IDLE_STOP_MS : Math.min(now + IDLE_STOP_MS, startedAt + lifetimeMs);
 }
 
-/** Whether a machine started at `startedAt` has outlived MAX_LIFETIME_MS: its stop then stands whatever uses it. */
-export function outlived(now: number, startedAt: number | undefined): boolean {
-	return now - (startedAt ?? 0) >= MAX_LIFETIME_MS;
+/** Whether a machine started at `startedAt` has outlived its lifetime: its stop then stands whatever uses it. */
+export function outlived(now: number, startedAt: number | undefined, lifetimeMs = MAX_LIFETIME_MS): boolean {
+	return now - (startedAt ?? 0) >= lifetimeMs;
 }
 
 /** A stop waits for the machine's notes to be pushed, asking again this often, at most FLUSH_ATTEMPTS times. */
@@ -65,7 +63,7 @@ const TOUCHES = "touches";
  * How far a stop got, so a successor knows what is left: `redone` counts the times a successor started it again.
  */
 export type StopMark = {
-	readonly stage: "flushing" | "saving" | "telling";
+	readonly stage: "flushing" | "saving" | "telling" | "ending";
 	readonly unsaved?: { readonly reason: string; readonly kept?: KeptNotes };
 	readonly saved?: boolean;
 	readonly redone?: number;
@@ -130,10 +128,14 @@ export async function stopIdle(agent: AgentStub | undefined, container: { destro
 		return "stopped";
 	};
 	const earlier = state.mark();
+	// All of it done but the destroy, which failed or was cut off.
+	if (earlier?.stage === "ending") return end();
 	const redone = (earlier?.redone ?? 0) + (earlier === undefined ? 0 : 1);
 	if (earlier !== undefined && (earlier.stage === "telling" || redone > STOP_REDOS)) {
 		// Cut off mid-flush, its answer unknown: changes may be lost. Mid-save: whether it stored the kept notes is unknown.
 		await tell(earlier.stage === "flushing" ? { reason: "the stop was cut off before the machine answered" } : earlier.unsaved, earlier.stage === "telling" && earlier.saved);
+		if (state.touched()) return "in use";
+		state.set({ stage: "ending" });
 		return end();
 	}
 	// A redo is the last try: a failure keeps what can't be pushed now rather than waiting on more tries.
@@ -161,6 +163,7 @@ export async function stopIdle(agent: AgentStub | undefined, container: { destro
 	const saved = agent === undefined ? { saved: false } : await settled(() => agent.saveCloudWorkspace(), { saved: false }, stopTiming.saveMs);
 	if (!mark({ stage: "telling", unsaved, saved: saved.saved })) return "in use";
 	await tell(unsaved, saved.saved);
+	if (!mark({ stage: "ending" })) return "in use";
 	return end();
 }
 
@@ -182,12 +185,33 @@ export type BoxStart = {
 	readonly home: string;
 	/** The user's git identity, for commits the agent makes on the machine (the Mac's, from its hello). */
 	readonly author?: { readonly name: string; readonly email: string };
+	/** The user's account at another provider to start it on (Settings → Sandbox), rather than in this object's container. */
+	readonly host?: SandboxHost;
+};
+
+/** The Box's storage key for the machine it has at another provider. */
+const REMOTE = "remote";
+/** Asking a provider to destroy a machine is tried again after this long, then twice that, up to the most. */
+const DESTROY_RETRY_MS = 60_000;
+const DESTROY_RETRY_MAX_MS = 15 * 60_000;
+
+/**
+ * A machine at another provider: written before it is asked for, so one whose start was cut off is still found (by its
+ * label) and stopped. The account's key is kept with it, sealed: the machine has to be stopped even once the user has
+ * removed the provider in Settings.
+ */
+type RemoteMachine = {
+	readonly host: SandboxHost;
+	readonly label: string;
+	readonly startedAt: number;
+	/** Unknown until the provider has answered. */
+	readonly id?: string;
 };
 
 /**
- * Owns the cloud machine's container. The machine itself is pi-term's runner, which connects back to the AgentDO like
- * the Mac does; this object only starts it, stops it after IDLE_STOP_MS without use, and records how long it was awake
- * (awake.ts).
+ * Owns the cloud machine: a container of this object's own, or a machine on the user's account at another provider
+ * (providers.ts). The machine itself is pi-term's runner, which connects back to the AgentDO like the Mac does; this
+ * object only starts it, stops it after IDLE_STOP_MS without use, and records how long it was awake (awake.ts).
  */
 export class Box extends DurableObject<Env> {
 	/** Cloudflare stops a container INACTIVITY_TIMEOUT_MS after its object goes quiet, which bounds an end nobody saw. */
@@ -207,7 +231,8 @@ export class Box extends DurableObject<Env> {
 	/** Bring the awake record up to what the container is doing now. */
 	private observe(): void {
 		const container = this.ctx.container;
-		if (container === undefined) return;
+		// One at another provider is seen when it is used and when the alarm looks (alarm).
+		if (container === undefined || this.remote() !== undefined) return;
 		const now = Date.now();
 		if (!container.running) this.awake.lost(now);
 		else if (!this.awake.seen(now)) this.awake.open(this.awake.lastSize() ?? UNRECORDED_INSTANCE, now);
@@ -225,8 +250,67 @@ export class Box extends DurableObject<Env> {
 		this.ctx.waitUntil(container.monitor().then(ended, ended));
 	}
 
+	private remote(): RemoteMachine | undefined {
+		return this.ctx.storage.kv.get<RemoteMachine>(REMOTE);
+	}
+
+	/** The machine this object has now, wherever it is; undefined when there is none. */
+	private machine(): { readonly lifetimeMs: number } | undefined {
+		const remote = this.remote();
+		if (remote !== undefined) return PROVIDERS[remote.host.provider];
+		return this.ctx.container?.running ? PROVIDERS.cloudflare : undefined;
+	}
+
+	/** The account a machine is on. Tests supply a fake one. */
+	protected async account(host: SandboxHost): Promise<SandboxApi> {
+		const provider = REMOTE_PROVIDERS[host.provider];
+		const key = await sandboxVault(this.env.CONNECTORS_KEY).open(host.provider, host.key);
+		if (typeof key !== "string") throw new Error(`the key for ${provider.label} can't be read any more: set it up again in Settings → Sandbox`);
+		return provider.connect({ config: host.config, key, fetch: (input, init) => fetch(input, init) });
+	}
+
+	/** One thing at a time at the providers: a stop that is late must never take the machine a newer start made. */
+	private inTurn<T>(work: () => Promise<T>): Promise<T> {
+		const result = this.turn.then(work, work);
+		this.turn = result.catch(() => undefined);
+		return result;
+	}
+	private turn: Promise<unknown> = Promise.resolve();
+
+	/** Destroy every machine with this one's label: itself, and any left by a start that was cut off. */
+	private async clear(api: SandboxApi, machine: RemoteMachine): Promise<void> {
+		let found: string[] = [];
+		try {
+			found = await api.list(machine.label);
+		} catch (error) {
+			if (machine.id === undefined) throw error;
+		}
+		for (const id of new Set([...(machine.id === undefined ? [] : [machine.id]), ...found])) await api.destroy(id);
+	}
+
+	/** Forget the machine and record that its awake time ended, unless it isn't the one there now. */
+	private forget(machine: RemoteMachine, ended: (now: number) => void): void {
+		if (this.remote()?.startedAt !== machine.startedAt) return;
+		this.ctx.storage.kv.delete(REMOTE);
+		ended(Date.now());
+	}
+
+	private closeAwake(now: number): void {
+		const id = this.awake.openId();
+		if (id !== undefined) this.awake.close(id, now);
+	}
+
+	/** Destroy this machine, unless a newer start has replaced it, and record that its awake time ended. */
+	private async destroyRemote(machine: RemoteMachine): Promise<void> {
+		await this.inTurn(async () => {
+			if (this.remote()?.startedAt !== machine.startedAt) return;
+			await this.clear(await this.account(machine.host), machine);
+			this.forget(machine, (now) => this.closeAwake(now));
+		});
+	}
+
 	/** Destroy the container and record that its awake time ended. A destroy that throws leaves it open: it may still run. */
-	private async destroy(): Promise<void> {
+	private async destroyContainer(): Promise<void> {
 		this.observe();
 		const id = this.awake.openId();
 		await this.ctx.container!.destroy();
@@ -240,38 +324,84 @@ export class Box extends DurableObject<Env> {
 	}
 
 	/**
-	 * (Re)start the container: a running one holds the revoked credential, so it is replaced. No flush of its notes is
+	 * Start the machine on another provider's account. The record and the alarm come first: whatever cuts this off, the
+	 * alarm finds the machine by its label and stops it.
+	 */
+	private async startRemote(host: SandboxHost, options: BoxStart, env: Record<string, string>): Promise<void> {
+		const { size, id: provider } = PROVIDERS[host.provider];
+		const kv = this.ctx.storage.kv;
+		await this.inTurn(async () => {
+			const api = await this.account(host);
+			const machine: RemoteMachine = { host, label: machineLabel(options.url, options.agent), startedAt: Date.now() };
+			kv.put(REMOTE, machine);
+			kv.put("started-at", machine.startedAt);
+			await this.ctx.storage.setAlarm(machine.startedAt + IDLE_STOP_MS);
+			this.awake.open(size, machine.startedAt, provider);
+			try {
+				await this.clear(api, machine);
+				kv.put(REMOTE, { ...machine, id: await api.create({ label: machine.label, source: host.source, env, size, deadlineS: deadlineS(PROVIDERS[host.provider]) }) } satisfies RemoteMachine);
+			} catch (error) {
+				// Unless it was refused, one may have started all the same (no answer in time): gone now, or stopped by the alarm.
+				try {
+					if (!(error instanceof SandboxError && error.refused)) await this.clear(api, machine);
+					this.forget(machine, (now) => this.closeAwake(now));
+				} catch {
+					kv.put(STOPPING, { stage: "ending" } satisfies StopMark);
+				}
+				throw error;
+			}
+		});
+	}
+
+	/**
+	 * (Re)start the machine: a running one holds the revoked credential, so it is replaced. No flush of its notes is
 	 * tried first, because none could reach it: the AgentDO starts the machine only when its runner is not connected (or
 	 * has gone silent: stopped responding, out of memory say), and by the time it calls this it has already minted the
 	 * new credential and cut the old connection off (bootCloud). Notes not yet pushed from such a machine are lost with
 	 * it, as the agent is told (restartCloud).
 	 */
 	async start(options: BoxStart): Promise<void> {
+		const kv = this.ctx.storage.kv;
+		// A stop still under way is over: it must not act on what starts now, which may take a while at another provider.
+		kv.delete(STOPPING);
+		this.countTouch();
+		const remote = this.remote();
+		if (remote === undefined) {
+			if (this.ctx.container?.running) await this.destroyContainer();
+		} else {
+			try {
+				await this.destroyRemote(remote);
+			} catch (error) {
+				// Its credential is revoked, and the provider ends it by itself: an account that is gone never blocks a start.
+				console.error(`cloud machine left to end by itself: ${error instanceof Error ? error.message : String(error)}`);
+				this.forget(remote, (now) => this.closeAwake(now));
+			}
+		}
+		kv.put("agent", options.agent);
+		const env = {
+			HOME: options.home,
+			PI_TERM_URL: options.url,
+			PI_TERM_AGENT: options.agent,
+			PI_TERM_RUNNER: CLOUD_RUNNER,
+			PI_TERM_RUNNER_TOKEN: options.token,
+			PI_TERM_RELAY: "",
+			PI_TERM_HOSTNAME: CLOUD_RUNNER,
+			...(options.author && {
+				GIT_AUTHOR_NAME: options.author.name,
+				GIT_AUTHOR_EMAIL: options.author.email,
+				GIT_COMMITTER_NAME: options.author.name,
+				GIT_COMMITTER_EMAIL: options.author.email,
+			}),
+		};
+		if (options.host !== undefined) {
+			await this.startRemote(options.host, options, env);
+			await this.touch();
+			return;
+		}
 		const container = this.ctx.container;
 		if (container === undefined) throw new Error("the Box binding has no container configured");
-		if (container.running) await this.destroy();
-		this.ctx.storage.kv.put("agent", options.agent);
-		this.ctx.storage.kv.put("started-at", Date.now());
-		container.start({
-			image: container.images.runner,
-			enableInternet: true,
-			instance: CLOUD_INSTANCE,
-			env: {
-				HOME: options.home,
-				PI_TERM_URL: options.url,
-				PI_TERM_AGENT: options.agent,
-				PI_TERM_RUNNER: CLOUD_RUNNER,
-				PI_TERM_RUNNER_TOKEN: options.token,
-				PI_TERM_RELAY: "",
-				PI_TERM_HOSTNAME: CLOUD_RUNNER,
-				...(options.author && {
-					GIT_AUTHOR_NAME: options.author.name,
-					GIT_AUTHOR_EMAIL: options.author.email,
-					GIT_COMMITTER_NAME: options.author.name,
-					GIT_COMMITTER_EMAIL: options.author.email,
-				}),
-			},
-		});
+		kv.put("started-at", Date.now());
+		container.start({ image: container.images.runner, enableInternet: true, instance: CLOUD_INSTANCE, env });
 		this.awake.open(CLOUD_INSTANCE, Date.now());
 		this.watch();
 		await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
@@ -286,22 +416,51 @@ export class Box extends DurableObject<Env> {
 	async touch(): Promise<void> {
 		this.observe();
 		const startedAt = this.ctx.storage.kv.get<number>("started-at");
-		if (this.ctx.container?.running && outlived(Date.now(), startedAt)) {
+		const machine = this.machine();
+		if (this.remote() !== undefined) this.awake.seen(Date.now());
+		if (machine !== undefined && outlived(Date.now(), startedAt, machine.lifetimeMs)) {
 			if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now());
 			return;
 		}
 		this.ctx.storage.kv.delete("flush-attempts");
+		this.ctx.storage.kv.delete("destroy-attempts");
 		this.ctx.storage.kv.delete(STOPPING);
-		// A stop under way sees this and ends where it is (stopIdle).
+		this.countTouch();
+		await this.ctx.storage.setAlarm(idleAlarmAt(Date.now(), startedAt, machine?.lifetimeMs));
+	}
+
+	/** A stop under way sees this and ends where it is (stopIdle). */
+	private countTouch(): void {
 		this.ctx.storage.kv.put(TOUCHES, (this.ctx.storage.kv.get<number>(TOUCHES) ?? 0) + 1);
-		await this.ctx.storage.setAlarm(idleAlarmAt(Date.now(), startedAt));
+	}
+
+	/**
+	 * Look whether the machine at another provider is still there, which nothing tells this object: forgotten if not, or
+	 * once the provider has ended it by itself. One that can't be asked about is taken to be there.
+	 */
+	private async look(machine: RemoteMachine): Promise<void> {
+		const { host, label, startedAt } = machine;
+		if (Date.now() >= startedAt + deadlineS(PROVIDERS[host.provider]) * 1000) return this.forget(machine, (now) => this.awake.lost(now));
+		await this.inTurn(async () => {
+			if (this.remote()?.startedAt !== startedAt) return;
+			try {
+				if ((await (await this.account(host)).list(label)).length === 0) this.forget(machine, (now) => this.awake.lost(now));
+				else this.awake.seen(Date.now());
+			} catch (error) {
+				console.error(`cloud machine: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		});
 	}
 
 	async alarm(): Promise<void> {
 		const kv = this.ctx.storage.kv;
-		const container = this.ctx.container;
-		this.observe();
-		if (container === undefined || !container.running) {
+		// Counted before anything is waited for: a start or a touch from here on ends this stop (stopIdle).
+		const touches = kv.get<number>(TOUCHES) ?? 0;
+		const remote = this.remote();
+		if (remote === undefined) this.observe();
+		else await this.look(remote);
+		const machine = this.machine();
+		if (machine === undefined) {
 			kv.delete(STOPPING);
 			return;
 		}
@@ -310,13 +469,14 @@ export class Box extends DurableObject<Env> {
 		const name = kv.get<string>("agent");
 		const agent = name === undefined ? undefined : (this.env.AGENT.get(this.env.AGENT.idFromName(name)) as unknown as AgentStub);
 		// An unreachable agent cannot be using the machine. A stop already under way (cut off) is finished, not reconsidered.
-		if (kv.get(STOPPING) === undefined && !outlived(Date.now(), startedAt) && agent !== undefined && (await settled(() => agent.cloudBusy(), false, stopTiming.busyMs))) {
+		if (kv.get(STOPPING) === undefined && !outlived(Date.now(), startedAt, machine.lifetimeMs) && agent !== undefined && (await settled(() => agent.cloudBusy(), false, stopTiming.busyMs))) {
 			await this.touch();
 			return;
 		}
 		// Notes written on this machine exist only here until pushed: stop once they are, or after a few tries.
 		const attempts = (kv.get<number>("flush-attempts") ?? 0) + 1;
-		const touches = kv.get<number>(TOUCHES) ?? 0;
+		// At another provider, past its lifetime, one has only DEADLINE_MARGIN_MS left: no more tries, its work is saved now.
+		const last = attempts >= FLUSH_ATTEMPTS || (remote !== undefined && outlived(Date.now(), startedAt, machine.lifetimeMs));
 		const state: StopState = {
 			mark: () => kv.get<StopMark>(STOPPING),
 			// A stop takes minutes: each of its stages is a sighting too.
@@ -329,10 +489,23 @@ export class Box extends DurableObject<Env> {
 			done: async () => {
 				kv.delete(STOPPING);
 				kv.delete("flush-attempts");
+				kv.delete("destroy-attempts");
 				await this.ctx.storage.deleteAlarm();
 			},
 		};
-		const outcome = await stopIdle(agent, { destroy: () => this.destroy() }, attempts >= FLUSH_ATTEMPTS, state);
+		let outcome: Awaited<ReturnType<typeof stopIdle>>;
+		try {
+			outcome = await stopIdle(agent, { destroy: () => (remote === undefined ? this.destroyContainer() : this.destroyRemote(remote)) }, last, state);
+		} catch (error) {
+			if (remote === undefined) throw error;
+			// The provider wouldn't: asked again later, until it has ended the machine by itself (look).
+			console.error(`cloud machine not stopped: ${error instanceof Error ? error.message : String(error)}`);
+			if (state.touched()) return;
+			const tries = kv.get<number>("destroy-attempts") ?? 0;
+			kv.put("destroy-attempts", tries + 1);
+			await this.ctx.storage.setAlarm(Date.now() + Math.min(DESTROY_RETRY_MS * 2 ** tries, DESTROY_RETRY_MAX_MS));
+			return;
+		}
 		// "in use": the touch's own state stands. "stopped": stopIdle ended it.
 		if (outcome === "retry") {
 			kv.delete(STOPPING);
