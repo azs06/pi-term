@@ -19,8 +19,9 @@ let starts: { token: string; home: string; size?: { vcpu: number } }[];
 /** Set to make the fake cloud machine's starts throw, as a Box that could not start its container does. */
 let startError: string | undefined;
 /** Set to hold the fake cloud machine's starts (and any error they throw) until it settles: a start that reports late. */
-let touches: number;
 let startHeld: Promise<void>;
+let touches: number;
+let rejectTouch: boolean;
 /** Set to give the agent a workspace repo (a fake one), so the cloud machine's workspace syncs and a hand-off can reach the Mac. */
 let withNotes: boolean;
 /** Set to false for a deployment with approvals off (APPROVALS=off). */
@@ -30,6 +31,7 @@ beforeEach(() => {
 	starts = [];
 	startError = undefined;
 	touches = 0;
+	rejectTouch = false;
 	startHeld = Promise.resolve();
 	withNotes = false;
 	approvalsWanted = undefined;
@@ -50,7 +52,10 @@ beforeEach(() => {
 					await startHeld;
 					if (startError !== undefined) throw new Error(startError);
 				},
-				touch: async () => void touches++,
+				touch: async () => {
+					touches++;
+					if (rejectTouch) throw new Error("touch lost");
+				},
 			},
 			...(approvalsWanted === false && { approvals: false }),
 			...(withNotes && { notes: { credentials: async () => ({ remote: "https://artifacts.example/git/pi-term/notes.git", token: "t", expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) } }),
@@ -1089,6 +1094,44 @@ function lateStartError(stub: DurableObjectStub, nth = 1) {
 		return cloud;
 	};
 }
+
+it("remembers the first hello after a failed touch, a short run and a disconnect", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-short-lost-touch"));
+	rejectTouch = true;
+	const ready = lateStartError(stub);
+	scriptBash(1);
+	const submitted = submit(stub, "work");
+	const cloud = await ready();
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(cloud.calls).toHaveLength(1);
+	expect(touches).toBeGreaterThan(0);
+	cloud.socket.close(1001, "offline");
+	await waitForRunnerGone(stub, CLOUD.hostname);
+	expect(await busy(stub)).toBe(false);
+	await run(stub, async (instance) => {
+		const stamp = instance.tokens.stamp(CLOUD.runnerId);
+		expect(await instance.cloudStartConnected(stamp)).toBe(true);
+		expect(await instance.cloudStartConnected(stamp - 1)).toBe(false);
+	});
+});
+
+it("cleanup of an unused start closes it to late hellos without blocking the next credential", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-late-hello-after-cleanup"));
+	const token = await run(stub, (instance) => instance.tokens.mintReserved(CLOUD.runnerId) as Promise<string>);
+	const socket = await openRunnerSocket(stub, CLOUD.runnerId, token);
+	const closed = new Promise<number>((resolve) => socket.addEventListener("close", (event) => resolve(event.code)));
+	await run(stub, async (instance) => {
+		const stamp = instance.tokens.stamp(CLOUD.runnerId);
+		expect(await instance.cloudStartConnected(stamp)).toBe(false);
+	});
+	expect(await closed).toBe(4003);
+	await expect(openRunnerSocket(stub, CLOUD.runnerId, token)).rejects.toThrow("401");
+	scriptBash(1);
+	const submitted = submit(stub, "new work");
+	const cloud = await cloudStarted(stub);
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	expect(cloud.calls).toHaveLength(1);
+});
 
 it("a restored start with a lost answer touches the machine and keeps the chat there when the Mac returns", async () => {
 	withNotes = true;
