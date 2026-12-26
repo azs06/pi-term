@@ -2210,7 +2210,7 @@ it.each([
 it.each([
 	["unreadable", "report.txt"],
 	["unlisted folder", "could not be copied back first"],
-	["unreached folder", "sub: this folder can not be opened"],
+	["unreached folder", "not every file in ~/cloud/projects/taxes could be read"],
 	["closed folder", "could not be copied back first"],
 	["hash failure", "md5sum: read error"],
 	["hash garbage", "can't be read"],
