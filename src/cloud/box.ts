@@ -348,12 +348,14 @@ export class Box extends DurableObject<Env> {
 			const latest = () => kv.get<number>("started-at") === start.startedAt && (this.remote()?.label ?? start.label) === start.label;
 			const now = this.remote();
 			if (now?.label === start.label && now.id === id) continue;
-			const agent = latest() && !this.usedSince(start) ? this.agent() : undefined;
-			// Only legacy records lack a credential stamp. On RPC failure prefer a normal stop with a save.
+			// A pinned run can touch a machine that never connected. Only legacy starts need that hint.
 			const stamp = start.stamp;
-			const connected = agent !== undefined && (await settled(() => stamp === undefined ? agent.cloudBusy() : agent.cloudStartConnected(stamp), true, stopTiming.busyMs));
-			// A touch can land while the agent answers. Recheck without yielding before destroy.
-			if (!latest() || (!connected && !this.usedSince(start))) {
+			const touched = () => stamp === undefined && this.usedSince(start);
+			const agent = latest() && !touched() ? this.agent() : undefined;
+			// On RPC failure prefer a normal stop with a save.
+			const connected = agent !== undefined && (await settled(() => (stamp === undefined ? agent.cloudBusy() : agent.cloudStartConnected(stamp)), true, stopTiming.busyMs));
+			// A legacy touch can land while the agent answers. Recheck without yielding before destroy.
+			if (!latest() || (!connected && !touched())) {
 				await api.destroy(id);
 				continue;
 			}
