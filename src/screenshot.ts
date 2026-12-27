@@ -12,6 +12,8 @@ import { RUNNER_BROWSER_DIR } from "./runner/protocol.ts";
  */
 
 export const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
+/** JPEG quality for screenshots sent to the model: much smaller than lossless PNG while keeping UI text crisp. */
+export const SCREENSHOT_JPEG_QUALITY = 85;
 /** A whole page (`full_page`) comes as parts this tall at most, top to bottom: a model reads a tall strip badly. */
 export const FULL_PAGE_PART = 1600;
 /** The most of them: a page longer than this many is cut there, and the result says so. */
@@ -78,18 +80,21 @@ const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 /**
  * Runs on the machine (`node -e`, as Node is on both): start the browser with a DevTools port, set the viewport through
  * DevTools (the window size flag can't go narrower than 500px, so phone widths would lay out wrong), load the page,
- * let it settle, and write a PNG. Node's own WebSocket, so nothing to install. Arguments: browser, url, width,
- * height, folder, optionally the title the page must have by then ("" for none), and optionally "full" for the whole
- * page: it is scrolled through first (what loads or appears on scroll does), then written as shot-1.png, shot-2.png…,
- * each FULL_PAGE_PART tall at most, FULL_PAGE_PARTS at most, with parts.json beside them saying how many
- * (FullPage: `parts`, the page's `height` in CSS px, whether it was `cut`, and whether only a `pane` of it scrolls). The title (a page that says so whether what it shows
- * loaded: it fails with PAGE_NOT_AS_EXPECTED when the page has another, with that title as the reason). `--no-sandbox`: Chromium's own sandbox needs user namespaces, which containers usually lack; the
- * machine is the sandbox.
+ * let it settle, and write the screenshot. Node's own WebSocket, so nothing to install. Arguments: browser, url, width,
+ * height, folder, optionally the title the page must have by then ("" for none), optionally "full" for the whole
+ * page (scrolled through first, then written as shot-1.<ext>, shot-2.<ext>…, each FULL_PAGE_PART tall at most,
+ * FULL_PAGE_PARTS at most, with parts.json beside them saying how many: FullPage), and optionally the capture format
+ * ("jpeg" for the model, "both" to also keep lossless .png for save_to, or "png"/omitted for PNG only, as view_image
+ * uses for SVG). The title (a page that says so whether what it shows loaded: it fails with PAGE_NOT_AS_EXPECTED when
+ * the page has another, with that title as the reason). `--no-sandbox`: Chromium's own sandbox needs user namespaces,
+ * which containers usually lack; the machine is the sandbox.
  */
 export const SHOT_SCRIPT = `
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-const [browser, url, width, height, dir, expected, full] = process.argv.slice(1);
+const [browser, url, width, height, dir, expected, full, mode] = process.argv.slice(1);
+const wantJpeg = mode === "jpeg" || mode === "both";
+const wantPng = mode !== "jpeg";
 // On a Mac, a browser that can't run at all means screenshots aren't set up there.
 const unusable = process.platform === "darwin" ? ${NOT_SET_UP_ON_MAC} : 5;
 const fail = (message, code = 5) => { console.error(message); chrome?.kill("SIGKILL"); process.exit(code); };
@@ -187,15 +192,27 @@ if (full === "full") {
 	const parts = Math.max(1, Math.ceil(total / part));
 	for (let i = 0; i < parts; i++) {
 		const clip = { x: 0, y: i * part, width: first.width, height: Math.min(part, total - i * part), scale };
-		const { data } = await send("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: true }, sessionId);
-		writeFileSync(dir + "/shot-" + (i + 1) + ".png", Buffer.from(data, "base64"));
+		if (wantJpeg) {
+			const { data } = await send("Page.captureScreenshot", { format: "jpeg", quality: ${SCREENSHOT_JPEG_QUALITY}, clip, captureBeyondViewport: true }, sessionId);
+			writeFileSync(dir + "/shot-" + (i + 1) + ".jpg", Buffer.from(data, "base64"));
+		}
+		if (wantPng) {
+			const { data } = await send("Page.captureScreenshot", { format: "png", clip, captureBeyondViewport: true }, sessionId);
+			writeFileSync(dir + "/shot-" + (i + 1) + ".png", Buffer.from(data, "base64"));
+		}
 	}
 	// A page that doesn't scroll itself but has a pane that does (an app's shell): only what shows of the pane is here.
 	const pane = await send("Runtime.evaluate", { returnByValue: true, expression: "[...document.querySelectorAll('*')].some((el) => { if (el === document.documentElement || el === document.body) return false; const flow = getComputedStyle(el).overflowY; return (flow === 'auto' || flow === 'scroll') && el.scrollHeight > el.clientHeight + 100 && el.clientHeight > innerHeight / 2; })" }, sessionId, true);
 	writeFileSync(dir + "/parts.json", JSON.stringify({ parts, height: whole, cut: whole > most, pane: whole <= first.screen + 1 && pane?.result?.value === true }));
 } else {
-	const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);
-	writeFileSync(dir + "/shot.png", Buffer.from(data, "base64"));
+	if (wantJpeg) {
+		const { data } = await send("Page.captureScreenshot", { format: "jpeg", quality: ${SCREENSHOT_JPEG_QUALITY} }, sessionId);
+		writeFileSync(dir + "/shot.jpg", Buffer.from(data, "base64"));
+	}
+	if (wantPng) {
+		const { data } = await send("Page.captureScreenshot", { format: "png" }, sessionId);
+		writeFileSync(dir + "/shot.png", Buffer.from(data, "base64"));
+	}
 }
 chrome.kill("SIGKILL");
 process.exit(0);
@@ -206,7 +223,7 @@ export function notSetUpOnMac(details: string): string {
 }
 
 /** The shell command: a throwaway profile and output folder, so a Chrome the user has open is never touched. */
-export function screenshotCommand(url: string, width: number, height: number, dir: string, fullPage = false): string {
+export function screenshotCommand(url: string, width: number, height: number, dir: string, fullPage = false, keepPng = false): string {
 	return [
 		`if [ "$(uname -s)" = Darwin ]; then`,
 		`	browser=${RUNNER_BROWSER}`,
@@ -215,7 +232,7 @@ export function screenshotCommand(url: string, width: number, height: number, di
 		`	browser=$(${BROWSERS.map((b) => `command -v ${b}`).join(" || ")}) || { echo "no Chromium or Chrome on this machine" >&2; exit 3; }`,
 		`fi`,
 		`mkdir -p ${quote(dir)}`,
-		`node --input-type=module -e ${quote(SHOT_SCRIPT)} "$browser" ${quote(url)} ${width} ${height} ${quote(dir)}${fullPage ? " '' full" : ""}`,
+		`node --input-type=module -e ${quote(SHOT_SCRIPT)} "$browser" ${quote(url)} ${width} ${height} ${quote(dir)} '' ${fullPage ? "full" : "''"} ${keepPng ? "both" : "jpeg"}`,
 	].join("\n");
 }
 
@@ -317,7 +334,7 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 			const dir = `/tmp/pi-term-screenshot-${crypto.randomUUID()}`;
 			let errors = "";
 			try {
-				const ran = await api.env.exec(screenshotCommand(url, width, height, dir, full), { timeout: full ? FULL_PAGE_SECONDS + 10 : 60, onOutput: (text) => (errors = (errors + text).slice(-2000)) }, context);
+				const ran = await api.env.exec(screenshotCommand(url, width, height, dir, full, saveTo !== undefined), { timeout: full ? FULL_PAGE_SECONDS + 10 : 60, onOutput: (text) => (errors = (errors + text).slice(-2000)) }, context);
 				if (!ran.ok) return out(`Could not take the screenshot: ${ran.error.message}`, true);
 				if (ran.value.exitCode === NOT_SET_UP_ON_MAC) return out(notSetUpOnMac(errors.trim()), true);
 				const said = `Could not take the screenshot (exit ${ran.value.exitCode}): ${errors.trim() || "no output"}`;
@@ -335,7 +352,8 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 					page = manifest.ok ? fullPageOf(manifest.value) : undefined;
 					if (page === undefined) return out(`Could not take the screenshot: the page's parts were not written (${errors.trim() || "no output"})`, true);
 				}
-				const files = page === undefined ? [`${dir}/shot.png`] : Array.from({ length: page.parts }, (_, i) => `${dir}/shot-${i + 1}.png`);
+				const files = page === undefined ? [`${dir}/shot.jpg`] : Array.from({ length: page.parts }, (_, i) => `${dir}/shot-${i + 1}.jpg`);
+				const pngFiles = page === undefined ? [`${dir}/shot.png`] : Array.from({ length: page.parts }, (_, i) => `${dir}/shot-${i + 1}.png`);
 				const targets = saveTo === undefined ? [] : savedPaths(saveTo, page?.parts);
 				// Kept through the machine's file access (which follows a link to what it names and checks that, as for any
 				// file the agent writes), a part at a time, so what the result says was kept is what was.
@@ -359,19 +377,15 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 				let bytes = 0;
 				let left = 0;
 				for (const [i, file] of files.entries()) {
-					// Past what can be shown, a part is read only to be kept.
-					if (left > 0 && (saveTo === undefined || notKept !== undefined)) {
-						left++;
-						continue;
-					}
-					const read = await api.env.readBinaryFile(file, context);
-					if (!read.ok) return out(`Could not read the screenshot: ${read.error.message}${keptText()}`, true);
+					// When save_to is used, keep the lossless .png file even if later parts exceed the model's byte cap.
 					if (saveTo !== undefined && notKept === undefined) {
-						const target = targets[i];
+						const target = targets[i]!;
 						const there = await api.env.fileInfo(target, context);
 						if (there.ok && there.value.kind !== "file") notKept = `${target} is not a file (a folder is there)`;
 						else {
-							const wrote = await api.env.writeFile(target, read.value, context);
+							const png = await api.env.readBinaryFile(pngFiles[i]!, context);
+							if (!png.ok) return out(`Could not read the screenshot: ${png.error.message}${keptText()}`, true);
+							const wrote = await api.env.writeFile(target, png.value, context);
 							if (!wrote.ok) notKept = `${target}: ${wrote.error.message}`;
 							else {
 								kept.push(target);
@@ -379,12 +393,18 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 							}
 						}
 					}
-					if (left > 0 || bytes + read.value.byteLength > MAX_SCREENSHOT_BYTES) {
+					if (left > 0) {
+						left++;
+						continue;
+					}
+					const read = await api.env.readBinaryFile(file, context);
+					if (!read.ok) return out(`Could not read the screenshot: ${read.error.message}${keptText()}`, true);
+					if (bytes + read.value.byteLength > MAX_SCREENSHOT_BYTES) {
 						left++;
 						continue;
 					}
 					bytes += read.value.byteLength;
-					images.push({ type: "image" as const, data: base64(read.value), mimeType: "image/png" });
+					images.push({ type: "image" as const, data: base64(read.value), mimeType: "image/jpeg" });
 				}
 				if (images.length === 0) return out(`${page === undefined ? `The screenshot is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB; try a smaller viewport.` : `The page's first part alone is over ${MAX_SCREENSHOT_BYTES / 1024 / 1024} MB; try a smaller width.`}${keptText()}`, true);
 				const head =
