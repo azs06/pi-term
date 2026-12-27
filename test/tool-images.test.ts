@@ -315,6 +315,36 @@ describe("pt_tool_images end-to-end in AgentDO", () => {
 		expect(await blobs()).toBe(0);
 	});
 
+	it("keeps one budget's worth for the last failed run alone, however many fail or however much one took", { timeout: 60_000 }, async () => {
+		const stub = agent("tool-images-failing");
+		let shot = 0;
+		shotFactory = () => fakeBase64(`fail-${++shot}`, 1_000_000);
+		const blobs = () => inside(stub, (_instance, state) => state.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${TOOL_IMAGES_TABLE} WHERE conversation_id = 1`).one().n);
+		const see = (reply: ReturnType<typeof fauxAssistantMessage>) => (ctx: { messages: Message[] }) => (prompts.push(JSON.parse(JSON.stringify(ctx))), reply);
+		const counts: number[] = [];
+		for (const shots of [2, 2, 9]) {
+			faux.setResponses([
+				fauxAssistantMessage([fauxToolCall("browser", { action: "open", url: "https://example.com/" })], { stopReason: "toolUse" }),
+				...Array.from({ length: shots }, () => fauxAssistantMessage([fauxToolCall("browser", { action: "screenshot" })], { stopReason: "toolUse" })),
+				see(fauxAssistantMessage([], { stopReason: "error", errorMessage: "invalid_request_error: no" })),
+				see(fauxAssistantMessage("Seen.")),
+			]);
+			await ask(stub, 1, `Look, ${shots} times`);
+			await inside(stub, (instance) => instance.pruneToolImages(instance.root.id));
+			counts.push(await blobs());
+		}
+		// The last run's alone each time, and just what its failed request had, which the retry is sent again.
+		const failedWith = imagesIn(prompts.at(-1)!.messages).map((image) => image.data);
+		expect(counts).toEqual([2, 2, failedWith.length]);
+		expect(failedWith.length).toBeGreaterThan(2);
+		expect(failedWith.length).toBeLessThan(9);
+		await inside(stub, async (instance) => {
+			await instance.clients.onRetry(instance.root);
+			await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+		});
+		expect(imagesIn(prompts.at(-1)!.messages).map((image) => image.data)).toEqual(failedWith);
+	});
+
 	it("handles 50 large screenshots in one run with tiny transcript rows, bounded request images, and idle pruning", { timeout: 60_000 }, async () => {
 		const stub = agent("tool-images-50-shots");
 		let shotNum = 0;

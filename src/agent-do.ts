@@ -102,7 +102,7 @@ import { CLAUDE_SESSION_ID, claudeCodeExtension, type MachineAccess } from "./cl
 import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, providerImageModel, workersAiMakers } from "./images/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
-import { KEPT_FOR_RETRY, memoryExtension, trimMainContext } from "./memory/extension.ts";
+import { memoryExtension, trimMainContext } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
 import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, RECOVERED_NOTES, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, SKILLS_DIR, type SkillsSyncFrame, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
@@ -3995,45 +3995,47 @@ export class AgentDO extends DurableObject<Env> {
 		if (failure === undefined || NOT_RETRIED.has(failure.reason)) throw new Error("There is no failed reply to retry.");
 		// Main's request is its memory view and the run from its first entry on: without one, a retry would send the whole chat.
 		if (id === ROOT_CONVERSATION_ID && failure.first === undefined) throw new Error("This reply can't be retried. Send a message to continue.");
-		// Trimmed (`trimMainContext`) past where the run started: nothing there to go on from. A compaction's summary is fine.
-		const head = id === ROOT_CONVERSATION_ID ? await conversation.commit((tx) => tx.latestHeadMarker(id), context) : undefined;
-		if (head !== undefined && head.kind !== "pi.compaction" && head.head > failure.first!) throw new Error("This reply can't be picked up again. Send a message to continue.");
 		const asked: string[] = [];
 		for (const input of failure.inputs) {
 			const requestId = (await (await this.harness.submission(input, context))?.status(context))?.requestId;
 			if (!isUsersRequest(requestId)) throw new Error("Only a reply to your own message can be retried. Send a message to continue.");
 			if (requestId !== undefined) asked.push(requestId);
 		}
-		// Another run may have come and gone meanwhile, with a failure of its own that these checks didn't see.
-		const now = await this.harness.snapshot(LiveDoc, id, context);
-		if (now?.run !== undefined || now?.runFailure?.taskId !== failure.taskId) throw new Error("This chat has moved on. Send a message to continue.");
 		const kv = this.ctx.storage.kv;
 		const key = untrustedRunKey(id as unknown as number);
 		const mark = kv.get<UntrustedRun>(key);
 		const untrusted = mark?.inputs !== undefined && (sameRun(mark, failure.inputs.map(String)) || (mark.retry !== undefined && asked.includes(mark.retry)));
 		// Marked by its requestId before it can start, then by its input like the run it goes on from (its hosts too).
 		const requestId = crypto.randomUUID();
-		if (untrusted) {
-			kv.put(scoutToldInputKey(requestId), id as unknown as number);
-			kv.put(key, { ...mark, retry: requestId } satisfies UntrustedRun);
-		}
 		// Asked from Telegram: the answer still goes back there.
 		const telegram = asked.map((from) => `${TELEGRAM_REPLY_PREFIX}${from}`).filter((from) => kv.get(from) !== undefined);
-		if (telegram.length > 0) kv.put(`${TELEGRAM_REPLY_PREFIX}${requestId}`, Date.now());
 		try {
-			const submission = await conversation.submit({ type: "continue", requestId }, context);
-			if (untrusted) kv.put(key, { ...mark, inputs: [...new Set([...(mark.inputs ?? []), String(submission.id)])] } satisfies UntrustedRun);
+			// Checked and submitted in one commit: a trim, a reset or another run may have come since the checks above.
+			const submissionId = await conversation.commit(async (tx) => {
+				const now = await tx.doc(LiveDoc, id);
+				if (now.run !== undefined || now.runFailure?.taskId !== failure.taskId) throw new Error("This chat has moved on. Send a message to continue.");
+				// Trimmed (`trimMainContext`) past where the run started: nothing there to go on from. A compaction's summary is fine.
+				const head = id === ROOT_CONVERSATION_ID ? await tx.latestHeadMarker(id) : undefined;
+				if (head !== undefined && head.kind !== "pi.compaction" && head.head > failure.first!) throw new Error("This reply can't be picked up again. Send a message to continue.");
+				if (untrusted) {
+					kv.put(scoutToldInputKey(requestId), id as unknown as number);
+					kv.put(key, { ...mark, retry: requestId } satisfies UntrustedRun);
+				}
+				if (telegram.length > 0) kv.put(`${TELEGRAM_REPLY_PREFIX}${requestId}`, Date.now());
+				return await conversation.admit(tx, { type: "continue", requestId });
+			}, context);
+			if (untrusted) kv.put(key, { ...mark, inputs: [...new Set([...(mark.inputs ?? []), String(submissionId)])] } satisfies UntrustedRun);
 			for (const from of telegram) kv.delete(from);
 			// What the user's message asked for beside its words goes with it, before its first tool call: the sandbox's size,
 			// and the chats it tagged this agent from.
 			const refs = [...new Set(this.mentionInputs(failure.inputs))];
-			if (refs.length > 0) kv.put(`${MENTION_INPUT_PREFIX}${String(submission.id)}`, { ref: refs[0]!, ...(refs.length > 1 && { more: refs.slice(1) }), at: Date.now() } satisfies MentionInput);
+			if (refs.length > 0) kv.put(`${MENTION_INPUT_PREFIX}${String(submissionId)}`, { ref: refs[0]!, ...(refs.length > 1 && { more: refs.slice(1) }), at: Date.now() } satisfies MentionInput);
 			const size = failure.inputs.map((input) => kv.get<SandboxTag>(SANDBOX_TAG_PREFIX + String(input))).findLast((tag) => tag !== undefined);
 			if (size !== undefined) {
-				kv.put(SANDBOX_TAG_PREFIX + String(submission.id), size);
+				kv.put(SANDBOX_TAG_PREFIX + String(submissionId), size);
 				// A message left queued, which runs with it, may have a size of its own: the newer one, so it stands.
-				const joined = ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).filter((input) => input !== submission.id);
-				if (joined.some((input) => kv.get(SANDBOX_TAG_PREFIX + String(input)) !== undefined)) kv.delete(SANDBOX_TAG_PREFIX + String(submission.id));
+				const joined = ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).filter((input) => input !== submissionId);
+				if (joined.some((input) => kv.get(SANDBOX_TAG_PREFIX + String(input)) !== undefined)) kv.delete(SANDBOX_TAG_PREFIX + String(submissionId));
 			}
 		} catch (error) {
 			if (untrusted && kv.get<UntrustedRun>(key)?.retry === requestId) kv.put(key, mark);
@@ -11979,12 +11981,7 @@ export class AgentDO extends DurableObject<Env> {
 		const conversation = await this.harness.conversation(conversationId, context);
 		if (conversation === undefined) return 0;
 		const chat = this.conversations.row(numId);
-		const mode = numId === ROOT_CONVERSATION_ID || chat === undefined || chat.kind === "agent" ? "all" : "active";
-		if (numId === ROOT_CONVERSATION_ID || chat?.kind === "agent") {
-			// A failed run the user can retry goes on with what it saw; the next run's end prunes them.
-			const live = await this.harness.snapshot(LiveDoc, conversationId, context);
-			if (live?.run === undefined && live?.runFailure !== undefined && KEPT_FOR_RETRY.has(live.runFailure.reason)) return 0;
-		}
+		const mode = numId === ROOT_CONVERSATION_ID || chat?.kind === "agent" ? "retry" : chat === undefined ? "all" : "active";
 		return await pruneConversationToolImages(conversation, this.toolImages, mode, context);
 	}
 

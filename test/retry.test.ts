@@ -209,6 +209,27 @@ describe("retry", () => {
 		expect(await kinds(stub)).toEqual(["user", "error", "user", "error"]);
 	});
 
+	it("is refused, not started on nothing, when the chat is trimmed while it is being checked", async () => {
+		const stub = stubOf("retry-trimmed");
+		faux.setResponses([failed(), fauxAssistantMessage("Never.")]);
+		await say(stub);
+		const refused = await inside(stub, async (instance) => {
+			const real = instance.harness.submission.bind(instance.harness);
+			instance.harness.submission = async (...args: unknown[]) => {
+				await instance.root.commit((tx: any) => tx.appendEntry(instance.root.id, { kind: "pt.memory-head", head: "self" }), BACKGROUND_CONTEXT);
+				return real(...args);
+			};
+			try {
+				return await instance.clients.onRetry(instance.root).then(() => undefined, (error: Error) => error.message);
+			} finally {
+				instance.harness.submission = real;
+			}
+		});
+		await idle(stub);
+		expect(refused).toBe("This reply can't be picked up again. Send a message to continue.");
+		expect(await kinds(stub)).toEqual(["user", "error"]);
+	});
+
 	it("answers every chat whose tag the failed run had taken", async () => {
 		const stub = stubOf("retry-two-tags");
 		const refs = await inside(stub, async (instance) => {
