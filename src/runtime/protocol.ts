@@ -1,11 +1,25 @@
-import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type { AssistantMessage, SimpleStreamOptions } from "@earendil-works/pi-ai";
+
+export type Round = { first: number; turn: number; head: number; cutoff: number };
+
+/** Only complete, unambiguous tool batches may cross the execution boundary. */
+export function toolBatch(message: AssistantMessage) {
+	if (message.stopReason !== "toolUse") return undefined;
+	const calls = message.content.filter((block) => block.type === "toolCall");
+	const ids = new Set<string>();
+	for (const call of calls) {
+		if (!call.id || !call.name || ids.has(call.id)) return undefined;
+		ids.add(call.id);
+	}
+	return calls.length ? calls : undefined;
+}
 
 export type Attempt = { id: string; expires: number };
 export const LEASE_MS = 10 * 60_000;
 export const ATTEMPT_HEADER = "x-pi-attempt";
 export const EXPIRES_HEADER = "x-pi-expires";
 export const MODEL = "claude-sonnet-5-6";
-export const PATH = "/v2/main/sonnet";
+export const PATH = "/v3/main/sonnet";
 export const SUMMARY_PATH = PATH + "/summary";
 export const SUMMARY_CHARS = 64 * 1024;
 export const MEDIA = "application/x-ndjson";

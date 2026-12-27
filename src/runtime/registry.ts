@@ -1,12 +1,12 @@
 import type { AssistantMessage, Message, Models } from "@earendil-works/pi-ai";
 import {
-	CompactionTask, GenerationTask, ROOT_CONVERSATION_ID, type AnyTask, type EntryId,
+	CompactionTask, GenerationTask, LiveDoc, ROOT_CONVERSATION_ID, type AnyTask, type EntryId,
 	type ModelRef, type PhaseHandler, type RegistryReader, type Storage,
 } from "@earendil-works/pi-durable";
 import { summarizedMessages } from "../../node_modules/@earendil-works/pi-durable/dist/harness/compaction.js";
 import { remoteGeneration, type AgentRuntime } from "./client.ts";
 import { persistAttempt } from "./leases.ts";
-import { MODEL } from "./protocol.ts";
+import { MODEL, type Round } from "./protocol.ts";
 import { mainTranscript, summarySource } from "./transcript.ts";
 
 type Phase = PhaseHandler<unknown, { model?: ModelRef; firstKept?: EntryId; tail?: EntryId; cutoff?: EntryId; attempt?: number }, unknown, unknown, object>;
@@ -22,10 +22,18 @@ export function runtimeRegistry(registry: RegistryReader, storage: Storage, dura
 			const model = checkpoint.model ?? (await runtime.agent(context)).model;
 			if (model?.provider !== "anthropic" || model.modelId !== MODEL) return run(task, runtime, context);
 			let selected: Message[] | undefined;
+			let round: Round | undefined;
 			const original = runtime.context.bind(runtime);
 			const read: typeof runtime.context = async (id, ctx, options) => {
 				if (id !== ROOT_CONVERSATION_ID) return original(id, ctx, options);
 				const view = await mainTranscript(storage, ctx, options?.at, phase === "summarize");
+				if (phase === "request") {
+					const live = (await runtime.snapshot(LiveDoc, id, ctx))?.run;
+					if (!live || live.taskId !== runtime.taskId || !options?.at) throw new Error("Stale runtime task");
+					if (live.first !== undefined) {
+						round = { first: Number(live.first), turn: live.turns, head: Number(view.head?.id ?? 0), cutoff: Number(options.at) };
+					}
+				}
 				if (phase !== "summarize") return view;
 				const cut = view.entries.findIndex((entry) => entry.id === checkpoint.firstKept);
 				if (cut < 0) throw new Error("Missing runtime compaction boundary");
@@ -40,7 +48,7 @@ export function runtimeRegistry(registry: RegistryReader, storage: Storage, dura
 				const cutoff = phase === "summarize" ? checkpoint.tail : checkpoint.cutoff;
 				if ((phase !== "request" && phase !== "summarize") || cutoff === undefined || !checkpoint.attempt) throw new Error("Missing runtime cutoff");
 				const persist = persistAttempt(durable, { task: Number(runtime.taskId), phase, attempt: checkpoint.attempt, cutoff: Number(cutoff) });
-				return remoteGeneration({ ...server, persist }, target, request, options, messages ? "summary" : "reply",
+				return remoteGeneration({ ...server, persist, round }, target, request, options, messages ? "summary" : "reply",
 					messages && ((template) => summarySource(template, messages)));
 			};
 			const models = new Proxy(runtime.models, {

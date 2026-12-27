@@ -5,20 +5,23 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Message, Provider, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import { RuntimeRounds } from "./runtime-rounds.ts";
 import { claudeProvider } from "../src/claude-models.ts";
 import { readBlocks } from "../src/runtime/blocks.ts";
-import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, type Attempt, frame, frames, generationOptions, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../src/runtime/protocol.ts";
+import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, type Attempt, type Round, frame, frames, generationOptions, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../src/runtime/protocol.ts";
 
 async function readRequest(req: IncomingMessage) {
 	let count = 0;
+	let round: Round | undefined;
 	let options: SimpleStreamOptions | undefined;
 	const messages: Message[] = [];
 	const input = frames(req, MAX_REQUEST);
 	for await (const line of input) {
 		if (!line || typeof line !== "object") throw new Error("Invalid frame");
 		if (!options) {
-			const header = line as { count: number; options: SimpleStreamOptions };
+			const header = line as { count: number; round?: Round; options: SimpleStreamOptions };
 			count = header.count;
+			round = header.round;
 			if (!Number.isInteger(count) || count < 1 || count > MAX_MESSAGES || !header.options) throw new Error("Invalid header");
 			options = generationOptions(header.options);
 		} else {
@@ -28,7 +31,7 @@ async function readRequest(req: IncomingMessage) {
 		}
 	}
 	if (!options || count !== messages.length) throw new Error("Incomplete request");
-	return { messages, options };
+	return { messages, options, round };
 }
 
 /** Reassemble one exact user message, including surrogate pairs split between chunks. */
@@ -57,36 +60,44 @@ export function runtimeServer(token: string, apiKey: string, provider: Provider 
 	if (!model) throw new Error("Missing runtime model");
 	// Process-local replay protection. Retain only opaque IDs until expiry, never prompts or replies.
 	const seen = new Map<string, number>();
+	const rounds = new RuntimeRounds();
 	let active = 0;
 	async function run(req: IncomingMessage, res: ServerResponse, attempt: Attempt) {
 		const cancel = new AbortController();
 		res.once("close", () => cancel.abort());
 		const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(Math.max(0, attempt.expires - Date.now()))]);
 		const summary = req.url === SUMMARY_PATH;
-		const { messages, options } = await (summary ? readSummary(req) : readRequest(req));
+		const input = await (summary ? readSummary(req) : readRequest(req));
+		const { messages, options } = input;
 		signal.throwIfAborted();
 		if (Date.now() >= attempt.expires) throw new Error("Runtime attempt expired during upload");
-		res.writeHead(200, { "Content-Type": MEDIA, "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
-		res.flushHeaders();
-		const stream = provider.streamSimple(model!, normalizeContext({ messages }), { ...options, signal, apiKey });
-		// Full snapshots are sampled, so the Worker never needs to parse partial JSON arguments or retain a delta log.
-		let next = 0;
-		let remaining = MAX_PROGRESS;
-		for await (const event of stream) {
-			signal.throwIfAborted();
-			if (summary || !remaining || !("partial" in event) || !event.partial.content.length || Date.now() < next) continue;
-			next = Date.now() + 250;
-			const bytes = frame({ attempt: attempt.id, type: "partial", message: event.partial });
-			if (bytes.length > remaining) {
-				remaining = 0;
-				continue;
+		async function generate() {
+			res.writeHead(200, { "Content-Type": MEDIA, "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
+			res.flushHeaders();
+			const stream = provider.streamSimple(model!, normalizeContext({ messages }), { ...options, signal, apiKey });
+			// Full snapshots are sampled, so the Worker never needs to parse partial JSON arguments or retain a delta log.
+			let next = 0;
+			let remaining = MAX_PROGRESS;
+			for await (const event of stream) {
+				signal.throwIfAborted();
+				if (summary || !remaining || !("partial" in event) || !event.partial.content.length || Date.now() < next) continue;
+				next = Date.now() + 250;
+				const bytes = frame({ attempt: attempt.id, type: "partial", message: event.partial });
+				if (bytes.length > remaining) {
+					remaining = 0;
+					continue;
+				}
+				remaining -= bytes.length;
+				if (!res.write(bytes)) await once(res, "drain", { signal });
 			}
-			remaining -= bytes.length;
-			if (!res.write(bytes)) await once(res, "drain", { signal });
+			const message = await stream.result();
+			signal.throwIfAborted();
+			return message;
 		}
-		const message = await stream.result();
-		signal.throwIfAborted();
-		res.end(frame({ attempt: attempt.id, type: "final", message }));
+		const decision = "round" in input
+			? await rounds.advance(input.round, options.sessionId, messages, signal, generate)
+			: { type: "final", message: await generate() };
+		res.end(frame({ attempt: attempt.id, ...decision }));
 	}
 	const server = createServer((req, res) => {
 		const auth = Buffer.from(req.headers.authorization ?? "");

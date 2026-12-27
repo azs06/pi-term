@@ -49,7 +49,7 @@ it.each(["stop", "replace"])("rejects a delayed tool result after lease %s and l
 					...fauxAssistantMessage([fauxToolCall("remind", {})], { stopReason: "toolUse" }),
 					api: model.api, provider: model.provider, model: model.id,
 				};
-				return new Response(frame({ attempt, type: "final", message }), { headers: { "content-type": MEDIA } });
+				return new Response(frame({ attempt, type: "tools", message }), { headers: { "content-type": MEDIA } });
 			}) as typeof fetch,
 		};
 		const request = { messages: [{ role: "user" as const, content: "hi", timestamp: 1 }] };
