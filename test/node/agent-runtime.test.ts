@@ -192,3 +192,37 @@ it("never summarizes an incomplete transcript", async () => {
 		close();
 	}
 });
+
+it("assembles large tool text and screenshots in order, preserving small surrounding blocks", async () => {
+	const { runtime, fake, model, close } = await fixture();
+	try {
+		const data = "A".repeat(MAX_FRAME + 4);
+		const text = "x".repeat(SUMMARY_CHARS - 1) + "🌱" + "\n".repeat(MAX_FRAME / 2);
+		const content = [{ type: "text" as const, text }, { type: "image" as const, mimeType: "image/png", data }, { type: "text" as const, text: "after" }];
+		const result = { role: "toolResult" as const, toolName: "screen", toolCallId: "call", content, isError: false, timestamp: 2 };
+		const user = { role: "user" as const, content, timestamp: 1 };
+		let received;
+		fake.setResponses([(context) => {
+			received = context.messages;
+			return fauxAssistantMessage("Done.");
+		}]);
+		expect((await remoteGeneration(runtime, model, { messages: [user, result] }, {}).result()).stopReason).toBe("stop");
+		expect(received).toEqual([user, result]);
+	} finally {
+		close();
+	}
+});
+
+it("rejects truncated, substituted and surplus block chunks before provider dispatch", async () => {
+	const { url, fake, close } = await fixture();
+	try {
+		const record = { blocks: { role: "user", content: [{ type: "image", data: 3, mimeType: "image/png" }] }, plain: false };
+		for (const tail of [[], ["aa"], [request.messages[0]], ["aaa", "more"]]) {
+			const body = [{ count: 1, options: {} }, record, ...tail].map((row) => JSON.stringify(row) + "\n").join("");
+			expect((await fetch(url, { method: "POST", headers: { Authorization: "Bearer " + token, "content-type": MEDIA }, body })).status).toBe(400);
+		}
+		expect(fake.state.callCount).toBe(0);
+	} finally {
+		close();
+	}
+});

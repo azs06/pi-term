@@ -6,13 +6,15 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Message, Provider, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { claudeProvider } from "../src/claude-models.ts";
+import { readBlocks } from "../src/runtime/blocks.ts";
 import { frame, frames, generationOptions, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../src/runtime/protocol.ts";
 
 async function readRequest(req: IncomingMessage) {
 	let count = 0;
 	let options: SimpleStreamOptions | undefined;
 	const messages: Message[] = [];
-	for await (const line of frames(req, MAX_REQUEST)) {
+	const input = frames(req, MAX_REQUEST);
+	for await (const line of input) {
 		if (!line || typeof line !== "object") throw new Error("Invalid frame");
 		if (!options) {
 			const header = line as { count: number; options: SimpleStreamOptions };
@@ -20,7 +22,7 @@ async function readRequest(req: IncomingMessage) {
 			if (!Number.isInteger(count) || count < 1 || count > MAX_MESSAGES || !header.options) throw new Error("Invalid header");
 			options = generationOptions(header.options);
 		} else {
-			const message = line as Message;
+			const message = "blocks" in line ? await readBlocks(line, input) : line as Message;
 			if (messages.length >= count || !["system", "user", "assistant", "toolResult"].includes(message.role)) throw new Error("Invalid message");
 			messages.push(message);
 		}
