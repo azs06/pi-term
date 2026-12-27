@@ -61,6 +61,8 @@ const DELTA_MARKER = ".pi-term-delta";
 const INVENTORY = ".pi-term-inventory";
 /** Where a finished session's checkout is moved before it is deleted (storage.ts), so one cut off half way is never taken for a checkout; never stored. */
 export const REMOVING = ".pi-term-removing";
+/** On a disk about to be snapshotted (snapshot.ts): which snapshot it is. Never stored: a machine restored from here didn't start from one. */
+export const SNAPSHOT_MARK = ".pi-term-snapshot";
 /** Inside a delta: the files deleted since the one before. */
 const DELETED = ".pi-term-deleted";
 
@@ -178,7 +180,7 @@ export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<File
 			`rm -f cloud/${TARBALL}; ${diskLine("cloud")};`,
 			`rm -f cloud/${TARBALL} && touch cloud/${MARKER}.new && files > cloud/${INVENTORY}.new &&`,
 			// Anchored: only ~/cloud/projects, not a clone's own cloud/projects folder (the inventory's `-path` is whole-path too).
-			`tar --exclude=cloud/${TARBALL} --anchored --exclude=cloud/${PROJECTS_FOLDER} --exclude='cloud/${REMOVING}.*' --no-anchored --exclude=cloud/${MARKER}.new --exclude='cloud/${DELTA_MARKER}*' --exclude='cloud/${INVENTORY}*' -czf cloud/${TARBALL} cloud;`,
+			`tar --exclude=cloud/${TARBALL} --anchored --exclude=cloud/${PROJECTS_FOLDER} --exclude='cloud/${REMOVING}.*' --exclude=cloud/${SNAPSHOT_MARK} --no-anchored --exclude=cloud/${MARKER}.new --exclude='cloud/${DELTA_MARKER}*' --exclude='cloud/${INVENTORY}*' -czf cloud/${TARBALL} cloud;`,
 			// Exit 1 is a file that changed while being read (the tarball itself grows in ~/cloud): the archive is whole.
 			`rc=$?; if [ "$rc" -le 1 ]; then exit 0; fi;`,
 			`free_kib="$(df -Pk cloud 2>/dev/null | awk 'NR==2 {print $4+0}')"; rm -f cloud/${TARBALL}; printf '\\n__PI_TAR_FREE__=%s\\n' "$free_kib"; exit "$rc"`,

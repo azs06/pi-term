@@ -408,7 +408,7 @@ describe("cloud storage routes, tool, busy guards, and forced save", () => {
 		const removal = seen.find((cmd) => cmd.includes("remove_checkout()"))!;
 		expect(removal.match(/^remove_checkout '.*'$/gm)).toEqual([`remove_checkout '${names[0]}'`]);
 		// What a delete cut off half way left is not packed.
-		expect(seen.find((cmd) => cmd.includes("-czf cloud/.pi-term-workspace.tgz"))).toContain("--anchored --exclude=cloud/projects --exclude='cloud/.pi-term-removing.*' --no-anchored");
+		expect(seen.find((cmd) => cmd.includes("-czf cloud/.pi-term-workspace.tgz"))).toContain("--anchored --exclude=cloud/projects --exclude='cloud/.pi-term-removing.*' --exclude=cloud/.pi-term-snapshot --no-anchored");
 		runner.socket.close();
 	});
 

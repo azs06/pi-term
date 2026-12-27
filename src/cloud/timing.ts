@@ -8,7 +8,8 @@
 /**
  * - `start`: one start of the machine. `container` (asking the Box for it, the old one's end included), `connect` (until
  *   the runner's hello: Cloudflare placing and booting the container), `workspace` (the hello handled, with fresh
- *   workspace credentials), `files` (the full copy of ~/cloud), `delta` (one each), `settle` (/tmp's repositories back,
+ *   workspace credentials), `snapshot` (~/cloud is there already) or
+ *   `files` (the full copy of ~/cloud), `delta` (one each), `settle` (/tmp's repositories back,
  *   and what is there recorded).
  * - `checkout`: a session's checkout on the machine. `queue` (until its script began: a save, a move or the workspace's
  *   sync went first), then `clone`, `fetch` and `branch`, those that ran.
@@ -16,7 +17,7 @@
  *   early start had them ready.
  */
 export type TimingKind = "start" | "checkout" | "wait";
-export type StageName = "container" | "connect" | "workspace" | "files" | "delta" | "settle" | "queue" | "clone" | "fetch" | "branch";
+export type StageName = "container" | "connect" | "workspace" | "snapshot" | "files" | "delta" | "settle" | "queue" | "clone" | "fetch" | "branch";
 
 export type StageTiming = {
 	readonly name: StageName;

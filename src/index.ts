@@ -24,6 +24,8 @@ export interface Env {
 	BOX?: DurableObjectNamespace<Box>;
 	/** "off" stops keeping the cloud machine's ~/cloud between starts (src/cloud/workspace.ts). */
 	CLOUD_WORKSPACE?: string;
+	/** "off": the cloud machine's disk is not kept as a Cloudflare snapshot (src/cloud/snapshot.ts), only ~/cloud's tarball. */
+	CLOUD_SNAPSHOTS?: string;
 	/** This Worker's public URL, where the cloud machine's runner connects. */
 	PUBLIC_URL?: string;
 	/** Git repos (Cloudflare Artifacts); holds the notes repo every machine syncs through. Absent in tests. */

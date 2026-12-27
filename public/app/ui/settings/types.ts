@@ -293,6 +293,8 @@ export type CloudStorageAnswer =
 			report: CloudStorageReport | null;
 			/** Coding sessions unused for two weeks that still have packages, by name as in `report.sessions`. */
 			idleSessions?: string[];
+			/** The last copy of the machine's whole disk, which its next start uses if it can. */
+			snapshot?: { at: number; size: number };
 			/** Merged, closed or deleted: the next stop or clean removes the checkout, but one `kept` for that reason. */
 			finishedSessions?: { name: string; kept?: string }[];
 			stale: boolean;
