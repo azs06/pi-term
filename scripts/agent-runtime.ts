@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Message, Provider, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { claudeProvider } from "../src/claude-models.ts";
-import { frame, frames, generationOptions, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH } from "../src/runtime/protocol.ts";
+import { frame, frames, generationOptions, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../src/runtime/protocol.ts";
 
 async function readRequest(req: IncomingMessage) {
 	let count = 0;
@@ -29,6 +29,25 @@ async function readRequest(req: IncomingMessage) {
 	return { messages, options };
 }
 
+/** Reassemble one exact user message, including surrogate pairs split between chunks. */
+async function readSummary(req: IncomingMessage) {
+	const input = frames(req, MAX_REQUEST);
+	const { value } = await input.next();
+	const header = value as { system: Message; options: SimpleStreamOptions; timestamp: number; chars: number };
+	if (header?.system?.role !== "system" || !header.options || !Number.isFinite(header.timestamp) ||
+		!Number.isInteger(header.chars) || header.chars <= 0 || header.chars > MAX_REQUEST) throw new Error("Invalid summary header");
+	let left = header.chars;
+	const parts: string[] = [];
+	for await (const part of input) {
+		if (typeof part !== "string" || !left || part.length !== Math.min(left, SUMMARY_CHARS)) throw new Error("Invalid summary chunk");
+		parts.push(part);
+		left -= part.length;
+	}
+	if (left) throw new Error("Incomplete summary");
+	const user: Message = { role: "user", timestamp: header.timestamp, content: [{ type: "text", text: parts.join("") }] };
+	return { messages: [header.system, user], options: generationOptions(header.options) };
+}
+
 export function runtimeServer(token: string, apiKey: string, provider: Provider = claudeProvider()) {
 	if (token.length < 32 || !apiKey) throw new Error("Set AGENT_RUNTIME_TOKEN (at least 32 characters) and ANTHROPIC_API_KEY");
 	const expected = Buffer.from("Bearer " + token);
@@ -39,7 +58,8 @@ export function runtimeServer(token: string, apiKey: string, provider: Provider 
 		const cancel = new AbortController();
 		res.once("close", () => cancel.abort());
 		const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(10 * 60_000)]);
-		const { messages, options } = await readRequest(req);
+		const summary = req.url === SUMMARY_PATH;
+		const { messages, options } = await (summary ? readSummary(req) : readRequest(req));
 		signal.throwIfAborted();
 		res.writeHead(200, { "Content-Type": MEDIA, "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
 		res.flushHeaders();
@@ -49,7 +69,7 @@ export function runtimeServer(token: string, apiKey: string, provider: Provider 
 		let remaining = MAX_PROGRESS;
 		for await (const event of stream) {
 			signal.throwIfAborted();
-			if (!remaining || !("partial" in event) || !event.partial.content.length || Date.now() < next) continue;
+			if (summary || !remaining || !("partial" in event) || !event.partial.content.length || Date.now() < next) continue;
 			next = Date.now() + 250;
 			const bytes = frame({ type: "partial", message: event.partial });
 			if (bytes.length > remaining) {
@@ -65,7 +85,7 @@ export function runtimeServer(token: string, apiKey: string, provider: Provider 
 	}
 	const server = createServer((req, res) => {
 		const auth = Buffer.from(req.headers.authorization ?? "");
-		if (req.method !== "POST" || req.url !== PATH || req.headers["content-type"] !== MEDIA ||
+		if (req.method !== "POST" || (req.url !== PATH && req.url !== SUMMARY_PATH) || req.headers["content-type"] !== MEDIA ||
 			auth.length !== expected.length || !timingSafeEqual(auth, expected)) {
 			res.writeHead(403, { Connection: "close" }).end();
 			return;

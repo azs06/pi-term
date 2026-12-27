@@ -2,6 +2,8 @@ import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 
 export const MODEL = "claude-sonnet-5-6";
 export const PATH = "/v1/main/sonnet";
+export const SUMMARY_PATH = PATH + "/summary";
+export const SUMMARY_CHARS = 64 * 1024;
 export const MEDIA = "application/x-ndjson";
 export const MAX_REQUEST = 32 * 1024 * 1024;
 export const MAX_FRAME = 4 * 1024 * 1024;

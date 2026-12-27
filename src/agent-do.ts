@@ -2311,6 +2311,12 @@ export class AgentDO extends DurableObject<Env> {
 				const at = mainChat.indexOf(connectors ?? webTools) + 1;
 				return [...mainChat.slice(0, at), ...plugins, ...mainChat.slice(at)];
 			};
+			// Only a known Main session opts in. The harness carries tools and prompts in system messages.
+			const offload = (mode: "reply" | "summary", [model, request, options]: Parameters<Models["streamSimple"]>) => {
+				if (!runtime || request.tools || request.systemPrompt || model.provider !== "anthropic" || model.id !== RUNTIME_MODEL ||
+					!options?.sessionId || this.relaySessions.get(options.sessionId) !== ROOT_CONVERSATION_ID) return undefined;
+				return remoteGeneration(runtime, model, request, options, mode);
+			};
 			// pi-durable's compaction calls the model itself (`completeSimple`, which nothing else of the harness calls), past
 			// the usage hook and the transcript: it is recorded here, so an agent's daily limit counts it too (§18.11).
 			// Advisor child conversations also have their output tokens capped per call (`advisorMaxTokens`) so any model
@@ -2319,18 +2325,15 @@ export class AgentDO extends DurableObject<Env> {
 				get: (target, key) => {
 					if (key === "completeSimple") {
 						return async (...args: Parameters<typeof target.completeSimple>) => {
-							const reply = await target.completeSimple(...args);
+							const reply = await (offload("summary", args)?.result() ?? target.completeSimple(...args));
 							await this.recordCompaction(reply, args[2]?.sessionId).catch((error: unknown) => console.warn(`usage: compaction not recorded: ${String(error)}`));
 							return reply;
 						};
 					}
 					if (key === "streamSimple") {
 						return (model: Parameters<typeof target.streamSimple>[0], ctx: Parameters<typeof target.streamSimple>[1], options?: Parameters<typeof target.streamSimple>[2]) => {
-							// Only a known Main session opts in. Other conversations stay on their registered providers.
-							if (runtime && !ctx.tools && !ctx.systemPrompt && model.provider === "anthropic" && model.id === RUNTIME_MODEL && options?.sessionId &&
-								this.relaySessions.get(options.sessionId) === ROOT_CONVERSATION_ID) {
-								return remoteGeneration(runtime, model, ctx, options);
-							}
+							const remote = offload("reply", [model, ctx, options]);
+							if (remote) return remote;
 							const capped = this.capAdvisorStream(model, options);
 							return target.streamSimple(capped.model, ctx, capped.options);
 						};
