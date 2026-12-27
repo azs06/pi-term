@@ -1,9 +1,11 @@
+import { runInDurableObject } from "cloudflare:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { frame, frames, MAX_REQUEST, MEDIA, MODEL } from "../src/runtime/protocol.ts";
+import { frame, frames, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_PATH } from "../src/runtime/protocol.ts";
 
 it("keeps Main's tools and empty-reply retry in the harness across remote generations", async () => {
 	const local = fauxProvider({ provider: "anthropic", models: [{ id: MODEL }] });
@@ -47,4 +49,98 @@ it("keeps Main's tools and empty-reply retry in the harness across remote genera
 	const history = await (await stub.fetch("https://agent/context")).text();
 	expect(history).toContain("Nothing pending.");
 	expect(history).not.toContain("Your last reply was empty");
+});
+
+it.each([false, true])("routes Main compaction through the runtime and lets pi-durable decide the outcome (failure %s)", async (fail) => {
+	const local = fauxProvider({ provider: "anthropic", models: [{ id: MODEL, contextWindow: 40_000, maxTokens: 8000 }] });
+	const requests: string[] = [];
+	const calls = [1, 2].map((n) => {
+		const message = fauxAssistantMessage([fauxText(`step ${n} ` + "x".repeat(48_000)), fauxToolCall("remind", { action: "list" })], { stopReason: "toolUse" });
+		message.usage = { ...message.usage, input: n * 15_000, totalTokens: n * 15_000 };
+		return message;
+	});
+	const summary = fauxAssistantMessage("Summary of step one.");
+	summary.usage = { ...summary.usage, input: 1234, totalTokens: 1234 };
+	let summaryInput: unknown[] = [];
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(local.provider);
+		return {
+			models, model: { provider: "anthropic", modelId: MODEL }, memory: { settleMs: 0 }, fallbacks: [],
+			runtime: {
+				origin: "https://runtime.invalid", token: "t".repeat(32),
+				fetch: async (url, init) => {
+					const path = new URL(String(url)).pathname;
+					requests.push(path);
+					const lines = [];
+					for await (const line of frames(init!.body as ReadableStream<Uint8Array>, MAX_REQUEST)) lines.push(line);
+					if (path === SUMMARY_PATH) {
+						summaryInput = lines;
+						if (fail) return new Response(null, { status: 503 });
+					}
+					const answer = path === SUMMARY_PATH ? summary : calls.shift() ?? fauxAssistantMessage("Done.");
+					const message = { ...answer, provider: "anthropic", model: MODEL, api: models.getModel("anthropic", MODEL)!.api };
+					return new Response(frame({ type: "final", message }), { headers: { "Content-Type": MEDIA } });
+				},
+			},
+		};
+	});
+	const stub = env.AGENT.get(env.AGENT.idFromName("runtime-summary-" + String(fail)));
+	const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => Promise<T> | T) => Promise<T>;
+	// This branch doesn't change when Main compacts. Enable the harness policy just for this test.
+	await stub.fetch("https://agent/conversations");
+	await inside(stub, async (agent) => {
+		await agent.root.configure({ compaction: { enabled: true } }, BACKGROUND_CONTEXT);
+	});
+	const sent = await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "Check my list" }) });
+	const { submissionId } = await sent.json<{ submissionId: string }>();
+	const outcome = await (await stub.fetch(`https://agent/wait?submission=${submissionId}`)).json();
+	expect(requests).toEqual(fail ? [PATH, PATH, SUMMARY_PATH] : [PATH, PATH, SUMMARY_PATH, PATH]);
+	expect(local.state.callCount).toBe(0);
+	expect(summaryInput[0]).toMatchObject({ options: { cacheRetention: "none", maxTokens: 8000, sessionId: expect.any(String) } });
+	expect(summaryInput.slice(1).join("")).toContain("step 1");
+	expect(summaryInput.slice(1).join("")).not.toContain("step 2");
+	const recorded = await inside(stub, (_, state) => state.storage.sql.exec("SELECT conversation_id FROM usage_calls WHERE input = 1234").toArray());
+	expect(recorded).toEqual(fail ? [] : [{ conversation_id: 1 }]);
+	if (fail) expect(outcome).toMatchObject({ status: "unanswered", detail: expect.stringContaining("Compaction failed") });
+	else expect(outcome).toMatchObject({ status: "done" });
+});
+
+it("keeps a thread's requests and compaction local even with the same Sonnet model as Main", async () => {
+	const local = fauxProvider({ provider: "anthropic", models: [{ id: MODEL, contextWindow: 40_000 }] });
+	const title = fauxProvider({ provider: "titler", models: [{ id: "small" }] });
+	title.setResponses([fauxAssistantMessage("Thread")]);
+	const prompts: string[] = [];
+	local.setResponses(["First.", "Second.", "Summary.", "Done."].map((answer) => (request) => {
+		prompts.push(JSON.stringify(request));
+		return fauxAssistantMessage(answer);
+	}));
+	const model = { provider: "anthropic", modelId: MODEL };
+	let remoteCalls = 0;
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(local.provider);
+		models.setProvider(title.provider);
+		return {
+			models, model, jobModel: { provider: "titler", modelId: "small" },
+			runtime: {
+				origin: "https://runtime.invalid", token: "t".repeat(32),
+				fetch: async () => {
+					remoteCalls++;
+					return new Response(null, { status: 403 });
+				},
+			},
+		};
+	});
+	const stub = env.AGENT.get(env.AGENT.idFromName("runtime-thread"));
+	const thread = await stub.fetch("https://agent/conversations", { method: "POST", body: JSON.stringify({ kind: "thread", model }) });
+	const { id } = await thread.json<{ id: number }>();
+	for (const text of ["Hello", "Again", "A long note. ".repeat(7_000)]) {
+		const sent = await stub.fetch(`https://agent/submit?conversation=${id}`, { method: "POST", body: JSON.stringify({ text }) });
+		const { submissionId } = await sent.json<{ submissionId: string }>();
+		expect(await (await stub.fetch(`https://agent/wait?submission=${submissionId}`)).json()).toMatchObject({ status: "done" });
+	}
+	expect(prompts[2]).toContain("context summarization assistant");
+	expect(prompts[3]).toContain("Summary.");
+	expect(remoteCalls).toBe(0);
 });

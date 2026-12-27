@@ -20,7 +20,7 @@ Worker and AgentDO                         Trusted Node process
 
 The Worker has one writer for run state. The runtime is stateless across requests and has no tool dispatcher. It can propose a tool call exactly as a model can. Only a terminal reply returns to the harness for classification. The same usage, empty-answer retry, approval and tool hooks still run. The server uses the same Claude adapter, including the settled memory cache breakpoint.
 
-The Worker selects the runtime by provider, model and a provider session known to belong to Main. Unknown sessions, relayed providers, advisor calls, threads, side tasks and `completeSimple` keep their current paths. A standalone system prompt or separate tool list bypasses the experiment. The current harness passes both in system messages. Payload callbacks cannot cross this boundary. Revisit routing before adding any Main `beforeProviderRequest` hook.
+The Worker selects the runtime by provider, model and a provider session known to belong to Main. The same rule covers a Main run’s blocking Sonnet compaction when enabled. Unknown sessions, relayed providers, advisor calls, threads, side tasks and OptChat’s separate memory summarizer keep their current paths. A standalone system prompt or separate tool list bypasses the experiment. The current harness passes both in system messages. Payload callbacks cannot cross this boundary. Revisit routing before adding any Main `beforeProviderRequest` hook.
 
 ## Memory assessment
 
@@ -47,6 +47,8 @@ For a trusted test environment, provision an independent high-entropy bearer sec
 ## Protocol and failure behavior
 
 - One HTTP POST per attempt, to `/v1/main/sonnet`. UTF-8 newline-delimited JSON carries a count and options, then one message per line. Both sides cap uploads at 32 MiB, 4 MiB per line, 4096 messages. Generation starts only after a complete upload.
+- The harness calls `completeSimple` separately for compaction. For an eligible session, POST to `/v1/main/sonnet/summary`. Send the system message, user timestamp, declared text length and options, then JSON strings of 65,536 UTF-16 code units except for the last. Node verifies the length and reconstructs one user text block before calling the provider. Only the final reply crosses back. The harness retains summary validation, retry and checkpoint policy. AgentDO records usage once.
+- The summary path avoids an extra transcript-sized JSON encoding in the Worker. The harness still constructs the summary input string there. This change does not enable compaction or change its thresholds. Upgrade the server before enabling this client. An older server will reject the summary path.
 - Up to four simultaneous calls per process. The client and server each have a ten-minute timeout. Disconnects cancel the model request on the server when propagated by the transport.
 - Partial snapshots are sampled at most four times a second. After 16 MiB of progress, the server reserves the final frame and stops sending progress. Slow clients apply backpressure to the HTTP writer. The model SDK may still queue events in the Node process.
 - A broken stream keeps partial text as an error. The adapter never reissues an ambiguous request or executes a partial tool call. pi-durable retains its own retry and restart rules. A restart may still incur another provider charge. There is no cross-process exactly-once guarantee.

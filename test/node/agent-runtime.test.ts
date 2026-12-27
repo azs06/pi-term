@@ -5,13 +5,13 @@ import type { Provider } from "@earendil-works/pi-ai";
 import { claudeProvider } from "../../src/claude-models.ts";
 import { runtimeServer } from "../../scripts/agent-runtime.ts";
 import { remoteGeneration } from "../../src/runtime/client.ts";
-import { frame, frames, MAX_FRAME, MEDIA, MODEL, PATH } from "../../src/runtime/protocol.ts";
+import { frame, frames, MAX_FRAME, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../../src/runtime/protocol.ts";
 
 const token = "runtime-test".repeat(4);
 const origin = "https://runtime.invalid";
 const request = { messages: [{ role: "user" as const, content: "How is it going? 🌱", timestamp: 1 }] };
 
-async function fixture(provider?: Provider) {
+async function fixture(provider?: Provider, path = PATH) {
 	const fake = fauxProvider({ provider: "anthropic", models: [{ id: MODEL }] });
 	const model = (provider ?? fake.provider).getModels().find((item) => item.id === MODEL)!;
 	const server = runtimeServer(token, "node-only", provider ?? fake.provider);
@@ -19,9 +19,9 @@ async function fixture(provider?: Provider) {
 	await once(server, "listening");
 	const address = server.address();
 	if (!address || typeof address === "string") throw new Error("No local port");
-	const url = "http://127.0.0.1:" + address.port + PATH;
+	const url = "http://127.0.0.1:" + address.port + path;
 	const runtime = { origin, token, fetch: (async (input, init) => {
-		expect(input).toBe(origin + PATH);
+		expect(input).toBe(origin + path);
 		expect(init?.redirect).toBe("manual");
 		return fetch(url, init);
 	}) as typeof fetch };
@@ -154,6 +154,40 @@ it("uses the Sonnet adapter and preserves Main's cache breakpoints and tool defi
 		expect(payloads).toHaveLength(2);
 		expect(payloads[1]).toEqual(payloads[0]);
 		expect(JSON.stringify(payloads[1]).match(/cache_control/g)).toHaveLength(4);
+	} finally {
+		close();
+	}
+});
+
+it("streams a summary prompt larger than one frame without changing the text or returning partials", async () => {
+	const { runtime, fake, model, close } = await fixture(undefined, SUMMARY_PATH);
+	try {
+		const text = "x".repeat(SUMMARY_CHARS - 1) + "🌱" + "\n".repeat(MAX_FRAME / 2);
+		const system = { role: "system" as const, content: "summarize", timestamp: 1 };
+		const user = { role: "user" as const, content: [{ type: "text" as const, text }], timestamp: 1 };
+		let received;
+		fake.setResponses([(context) => {
+			received = context.messages;
+			return fauxAssistantMessage("Summary.");
+		}]);
+		const stream = remoteGeneration(runtime, model, { messages: [system, user] }, { cacheRetention: "none" }, "summary");
+		const progress = [];
+		for await (const event of stream) progress.push(event);
+		expect(progress).toHaveLength(0);
+		expect((await stream.result()).stopReason).toBe("stop");
+		expect(received).toEqual([system, user]);
+	} finally {
+		close();
+	}
+});
+
+it("never summarizes an incomplete transcript", async () => {
+	const { url, fake, close } = await fixture(undefined, SUMMARY_PATH);
+	try {
+		const header = { system: { role: "system", content: "summarize", timestamp: 1 }, chars: 100, timestamp: 1, options: {} };
+		const response = await fetch(url, { method: "POST", headers: { Authorization: "Bearer " + token, "content-type": MEDIA }, body: frame(header) });
+		expect(response.status).toBe(400);
+		expect(fake.state.callCount).toBe(0);
 	} finally {
 		close();
 	}
