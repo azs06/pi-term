@@ -87,16 +87,19 @@ export function reactionsExtension(deps: { root: () => Conversation; memory: () 
 		async execute(args, api, context) {
 			if (!isRoot(api.conversationId)) return fail("Reactions are only available in the main chat.");
 			if (!REACTIONS.includes(args.emoji)) return fail(`Not one of the reactions: use one of ${REACTIONS.join(" ")}`);
-			const entries = (await deps.root().context(context)).entries;
 			let entry: number | undefined;
 			if (args.id !== undefined) {
 				// Memory's `user` lines include notes and reactions of the user's; only a message they sent shows one.
+				// Read directly from the transcript rather than `context()` so trimmed or large histories stay O(1).
 				const message = deps.memory().store.message(args.id);
-				const target = message && entries.find((e) => (e.id as unknown as number) === message.entry);
+				const target =
+					message === undefined
+						? undefined
+						: (await deps.root().entries({ minEntryId: message.entry as unknown as EntryId, maxEntryId: message.entry as unknown as EntryId }, 1, undefined, context)).items[0];
 				if (message?.kind !== "user" || target?.kind !== "pi.user") return fail(`Message ${args.id} is not a message the user sent.`);
 				entry = message.entry;
 			} else {
-				entry = entries.findLast((e) => e.kind === "pi.user")?.id as unknown as number | undefined;
+				entry = await latestUserEntry(deps.root(), context);
 			}
 			if (entry === undefined) return fail("There is no message of the user's to react to.");
 			const details: AgentReaction = { entry, emoji: args.emoji, on: args.remove !== true };

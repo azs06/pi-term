@@ -328,8 +328,15 @@ function focusOf(socket: WebSocket): ConversationId {
 function send(socket: WebSocket, message: ServerToClient): void {
 	try {
 		socket.send(JSON.stringify(message));
-	} catch {
-		// The socket closed; its close event cleans up.
+	} catch (error) {
+		if (socket.readyState === WebSocket.OPEN) {
+			console.warn(`client send failed (${message.type}): ${error instanceof Error ? error.message : String(error)}`);
+			try {
+				socket.close(4011, "frame send failed");
+			} catch {
+				// Closed already.
+			}
+		}
 	}
 }
 
@@ -1328,10 +1335,10 @@ export class ClientHub {
 				const rest = events.slice(restart + 1);
 				if (rest.length > 0 && !stale() && this.streams.get(socket) === attached) send(socket, { type: "events", conversationId, events: lightEvents(rest) });
 			});
-			// A stream that gave up (a read failed while its events were made) sends nothing more, and the client would show
-			// a chat that stands still. Its socket closes instead: the app connects again and starts from a snapshot.
+			// A stream that stopped unexpectedly sends nothing more, and the client would show a chat that stands still.
+			// Its socket closes instead: the app connects again and starts from a snapshot.
 			void attached.closed.then((end) => {
-				if (end.kind !== "listener_error" || this.streams.get(socket) !== attached) return;
+				if (end.kind === "stopped" || end.kind === "aborted" || this.streams.get(socket) !== attached) return;
 				this.unwatch(socket);
 				try {
 					socket.close(4011, "event stream stopped");

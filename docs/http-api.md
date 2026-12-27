@@ -6,7 +6,7 @@ This guide summarizes the primary client API. Internal routes are also used by t
 |---|---|
 | `POST /submit` `{text, requestId?, steer?}` | Durably admit input. Returns `{submissionId, conversationId}`. Retrying with the same `requestId` returns the same submission. `?conversation=<id>` sends it to a thread (also on `/configure` and `/context`); none means the main chat. |
 | `GET /wait?submission=<id>` | Resolves when the submission settles. |
-| `GET /context` | The model context of the next request. |
+| `GET /context` | The model context of the next request. On the main chat, older turns are trimmed behind a silent head marker so this returns only the recent active context while the full history stays in the transcript and memory. |
 | `GET /inspect` | Unfinished tasks and submissions. |
 | `POST /configure` `{model?: {provider, modelId}, thinkingLevel?}` | Change the root conversation's model, e.g. `{"provider":"openai","modelId":"gpt-6.1-sol"}`. |
 | `GET /models`; `PATCH /models` `{models: {"<provider>/<modelId>": true \| false}}` | The models this deployment has, `{models: [{value, label, off?, …}]}`; turn some on or off for the pickers ([models](models.md#which-models-the-pickers-offer)). The ones not named stay as they are; at least one stays on. |

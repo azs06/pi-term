@@ -71,6 +71,8 @@ export type SnapshotEvent = {
 	/** Entry ID immediately preceding the observed window, if older entries exist. */
 	before?: EntryId;
 	run?: { inputs: readonly SubmissionId[] };
+	/** Why the latest run ended unanswered (carried on snapshots so reload/reconnect still shows it). */
+	runFailure?: NonNullable<LiveState["runFailure"]>;
 	/** Current generation attempt: its in-flight partial, retry backoff, or deferred poll. */
 	generation?: { attempt: number; message?: AssistantMessage; retry?: { at: number; error: string }; deferred?: { pollAt: number } };
 	tools: readonly ToolSlot[];
@@ -158,6 +160,7 @@ function snapshotOf(view: ConversationView): SnapshotEvent {
 		...(tail === undefined ? {} : { tail }),
 		...(view.before === undefined ? {} : { before: view.before }),
 		...(live.run === undefined ? {} : { run: { inputs: live.run.inputs } }),
+		...(live.runFailure === undefined ? {} : { runFailure: live.runFailure }),
 		...(live.generation === undefined ? {} : { generation: live.generation as SnapshotEvent["generation"] }),
 		tools: live.tools ?? [],
 		compactions: (live.compactions ?? []).map((status) => ({ ...status, reason: status.trigger })),
@@ -474,9 +477,13 @@ function translate(before: ConversationView, after: ConversationView, viewOps: r
 	for (const { taskId, trigger } of compactionsBefore) {
 		if (!compactions.some((status) => status.taskId === taskId)) events.push({ type: "compaction_end", taskId, reason: trigger });
 	}
-	// Failures the view keeps: a run's, a compaction's, and a tool call that ended without its result (after a fault).
+	// Failures the view keeps: a run's crash/interruption, a compaction's, and a tool call that ended without its result.
 	const failure = now.live.runFailure;
-	if (failure !== undefined && (failure.reason === "faulted" || failure.reason === "orphaned") && failure.taskId !== was.live.runFailure?.taskId) {
+	if (
+		failure !== undefined &&
+		(failure.reason === "faulted" || failure.reason === "orphaned" || failure.reason === "restart_limit" || failure.reason === "interrupted") &&
+		failure.taskId !== was.live.runFailure?.taskId
+	) {
 		events.push({ type: "task_failed", taskId: failure.taskId, kind: "pi.generation", message: failure.detail ?? failure.reason });
 	}
 	const compactionFailure = now.live.compactionFailure;

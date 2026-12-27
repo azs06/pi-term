@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import { applyImmutable } from "@earendil-works/chord/delta";
 import { expect, it, vi } from "vitest";
 // @ts-expect-error -- the app's reducer is plain JS
-import { emptyState, reduce } from "../../public/app/state.js";
+import { emptyState, reduce, resetConversation, transcript } from "../../public/app/state.js";
 import { type AgentEvent, type AgentEventStream, MAX_PENDING, watchEvents } from "../../src/conversations/events.ts";
 
 type Ops = Parameters<typeof applyImmutable>[1];
@@ -271,4 +271,63 @@ it("does not scan conversation.entries() on attach or overflow resnapshot, and p
 	const resnap = heard.batches.flat().find((e) => e.type === "snapshot");
 	expect(resnap).toMatchObject({ type: "snapshot", tail: 202, before: 200, entries: [{ id: 201 }, { id: 202 }] });
 	await stream.stop();
+});
+
+it("carries runFailure in snapshots, emits task_failed for restart_limit/interrupted, and renders a durable error row in the transcript", async () => {
+	const call = { type: "toolCall", id: "c1", name: "github_api", arguments: { path: "/repos/x" } };
+	const failure = { taskId: 42, inputs: [11], reason: "restart_limit", detail: "The generation was interrupted 5 times in its request phase" };
+	const { stream, commit } = await streamOf({
+		conversation: CONVERSATION,
+		entries: [user(1), assistant(2, "Let me check.", [call]), toolResult(3, "c1")],
+		docs: { "pi.live": { run: { taskId: 42, inputs: [11], turns: 1 } } },
+	});
+	const received: AgentEvent[] = [];
+	stream.start(async (events) => void received.push(...events));
+	commit([["d", live("run")], ["s", live("runFailure"), failure]]);
+	await tick();
+	expect(received.some((e) => e.type === "task_failed" && e.kind === "pi.generation" && e.message === failure.detail)).toBe(true);
+	await stream.stop();
+
+	// Reconnecting after a DO crash receives a fresh snapshot carrying runFailure; the UI renders it durably after tool calls.
+	const reconnected = await streamOf({
+		conversation: CONVERSATION,
+		entries: [user(1), assistant(2, "Let me check.", [call]), toolResult(3, "c1")],
+		docs: { "pi.live": { runFailure: failure } },
+	});
+	expect(reconnected.stream.snapshot.runFailure).toEqual(failure);
+	let state = reduce(emptyState(), { type: "snapshot", conversationId: 1, snapshot: reconnected.stream.snapshot, truncated: 0 });
+	let rows = transcript(state);
+	expect(rows.at(-1)).toMatchObject({ kind: "error", text: "The turn was interrupted before the model finished replying. Send a message to continue." });
+
+	// Starting the next run clears the failure row, and switching chats clears it too.
+	state = reduce(state, { type: "events", conversationId: 1, events: [{ type: "run_start", inputs: [12] }] });
+	expect(transcript(state).some((r: { kind: string }) => r.kind === "error")).toBe(false);
+	state = reduce(state, { type: "snapshot", conversationId: 1, snapshot: reconnected.stream.snapshot, truncated: 0 });
+	resetConversation(state);
+	expect(state.runFailure).toBeNull();
+
+	// When an assistant entry already carries stopReason: "error" (even if a non-run entry lands after it), don't duplicate
+	// the error row (and handle empty errorMessage).
+	const withAssistantError = reduce(emptyState(), {
+		type: "snapshot",
+		conversationId: 1,
+		snapshot: {
+			entries: [
+				user(1),
+				{ id: 2, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [], usage: {}, stopReason: "error", errorMessage: "", timestamp: 0 }] },
+				{ id: 3, conversationId: 1, kind: "pt.job-report", data: { title: "Digest", text: "Morning summary", at: 1 } },
+			],
+			runFailure: { taskId: 43, inputs: [12], reason: "model_error", detail: "boom" },
+			tools: [],
+			compactions: [],
+			inbox: [],
+			agent: {},
+			usage: {},
+		},
+		truncated: 0,
+	});
+	rows = transcript(withAssistantError);
+	expect(rows.filter((r: { kind: string }) => r.kind === "error")).toHaveLength(1);
+	expect(rows.find((r: { kind: string }) => r.kind === "error")).toMatchObject({ kind: "error", text: "The model request failed." });
+	await reconnected.stream.stop();
 });

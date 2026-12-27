@@ -12,6 +12,7 @@
  *   live: any | null,
  *   tools: Map<string, LiveTool>,
  *   busy: boolean,
+ *   runFailure?: { taskId?: number, reason?: string, detail?: string } | null,
  *   inbox: { id: number, mode: string }[],
  *   agent: any,
  *   usage: any,
@@ -43,7 +44,7 @@ export const MAIN_CONVERSATION = 1;
 
 /** @returns {State} */
 export function emptyState() {
-	return { entries: [], live: null, tools: new Map(), busy: false, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], machine: null, choices: [], plugins: [], notices: [], memorySpend: 0, pendingReactions: [], sending: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [], summaries: [] };
+	return { entries: [], live: null, tools: new Map(), busy: false, runFailure: null, inbox: [], agent: {}, usage: { models: {}, tools: {} }, runners: [], machine: null, choices: [], plugins: [], notices: [], memorySpend: 0, pendingReactions: [], sending: [], focusId: MAIN_CONVERSATION, focus: { kind: "main", title: "" }, conversations: [], summaries: [] };
 }
 
 /**
@@ -248,6 +249,7 @@ export function reduce(state, message) {
 			if (slot.status !== "done") next.tools.set(slot.callId, { callId: slot.callId, name: slot.name, output: slot.output ?? "", status: slot.status });
 		}
 		next.busy = s.run !== undefined;
+		next.runFailure = s.run === undefined && s.runFailure ? clone(s.runFailure) : null;
 		next.compacting = (s.compactions ?? []).map((compaction) => compaction.taskId);
 		next.inbox = [...(s.inbox ?? [])];
 		next.agent = s.agent ?? {};
@@ -360,6 +362,7 @@ export function reduce(state, message) {
 		switch (event.type) {
 			case "run_start":
 				state.busy = true;
+				state.runFailure = null;
 				break;
 			case "run_end":
 				state.busy = false;
@@ -407,9 +410,19 @@ export function reduce(state, message) {
 			case "task_failed":
 				// A failed compaction ends the run that waited for it, which says so itself (`submission`).
 				if (event.kind !== "pi.compaction") notice(state, "error", `${event.kind} failed: ${event.message}`);
+				if (event.kind === "pi.generation") state.runFailure = { taskId: event.taskId, reason: "faulted", detail: event.message };
 				break;
 			case "submission":
-				if (event.record?.status === "unanswered") notice(state, "error", event.record.detail ?? `Not answered (${event.record.reason})`);
+				if (event.record?.status === "unanswered") {
+					notice(state, "error", event.record.detail ?? `Not answered (${event.record.reason})`);
+					if (event.record.type !== "write" && event.record.reason !== "stale") {
+						state.runFailure = {
+							...(state.runFailure?.taskId !== undefined ? { taskId: state.runFailure.taskId } : {}),
+							reason: event.record.reason,
+							...(event.record.detail === undefined ? {} : { detail: event.record.detail }),
+						};
+					}
+				}
 				// Placed (its entry comes in the same batch, before this) or never answered: the app's copy goes. Queued, it
 				// stays, its submission known (a snapshot checks it against the queue).
 				if (event.record?.requestId && event.record.status !== "queued") dropSending(state, event.record.requestId);
@@ -553,6 +566,9 @@ export function transcript(state) {
 			items.push({ kind: "plugin", id: entry.id, title: `${entry.data?.source ?? "Integration"}: ${entry.data?.title ?? ""}`, text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
 	}
 	if (state.live) pushAssistant(items, toolItems, state.live, "live", true, answering, state);
+	if (!state.busy && state.runFailure && state.runFailure.reason !== "aborted" && state.runFailure.reason !== "reset" && state.runFailure.reason !== "stale" && !hasTrailingError(items)) {
+		items.push({ kind: "error", id: `run-failure:${state.runFailure.taskId ?? state.runFailure.reason ?? "error"}`, text: runFailureText(state.runFailure) });
+	}
 	// What the user just sent and the server hasn't placed yet (addSending): last, as it will be once placed.
 	for (const copy of state.sending ?? []) {
 		if (copy.conversationId !== (state.focusId ?? MAIN_CONVERSATION)) continue;
@@ -1775,7 +1791,32 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 		}
 	});
 	if (!live && message.stopReason === "length") items.push({ kind: "error", id: `${id}:limit`, text: "The model reached its output limit. Send a message to continue." });
-	if (message.stopReason === "error" && message.errorMessage) items.push({ kind: "error", id: `${id}:error`, text: message.errorMessage });
+	if (message.stopReason === "error") items.push({ kind: "error", id: `${id}:error`, text: message.errorMessage || "The model request failed." });
+}
+
+function hasTrailingError(items) {
+	for (let i = items.length - 1; i >= 0; i--) {
+		const kind = items[i]?.kind;
+		if (kind === "error") return true;
+		if (kind === "user") return false;
+	}
+	return false;
+}
+
+function runFailureText(failure) {
+	switch (failure?.reason) {
+		case "restart_limit":
+		case "interrupted":
+			return "The turn was interrupted before the model finished replying. Send a message to continue.";
+		case "no_model":
+			return failure.detail || "No model is configured for this chat.";
+		case "turn_limit":
+			return "The turn reached its step limit before finishing.";
+		case "nothing_to_answer":
+			return "There was nothing new to answer.";
+		default:
+			return failure?.detail || "The turn stopped before the model could finish replying. Send a message to continue.";
+	}
 }
 
 /**
@@ -2360,6 +2401,7 @@ export function resetConversation(state) {
 	state.live = null;
 	state.tools = new Map();
 	state.busy = false;
+	state.runFailure = null;
 	state.inbox = [];
 	state.usage = { models: {}, tools: {} };
 	state.tickers = [];

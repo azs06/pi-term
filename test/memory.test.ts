@@ -1,9 +1,11 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { MEMORY_HEAD_KIND, trimMainContext } from "../src/memory/extension.ts";
 import { type MemoryOptions, messageDate, recallMoment } from "../src/memory/memory.ts";
 
 type Msg = { role: string; content: unknown; sections?: Record<string, string> };
@@ -362,4 +364,104 @@ it("finds a message by since and until to the millisecond, by the date it was sh
 	await dated("2026-03-28T21:59:59.999Z");
 	expect(found(await recall({ since: "2026-03-29" }, "Asia/Beirut"))).toBe(false);
 	expect(found(await recall({ until: "2026-03-29" }, "Asia/Beirut"))).toBe(true);
+});
+
+it("trims Main's active pi-durable context with a silent head marker while keeping OptChat view, tool rounds, and react working", async () => {
+	main.setResponses([
+		reply("First reply."),
+		reply("Second reply."),
+		reply("Third reply."),
+		reply("Fourth reply."),
+		reply([fauxToolCall("date", { id: 0 }), fauxToolCall("react", { emoji: "👍", id: 0 })], "toolUse"),
+		reply("Done after trim."),
+	]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-trim-head"));
+	for (const prompt of ["Turn one", "Turn two", "Turn three", "Turn four"]) {
+		expect((await ask(stub, prompt)).status).toBe("done");
+	}
+	const inside = <T,>(fn: (instance: any) => Promise<T> | T) =>
+		(runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any) => Promise<T> | T) => Promise<T>)(stub, fn);
+
+	const beforeTrim = (await (await stub.fetch("https://agent/context")).json()) as Msg[];
+	expect(beforeTrim.filter((m) => m.role === "user").length).toBe(4);
+
+	// Trim with a small test threshold so the active context drops older turns while preserving the latest one.
+	const trimmed = await inside((instance) => trimMainContext(instance.root, BACKGROUND_CONTEXT, { maxEntries: 4, keepEntries: 3 }));
+	expect(trimmed).toBe(true);
+
+	const afterTrim = (await (await stub.fetch("https://agent/context")).json()) as Msg[];
+	expect(afterTrim.filter((m) => m.role === "user").length).toBeLessThan(4);
+	expect(JSON.stringify(afterTrim)).toContain("Turn four");
+	expect(JSON.stringify(afterTrim)).not.toContain("Turn one");
+
+	// Full transcript still holds the head marker and every older entry, and `beforeRequest` + `react` never call `root.context()`.
+	const hasHead = await inside(async (instance) => {
+		const page = await instance.root.entries({}, 50, undefined, BACKGROUND_CONTEXT);
+		instance.__testContextCalls = 0;
+		const orig = instance.root.context.bind(instance.root);
+		instance.root.context = (...args: unknown[]) => {
+			instance.__testContextCalls++;
+			return orig(...args);
+		};
+		return page.items.some((entry: { kind: string }) => entry.kind === MEMORY_HEAD_KIND);
+	});
+	expect(hasHead).toBe(true);
+
+	// Multi-step tool round after trimming: both `date` and `react` on entry 0 (which is behind the head marker!) succeed,
+	// and the OptChat view still carries Turn one while `beforeRequest` never touches `root.context()`.
+	expect((await ask(stub, "Check turn one")).status).toBe("done");
+	const [step1, step2] = requests.slice(-2);
+	expect(viewOf(step1)).toBe(viewOf(step2));
+	expect(viewOf(step1)).toContain("Turn one");
+	expect(step2.map((m) => m.role)).toEqual(["system", "user", "assistant", "toolResult", "toolResult"]);
+	expect(textOf(step2[4])).toContain("Reacted 👍.");
+	expect(await inside((instance) => instance.__testContextCalls as number)).toBe(0);
+});
+
+it("skips trimming while a run is busy so queued follow-ups never lose their system prompt or tools", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-trim-busy-queued"));
+	const inside = <T,>(fn: (instance: any) => Promise<T> | T) =>
+		(runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any) => Promise<T> | T) => Promise<T>)(stub, fn);
+
+	let releaseFirst!: () => void;
+	const holdFirst = new Promise<void>((resolve) => (releaseFirst = resolve));
+	let firstStarted!: () => void;
+	const waitFirstStarted = new Promise<void>((resolve) => (firstStarted = resolve));
+
+	main.setResponses([
+		reply("Earlier one."),
+		reply("Earlier two."),
+		async (context: { messages: unknown[] }) => {
+			requests.push(JSON.parse(JSON.stringify(context.messages)));
+			firstStarted();
+			await holdFirst;
+			return fauxAssistantMessage("Finished long run.");
+		},
+		reply("Answered queued follow-up."),
+	]);
+
+	expect((await ask(stub, "Seed one")).status).toBe("done");
+	expect((await ask(stub, "Seed two")).status).toBe("done");
+
+	// Start a run and queue a follow-up message behind it; while busy, `trimMainContext` without `allowBusy` must skip.
+	const firstSubmit = (await (await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "Long run" }) })).json()) as { submissionId: number };
+	await waitFirstStarted;
+	const queuedSubmit = (await (await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "Queued follow-up" }) })).json()) as { submissionId: number };
+
+	const trimmedWhileBusy = await inside((instance) => trimMainContext(instance.root, BACKGROUND_CONTEXT, { maxEntries: 2, keepEntries: 1 }));
+	expect(trimmedWhileBusy).toBe(false);
+
+	releaseFirst();
+	const firstDone = (await (await stub.fetch(`https://agent/wait?submission=${firstSubmit.submissionId}`)).json()) as { status: string };
+	const queuedDone = (await (await stub.fetch(`https://agent/wait?submission=${queuedSubmit.submissionId}`)).json()) as { status: string };
+	expect(firstDone.status).toBe("done");
+	expect(queuedDone.status).toBe("done");
+
+	// Both the busy run and the queued follow-up kept their full system prompt and tools.
+	for (const req of requests.slice(-2)) {
+		const system = req[0] as Msg & { toolsAdded?: unknown[] };
+		expect(system.role).toBe("system");
+		expect(Object.keys(system.sections ?? {}).length).toBeGreaterThan(0);
+		expect((system.toolsAdded ?? []).length).toBeGreaterThan(0);
+	}
 });

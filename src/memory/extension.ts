@@ -5,6 +5,7 @@ import {
 	type ConversationId,
 	defineExtension,
 	defineTool,
+	type EntryId,
 	GenerationTask,
 	type Harness,
 	type HookApi,
@@ -63,16 +64,114 @@ export function rewriteRequest(messages: readonly Message[], runStart: number, v
 
 type Stamped = { role: string; timestamp?: number; content?: unknown };
 
+const sameUserMessage = (candidate: Stamped | undefined, first: Stamped) =>
+	candidate !== undefined && candidate.role === "user" && candidate.timestamp === first.timestamp && JSON.stringify(candidate.content) === JSON.stringify(first.content);
+
+/**
+ * Silent head marker for Main chat's `pi-durable` active context. Main disables compaction because OptChat's memory
+ * view replaces older turns on every request, so without advancing a head marker `pi-durable`'s `context()` would scan
+ * every entry ever written to Main (including base64 screenshots) and exceed the 128 MB Durable Object memory limit.
+ * The full transcript stays intact in SQLite for history, memory indexing/rebuilds, recall/zoom, and forgetting.
+ */
+export const MEMORY_HEAD_KIND = "pt.memory-head";
+export const MAIN_CONTEXT_MAX_ENTRIES = 100;
+export const MAIN_CONTEXT_MAX_BYTES = 2 * 1024 * 1024;
+export const MAIN_CONTEXT_KEEP_ENTRIES = 20;
+export const MAIN_CONTEXT_KEEP_BYTES = 512 * 1024;
+
+export type MainContextLimits = {
+	readonly maxEntries?: number;
+	readonly maxBytes?: number;
+	readonly keepEntries?: number;
+	readonly keepBytes?: number;
+	/**
+	 * Only safe at boot before `harness.resume()`: trimming a busy conversation while `GenerationTask.prepare` is in
+	 * flight can hide the previous `pi.system` entry after `prepare` already planned no new baseline.
+	 */
+	readonly allowBusy?: boolean;
+};
+
+/**
+ * Advance Main chat's `pi-durable` head marker when its active range grows past `maxEntries` or `maxBytes`, keeping
+ * only a small recent slice (or the active run's entries from `live.run.first` onward when `allowBusy` is set at boot).
+ */
+export async function trimMainContext(
+	root: Conversation,
+	context: ChordContext,
+	limits: MainContextLimits = {},
+	log: (message: string) => void = (message) => console.log(`[memory] ${message}`),
+): Promise<boolean> {
+	const maxEntries = limits.maxEntries ?? MAIN_CONTEXT_MAX_ENTRIES;
+	const maxBytes = limits.maxBytes ?? MAIN_CONTEXT_MAX_BYTES;
+	const keepEntries = limits.keepEntries ?? MAIN_CONTEXT_KEEP_ENTRIES;
+	const keepBytes = limits.keepBytes ?? MAIN_CONTEXT_KEEP_BYTES;
+	const allowBusy = limits.allowBusy === true;
+	return await root.commit(async (tx) => {
+		const tail = await tx.latestEntryId(root.id);
+		if (tail === undefined) return false;
+		const head = await tx.latestHeadMarker(root.id);
+		const live = await tx.doc(LiveDoc, root.id);
+		const minEntryId = head?.head;
+		const activeRunFirst = live.run?.first;
+		if (live.run !== undefined) {
+			if (!allowBusy || activeRunFirst === undefined) return false;
+			if (minEntryId !== undefined && minEntryId >= activeRunFirst) return false;
+		}
+		const scanned: { id: EntryId; kind: string; size: number }[] = [];
+		let totalBytes = 0;
+		let overLimit = false;
+		let cursor: Parameters<typeof tx.scanEntries>[2];
+		// Small page size: a screenshot tool result can be ~1.9 MB, so reading 4 at a time bounds peak scan memory.
+		const pageSize = Math.min(4, Math.max(1, maxEntries + 1));
+		do {
+			const page = await tx.scanEntries({ conversationId: root.id, ...(minEntryId === undefined ? {} : { minEntryId }), order: "descending" }, pageSize, cursor);
+			for (const entry of page.items) {
+				const size = JSON.stringify(entry).length;
+				scanned.push({ id: entry.id, kind: entry.kind, size });
+				totalBytes += size;
+				if (scanned.length > maxEntries || totalBytes > maxBytes) {
+					overLimit = true;
+					break;
+				}
+			}
+			cursor = page.next;
+		} while (!overLimit && cursor !== undefined);
+		if (!overLimit) return false;
+
+		let target: EntryId | "self";
+		if (live.run !== undefined) {
+			target = activeRunFirst!;
+		} else {
+			let keptBytes = 0;
+			let keepUser: EntryId | undefined;
+			for (let index = 0; index < scanned.length && index < keepEntries; index++) {
+				const entry = scanned[index]!;
+				if (keptBytes + entry.size > keepBytes) break;
+				keptBytes += entry.size;
+				if (entry.kind === "pi.user") keepUser = entry.id;
+			}
+			if (keepUser !== undefined && (minEntryId === undefined || keepUser > minEntryId)) {
+				target = keepUser;
+			} else if (head !== undefined && head.id === tail) {
+				return false;
+			} else {
+				target = "self";
+			}
+		}
+		await tx.appendEntry(root.id, { kind: MEMORY_HEAD_KIND, head: target });
+		log(`trimmed main active context to ${target === "self" ? "self" : target} (was ${scanned.length}+ entries, ~${Math.round(totalBytes / 1024)} KB)`);
+		return true;
+	}, context);
+}
+
 /**
  * Where the run starts in a request: the position its first entry maps to (from the transcript's own entry-to-message
  * accounting), confirmed against that entry's stored message. Timestamps alone are not identity: two messages can share
  * a millisecond. When the position does not confirm, only a single unambiguous match is accepted.
  */
 export function locateRunStart(messages: readonly Stamped[], expected: number, first: Stamped): number | undefined {
-	const same = (m: Stamped | undefined) =>
-		m !== undefined && m.role === "user" && m.timestamp === first.timestamp && JSON.stringify(m.content) === JSON.stringify(first.content);
-	if (same(messages[expected])) return expected;
-	const matches = messages.flatMap((m, index) => (same(m) ? [index] : []));
+	if (sameUserMessage(messages[expected], first)) return expected;
+	const matches = messages.flatMap((m, index) => (sameUserMessage(m, first) ? [index] : []));
 	return matches.length === 1 ? matches[0] : undefined;
 }
 
@@ -198,11 +297,29 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 					if (!isRoot(api.conversationId)) return undefined;
 					const { run, firstEntry } = await runUnderway(api, context);
 					if (run === undefined || firstEntry === undefined) return undefined;
-					const transcript = await root().context(context);
-					const at = transcript.entries.findIndex((entry) => entry.id === firstEntry);
-					const first = transcript.entries[at]?.model?.[0] as Stamped | undefined;
-					const expected = transcript.contributions.slice(0, Math.max(at, 0)).reduce((sum, c) => sum + c.length, 0);
-					const runStart = first === undefined ? undefined : locateRunStart(request.messages as Stamped[], expected, first);
+					// Read only the run's first entry rather than calling `root().context()` — scanning the full uncached
+					// context a second time while GenerationTask holds its own copy can exceed the DO's 128 MB memory limit.
+					const firstRecord = await api.entry(firstEntry, context);
+					const first = firstRecord?.model?.[0] as Stamped | undefined;
+					let runStart: number | undefined;
+					if (first !== undefined) {
+						const matches = (request.messages as Stamped[]).flatMap((m, index) => (sameUserMessage(m, first) ? [index] : []));
+						if (matches.length === 1) {
+							runStart = matches[0];
+						} else if (matches.length > 1) {
+							let after = 0;
+							let cursor: Awaited<ReturnType<HookApi["entries"]>>["next"];
+							do {
+								const page = await api.entries({ minEntryId: firstEntry, order: "descending" }, 32, cursor, context);
+								for (const entry of page.items) {
+									if (entry.id === firstEntry) continue;
+									for (const message of entry.model ?? []) if (sameUserMessage(message as Stamped, first)) after++;
+								}
+								cursor = page.next;
+							} while (cursor !== undefined);
+							runStart = matches[matches.length - 1 - after];
+						}
+					}
 					if (runStart === undefined) {
 						log(`run ${run}: could not place its first message in the request; sending it unchanged`);
 						return undefined;
