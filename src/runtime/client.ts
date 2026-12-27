@@ -1,5 +1,6 @@
 import type { Api, AssistantMessage, Model, SimpleStreamOptions, Context } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import { messageRecords } from "./blocks.ts";
 import { frame, frames, generationOptions, MAX_FRAME, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "./protocol.ts";
 
 export type AgentRuntime = { origin: string; token: string; fetch?: typeof fetch };
@@ -18,7 +19,7 @@ function* records({ messages }: Context, options: SimpleStreamOptions, mode: "re
 		return;
 	}
 	yield { count: messages.length, options: generationOptions(options) };
-	yield* messages;
+	for (const message of messages) yield* messageRecords(message);
 }
 
 function upload(records: Generator<unknown>) {
