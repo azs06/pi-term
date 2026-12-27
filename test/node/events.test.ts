@@ -411,5 +411,114 @@ it("carries runFailure in snapshots, emits task_failed for restart_limit/interru
 		"tool",
 		"error:Compaction failed: no credit",
 	]);
+
+	// pi.user inputs that render as agent-message, report or brief start a new run, so an earlier error must not hide a
+	// later model_error (such as "Compaction failed: x") on that run.
+	const assistantErr = { id: 2, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [], usage: {}, stopReason: "error", errorMessage: "Overloaded", timestamp: 0 }] };
+	const compactionFail = { taskId: 46, inputs: [15], reason: "model_error", detail: "Compaction failed: x" };
+	const baseSnapshot = { tools: [], compactions: [], inbox: [], agent: {}, usage: {} };
+
+	const afterAgentMessage = reduce(emptyState(), {
+		type: "snapshot",
+		conversationId: 1,
+		snapshot: {
+			...baseSnapshot,
+			entries: [
+				user(1),
+				assistantErr,
+				{ id: 3, conversationId: 1, kind: "pi.user", model: [{ role: "user", content: "[Message from agent Main (main), not from the user · ref r1]\nCheck the build.", timestamp: 0 }] },
+			],
+			runFailure: compactionFail,
+		},
+		truncated: 0,
+	});
+	expect(transcript(afterAgentMessage).map((r: { kind: string; text?: string }) => (r.kind === "error" ? `error:${r.text}` : r.kind))).toEqual([
+		"user",
+		"error:Overloaded",
+		"agent-message",
+		"error:Compaction failed: x",
+	]);
+
+	const afterReport = reduce(emptyState(), {
+		type: "snapshot",
+		conversationId: 1,
+		snapshot: {
+			...baseSnapshot,
+			entries: [
+				user(1),
+				assistantErr,
+				{ id: 3, conversationId: 1, kind: "pi.user", model: [{ role: "user", content: "[Message from agent Scout (a1), not from the user · ref r2]\nDone.", timestamp: 0 }] },
+			],
+			runFailure: compactionFail,
+		},
+		truncated: 0,
+	});
+	expect(transcript(afterReport).map((r: { kind: string; text?: string }) => (r.kind === "error" ? `error:${r.text}` : r.kind))).toEqual([
+		"user",
+		"error:Overloaded",
+		"report",
+		"error:Compaction failed: x",
+	]);
+
+	const afterBrief = reduce(emptyState(), {
+		type: "snapshot",
+		conversationId: 1,
+		snapshot: {
+			...baseSnapshot,
+			entries: [
+				user(1),
+				assistantErr,
+				{ id: 3, conversationId: 1, kind: "pi.user", model: [{ role: "user", content: "[pi-term, not the user: the user asked for a brief for their new agent Scout (a1), from Main]\nWrite a brief.", timestamp: 0 }] },
+			],
+			runFailure: compactionFail,
+		},
+		truncated: 0,
+	});
+	expect(transcript(afterBrief).map((r: { kind: string; text?: string }) => (r.kind === "error" ? `error:${r.text}` : r.kind))).toEqual([
+		"user",
+		"error:Overloaded",
+		"brief",
+		"error:Compaction failed: x",
+	]);
+
+	// By contrast, pt.mention-answer renders as report (in Main) or agent-message (in another chat) without starting a
+	// run, so it must still not cause a duplicate error row for the preceding assistant error.
+	const mentionAnswer = { id: 3, conversationId: 1, kind: "pt.mention-answer", data: { agentId: "a1", name: "Scout", text: "Handled.", at: 1 } };
+	const afterMentionInMain = reduce(emptyState(), {
+		type: "snapshot",
+		conversationId: 1,
+		snapshot: {
+			...baseSnapshot,
+			entries: [user(1), assistantErr, mentionAnswer],
+			runFailure: { taskId: 47, inputs: [16], reason: "model_error", detail: "Overloaded" },
+		},
+		truncated: 0,
+	});
+	expect(transcript(afterMentionInMain).map((r: { kind: string; text?: string }) => (r.kind === "error" ? `error:${r.text}` : r.kind))).toEqual([
+		"user",
+		"error:Overloaded",
+		"report",
+	]);
+
+	const threadState = reduce(emptyState(), { type: "opened", conversationId: 2, kind: "thread", title: "T" });
+	const afterMentionInThread = reduce(threadState, {
+		type: "snapshot",
+		conversationId: 2,
+		snapshot: {
+			...baseSnapshot,
+			entries: [
+				{ ...user(1), conversationId: 2 },
+				{ ...assistantErr, conversationId: 2 },
+				{ ...mentionAnswer, conversationId: 2 },
+			],
+			runFailure: { taskId: 48, inputs: [17], reason: "model_error", detail: "Overloaded" },
+		},
+		truncated: 0,
+	});
+	expect(transcript(afterMentionInThread).map((r: { kind: string; text?: string }) => (r.kind === "error" ? `error:${r.text}` : r.kind))).toEqual([
+		"user",
+		"error:Overloaded",
+		"agent-message",
+	]);
 	await reconnected.stream.stop();
 });
