@@ -13,9 +13,11 @@ import { type CloudDisk, diskLine, diskOf, MIRROR, PROJECTS_FOLDER, quote } from
  *     `~/cloud/.cache/go-build`) download/build caches
  * With `sessions` (idle coding sessions' checkouts, chosen by the caller from what was measured), only the
  * `node_modules` inside those folders go, and the download caches stay.
- * Never accepts a path from the caller, never follows symlinks out of `~/cloud`, fails closed if git cannot
+ * `removeCheckouts` is the one thing that removes whole checkouts: those of finished coding sessions, chosen by the
+ * caller from their records, and only where git says nothing in them would be lost.
+ * The rest never accepts a path from the caller, never follows symlinks out of `~/cloud`, fails closed if git cannot
  * inspect a repository, keeps git-tracked `node_modules` and `node_modules` without a sibling `package.json`,
- * and never touches session folders, source files, `.git`, `.tmp-repos`, `projects`, `recovered-notes`,
+ * and clean never touches session folders, source files, `.git`, `.tmp-repos`, `projects`, `recovered-notes`,
  * `recovered`, or `.local` / `~/.local`.
  */
 
@@ -23,6 +25,7 @@ const context = BACKGROUND_CONTEXT;
 
 const MEASURE_TIMEOUT_S = 120;
 const CLEAN_TIMEOUT_S = 180;
+const REMOVE_TIMEOUT_S = 90;
 
 export type CloudStorageMachine = Pick<RemoteExecutionEnv, "exec">;
 
@@ -327,6 +330,81 @@ export function buildCleanScript(home: string, sessions?: readonly string[]): st
 					...sessions.map((name) => `clean_session ${quote(name)}`),
 				]),
 	].join("\n");
+}
+
+/** Why a finished session's checkout stayed: what it has that GitHub doesn't, or that git couldn't tell. */
+export type CheckoutKept = "changes" | "commits" | "stash" | "submodules" | "worktrees" | "unreadable" | "undeletable";
+
+const KEPT_REASONS: ReadonlySet<string> = new Set<CheckoutKept>(["changes", "commits", "stash", "submodules", "worktrees", "unreadable", "undeletable"]);
+
+/** Where a checkout is moved before it is deleted, so one cut off half way is never taken for a checkout. */
+const REMOVING = ".pi-term-removing";
+
+/**
+ * Build the POSIX `/bin/sh` script that deletes these checkouts (folders under ~/cloud/sessions) whole. One stays if
+ * it has changed or untracked files, a stash, commits on any branch that origin's branches don't have, submodules or
+ * linked worktrees, or git can't read it. Files git ignores (packages, builds, a local .env) go with it.
+ */
+export function buildRemoveCheckoutsScript(home: string, names: readonly string[]): string {
+	return [
+		commonPrelude(home),
+		`rm -rf -- ./${REMOVING}.* 2>/dev/null`,
+		`unsaved() {`,
+		`  [ ! -L "$1/.git" ] && [ -d "$1/.git" ] || { echo unreadable; return; }`,
+		`  [ ! -d "$1/.git/modules" ] || { echo submodules; return; }`,
+		// The ceiling keeps git from answering for an outer repository when this one is corrupt.
+		`  g() { GIT_CEILING_DIRECTORIES="$(dirname -- "$co")" git -c core.fsmonitor=false -C "$co" "$@" 2>/dev/null; }`,
+		`  co="$1"`,
+		`  out="$(g status --porcelain --untracked-files=normal --ignore-submodules=none)" || { echo unreadable; return; }`,
+		`  [ -z "$out" ] || { echo changes; return; }`,
+		`  out="$(g stash list)" || { echo unreadable; return; }`,
+		`  [ -z "$out" ] || { echo stash; return; }`,
+		`  out="$(g rev-list --max-count=1 HEAD --branches --not --remotes=origin)" || { echo unreadable; return; }`,
+		`  [ -z "$out" ] || { echo commits; return; }`,
+		`  out="$(g worktree list --porcelain)" || { echo unreadable; return; }`,
+		`  [ "$(printf '%s\\n' "$out" | grep -c '^worktree ')" -le 1 ] || echo worktrees`,
+		`}`,
+		`remove_checkout() {`,
+		`  safe_rel_dir "sessions/$1" || return 0`,
+		`  dir="$cloud_real/sessions/$1"`,
+		`  why="$(unsaved "$dir")"`,
+		`  [ -z "$why" ] || { printf 'PI_CHECKOUT_KEPT\\t%s\\t%s\\n' "$why" "$1"; return 0; }`,
+		`  n=$((n + 1)); gone="$cloud_real/${REMOVING}.$$.$n"`,
+		`  mv -- "$dir" "$gone" 2>/dev/null || { printf 'PI_CHECKOUT_KEPT\\tundeletable\\t%s\\n' "$1"; return 0; }`,
+		`  printf 'PI_CHECKOUT_REMOVED\\t%s\\n' "$1"`,
+		`  rm -rf -- "$gone" 2>/dev/null || { chmod -R u+w -- "$gone" 2>/dev/null; rm -rf -- "$gone" 2>/dev/null; }`,
+		`  repo="$(dirname -- "$dir")"; rmdir -- "$repo" 2>/dev/null && rmdir -- "$(dirname -- "$repo")" 2>/dev/null`,
+		`  return 0`,
+		`}`,
+		`n=0`,
+		...names.map((name) => `remove_checkout ${quote(name)}`),
+		`exit 0`,
+	].join("\n");
+}
+
+/** The coding sessions' checkouts on the machine, as folders under ~/cloud/sessions (owner/repo/name). */
+export async function listCheckouts(machine: CloudStorageMachine, home: string): Promise<string[]> {
+	let out = "";
+	const script = `cd ${quote(`${home}/cloud/sessions`)} 2>/dev/null || exit 0; for d in */*/*; do [ -d "$d" ] && [ ! -L "$d" ] && printf 'PI_CHECKOUT\\t%s\\n' "$d"; done; exit 0`;
+	const result = await machine.exec(script, { timeout: 30, onOutput: (text) => (out += text) }, context);
+	if (!result.ok || result.value.exitCode !== 0) return [];
+	return out.split(/\r?\n/).flatMap((line) => (line.startsWith("PI_CHECKOUT\t") ? [line.slice("PI_CHECKOUT\t".length)] : []));
+}
+
+/** Delete these finished sessions' checkouts, but those with something to lose. One neither removed nor kept wasn't there. */
+export async function removeCheckouts(machine: CloudStorageMachine, home: string, names: readonly string[]): Promise<{ removed: string[]; kept: Record<string, CheckoutKept> }> {
+	const removed: string[] = [];
+	const kept: Record<string, CheckoutKept> = {};
+	if (names.length === 0) return { removed, kept };
+	let out = "";
+	// Cut off by the timeout, what it said it did is still so.
+	await machine.exec(buildRemoveCheckoutsScript(home, names), { timeout: REMOVE_TIMEOUT_S, onOutput: (text) => (out += text) }, context);
+	for (const line of out.split(/\r?\n/)) {
+		const [kind, first = "", ...rest] = line.split("\t");
+		if (kind === "PI_CHECKOUT_REMOVED") removed.push([first, ...rest].join("\t"));
+		else if (kind === "PI_CHECKOUT_KEPT" && KEPT_REASONS.has(first)) kept[rest.join("\t")] = first as CheckoutKept;
+	}
+	return { removed, kept };
 }
 
 const kib = (raw: string | undefined): number => {

@@ -184,6 +184,16 @@ describe("Settings → Sandbox → Storage", () => {
 		expect(app.getState().ui.toast?.text).toContain("Freed 5.1 GB");
 	});
 
+	it("says which sessions are finished, and why one's folder stays", async () => {
+		await draw(storage({ idleSessions: ["azs06/pi-term/main-1"], finishedSessions: [{ name: "azs06/pi-term/main-1" }] }));
+		expect(host.textContent).toContain("azs06/pi-term/main-1 · finished");
+		expect(host.textContent).not.toContain("main-1 · idle");
+		act(() => root.unmount());
+		root = createRoot(host);
+		await draw(storage({ finishedSessions: [{ name: "azs06/pi-term/main-1", kept: "commits" }] }));
+		await until(() => host.textContent!.includes("azs06/pi-term/main-1 · finished, kept: it has commits not pushed"));
+	});
+
 	it("offers to clean idle sessions only when some have packages, and asks for just those", async () => {
 		await draw(storage());
 		expect(button("Clean idle sessions")).toBeUndefined();

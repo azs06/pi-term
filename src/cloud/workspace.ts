@@ -283,7 +283,11 @@ export async function restoreDelta(machine: Pick<RemoteExecutionEnv, "exec">, ho
 		`${BEGUN} set -o pipefail 2>/dev/null; cd ${quote(home)} || exit 2;`,
 		`curl -fsS ${quote(url)} | tar -xzf - -C ${quote(home)} || exit 3;`,
 		// Only paths under cloud/ with no `..` in them, as saveDelta wrote them.
-		`if [ -f cloud/${DELETED} ]; then while IFS= read -r gone; do case "$gone" in *..*) ;; cloud/?*) rm -f -- "$gone" ;; esac; done < cloud/${DELETED}; rm -f cloud/${DELETED}; fi`,
+		`if [ -f cloud/${DELETED} ]; then while IFS= read -r gone; do case "$gone" in *..*) ;; cloud/?*) rm -f -- "$gone" ;; esac; done < cloud/${DELETED}; rm -f cloud/${DELETED}; fi;`,
+		// A coding session's checkout deleted whole leaves its empty folders (and packages, which no delta lists): with a
+		// .git and nothing in it, it would be taken for a broken clone rather than cloned again.
+		`for d in cloud/sessions/*/*/*; do [ ! -L "$d" ] && [ -d "$d/.git" ] && [ ! -e "$d/.git/HEAD" ] || continue;`,
+		`[ -n "$(find "$d" -name node_modules -prune -o ! -type d -print 2>/dev/null | head -1)" ] || rm -rf -- "$d"; done; true`,
 	].join(" ");
 	const result = await machine.exec(script, { timeout: RESTORE_TIMEOUT_S, onOutput: () => begun?.() }, context);
 	if (!result.ok) return { restored: false, error: result.error.message };

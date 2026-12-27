@@ -33,6 +33,12 @@ Defaults taken where the user didn't decide (each can be changed):
   is saved when the machine stops. On the Mac, the folder the tools start in is preferred, and the synced notes folder
   (`~/workspace`) is never used: a clone there would be pushed through notes sync. (Using a worktree of a clone the user
   already has is a follow-up: telling which folder is that clone is guesswork.)
+  - **Finished ones go (2026-12-28).** On the cloud machine, a session's checkout is deleted once its PR is merged or
+    closed, or the session is deleted: just before the save of the machine's next stop, or of a clean (so the save has
+    the room). It stays if git finds anything GitHub doesn't have (changed or untracked files, a stash, commits not on
+    any of origin's branches as last fetched), submodules or linked worktrees, or can't read it; Settings → Sandbox →
+    Storage says which. Files git ignores go with it. The chat stays, and a message in it clones the repo again.
+    Checkouts on the user's own machines are never deleted.
 - **Repo context.** Starting a session reads the repo's context (default branch, `CLAUDE.md`/`AGENTS.md`/README) when the
   project has none yet, as opening it did, so the base is the real default branch and the session's prompt has the context.
 - **The runner is unchanged.** Preparing a checkout is a script run with the existing `exec` call.

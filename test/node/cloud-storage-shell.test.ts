@@ -4,8 +4,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildCleanScript, buildMeasureScript, cleanCloudStorage, cloudAlert, type CloudStorageMachine, measureCloudStorage } from "../../src/cloud/storage.ts";
-import { type CloudDisk, diskOf, formatTarFailure, workspaceChanged } from "../../src/cloud/workspace.ts";
+import { buildCleanScript, buildMeasureScript, cleanCloudStorage, cloudAlert, type CloudStorageMachine, listCheckouts, measureCloudStorage, removeCheckouts } from "../../src/cloud/storage.ts";
+import { type CloudDisk, diskOf, formatTarFailure, restoreDelta, workspaceChanged } from "../../src/cloud/workspace.ts";
 
 const tempDirs: string[] = [];
 
@@ -478,5 +478,118 @@ describe("cloud storage measure and clean (real shell)", () => {
 		);
 		expect(formatTarFailure(2, "__PI_TAR_FREE__=2097152\n")).toBe("tar exited with 2 (2.0 GB free on disk)");
 		expect(formatTarFailure(1, "")).toBe("tar exited with 1");
+	});
+});
+
+describe("finished sessions' checkouts (real shell and git)", () => {
+	const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", "-c", "protocol.file.allow=always", ...args], { cwd, stdio: "pipe" }).toString();
+
+	it("deletes one whose work is all on origin, and keeps any with something to lose", async () => {
+		const home = makeTemp("pi-cloud-finished-");
+		const outside = makeTemp("pi-cloud-finished-out-");
+		const origin = join(outside, "origin.git");
+		const seed = join(outside, "seed");
+		initGit(seed);
+		writeFileSync(join(seed, "a.txt"), "a\n");
+		writeFileSync(join(seed, ".gitignore"), "node_modules\n");
+		git(seed, "add", ".");
+		git(seed, "commit", "-qm", "init");
+		execFileSync("git", ["clone", "-q", "--bare", seed, origin]);
+		const sessions = join(home, "cloud", "sessions");
+		const session = (repo: string, name: string) => {
+			const dir = join(sessions, repo, name);
+			mkdirSync(join(dir, ".."), { recursive: true });
+			execFileSync("git", ["clone", "-q", origin, dir]);
+			git(dir, "checkout", "-qb", "pi/work");
+			return dir;
+		};
+		const commit = (dir: string) => {
+			// Its own words: the same commit made twice in a second would be on origin already.
+			writeFileSync(join(dir, "b.txt"), `${dir}\n`);
+			git(dir, "add", ".");
+			git(dir, "commit", "-qm", "work");
+		};
+
+		const pushed = session("o/r", "1-pushed");
+		commit(pushed);
+		git(pushed, "push", "-q", "origin", "HEAD:pi/pushed");
+		writeSized(join(pushed, "node_modules", "ro", "x.js"));
+		chmodSync(join(pushed, "node_modules", "ro"), 0o555);
+		const quoted = session("o/r", "2-it's here");
+		const alone = session("other/repo", "3-alone");
+		const unpushed = session("o/r", "4-unpushed");
+		commit(unpushed);
+		const otherBranch = session("o/r", "5-other-branch");
+		commit(otherBranch);
+		git(otherBranch, "checkout", "-q", "--detach", "origin/HEAD");
+		const detached = session("o/r", "6-detached");
+		git(detached, "checkout", "-q", "--detach");
+		commit(detached);
+		const edited = session("o/r", "7-edited");
+		writeFileSync(join(edited, "a.txt"), "edited\n");
+		const untracked = session("o/r", "8-untracked");
+		writeFileSync(join(untracked, "new.txt"), "new\n");
+		const stashed = session("o/r", "9-stashed");
+		writeFileSync(join(stashed, "a.txt"), "edited\n");
+		git(stashed, "stash");
+		const linked = session("o/r", "10-linked");
+		git(linked, "worktree", "add", "-q", join(outside, "linked"), "-b", "pi/linked");
+		const corrupt = session("o/r", "11-corrupt");
+		rmSync(join(corrupt, ".git", "HEAD"));
+		const noGit = join(sessions, "o/r/12-no-git");
+		writeSized(join(noGit, "notes.txt"));
+		const nested = session("o/r", "13-modules");
+		mkdirSync(join(nested, ".git", "modules"));
+		const notAsked = session("o/r", "14-not-asked");
+		// A folder that is a link, and names leading out: never followed.
+		const target = join(outside, "target");
+		execFileSync("git", ["clone", "-q", origin, target]);
+		symlinkSync(target, join(sessions, "o/r/15-link"));
+		// An outer repository must not answer for a corrupt one inside it.
+		initGit(join(home, "cloud"));
+
+		const machine = shellMachine(home);
+		const listed = await listCheckouts(machine, home);
+		expect(listed).toContain("o/r/2-it's here");
+		expect(listed).not.toContain("o/r/15-link");
+		const asked = [...listed.filter((name) => name !== "o/r/14-not-asked"), "o/r/15-link", "../sessions/o/r/14-not-asked", "../../..", "o/r/none"];
+		const { removed, kept } = await removeCheckouts(machine, home, asked);
+
+		expect(removed.sort()).toEqual(["o/r/1-pushed", "o/r/2-it's here", "other/repo/3-alone"]);
+		expect(kept).toEqual({
+			"o/r/4-unpushed": "commits",
+			"o/r/5-other-branch": "commits",
+			"o/r/6-detached": "commits",
+			"o/r/7-edited": "changes",
+			"o/r/8-untracked": "changes",
+			"o/r/9-stashed": "stash",
+			"o/r/10-linked": "worktrees",
+			"o/r/11-corrupt": "unreadable",
+			"o/r/12-no-git": "unreadable",
+			"o/r/13-modules": "submodules",
+		});
+		for (const dir of [pushed, quoted, alone, join(sessions, "other")]) expect(existsSync(dir)).toBe(false);
+		for (const dir of [unpushed, otherBranch, detached, edited, untracked, stashed, linked, corrupt, noGit, nested, notAsked, target]) expect(existsSync(dir)).toBe(true);
+		expect(execFileSync("/bin/sh", ["-c", "ls -A"], { cwd: join(home, "cloud") }).toString()).not.toContain(".pi-term-removing");
+	});
+
+	it("restoring a delta that lists a whole checkout as deleted leaves no empty clone behind", async () => {
+		const home = makeTemp("pi-cloud-delta-");
+		const outside = makeTemp("pi-cloud-delta-out-");
+		const sessions = join(home, "cloud", "sessions", "o", "r");
+		writeSized(join(sessions, "1-gone", ".git", "HEAD"));
+		writeSized(join(sessions, "1-gone", "src", "a.ts"));
+		writeSized(join(sessions, "1-gone", "node_modules", "p", "x.js"));
+		writeSized(join(sessions, "2-here", ".git", "HEAD"));
+		writeSized(join(sessions, "3-broken", ".git", "config"));
+		writeSized(join(outside, "cloud", "new.txt"));
+		writeFileSync(join(outside, "cloud", ".pi-term-deleted"), "cloud/sessions/o/r/1-gone/.git/HEAD\ncloud/sessions/o/r/1-gone/src/a.ts\n");
+		const tarball = join(outside, "delta.tgz");
+		execFileSync("tar", ["-czf", tarball, "-C", outside, "cloud"]);
+		expect(await restoreDelta(shellMachine(home), home, `file://${tarball}`)).toEqual({ restored: true });
+		expect(existsSync(join(sessions, "1-gone"))).toBe(false);
+		expect(existsSync(join(sessions, "2-here", ".git", "HEAD"))).toBe(true);
+		expect(existsSync(join(sessions, "3-broken", ".git", "config"))).toBe(true);
+		expect(existsSync(join(home, "cloud", "new.txt"))).toBe(true);
 	});
 });

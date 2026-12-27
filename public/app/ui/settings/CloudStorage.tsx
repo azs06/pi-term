@@ -20,6 +20,16 @@ export function formatStorageDate(ms: number): string {
 	return new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+const KEPT_WORDS: Record<string, string> = {
+	changes: "it has files not committed",
+	commits: "it has commits not pushed",
+	stash: "it has stashed changes",
+	submodules: "it has submodules",
+	worktrees: "it has other worktrees",
+	unreadable: "git can't read it",
+	undeletable: "it couldn't be deleted",
+};
+
 export function CloudStorageSection({ open }: { open: boolean }) {
 	const { data, error, isFetching } = useQuery(cloudStorageQuery(open));
 	const [busyAction, setBusyAction] = useState<"wake" | "clean" | "idle" | undefined>();
@@ -82,17 +92,23 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 	const askClean = () =>
 		askToConfirm({
 			title: "Free up space on the cloud machine?",
-			body: "Deletes installed packages (in folders with a package.json) and download caches, which can be downloaded again, then saves your cloud workspace right away. Keeps your code, git history, sessions, and any packages without a package.json or tracked by git. You'll need to reinstall packages before running a project.",
+			body: "Deletes installed packages (in folders with a package.json) and download caches, which can be downloaded again, then saves your cloud workspace right away. Also deletes the folders of finished coding sessions whose work is all on GitHub. Keeps your other code, git history, every session's chat, and any packages without a package.json or tracked by git. You'll need to reinstall packages before running a project.",
 			action: "Free up space",
 			run: () => clean("all"),
 		});
 
 	const idle = new Set(storage?.idleSessions);
+	const finished = new Map((storage?.finishedSessions ?? []).map((each) => [each.name, each.kept]));
+	const label = (name: string) => {
+		if (!finished.has(name)) return idle.has(name) ? " · idle" : "";
+		const kept = finished.get(name);
+		return kept === undefined ? " · finished" : ` · finished, kept: ${KEPT_WORDS[kept] ?? "it may have unsaved work"}`;
+	};
 	const idleBytes = (report?.sessions ?? []).reduce((sum, each) => sum + (idle.has(each.name) ? each.nodeModulesBytes : 0), 0);
 	const askCleanIdle = () =>
 		askToConfirm({
 			title: `Clean up ${idle.size} idle coding session${idle.size === 1 ? "" : "s"}?`,
-			body: `Deletes the packages installed in coding sessions you deleted or haven't used for two weeks (about ${formatStorageBytes(idleBytes)}), then saves your cloud workspace right away. Keeps all your code, the download caches, and packages everywhere else. You'll need to reinstall packages if you go back to one of these sessions.`,
+			body: `Deletes the packages installed in coding sessions you deleted or haven't used for two weeks (about ${formatStorageBytes(idleBytes)}), then saves your cloud workspace right away. Also deletes the folders of finished sessions whose work is all on GitHub. Keeps your other code, the download caches, and packages everywhere else. You'll need to reinstall packages if you go back to one of these sessions.`,
 			action: "Clean up",
 			run: () => clean("idle"),
 		});
@@ -105,7 +121,7 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 				Storage
 			</h2>
 			<p className="sheet-note">
-				What ~/cloud keeps between starts. Freeing space removes only re-downloadable packages and caches, then saves ~/cloud again.
+				What ~/cloud keeps between starts. Freeing space removes only re-downloadable packages and caches, then saves ~/cloud again. A coding session's folder is deleted once it is finished (its pull request merged or closed, or the session deleted) and everything in it is on GitHub: when the machine next stops, or when you free space. Its chat stays.
 			</p>
 			{problem !== undefined && (
 				<p id="cloud-storage-error" className="connector-error" role="alert">
@@ -214,7 +230,7 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 											<li key={session.name} className="cloud-storage-session">
 												<span className="cloud-storage-session-name">
 													{session.name}
-													{idle.has(session.name) && " · idle"}
+													{label(session.name)}
 												</span>
 												<span className="cloud-storage-val">
 													{`${formatStorageBytes(session.bytes)}${session.nodeModulesBytes > 0 ? ` (${formatStorageBytes(session.nodeModulesBytes)} node_modules)` : ""}`}
