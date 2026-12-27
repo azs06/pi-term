@@ -11866,9 +11866,11 @@ export class AgentDO extends DurableObject<Env> {
 
 		if (measureLive && freshReport === undefined && awake && !restoring) {
 			const start = this.tokens.stamp(CLOUD_RUNNER);
+			// A save's archive is on the disk while it is packed: what is read meanwhile is shown, never kept.
+			const saving = this.savingCloud !== undefined;
 			const measured = await measureCloudStorage(this.cloudShell(home), home);
 			if (measured.ok) {
-				this.keepCloudReport(measured.report, start);
+				if (!saving && this.savingCloud === undefined) this.keepCloudReport(measured.report, start);
 				const kept = kv.get<CloudStorageReport>("cloud-storage-last");
 				report = kept !== undefined && kept.measuredAt > measured.report.measuredAt ? kept : measured.report;
 				stale = false;

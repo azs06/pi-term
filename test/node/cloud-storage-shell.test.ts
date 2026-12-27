@@ -286,8 +286,12 @@ describe("cloud storage measure and clean (real shell)", () => {
 		execFileSync("git", ["add", "-f", "tracked"], { cwd: outer });
 		for (const name of ["tracked", "broken", "free"]) initGit(join(outer, name));
 		writeFileSync(join(outer, "broken", ".git", "HEAD"), "garbage\n");
+		// Told apart from its sibling "free" only by a newline, which $(…) drops.
+		writeSized(join(outer, "free\n", "node_modules", "a.js"));
+		execFileSync("git", ["add", "-f", "free\n"], { cwd: outer });
 
-		expect(await cleanCloudStorage(shellMachine(home), home)).toMatchObject({ ok: true, removedNodeModules: 1, skippedTrackedNodeModules: 2 });
+		expect(await cleanCloudStorage(shellMachine(home), home)).toMatchObject({ ok: true, removedNodeModules: 1, skippedTrackedNodeModules: 3 });
+		expect(existsSync(join(outer, "free\n", "node_modules", "a.js"))).toBe(true);
 		expect(existsSync(join(outer, "tracked", "node_modules", "a.js"))).toBe(true);
 		expect(existsSync(join(outer, "broken", "node_modules", "a.js"))).toBe(true);
 		expect(existsSync(join(outer, "free", "node_modules"))).toBe(false);

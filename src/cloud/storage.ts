@@ -154,6 +154,8 @@ const NM_CLASSIFY_SH = [
 	`  done`,
 	`}`,
 	`classify_nm() {`,
+	// $(…) drops a trailing newline, so another folder would be looked at than the one removed.
+	`  case "$1" in *'\n'*) printf 'tracked\\n'; return 0 ;; esac`,
 	`  parent="$(dirname -- "$1")"`,
 	`  [ -f "$parent/package.json" ] || { printf 'no_pkg\\n'; return 0; }`,
 	`  if tracked_around "$parent"; then printf 'tracked\\n'; return 0; fi`,

@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS pt_sessions (
 );
 CREATE INDEX IF NOT EXISTS pt_sessions_branch ON pt_sessions (repo, branch);
 CREATE INDEX IF NOT EXISTS pt_sessions_project ON pt_sessions (project_id);
+CREATE TABLE IF NOT EXISTS pt_session_ids (conversation_id INTEGER PRIMARY KEY);
+INSERT OR IGNORE INTO pt_session_ids SELECT conversation_id FROM pt_sessions;
 `;
 
 type Row = { conversation_id: number; project_id: string; repo: string; branch: string; base: string; pr: number | null; created_at: number; pr_state: "merged" | "closed" | null; from_chat: number | null };
@@ -97,6 +99,7 @@ export class Sessions {
 
 	add(record: Omit<SessionRecord, "createdAt">): SessionRecord {
 		const createdAt = this.now();
+		this.sql("INSERT OR IGNORE INTO pt_session_ids VALUES (?)", record.conversationId);
 		this.sql("INSERT INTO pt_sessions (conversation_id, project_id, repo, branch, base, pr, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", record.conversationId, record.projectId, record.repo, record.branch, record.base, record.pr ?? null, createdAt);
 		return { ...record, createdAt };
 	}
@@ -130,13 +133,13 @@ export class Sessions {
 
 	/**
 	 * Of these cloud checkouts (folders under ~/cloud/sessions), those of sessions deleted or with nothing said in them
-	 * since `before`. A deleted session's records are purged within a day while its folder stays: one named as a checkout
-	 * whose conversation is gone is a deleted one's. Any other folder is never among them.
+	 * since `before`. A deleted session's records are purged within a day while its folder stays: `pt_session_ids` keeps
+	 * the bare id, which tells its folder from one that never was a session's. Any other folder is never among them.
 	 */
 	idleCheckouts(folders: readonly string[], before: number): string[] {
 		return folders.filter((folder) => {
-			const id = Number(/^[\w.-]+\/[\w.-]+\/(\d+)-[\w.-]+$/.exec(folder)?.[1]);
-			if (!Number.isSafeInteger(id) || id <= 0) return false;
+			const id = Number(/^[\w.-]+\/[\w.-]+\/([1-9]\d*)-[\w.-]+$/.exec(folder)?.[1]);
+			if (!Number.isSafeInteger(id) || this.sql("SELECT 1 FROM pt_session_ids WHERE conversation_id = ?", id).toArray().length === 0) return false;
 			const conversation = this.sql<{ updated_at: number; deleted_at: number | null }>("SELECT updated_at, deleted_at FROM pt_conversations WHERE id = ?", id).toArray()[0];
 			if (conversation === undefined) return true;
 			const record = this.get(id);

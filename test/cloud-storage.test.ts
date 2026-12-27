@@ -290,9 +290,12 @@ describe("cloud storage routes, tool, busy guards, and forced save", () => {
 			add(902, "pi/recent", 13);
 			add(903, "pi/deleted", 1, true);
 			add(904, "pi/used-meanwhile", 15);
+			add(905, "pi/purged", 1, true);
+			state.storage.sql.exec("DELETE FROM pt_sessions WHERE conversation_id = 905");
+			state.storage.sql.exec("DELETE FROM pt_conversations WHERE id = 905");
 		});
-		// 905 was deleted and purged; the rest aren't named as a checkout, or as their session's.
-		measured.sessions = ["901-pi-old", "902-pi-recent", "903-pi-deleted", "904-pi-used-meanwhile", "905-pi-purged", "main-1", "901-pi-other", "906-a b"].map((name) => `azs06/pi-term/${name}`);
+		// 905 was deleted and purged; the rest never were a session's, or aren't named as theirs.
+		measured.sessions = ["901-pi-old", "902-pi-recent", "903-pi-deleted", "904-pi-used-meanwhile", "905-pi-purged", "main-1", "901-pi-other", "906-a b", "2026-experiment", "0905-manual"].map((name) => `azs06/pi-term/${name}`);
 		const seenIdle = (await call(stub, "/sandbox/storage")).body.idleSessions.map((name: string) => name.split("/")[2]);
 		expect(seenIdle).toEqual(["901-pi-old", "903-pi-deleted", "904-pi-used-meanwhile", "905-pi-purged"]);
 
@@ -345,6 +348,15 @@ describe("cloud storage routes, tool, busy guards, and forced save", () => {
 
 		await call(stub, "/sandbox/storage/clean", "POST", { scope: "all" });
 		await expect.poll(() => alerts.at(-1)).toBeNull();
+
+		// Read while a save packs its archive on the disk: shown, not kept.
+		await inside(stub, async (instance, state) => {
+			const kept = state.storage.kv.get<any>("cloud-storage-last");
+			instance.savingCloud = Promise.resolve();
+			expect((await instance.cloudStorageView(true)).stale).toBe(false);
+			expect(state.storage.kv.get("cloud-storage-last")).toEqual(kept);
+			instance.savingCloud = undefined;
+		});
 
 		// A measurement that began before the clean's, or on a machine replaced since, changes nothing.
 		await inside(stub, (instance, state) => {
