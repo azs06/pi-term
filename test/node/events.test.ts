@@ -356,5 +356,60 @@ it("carries runFailure in snapshots, emits task_failed for restart_limit/interru
 		"assistant",
 		"error:The turn was interrupted before the model finished replying. Send a message to continue.",
 	]);
+
+	// An earlier retried error must not hide a later model_error that writes no assistant entry (such as "Compaction failed: ...").
+	const afterCompactionFailure = reduce(emptyState(), {
+		type: "snapshot",
+		conversationId: 1,
+		snapshot: {
+			entries: [
+				user(1),
+				{ id: 2, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [], usage: {}, stopReason: "error", errorMessage: "Overloaded", timestamp: 0 }] },
+				assistant(3, "step"),
+			],
+			runFailure: { taskId: 44, inputs: [13], reason: "model_error", detail: "Compaction failed: no credit" },
+			tools: [],
+			compactions: [],
+			inbox: [],
+			agent: {},
+			usage: {},
+		},
+		truncated: 0,
+	});
+	rows = transcript(afterCompactionFailure);
+	expect(rows.map((r: { kind: string; text?: string }) => (r.kind === "error" ? `error:${r.text}` : r.kind))).toEqual([
+		"user",
+		"error:Overloaded",
+		"assistant",
+		"error:Compaction failed: no credit",
+	]);
+
+	// Same when the step after the retried error was a tool call with no assistant text.
+	const afterToolOnlyStep = reduce(emptyState(), {
+		type: "snapshot",
+		conversationId: 1,
+		snapshot: {
+			entries: [
+				user(1),
+				{ id: 2, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [], usage: {}, stopReason: "error", errorMessage: "Overloaded", timestamp: 0 }] },
+				{ id: 3, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [call], usage: {}, stopReason: "toolUse", timestamp: 0 }] },
+				toolResult(4, "c1"),
+			],
+			runFailure: { taskId: 45, inputs: [14], reason: "model_error", detail: "Compaction failed: no credit" },
+			tools: [],
+			compactions: [],
+			inbox: [],
+			agent: {},
+			usage: {},
+		},
+		truncated: 0,
+	});
+	rows = transcript(afterToolOnlyStep);
+	expect(rows.map((r: { kind: string; text?: string }) => (r.kind === "error" ? `error:${r.text}` : r.kind))).toEqual([
+		"user",
+		"error:Overloaded",
+		"tool",
+		"error:Compaction failed: no credit",
+	]);
 	await reconnected.stream.stop();
 });
