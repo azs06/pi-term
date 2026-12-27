@@ -5,6 +5,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { summarizedMessages } from "../../node_modules/@earendil-works/pi-durable/dist/harness/compaction.js";
 import { remoteGeneration, type AgentRuntime } from "./client.ts";
+import { committedRound } from "./receipts.ts";
 import { persistAttempt } from "./leases.ts";
 import { MODEL, type Round } from "./protocol.ts";
 import { mainTranscript, summarySource } from "./transcript.ts";
@@ -48,7 +49,9 @@ export function runtimeRegistry(registry: RegistryReader, storage: Storage, dura
 				const cutoff = phase === "summarize" ? checkpoint.tail : checkpoint.cutoff;
 				if ((phase !== "request" && phase !== "summarize") || cutoff === undefined || !checkpoint.attempt) throw new Error("Missing runtime cutoff");
 				const persist = persistAttempt(durable, { task: Number(runtime.taskId), phase, attempt: checkpoint.attempt, cutoff: Number(cutoff) });
-				return remoteGeneration({ ...server, persist, round }, target, request, options, messages ? "summary" : "reply",
+				const step = round;
+				const readRound = step && (() => committedRound(storage, context, step, request.messages));
+				return remoteGeneration({ ...server, persist, round: readRound }, target, request, options, messages ? "summary" : "reply",
 					messages && ((template) => summarySource(template, messages)));
 			};
 			const models = new Proxy(runtime.models, {

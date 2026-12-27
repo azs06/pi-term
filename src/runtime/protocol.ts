@@ -1,6 +1,12 @@
 import type { AssistantMessage, SimpleStreamOptions } from "@earendil-works/pi-ai";
 
-export type Round = { first: number; turn: number; head: number; cutoff: number };
+export type ToolReceipt = {
+	assistant: number;
+	generation: number;
+	proposal: string;
+	results: { task: number; entry: number; error: boolean }[];
+};
+export type Round = { first: number; turn: number; head: number; cutoff: number; receipt?: ToolReceipt };
 
 /** Only complete, unambiguous tool batches may cross the execution boundary. */
 export function toolBatch(message: AssistantMessage) {
@@ -19,7 +25,7 @@ export const LEASE_MS = 10 * 60_000;
 export const ATTEMPT_HEADER = "x-pi-attempt";
 export const EXPIRES_HEADER = "x-pi-expires";
 export const MODEL = "claude-sonnet-5-6";
-export const PATH = "/v3/main/sonnet";
+export const PATH = "/v4/main/sonnet";
 export const SUMMARY_PATH = PATH + "/summary";
 export const SUMMARY_CHARS = 64 * 1024;
 export const MEDIA = "application/x-ndjson";

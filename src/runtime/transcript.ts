@@ -56,6 +56,7 @@ export async function mainTranscript(storage: Storage, context: Context, at?: En
 			if (message.role === "system") return message;
 			return reference(outline(message), {
 				entry: edit === undefined ? row.id : row.edits![edit].target, index,
+				origin: edit === undefined && row.byTaskId !== undefined ? { task: row.byTaskId, kind: row.kind } : undefined,
 				load: reader(storage, context, row.id, edit, index),
 				summaryChars: summary ? serializeConversation([message]).length : undefined,
 			});
