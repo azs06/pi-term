@@ -1,0 +1,48 @@
+import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
+
+export const MODEL = "claude-sonnet-5-6";
+export const PATH = "/v1/main/sonnet";
+export const MEDIA = "application/x-ndjson";
+export const MAX_REQUEST = 32 * 1024 * 1024;
+export const MAX_FRAME = 4 * 1024 * 1024;
+// Progress can be dropped. Always reserve one more frame for the terminal reply.
+export const MAX_PROGRESS = 16 * 1024 * 1024;
+export const MAX_MESSAGES = 4096;
+
+// Pick explicitly on both sides. Never accept a provider URL, API key, custom headers or callbacks from the wire.
+export function generationOptions(options: SimpleStreamOptions) {
+	const { sessionId, reasoning, thinkingBudgets, maxTokens, temperature, cacheRetention, toolChoice } = options;
+	return { sessionId, reasoning, thinkingBudgets, maxTokens, temperature, cacheRetention, toolChoice };
+}
+
+export function frame(value: unknown): Uint8Array {
+	const bytes = new TextEncoder().encode(JSON.stringify(value) + "\n");
+	if (bytes.length > MAX_FRAME) throw new Error("Runtime frame too large");
+	return bytes;
+}
+
+/** A frame may span transport chunks, including in the middle of a UTF-8 code point. */
+export async function* frames(source: AsyncIterable<Uint8Array>, budget: number): AsyncGenerator<unknown> {
+	const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+	let line = "";
+	let size = 0;
+	for await (const chunk of source) {
+		budget -= chunk.length;
+		if (budget < 0) throw new Error("Runtime stream too large");
+		let from = 0;
+		while (from < chunk.length) {
+			const newline = chunk.indexOf(10, from);
+			const to = newline < 0 ? chunk.length : newline + 1;
+			size += to - from;
+			if (size > MAX_FRAME) throw new Error("Runtime frame too large");
+			line += decoder.decode(chunk.subarray(from, to), { stream: newline < 0 });
+			if (newline >= 0) {
+				yield JSON.parse(line);
+				line = "";
+				size = 0;
+			}
+			from = to;
+		}
+	}
+	if (size) throw new Error("Incomplete runtime frame");
+}
