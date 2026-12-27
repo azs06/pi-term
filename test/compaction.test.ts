@@ -16,7 +16,7 @@ import { userReaction } from "../src/reactions.ts";
  * characters a token, and a first request twice (as input and as cache write): a thread's prompt and tools with a short
  * message come to ~13k, and LONG (20k) takes any chat over the limit.
  */
-const faux = fauxProvider({ provider: "faux", models: [{ id: "small", contextWindow: 40_000 }, { id: "big", contextWindow: 1_000_000 }] });
+const faux = fauxProvider({ provider: "faux", models: [{ id: "small", contextWindow: 40_000 }, { id: "medium", contextWindow: 80_000 }, { id: "big", contextWindow: 1_000_000 }] });
 /** The job model, which names chats; its own provider, so its answers never mix with the chat's. */
 const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
 const LONG = "words to keep in mind ".repeat(3_640);
@@ -166,7 +166,7 @@ describe("a chat over its model's limit", () => {
 		]);
 	});
 
-	it("is a helper's as well, also one of the main chat's, which isn't compacted itself", async () => {
+	it("is a helper's as well, also one of the main chat's, whose own context stays small", async () => {
 		// Its model is the jobs' one. (One started in a thread would have the thread's setting anyway.)
 		setAgentDepsFactory(() => {
 			const models = createModels();
@@ -285,17 +285,166 @@ describe("a chat over its model's limit", () => {
 	});
 });
 
+describe("the main chat", () => {
+	/** One tool round of ~12k tokens: more than is kept word for word, so two of them leave the first to summarize. */
+	const PART = LONG.slice(0, 48_000);
+	beforeEach(() => {
+		setAgentDepsFactory(() => {
+			const models = createModels();
+			models.setProvider(faux.provider);
+			models.setProvider(titler.provider);
+			// No model writes memory's summaries here: a run doesn't wait long for them.
+			return { models, model: { provider: "faux", modelId: "small" }, jobModel: { provider: "titler", modelId: "haiku" }, memory: { settleMs: 100 } };
+		});
+	});
+	const tool = (text: string) => fauxAssistantMessage([fauxText(text), fauxToolCall("react", { emoji: "👀" })], { stopReason: "toolUse" });
+	type Sent = { role: string; content: unknown; toolsAdded?: unknown[] };
+	const sent = (prompt: string) => (JSON.parse(prompt) as { messages: Sent[] }).messages;
+
+	it("is compacted within a long run, which keeps its instructions, tools, memory view and the user's request word for word", async () => {
+		const stub = agent("compaction-main-mid-run");
+		faux.setResponses([
+			reply("Hello."),
+			reply(tool(`first part ${PART}`)),
+			reply(tool(`second part ${PART}`)),
+			reply(SUMMARY),
+			reply(tool(`third part ${PART}`)),
+			reply("## Goal\nThe second summary."),
+			reply("All done."),
+			reply("Still here."),
+		]);
+		await ask(stub, 1, "an earlier message");
+		expect(await ask(stub, 1, "Do the long thing for me")).toMatchObject({ status: "done" });
+		expect(prompts.map(isSummary)).toEqual([false, false, false, true, false, true, false]);
+
+		for (const [at, summary, part] of [[4, "What came before, in short.", "first part"], [6, "The second summary.", "second part"]] as const) {
+			const messages = sent(prompts[at]!);
+			expect(messages[0]!.role).toBe("system");
+			expect(messages[0]!.toolsAdded!.length).toBeGreaterThan(10);
+			expect(messages.filter((message) => message.role === "system")).toHaveLength(1);
+			// The view of what came before the run, with the request; then the summary, in place of the run's older part.
+			expect(JSON.stringify(messages[1])).toContain("an earlier message");
+			expect(JSON.stringify(messages[1])).toContain("</chat>");
+			expect(JSON.stringify(messages[1])).toContain("Do the long thing for me");
+			expect(JSON.stringify(messages[1])).toContain(summary);
+			// One message of the user's: some providers refuse two in a row.
+			expect(messages[2]!.role).toBe("assistant");
+			expect(prompts[at]).not.toContain(part);
+		}
+		expect((await kindsOf(stub, 1)).filter((kind) => kind === "pi.compaction")).toHaveLength(2);
+		// Memory keeps what was said, not the summaries of it.
+		const { body: memory } = await call(stub, "/memory?view");
+		expect(memory.view).toContain("Do the long thing for me");
+		expect(memory.view).not.toContain("The second summary.");
+
+		// The next run starts from the view alone.
+		await ask(stub, 1, "and now?");
+		expect(prompts).toHaveLength(8);
+		expect(prompts[7]).toContain("</chat>");
+		expect(prompts[7]).not.toContain("The second summary.");
+		expect((await ledger(stub)).every((row) => row.chat === 1)).toBe(true);
+	});
+
+	it("doesn't pay for a summary at every step when the user's message is very long", async () => {
+		const stub = agent("compaction-main-long-message");
+		expect((await call(stub, "/configure", "POST", { model: { provider: "faux", modelId: "medium" } })).status).toBe(200);
+		// ~36k tokens, of a 56k limit (the prompt and tools are ~15k): sent whole beside the summary, it would keep every
+		// later request over the limit.
+		const pasted = `Start of the log. ${"log line ".repeat(16_000)} End of the log.`;
+		const step = () => reply(tool("x".repeat(20_000)));
+		// Whatever is asked: a summary gets one, and the first eight others a tool call.
+		let steps = 0;
+		const next = (context: unknown) => (isSummary(JSON.stringify(context)) ? reply(SUMMARY)(context) : ++steps <= 8 ? step()(context) : reply("Done.")(context));
+		faux.setResponses(Array.from({ length: 20 }, () => next));
+		expect(await ask(stub, 1, pasted)).toMatchObject({ status: "done" });
+		const summaries = prompts.map(isSummary);
+		expect(summaries).toContain(true);
+		// Sent whole, it takes four: one before every step from the first on.
+		expect(summaries.filter(Boolean).length, JSON.stringify(summaries)).toBeLessThanOrEqual(2);
+		const last = JSON.stringify(sent(prompts.at(-1)!)[1]);
+		expect(last).toContain("Start of the log.");
+		expect(last).toContain("End of the log.");
+		expect(last).toContain("characters of this message left out here");
+	});
+
+	it("pays for no summary at a run's first request, however long the run before was", async () => {
+		const stub = agent("compaction-main-between-runs");
+		faux.setResponses([reply(`Here it is: ${LONG}`), reply("Second."), reply("Third.")]);
+		await ask(stub, 1, "write a lot");
+		expect(await ask(stub, 1, "thanks")).toMatchObject({ status: "done" });
+		expect(await ask(stub, 1, LONG)).toMatchObject({ status: "done" });
+		expect(prompts.map(isSummary)).toEqual([false, false, false]);
+		expect(await kindsOf(stub, 1)).not.toContain("pi.compaction");
+	});
+
+	it("uses the limit of the model chosen for it", async () => {
+		const stub = agent("compaction-main-model");
+		expect((await call(stub, "/configure", "POST", { model: { provider: "faux", modelId: "big" } })).status).toBe(200);
+		faux.setResponses([reply(tool(PART)), reply(tool(PART)), reply("Done."), reply(tool(PART)), reply(tool(PART)), reply(SUMMARY), reply("Done again.")]);
+		await ask(stub, 1, "on the big one");
+		expect(prompts.map(isSummary)).toEqual([false, false, false]);
+		expect((await call(stub, "/configure", "POST", { model: { provider: "faux", modelId: "small" } })).status).toBe(200);
+		expect(await ask(stub, 1, "on the small one")).toMatchObject({ status: "done" });
+		expect(prompts.map(isSummary)).toEqual([false, false, false, false, false, true, false]);
+	});
+
+	it("goes on from the summary after a restart", { timeout: 60_000 }, async () => {
+		let stub = agent("compaction-main-restart");
+		let waiting = false;
+		faux.setResponses([
+			reply(tool(PART)),
+			reply(tool(PART)),
+			reply(SUMMARY),
+			() => {
+				waiting = true;
+				return new Promise<never>(() => {});
+			},
+		]);
+		await call(stub, "/submit", "POST", { text: "Do it across a restart" });
+		for (let i = 0; i < 200 && !waiting; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(waiting).toBe(true);
+		await abortAllDurableObjects();
+		faux.setResponses([reply("Finished.")]);
+		stub = agent("compaction-main-restart");
+		await call(stub, "/conversations");
+		await settle(stub);
+		const last = sent(prompts.at(-1)!);
+		expect(last[0]!.role).toBe("system");
+		expect(JSON.stringify(last[1])).toContain("Do it across a restart");
+		expect(JSON.stringify(last[1])).toContain("What came before, in short.");
+		expect((await kindsOf(stub, 1)).at(-1)).toBe("pi.assistant");
+	});
+
+	it("blanks the summary when what it covers is forgotten", { timeout: 60_000 }, async () => {
+		const stub = agent("compaction-main-forget");
+		faux.setResponses([reply(tool(PART)), reply(tool(PART)), reply("## Goal\nThe user keeps a spare key under the blue pot."), reply("Done.")]);
+		await ask(stub, 1, "My spare key is hidden beneath the blue flower pot.");
+		expect(JSON.stringify(await transcriptOf(stub, 1))).toContain("under the blue pot");
+		expect((await call(stub, "/memory/forget", "POST", { id: 0, n: 1 })).status).toBe(200);
+		let text = "";
+		for (let i = 0; i < 100; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			text = await transcriptOf(agent("compaction-main-forget"), 1).then((entries) => JSON.stringify(entries), () => "blue pot");
+			if (!text.includes("blue flower pot") && !text.includes("blue pot")) break;
+		}
+		expect(text).not.toContain("blue flower pot");
+		expect(text).not.toContain("under the blue pot");
+		expect(text).toContain("pi.compaction");
+	});
+});
+
 describe("which chats compact", () => {
 	const compacts = (stub: DurableObjectStub, id: number) => inside(stub, async (instance) => (await instance.harness.snapshot(AgentDoc, id, BACKGROUND_CONTEXT))?.compaction?.enabled === true);
 
-	it("every chat and agent, one made before this too once the agent starts again, and never the main chat", { timeout: 60_000 }, async () => {
+	it("every chat and agent, one made before this too once the agent starts again, the main chat included", { timeout: 60_000 }, async () => {
 		let stub = agent("compaction-which");
 		const thread = await newThread(stub);
 		const made = await call(stub, "/agents", "POST", { name: "Scout", avatar: "🔭", purpose: "Find ideas", model: { provider: "faux", modelId: "small" }, extensions: ["web"] });
 		expect(made.status).toBe(201);
 		const chats = [thread, made.body.conversationId as number];
 		for (const id of chats) expect(await compacts(stub, id), `chat ${id}`).toBe(true);
-		expect(await compacts(stub, 1)).toBe(false);
+		chats.push(1);
+		expect(await compacts(stub, 1)).toBe(true);
 
 		await inside(stub, async (instance) => {
 			for (const id of chats) await (await instance.harness.conversation(id, BACKGROUND_CONTEXT)).configure({ compaction: null }, BACKGROUND_CONTEXT);
@@ -305,6 +454,5 @@ describe("which chats compact", () => {
 		stub = agent("compaction-which");
 		await call(stub, "/conversations");
 		for (const id of chats) expect(await compacts(stub, id), `chat ${id}`).toBe(true);
-		expect(await compacts(stub, 1)).toBe(false);
 	});
 });
