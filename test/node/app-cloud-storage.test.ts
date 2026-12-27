@@ -217,12 +217,17 @@ describe("Settings → Sandbox → Storage", () => {
 		expect(banner().hidden).toBe(true);
 		show({ cloudAlert: { kind: "disk-low", at: 2, usedBytes: 9, totalBytes: 10 } });
 		expect(banner().textContent).toContain("90% full");
+		// Putting this one off as well doesn't bring the first back.
+		act(() => banner().querySelector<HTMLButtonElement>(".cloud-alert-later")!.click());
+		expect(banner().hidden).toBe(true);
+		show({ cloudAlert: { kind: "save-failed", at: 3 } });
+		expect(banner().hidden).toBe(true);
 		show({ cloudAlert: undefined });
 		expect(banner().hidden).toBe(true);
 
 		const alert = { kind: "save-failed", at: 1 } as const;
-		expect(alertDue(alert, { kind: "save-failed", until: 100 }, 99)).toBe(false);
-		expect(alertDue(alert, { kind: "save-failed", until: 100 }, 100)).toBe(true);
+		expect(alertDue(alert, { "save-failed": 100 }, 99)).toBe(false);
+		expect(alertDue(alert, { "save-failed": 100 }, 100)).toBe(true);
 	});
 
 	it("reports save failure clearly instead of saying clean succeeded", async () => {

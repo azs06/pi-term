@@ -76,9 +76,9 @@ export type CloudDisk = { readonly totalBytes: number; readonly usedBytes: numbe
 /** A shell command printing the disk `folder` (shell words) is on, as `diskOf` reads it. */
 export const diskLine = (folder: string) => `df -Pk ${folder} 2>/dev/null | awk 'NR==2 {printf "PI_DISK\\t%s\\t%s\\t%s\\n", $2+0, $3+0, $4+0}'`;
 
-/** The disk as `diskLine` printed it in `output`; undefined when it couldn't be read. */
+/** The disk as `diskLine` printed it in `output`, once its whole line is there; undefined when it couldn't be read. */
 export function diskOf(output: string): CloudDisk | undefined {
-	const found = /^PI_DISK\t(\d+)\t(\d+)\t(\d+)\r?$/m.exec(output);
+	const found = /^PI_DISK\t(\d+)\t(\d+)\t(\d+)\r?\n/m.exec(output);
 	return found === null ? undefined : { totalBytes: Number(found[1]) * 1024, usedBytes: Number(found[2]) * 1024, freeBytes: Number(found[3]) * 1024 };
 }
 

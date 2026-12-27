@@ -129,16 +129,19 @@ export class Sessions {
 	}
 
 	/**
-	 * The cloud checkouts (folders under ~/cloud/sessions) of sessions with nothing said in them since `before`, or
-	 * deleted. A folder no session's record names is never among them.
+	 * Of these cloud checkouts (folders under ~/cloud/sessions), those of sessions deleted or with nothing said in them
+	 * since `before`. A deleted session's records are purged within a day while its folder stays: one named as a checkout
+	 * whose conversation is gone is a deleted one's. Any other folder is never among them.
 	 */
-	idleCheckouts(before: number): string[] {
-		return this.sql<Row>(
-			"SELECT s.* FROM pt_sessions s JOIN pt_conversations c ON c.id = s.conversation_id AND c.kind = 'session' WHERE c.deleted_at IS NOT NULL OR c.updated_at < ? ORDER BY s.conversation_id",
-			before,
-		)
-			.toArray()
-			.map((row) => cloudCheckout(fromRow(row)));
+	idleCheckouts(folders: readonly string[], before: number): string[] {
+		return folders.filter((folder) => {
+			const id = Number(/^[\w.-]+\/[\w.-]+\/(\d+)-[\w.-]+$/.exec(folder)?.[1]);
+			if (!Number.isSafeInteger(id) || id <= 0) return false;
+			const conversation = this.sql<{ updated_at: number; deleted_at: number | null }>("SELECT updated_at, deleted_at FROM pt_conversations WHERE id = ?", id).toArray()[0];
+			if (conversation === undefined) return true;
+			const record = this.get(id);
+			return record !== undefined && cloudCheckout(record) === folder && (conversation.deleted_at !== null || conversation.updated_at < before);
+		});
 	}
 
 	/**

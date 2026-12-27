@@ -11,7 +11,7 @@ import { type CloudDisk, diskLine, diskOf, MIRROR, PROJECTS_FOLDER, quote } from
  *     and clones inside `~/cloud`
  *   - npm (`~/cloud/.cache/npm`), uv (`~/cloud/.cache/uv`), and Go (`~/cloud/.go/pkg/mod/cache`,
  *     `~/cloud/.cache/go-build`) download/build caches
- * With `sessions` (idle coding sessions' checkouts, named from their records, never from a request), only the
+ * With `sessions` (idle coding sessions' checkouts, chosen by the caller from what was measured), only the
  * `node_modules` inside those folders go, and the download caches stay.
  * Never accepts a path from the caller, never follows symlinks out of `~/cloud`, fails closed if git cannot
  * inspect a repository, keeps git-tracked `node_modules` and `node_modules` without a sibling `package.json`,
@@ -133,28 +133,30 @@ function commonPrelude(home: string): string {
  *
  * Expects `$cloud_real` in scope. Prints:
  *   - `no_pkg`  when the parent directory has no sibling `package.json` (not re-downloadable via `npm ci`)
- *   - `tracked` when any ancestor up to `$cloud_real` has `.git` and either `git ls-files` finds tracked files
- *               under `node_modules` OR `git ls-files` fails (fail closed on corrupt/unreadable repos)
+ *   - `tracked` when any repository around it, up to `$cloud_real`, has tracked files
+ *               under `node_modules`, or `git ls-files` fails in it (fail closed on corrupt/unreadable repos)
  *   - `ok`      when safe to remove
  */
 const NM_CLASSIFY_SH = [
-	`has_git_ancestor() {`,
+	// Every repository around it is asked, not only the nearest: an outer one may track what an inner one doesn't know.
+	`tracked_around() {`,
 	`  cur="$(cd -P -- "$1" 2>/dev/null && pwd -P)" || return 0`,
+	`  nm="$cur/node_modules"`,
 	`  while :; do`,
-	`    [ -e "$cur/.git" ] && return 0`,
+	`    if [ -e "$cur/.git" ]; then`,
+	// The ceiling keeps git from answering for an outer repository when this one is corrupt.
+	`      tracked="$(GIT_CEILING_DIRECTORIES="$(dirname -- "$cur")" git -C "$cur" ls-files -- ":(literal)$nm" 2>/dev/null)" || return 0`,
+	`      [ -z "$tracked" ] || return 0`,
+	`    fi`,
 	`    [ "$cur" = "$cloud_real" ] && return 1`,
 	`    next="$(dirname -- "$cur")"`,
-	`    [ "$next" = "$cur" ] && return 1`,
 	`    case "$next" in "$cloud_real"|"$cloud_real"/*) cur="$next" ;; *) return 1 ;; esac`,
 	`  done`,
 	`}`,
 	`classify_nm() {`,
 	`  parent="$(dirname -- "$1")"`,
 	`  [ -f "$parent/package.json" ] || { printf 'no_pkg\\n'; return 0; }`,
-	`  if has_git_ancestor "$parent"; then`,
-	`    tracked="$(git -C "$parent" ls-files -- node_modules 2>/dev/null)" || { printf 'tracked\\n'; return 0; }`,
-	`    [ -n "$tracked" ] && { printf 'tracked\\n'; return 0; }`,
-	`  fi`,
+	`  if tracked_around "$parent"; then printf 'tracked\\n'; return 0; fi`,
 	`  printf 'ok\\n'`,
 	`}`,
 ].join("\n");
@@ -348,7 +350,7 @@ export function parseMeasureOutput(output: string, measuredAt = Date.now()): Clo
 		const parts = line.split("\t");
 		switch (parts[0]) {
 			case "PI_DISK":
-				disk = diskOf(line);
+				disk = diskOf(`${line}\n`);
 				break;
 			case "PI_CLOUD":
 				cloudBytes = kib(parts[1]);
@@ -421,7 +423,7 @@ export async function measureCloudStorage(machine: CloudStorageMachine, home: st
 export async function cleanCloudStorage(
 	machine: CloudStorageMachine,
 	home: string,
-	options: { beforeDelete?: () => Promise<string | undefined>; now?: () => number; sessions?: readonly string[] } = {},
+	options: { beforeDelete?: () => Promise<string | undefined>; now?: () => number; sessions?: (measured: CloudStorageReport) => readonly string[] } = {},
 ): Promise<CloudCleanOutcome> {
 	const now = options.now ?? (() => Date.now());
 	const before = await measureCloudStorage(machine, home, now());
@@ -429,9 +431,12 @@ export async function cleanCloudStorage(
 
 	const refused = await options.beforeDelete?.();
 	if (refused !== undefined) return { ok: false, busy: true, error: refused, before: before.report };
+	// Chosen now, not before the slow measuring: a session used meanwhile is not idle any more.
+	const sessions = options.sessions?.(before.report);
+	if (sessions?.length === 0) return { ok: false, busy: true, error: "No coding session with packages has been unused for two weeks.", before: before.report };
 
 	let out = "";
-	const cleaned = await machine.exec(buildCleanScript(home, options.sessions), { timeout: CLEAN_TIMEOUT_S, onOutput: (text) => (out += text) }, context);
+	const cleaned = await machine.exec(buildCleanScript(home, sessions), { timeout: CLEAN_TIMEOUT_S, onOutput: (text) => (out += text) }, context);
 	if (!cleaned.ok) return { ok: false, error: cleaned.error.message, before: before.report };
 
 	let removedNodeModules = 0;

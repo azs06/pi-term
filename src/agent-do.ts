@@ -9967,6 +9967,11 @@ export class AgentDO extends DurableObject<Env> {
 			const host = this.sandbox.host();
 			const provider = PROVIDERS[host?.provider ?? "cloudflare"];
 			const size = sizeAt(provider, asked);
+			// The last machine's disk says nothing of one with another disk, or of one that starts empty.
+			if (!this.keepsWorkspace || (kv.get(CLOUD_HOST_KEY) ?? "cloudflare") !== provider.id || kv.get(CLOUD_SIZE_KEY) !== size) {
+				kv.delete("cloud-disk");
+				this.clients.broadcastCloudAlert();
+			}
 			kv.put(CLOUD_HOST_KEY, provider.id);
 			kv.put(CLOUD_SIZE_KEY, size);
 			// Commits the agent makes there are the user's, as on the Mac (and as notes commits are).
@@ -11494,11 +11499,21 @@ export class AgentDO extends DurableObject<Env> {
 		});
 	}
 
-	/** The newest full measurement, and its disk (which every save measures too). */
-	private keepCloudReport(report: CloudStorageReport): void {
-		this.ctx.storage.kv.put("cloud-storage-last", report);
-		this.ctx.storage.kv.put("cloud-disk", { ...report.disk, at: report.measuredAt });
+	/**
+	 * Keep a full measurement, and its disk (which every save measures too), unless a newer one is kept already (a slow
+	 * one can end after a clean that began later) or it is of a machine replaced since (`start`, its credential's stamp).
+	 */
+	private keepCloudReport(report: CloudStorageReport, start: number | undefined): void {
+		if (start !== this.tokens.stamp(CLOUD_RUNNER)) return;
+		const kv = this.ctx.storage.kv;
+		if ((kv.get<CloudStorageReport>("cloud-storage-last")?.measuredAt ?? 0) <= report.measuredAt) kv.put("cloud-storage-last", report);
+		this.keepCloudDisk({ ...report.disk, at: report.measuredAt }, start);
 		this.clients.broadcastCloudAlert();
+	}
+
+	private keepCloudDisk(disk: CloudDisk & { at: number }, start: number | undefined): void {
+		const kv = this.ctx.storage.kv;
+		if (start === this.tokens.stamp(CLOUD_RUNNER) && (kv.get<{ at: number }>("cloud-disk")?.at ?? 0) <= disk.at) kv.put("cloud-disk", disk);
 	}
 
 	private async saveCloudNow(when: "stop" | "run-end" | "clean"): Promise<{ saved: boolean; size?: number; error?: string }> {
@@ -11517,7 +11532,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.restoringCloud || this.cloudUnrestored() || this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) return { saved: false, error: "not restored" };
 		const machine = this.cloudShell(home);
 		// Read even when nothing changed: node_modules and caches, which don't count as changes, are what fills the disk.
-		const onDisk = (disk: CloudDisk) => this.ctx.storage.kv.put("cloud-disk", { ...disk, at: Date.now() });
+		const start = this.tokens.stamp(CLOUD_RUNNER);
+		const onDisk = (disk: CloudDisk) => this.keepCloudDisk({ ...disk, at: Date.now() }, start);
 		// Deltas are folded into a full save whenever there are some, so they never pile up.
 		// A clean always forces a full save because workspaceChanged() ignores node_modules and caches.
 		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
@@ -11528,8 +11544,9 @@ export class AgentDO extends DurableObject<Env> {
 			this.ctx.storage.kv.delete("cloud-workspace-failed");
 			await this.dropCloudDeltas();
 		} else if (when === "run-end") {
-			// The stop tries again; only what that one leaves behind is lost.
+			// The stop tries again; only what that one leaves behind is lost. Said already: more runs can put that stop off.
 			console.warn(`~/cloud not saved after a run: ${result.error}`);
+			this.ctx.storage.kv.put("cloud-workspace-failed", { at: Date.now(), error: result.error ?? "unknown" });
 		} else if (when === "clean") {
 			console.warn(`~/cloud not saved after clean: ${result.error}`);
 			this.ctx.storage.kv.put("cloud-workspace-failed", { at: Date.now(), error: result.error ?? "unknown" });
@@ -11848,11 +11865,13 @@ export class AgentDO extends DurableObject<Env> {
 		let measureError: string | undefined;
 
 		if (measureLive && freshReport === undefined && awake && !restoring) {
+			const start = this.tokens.stamp(CLOUD_RUNNER);
 			const measured = await measureCloudStorage(this.cloudShell(home), home);
 			if (measured.ok) {
-				report = measured.report;
+				this.keepCloudReport(measured.report, start);
+				const kept = kv.get<CloudStorageReport>("cloud-storage-last");
+				report = kept !== undefined && kept.measuredAt > measured.report.measuredAt ? kept : measured.report;
 				stale = false;
-				this.keepCloudReport(measured.report);
 			} else {
 				measureError = measured.error;
 			}
@@ -11877,8 +11896,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Of the coding sessions measured, those idle (IDLE_SESSION_MS) with packages to remove. */
 	private idleSessions(report: CloudStorageReport | null): string[] {
-		const idle = new Set(this.sessions.idleCheckouts(Date.now() - IDLE_SESSION_MS));
-		return (report?.sessions ?? []).filter((each) => each.nodeModulesBytes > 0 && idle.has(each.name)).map((each) => each.name);
+		const withPackages = (report?.sessions ?? []).filter((each) => each.nodeModulesBytes > 0).map((each) => each.name);
+		return this.sessions.idleCheckouts(withPackages, Date.now() - IDLE_SESSION_MS);
 	}
 
 	/** Explicit user wake from Settings → Sandbox → Storage (never automatic). */
@@ -11948,11 +11967,9 @@ export class AgentDO extends DurableObject<Env> {
 				}
 
 				const machine = this.cloudShell(home);
-				// From the sessions' records, never from what the machine or a request says.
-				const sessions = idle ? this.sessions.idleCheckouts(Date.now() - IDLE_SESSION_MS) : undefined;
-				if (sessions?.length === 0) return { ok: false, status: 409, error: "No coding session has been unused for two weeks." };
+				const start = this.tokens.stamp(CLOUD_RUNNER);
 				const cleaned = await cleanCloudStorage(machine, home, {
-					...(sessions !== undefined && { sessions }),
+					...(idle && { sessions: (measured: CloudStorageReport) => this.idleSessions(measured) }),
 					beforeDelete: async () => {
 						const liveLink = this.link(CLOUD_RUNNER);
 						if (!liveLink?.alive) return "The cloud machine disconnected before cleaning began.";
@@ -11974,7 +11991,7 @@ export class AgentDO extends DurableObject<Env> {
 					};
 				}
 
-				if (cleaned.after) this.keepCloudReport(cleaned.after);
+				if (cleaned.after) this.keepCloudReport(cleaned.after, start);
 
 				if (!this.keepsWorkspace) {
 					return {
@@ -11996,7 +12013,7 @@ export class AgentDO extends DurableObject<Env> {
 				// Measure disk again after save in case packing affected free space, keeping the latest numbers in KV.
 				if (saved.saved) {
 					const post = await measureCloudStorage(machine, home).catch(() => undefined);
-					if (post?.ok) this.keepCloudReport(post.report);
+					if (post?.ok) this.keepCloudReport(post.report, start);
 				}
 				return {
 					ok: saved.saved,
@@ -12154,15 +12171,9 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (url.pathname === "/sandbox/storage/clean") {
 			if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
-			// No body cleans everything; one that can't be read must not be taken for none.
-			const text = await request.text();
-			let scope: unknown;
-			try {
-				scope = text === "" ? "all" : (JSON.parse(text) as { scope?: unknown } | null)?.scope;
-			} catch {
-				scope = undefined;
-			}
-			if (scope !== "all" && scope !== "idle") return Response.json({ error: 'scope must be "all" or "idle"' }, { status: 400 });
+			// Said outright: a body lost on the way must not clean everything. (An app from before `scope` sends none.)
+			const scope = ((await request.json().catch(() => undefined)) as { scope?: unknown } | null | undefined)?.scope;
+			if (scope !== "all" && scope !== "idle") return Response.json({ error: 'Nothing was cleaned: say what to clean (scope "all" or "idle"). If you pressed Free up space, reload the app and try again.' }, { status: 400 });
 			const res = await this.cleanCloudStorageNow(undefined, scope === "idle");
 			if (res.error !== undefined) return Response.json({ error: res.error }, { status: res.status });
 			return Response.json({

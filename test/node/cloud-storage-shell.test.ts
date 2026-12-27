@@ -217,7 +217,7 @@ describe("cloud storage measure and clean (real shell)", () => {
 		symlinkSync(outside, join(cloud, "sessions", "o", "r", "9-pi-link"));
 
 		const cleaned = await cleanCloudStorage(shellMachine(home), home, {
-			sessions: ["o/r/7-pi-old", "o/r/9-pi-link", "o/r/10-gone", "../clone", "o/r/$(touch pwned)'"],
+			sessions: () => ["o/r/7-pi-old", "o/r/9-pi-link", "o/r/10-gone", "../clone", "o/r/$(touch pwned)'"],
 		});
 		expect(cleaned).toMatchObject({ ok: true, removedNodeModules: 2, clearedCaches: [] });
 		expect(existsSync(join(idle, "node_modules"))).toBe(false);
@@ -242,6 +242,8 @@ describe("cloud storage measure and clean (real shell)", () => {
 		expect(disks).toHaveLength(2);
 		expect(disks[0]!.totalBytes).toBeGreaterThan(disks[0]!.freeBytes);
 		expect(diskOf("df: no such file\n")).toBeUndefined();
+		expect(diskOf("PI_DISK\t100\t50\t5")).toBeUndefined(); // the rest of the line is still to come
+		expect(diskOf("PI_DISK\t100\t50\t50\n")).toMatchObject({ freeBytes: 50 * 1024 });
 	});
 
 	it("warns of a failed save first, then of a disk without room for the next one", () => {
@@ -271,6 +273,24 @@ describe("cloud storage measure and clean (real shell)", () => {
 		expect(cleaned.ok).toBe(true);
 		expect(cleaned.clearedCaches).toEqual([]);
 		expect(existsSync(join(outside, "npm-target", "keep"))).toBe(true);
+	});
+
+	it("keeps node_modules an outer repository tracks when an inner one doesn't, or is corrupt", async () => {
+		const home = makeTemp("pi-cloud-nested-git-");
+		const outer = join(home, "cloud", "sessions", "o", "r", "7-pi-[x]");
+		initGit(outer);
+		for (const name of ["tracked", "broken", "free"]) {
+			writeSized(join(outer, name, "package.json"), 2);
+			writeSized(join(outer, name, "node_modules", "a.js"));
+		}
+		execFileSync("git", ["add", "-f", "tracked"], { cwd: outer });
+		for (const name of ["tracked", "broken", "free"]) initGit(join(outer, name));
+		writeFileSync(join(outer, "broken", ".git", "HEAD"), "garbage\n");
+
+		expect(await cleanCloudStorage(shellMachine(home), home)).toMatchObject({ ok: true, removedNodeModules: 1, skippedTrackedNodeModules: 2 });
+		expect(existsSync(join(outer, "tracked", "node_modules", "a.js"))).toBe(true);
+		expect(existsSync(join(outer, "broken", "node_modules", "a.js"))).toBe(true);
+		expect(existsSync(join(outer, "free", "node_modules"))).toBe(false);
 	});
 
 	it("fails closed on a corrupt .git repo while still handling unborn and detached HEADs", async () => {
