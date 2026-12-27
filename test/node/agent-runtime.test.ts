@@ -5,10 +5,11 @@ import { digest } from "../../src/runtime/digest.ts";
 import { toolBatch } from "../../src/runtime/protocol.ts";
 import type { AssistantMessage, Provider } from "@earendil-works/pi-ai";
 import { claudeProvider } from "../../src/claude-models.ts";
+import { RuntimeScheduler } from "../../scripts/runtime-scheduler.ts";
 import { RuntimeRounds } from "../../scripts/runtime-rounds.ts";
 import { runtimeServer } from "../../scripts/agent-runtime.ts";
 import { remoteGeneration } from "../../src/runtime/client.ts";
-import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, frame, frames, MAX_FRAME, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../../src/runtime/protocol.ts";
+import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, frame, frames, MAX_FRAME, MEDIA, MODEL, PATH, SCHEDULE_PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../../src/runtime/protocol.ts";
 
 const token = "runtime-test".repeat(4);
 function headers(id = crypto.randomUUID(), expires = Date.now() + LEASE_MS) {
@@ -407,4 +408,43 @@ it("never accepts a tool proposal marked as an ordinary final answer", async () 
 		return new Response(frame({ attempt, type: "final", message }), { headers: { "content-type": MEDIA } });
 	}) as typeof fetch };
 	expect(await remoteGeneration(runtime, model, request, {}).result()).toMatchObject({ stopReason: "error", content: [] });
+});
+
+it("schedules the next call from durable progress and rejects duplicate receipts without running a model", async () => {
+	const { url, close, fake } = await fixture(undefined, SCHEDULE_PATH);
+	try {
+		const first = { task: 11, entry: 22 };
+		const second = { task: 12, entry: 21 };
+		const post = (settled: typeof first[], id: string) => fetch(url, {
+			method: "POST", headers: headers(id),
+			body: frame({ generation: 10, assistant: 20, calls: ["a", "b"], settled }),
+		});
+		const id = crypto.randomUUID();
+		expect(await (await post([first], id)).json()).toEqual({ attempt: id, type: "dispatch", call: "b" });
+		expect((await post([first], id)).status).toBe(409);
+		expect((await post([first, first], crypto.randomUUID())).status).toBe(400);
+		expect(await (await post([first, second], crypto.randomUUID())).json()).toMatchObject({ type: "finish" });
+		expect(fake.state.callCount).toBe(0);
+	} finally {
+		close();
+	}
+});
+
+it("queues model steps in order, drops aborted waiters and releases capacity on failure", async () => {
+	const scheduler = new RuntimeScheduler(1);
+	const release = Promise.withResolvers<void>();
+	const signal = new AbortController().signal;
+	const cancel = new AbortController();
+	const started: number[] = [];
+	const run = (n: number, stop = signal) => scheduler.run(stop, async () => {
+		started.push(n);
+		if (n === 1) await release.promise;
+		if (n === 3) throw new Error("provider failure");
+	});
+	const pending = Promise.allSettled([run(1), run(2, cancel.signal), run(3), run(4)]);
+	cancel.abort();
+	expect(started).toEqual([1]);
+	release.resolve();
+	expect((await pending).map((item) => item.status)).toEqual(["fulfilled", "rejected", "rejected", "fulfilled"]);
+	expect(started).toEqual([1, 3, 4]);
 });

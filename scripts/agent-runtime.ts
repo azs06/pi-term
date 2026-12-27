@@ -5,10 +5,11 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Message, Provider, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import { RuntimeScheduler, schedule } from "./runtime-scheduler.ts";
 import { RuntimeRounds } from "./runtime-rounds.ts";
 import { claudeProvider } from "../src/claude-models.ts";
 import { readBlocks } from "../src/runtime/blocks.ts";
-import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, type Attempt, type Round, frame, frames, generationOptions, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../src/runtime/protocol.ts";
+import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, type Attempt, type Boundary, SCHEDULE_PATH, type Round, frame, frames, generationOptions, MAX_FRAME, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../src/runtime/protocol.ts";
 
 async function readRequest(req: IncomingMessage) {
 	let count = 0;
@@ -61,11 +62,27 @@ export function runtimeServer(token: string, apiKey: string, provider: Provider 
 	// Process-local replay protection. Retain only opaque IDs until expiry, never prompts or replies.
 	const seen = new Map<string, number>();
 	const rounds = new RuntimeRounds();
+	const scheduler = new RuntimeScheduler();
 	let active = 0;
 	async function run(req: IncomingMessage, res: ServerResponse, attempt: Attempt) {
 		const cancel = new AbortController();
 		res.once("close", () => cancel.abort());
 		const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(Math.max(0, attempt.expires - Date.now()))]);
+		// Control decisions never queue behind provider calls or hold a slot during approvals.
+		if (req.url === SCHEDULE_PATH) {
+			const input = frames(req, MAX_FRAME);
+			const first = await input.next();
+			if (first.done || !(await input.next()).done) throw new Error("Invalid schedule");
+			signal.throwIfAborted();
+			if (Date.now() >= attempt.expires) throw new Error("Schedule expired");
+			const decision = schedule(first.value as Boundary);
+			res.writeHead(200, { "Content-Type": MEDIA, "Cache-Control": "no-store" });
+			res.end(frame({ attempt: attempt.id, ...decision }));
+			return;
+		}
+		await scheduler.run(signal, () => generateStep(req, res, attempt, signal));
+	}
+	async function generateStep(req: IncomingMessage, res: ServerResponse, attempt: Attempt, signal: AbortSignal) {
 		const summary = req.url === SUMMARY_PATH;
 		const input = await (summary ? readSummary(req) : readRequest(req));
 		const { messages, options } = input;
@@ -101,7 +118,7 @@ export function runtimeServer(token: string, apiKey: string, provider: Provider 
 	}
 	const server = createServer((req, res) => {
 		const auth = Buffer.from(req.headers.authorization ?? "");
-		if (req.method !== "POST" || (req.url !== PATH && req.url !== SUMMARY_PATH) || req.headers["content-type"] !== MEDIA ||
+		if (req.method !== "POST" || (req.url !== PATH && req.url !== SUMMARY_PATH && req.url !== SCHEDULE_PATH) || req.headers["content-type"] !== MEDIA ||
 			auth.length !== expected.length || !timingSafeEqual(auth, expected)) {
 			res.writeHead(403, { Connection: "close" }).end();
 			return;
@@ -119,7 +136,7 @@ export function runtimeServer(token: string, apiKey: string, provider: Provider 
 			res.writeHead(409, { Connection: "close" }).end();
 			return;
 		}
-		if (active >= 4 || seen.size >= 4096) {
+		if (active >= (req.url === SCHEDULE_PATH ? 24 : 20) || seen.size >= 4096) {
 			res.writeHead(503, { Connection: "close" }).end();
 			return;
 		}

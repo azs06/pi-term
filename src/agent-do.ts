@@ -1765,6 +1765,7 @@ export class AgentDO extends DurableObject<Env> {
 							(server, tool, conversationId) => (this.approvals.scopeOf(String(conversationId)) === MAIN_SCOPE ? mcpSkipsApproval(ctx.storage.kv, server, tool) : mcpReadOnly(ctx.storage.kv, server, tool)),
 							// What a connector returns (mail, documents) marks the run that reads it untrusted, as an integration's does.
 							(conversationId, hosts) => this.readIn(String(conversationId), hosts),
+							runtime ? (conversationId) => conversationId === ROOT_CONVERSATION_ID : undefined,
 						);
 			const timeZone = validTimeZone(env.TIMEZONE);
 			// Today's date, last in every chat's prompt (src/today.ts).

@@ -2,12 +2,18 @@ import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { env } from "cloudflare:workers";
 import type { Message } from "@earendil-works/pi-ai";
+import { schedule } from "../scripts/runtime-scheduler.ts";
 import { RuntimeRounds } from "../scripts/runtime-rounds.ts";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { ATTEMPT_HEADER, type Round, frame, frames, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_PATH } from "../src/runtime/protocol.ts";
+import { ATTEMPT_HEADER, type Round, type Boundary, SCHEDULE_PATH, frame, frames, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_PATH } from "../src/runtime/protocol.ts";
+
+function release(init: RequestInit) {
+	const input = JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) as Boundary;
+	return new Response(frame({ attempt: new Headers(init.headers).get(ATTEMPT_HEADER), ...schedule(input) }), { headers: { "Content-Type": MEDIA } });
+}
 
 it.each(["evict", "abort"])("keeps Main’s tools and empty-reply retry across a runtime restart (%s)", async (restart) => {
 	const local = fauxProvider({ provider: "anthropic", models: [{ id: MODEL }] });
@@ -27,6 +33,7 @@ it.each(["evict", "abort"])("keeps Main’s tools and empty-reply retry across a
 			runtime: {
 				origin: "https://runtime.invalid", token: "t".repeat(32),
 				fetch: async (_url, init) => {
+					if (String(_url).endsWith(SCHEDULE_PATH)) return release(init!);
 					const lines = [];
 					for await (const line of frames(init!.body as ReadableStream<Uint8Array>, MAX_REQUEST)) lines.push(line);
 					requests.push(lines);
@@ -97,6 +104,7 @@ it.each([false, true])("routes Main compaction through the runtime and lets pi-d
 				origin: "https://runtime.invalid", token: "t".repeat(32),
 				fetch: async (url, init) => {
 					const path = new URL(String(url)).pathname;
+					if (path === SCHEDULE_PATH) return release(init!);
 					requests.push(path);
 					const lines = [];
 					for await (const line of frames(init!.body as ReadableStream<Uint8Array>, MAX_REQUEST)) lines.push(line);
@@ -215,4 +223,79 @@ it("retires a crashed Main request and gives the harness retry a fresh durable l
 	expect(ids[1]).not.toBe(ids[0]);
 	expect(await leases()).toEqual([]);
 	expect(local.state.callCount).toBe(0);
+});
+
+it.each(["effect", "schedule", "stale", "denied", "lost"])("recovers Main at a sequential tool boundary (%s)", async (failure) => {
+	const local = fauxProvider({ provider: "anthropic", models: [{ id: MODEL }] });
+	let writes = 0;
+	let generations = 0;
+	let schedules = 0;
+	const mcpFetch = (async (_url, init) => {
+		const message = JSON.parse(String(init?.body));
+		if (message.id === undefined) return new Response(null, { status: 202 });
+		const answer = (result: unknown) => Response.json({ jsonrpc: "2.0", id: message.id, result });
+		if (message.method === "initialize") return answer({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake" } });
+		if (message.method === "tools/list") return answer({ tools: [{ name: "add_event", description: "Add an event", inputSchema: { type: "object" } }] });
+		if (message.method === "tools/call") {
+			writes++;
+			if (failure === "lost") throw new Error("lost response");
+			if (failure === "effect" && writes === 1) return new Promise<Response>(() => {});
+			return answer({ content: [{ type: "text", text: "Added." }] });
+		}
+		return answer({});
+	}) as typeof fetch;
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(local.provider);
+		return {
+			models, model: { provider: "anthropic", modelId: MODEL }, memory: { settleMs: 0 }, fallbacks: [], approvals: true,
+			mcpServers: [{ name: "cal", url: "https://mcp.example/cal" }], mcpFetch,
+			runtime: {
+				origin: "https://runtime.invalid", token: "t".repeat(32),
+				fetch: async (url, init) => {
+					const attempt = new Headers(init?.headers).get(ATTEMPT_HEADER);
+					if (String(url).endsWith(SCHEDULE_PATH)) {
+						schedules++;
+						if (failure === "schedule" && schedules === 1) return new Promise<Response>(() => {});
+						if (failure === "stale") return new Response(frame({ attempt: "stale", type: "dispatch", call: "second" }), { headers: { "Content-Type": MEDIA } });
+						return release(init!);
+					}
+					for await (const _ of frames(init!.body as ReadableStream<Uint8Array>, MAX_REQUEST)) { /* drain */ }
+					const answer = ++generations === 1 ? fauxAssistantMessage([
+						fauxToolCall("mcp", { action: "call", server: "cal", tool: "add_event", arguments: {} }, { id: "first" }),
+						fauxToolCall("view_image", { path: "/tmp/missing.png" }, { id: "second" }),
+					], { stopReason: "toolUse" }) : fauxAssistantMessage("Finished.");
+					const message = { ...answer, provider: "anthropic", model: MODEL, api: models.getModel("anthropic", MODEL)!.api };
+					return new Response(frame({ attempt, type: generations === 1 ? "tools" : "final", message }), { headers: { "Content-Type": MEDIA } });
+				},
+			},
+		};
+	});
+	const fresh = () => env.AGENT.get(env.AGENT.idFromName("runtime-boundary-" + failure));
+	const response = await fresh().fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "Add an event." }) });
+	const { submissionId } = await response.json<{ submissionId: string }>();
+	let approval: string | undefined;
+	await expect.poll(async () => {
+		const { pending } = await (await fresh().fetch("https://agent/approvals")).json<{ pending: { id: string }[] }>();
+		approval = pending[0]?.id;
+		return approval;
+	}, { interval: 20, timeout: 5000 }).toBeDefined();
+	expect(writes).toBe(0);
+	await fresh().fetch("https://agent/approvals/" + approval, { method: "POST", body: JSON.stringify({ approve: failure !== "denied" }) });
+	if (failure === "effect" || failure === "schedule") {
+		await expect.poll(() => failure === "effect" ? writes : schedules, { interval: 20, timeout: 5000 }).toBe(1);
+		await expect(runInDurableObject(fresh(), (_, state) => state.abort("crash at boundary"))).rejects.toThrow();
+	}
+	const status = await (await fresh().fetch(`https://agent/wait?submission=${submissionId}`)).json();
+	expect(writes).toBe(failure === "denied" ? 0 : 1);
+	if (failure === "schedule" || failure === "denied") {
+		expect(status).toMatchObject({ status: "done" });
+		expect(schedules).toBe(failure === "denied" ? 2 : 3);
+		expect(generations).toBe(2);
+	} else {
+		expect(status).toMatchObject({ status: "unanswered", reason: "interrupted", detail: expect.stringContaining(failure === "effect" ? "partially run" : failure === "lost" ? "did not confirm" : "schedule") });
+		expect(schedules).toBe(failure === "stale" ? 1 : 0);
+		expect(generations).toBe(1);
+		expect(await (await fresh().fetch("https://agent/context")).text()).toContain("Not started.");
+	}
 });
