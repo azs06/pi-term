@@ -70,6 +70,9 @@ export interface Env {
 	IMAGES_DISABLED?: string;
 	/** The user's Anthropic API key: Claude models, and the fallback while the Mac sleeps (else DeepSeek Flash). */
 	ANTHROPIC_API_KEY?: string;
+	/** Optional trusted inference process for Main. No runtime calls unless explicitly configured. */
+	AGENT_RUNTIME_ORIGIN?: string;
+	AGENT_RUNTIME_TOKEN?: string;
 	/** The user's OpenAI API key: GPT models on `openai-api` (src/openai-models.ts), apart from the Mac's ChatGPT login. */
 	OPENAI_API_KEY?: string;
 	/** The user's Gemini API key: Gemini models on `google`, billed to their Google AI credit. */
