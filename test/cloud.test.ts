@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import type { Message as ModelMessage, SystemMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { beforeEach, expect, inject, it } from "vitest";
+import { beforeEach, expect, inject, it, vi } from "vitest";
 import { cloudTaskTiming, cloudTiming, runnerTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { approvalTiming } from "../src/approvals/approvals.ts";
@@ -2189,7 +2189,12 @@ it("acknowledges an accepted message when applying its sandbox size throws", asy
 	const chat = await newChat(stub, "thread");
 	faux.setResponses(Array.from({ length: 5 }, () => () => fauxAssistantMessage("ok")));
 	await failTag(stub, chat);
+	const logged = vi.spyOn(console, "error");
 	const result = await say(stub, chat, "@sandbox-large hello", { sandbox: "large" }).catch((error: Error) => ({ refused: error.message }));
+	// The sender is told that it failed; the log says why.
+	const lines = logged.mock.calls.map((call) => String(call[0]));
+	logged.mockRestore();
+	expect(lines).toContainEqual(expect.stringMatching(new RegExp(`^sandbox size large not applied to chat ${chat}: .*test tag failure`)));
 	const stored = await run(stub, async (instance) => {
 		await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
 		const conversation = await instance.harness.conversation(chat, BACKGROUND_CONTEXT);

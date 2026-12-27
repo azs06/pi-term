@@ -1108,7 +1108,8 @@ export class ClientHub {
 			let result: SandboxResult | undefined;
 			try {
 				result = await this.onSandbox(chat, id, size, name === undefined && steer);
-			} catch {
+			} catch (error) {
+				console.error(`sandbox size ${size} not applied to chat ${chat}: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
 				result = { error: "Message sent, but PiTerm couldn't apply the sandbox size." };
 			}
 			if (result?.error) send(socket, { type: "error", message: name === undefined ? result.error : `${name}: ${result.error}` });
