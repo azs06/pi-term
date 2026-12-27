@@ -129,6 +129,19 @@ export class Sessions {
 	}
 
 	/**
+	 * The cloud checkouts (folders under ~/cloud/sessions) of sessions with nothing said in them since `before`, or
+	 * deleted. A folder no session's record names is never among them.
+	 */
+	idleCheckouts(before: number): string[] {
+		return this.sql<Row>(
+			"SELECT s.* FROM pt_sessions s JOIN pt_conversations c ON c.id = s.conversation_id AND c.kind = 'session' WHERE c.deleted_at IS NOT NULL OR c.updated_at < ? ORDER BY s.conversation_id",
+			before,
+		)
+			.toArray()
+			.map((row) => cloudCheckout(fromRow(row)));
+	}
+
+	/**
 	 * A session's branch named anew: only for one started with nothing to name it from, at its first message, before any
 	 * run of it (so before its checkout, its prompt and anything pushed carry the old name).
 	 */
@@ -169,6 +182,9 @@ export class Sessions {
  * sessions apart whose branches read the same that way (`pi/a-b` and `pi/a/b`).
  */
 const checkoutName = (record: Pick<SessionRecord, "conversationId" | "branch">) => `${record.conversationId}-${record.branch.replaceAll("/", "-")}`;
+
+/** Its checkout on the cloud machine, under ~/cloud/sessions. */
+const cloudCheckout = (record: Pick<SessionRecord, "conversationId" | "repo" | "branch">) => `${record.repo}/${checkoutName(record)}`;
 
 const normalizePosix = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
 const withinPosix = (path: string, root: string) => path === root || (root === "/" ? path.startsWith("/") : path.startsWith(`${root}/`));
@@ -235,7 +251,7 @@ export function checkoutPath(
 	const expand = (path: string) => expandHelloPath(path, home);
 	if (cloud) {
 		const root = `${home}/cloud`;
-		return { dir: `${root}/sessions/${record.repo}/${checkoutName(record)}`, root };
+		return { dir: `${root}/sessions/${cloudCheckout(record)}`, root };
 	}
 	const synced = expand(hello.workspace ?? "~/workspace");
 	if (localPath !== undefined) {

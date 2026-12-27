@@ -11,6 +11,7 @@ import { AgentDeleteDialog } from "./agents/AgentDeleteDialog.tsx";
 import { BarAgentNext } from "./agents/AgentNext.tsx";
 import { BarAgent } from "./agents/BarAgent.tsx";
 import { PublishedChip } from "./changes/PublishedChip.tsx";
+import { CloudAlertBanner } from "./machines/CloudAlertBanner.tsx";
 import { ChangesChip } from "./changes/ChangesChip.tsx";
 import { MachineChip } from "./machines/MachineChip.tsx";
 import { MachineSheet } from "./machines/MachineSheet.tsx";
@@ -210,6 +211,7 @@ export function App() {
 			</Guard>
 
 			<Guard name="the notices" quiet>
+				<CloudAlertBanner />
 				<TempBanner />
 				<Tickers />
 			</Guard>

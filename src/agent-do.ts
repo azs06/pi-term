@@ -80,9 +80,9 @@ import { CLOUD_RUNNER, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cl
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
 import { type InstanceSize, instanceOf, isSizeId, largerSize, lifetimeText, machineLabel, type ProviderId, type ProviderInfo, PROVIDERS, sizeAt, type SizeId, sizeText } from "./cloud/providers.ts";
 import { type SandboxHost, SandboxInputError, SandboxSettings } from "./cloud/sandbox.ts";
-import { type CloudCacheKind, type CloudStorageReport, cleanCloudStorage, formatBytes, measureCloudStorage } from "./cloud/storage.ts";
+import { type CloudAlert, type CloudCacheKind, type CloudStorageReport, IDLE_SESSION_MS, cleanCloudStorage, cloudAlert, formatBytes, measureCloudStorage } from "./cloud/storage.ts";
 import { cloudTimings, recordTiming, StageClock } from "./cloud/timing.ts";
-import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "./cloud/workspace.ts";
+import { type CloudDisk, DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
 import type { Env } from "./index.ts";
 import runnerImage from "../cloud/runner-image.json";
@@ -2463,6 +2463,7 @@ export class AgentDO extends DurableObject<Env> {
 			// One compactor session per agent (COMPACTOR_SESSION_ID).
 			const compactorSessionId = memoryOptions?.compactorSessionId === undefined ? undefined : `${memoryOptions.compactorSessionId}-${ctx.id.toString()}`;
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
+			this.clients.cloudAlert = () => this.cloudAlert();
 			this.clients.memorySpend = () => this.memory.compactorSpend;
 			this.memory.onCall = (reply) => {
 				const call = callFrom(reply, "memory", Date.now(), viaMac);
@@ -11481,18 +11482,47 @@ export class AgentDO extends DurableObject<Env> {
 		});
 	}
 
+	/** The app's standing warning about the cloud machine's disk and saves, from what is known without waking it. */
+	private cloudAlert(): CloudAlert | undefined {
+		if (this.cloud === undefined) return undefined;
+		const kv = this.ctx.storage.kv;
+		return cloudAlert({
+			saves: this.keepsWorkspace,
+			saved: kv.get<{ savedAt: number; size?: number }>("cloud-workspace"),
+			failed: kv.get<{ at: number }>("cloud-workspace-failed"),
+			disk: kv.get<CloudDisk & { at: number }>("cloud-disk"),
+		});
+	}
+
+	/** The newest full measurement, and its disk (which every save measures too). */
+	private keepCloudReport(report: CloudStorageReport): void {
+		this.ctx.storage.kv.put("cloud-storage-last", report);
+		this.ctx.storage.kv.put("cloud-disk", { ...report.disk, at: report.measuredAt });
+		this.clients.broadcastCloudAlert();
+	}
+
 	private async saveCloudNow(when: "stop" | "run-end" | "clean"): Promise<{ saved: boolean; size?: number; error?: string }> {
+		try {
+			return await this.saveCloudAs(when);
+		} finally {
+			this.clients.broadcastCloudAlert();
+		}
+	}
+
+	private async saveCloudAs(when: "stop" | "run-end" | "clean"): Promise<{ saved: boolean; size?: number; error?: string }> {
 		const link = this.link(CLOUD_RUNNER);
 		const home = link?.hello?.home;
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
 		// Its saved copy never came back on this machine: saving now would replace it with what little is here.
 		if (this.restoringCloud || this.cloudUnrestored() || this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) return { saved: false, error: "not restored" };
 		const machine = this.cloudShell(home);
+		// Read even when nothing changed: node_modules and caches, which don't count as changes, are what fills the disk.
+		const onDisk = (disk: CloudDisk) => this.ctx.storage.kv.put("cloud-disk", { ...disk, at: Date.now() });
 		// Deltas are folded into a full save whenever there are some, so they never pile up.
 		// A clean always forces a full save because workspaceChanged() ignores node_modules and caches.
 		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
-		if (when !== "clean" && deltas.length === 0 && !(await workspaceChanged(machine, home))) return { saved: false, error: "unchanged" };
-		const result = await saveWorkspace(machine, this.shares!, home);
+		if (when !== "clean" && deltas.length === 0 && !(await workspaceChanged(machine, home, onDisk))) return { saved: false, error: "unchanged" };
+		const result = await saveWorkspace(machine, this.shares!, home, onDisk);
 		if (result.saved) {
 			this.ctx.storage.kv.put("cloud-workspace", { savedAt: Date.now(), size: result.size, ...(result.kept ? { kept: result.kept } : {}) });
 			this.ctx.storage.kv.delete("cloud-workspace-failed");
@@ -11822,7 +11852,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (measured.ok) {
 				report = measured.report;
 				stale = false;
-				kv.put("cloud-storage-last", report);
+				this.keepCloudReport(measured.report);
 			} else {
 				measureError = measured.error;
 			}
@@ -11839,9 +11869,16 @@ export class AgentDO extends DurableObject<Env> {
 			lastSave: saved ? { savedAt: saved.savedAt, ...(saved.size !== undefined && { size: saved.size }) } : null,
 			lastFailure,
 			report,
+			idleSessions: this.idleSessions(report),
 			stale,
 			...(measureError !== undefined && { measureError }),
 		};
+	}
+
+	/** Of the coding sessions measured, those idle (IDLE_SESSION_MS) with packages to remove. */
+	private idleSessions(report: CloudStorageReport | null): string[] {
+		const idle = new Set(this.sessions.idleCheckouts(Date.now() - IDLE_SESSION_MS));
+		return (report?.sessions ?? []).filter((each) => each.nodeModulesBytes > 0 && idle.has(each.name)).map((each) => each.name);
 	}
 
 	/** Explicit user wake from Settings → Sandbox → Storage (never automatic). */
@@ -11861,9 +11898,10 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Shared clean + forced full save for both `cloud_machine` "clean" and `POST /sandbox/storage/clean`.
+	 * `idle` removes only the packages of coding sessions not used for a while, and keeps the download caches.
 	 * Serialized with `holdingCloud` and `this.savingCloud` so it never overlaps tool calls, deltas, saves, or stops.
 	 */
-	private async cleanCloudStorageNow(except?: ConversationId): Promise<{
+	private async cleanCloudStorageNow(except?: ConversationId, idle = false): Promise<{
 		ok: boolean;
 		status: number;
 		error?: string;
@@ -11910,7 +11948,11 @@ export class AgentDO extends DurableObject<Env> {
 				}
 
 				const machine = this.cloudShell(home);
+				// From the sessions' records, never from what the machine or a request says.
+				const sessions = idle ? this.sessions.idleCheckouts(Date.now() - IDLE_SESSION_MS) : undefined;
+				if (sessions?.length === 0) return { ok: false, status: 409, error: "No coding session has been unused for two weeks." };
 				const cleaned = await cleanCloudStorage(machine, home, {
+					...(sessions !== undefined && { sessions }),
 					beforeDelete: async () => {
 						const liveLink = this.link(CLOUD_RUNNER);
 						if (!liveLink?.alive) return "The cloud machine disconnected before cleaning began.";
@@ -11932,7 +11974,7 @@ export class AgentDO extends DurableObject<Env> {
 					};
 				}
 
-				if (cleaned.after) this.ctx.storage.kv.put("cloud-storage-last", cleaned.after);
+				if (cleaned.after) this.keepCloudReport(cleaned.after);
 
 				if (!this.keepsWorkspace) {
 					return {
@@ -11954,7 +11996,7 @@ export class AgentDO extends DurableObject<Env> {
 				// Measure disk again after save in case packing affected free space, keeping the latest numbers in KV.
 				if (saved.saved) {
 					const post = await measureCloudStorage(machine, home).catch(() => undefined);
-					if (post?.ok) this.ctx.storage.kv.put("cloud-storage-last", post.report);
+					if (post?.ok) this.keepCloudReport(post.report);
 				}
 				return {
 					ok: saved.saved,
@@ -12112,7 +12154,16 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		if (url.pathname === "/sandbox/storage/clean") {
 			if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
-			const res = await this.cleanCloudStorageNow();
+			// No body cleans everything; one that can't be read must not be taken for none.
+			const text = await request.text();
+			let scope: unknown;
+			try {
+				scope = text === "" ? "all" : (JSON.parse(text) as { scope?: unknown } | null)?.scope;
+			} catch {
+				scope = undefined;
+			}
+			if (scope !== "all" && scope !== "idle") return Response.json({ error: 'scope must be "all" or "idle"' }, { status: 400 });
+			const res = await this.cleanCloudStorageNow(undefined, scope === "idle");
 			if (res.error !== undefined) return Response.json({ error: res.error }, { status: res.status });
 			return Response.json({
 				storage: await this.cloudStorageView(false, res.after),

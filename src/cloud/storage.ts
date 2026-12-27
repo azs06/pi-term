@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { RemoteExecutionEnv } from "../runner/remote-env.ts";
-import { MIRROR, PROJECTS_FOLDER, quote } from "./workspace.ts";
+import { type CloudDisk, diskLine, diskOf, MIRROR, PROJECTS_FOLDER, quote } from "./workspace.ts";
 
 /**
  * Measure and clean re-downloadable space on the cloud machine (`~/cloud`).
@@ -11,6 +11,8 @@ import { MIRROR, PROJECTS_FOLDER, quote } from "./workspace.ts";
  *     and clones inside `~/cloud`
  *   - npm (`~/cloud/.cache/npm`), uv (`~/cloud/.cache/uv`), and Go (`~/cloud/.go/pkg/mod/cache`,
  *     `~/cloud/.cache/go-build`) download/build caches
+ * With `sessions` (idle coding sessions' checkouts, named from their records, never from a request), only the
+ * `node_modules` inside those folders go, and the download caches stay.
  * Never accepts a path from the caller, never follows symlinks out of `~/cloud`, fails closed if git cannot
  * inspect a repository, keeps git-tracked `node_modules` and `node_modules` without a sibling `package.json`,
  * and never touches session folders, source files, `.git`, `.tmp-repos`, `projects`, `recovered-notes`,
@@ -24,6 +26,36 @@ const CLEAN_TIMEOUT_S = 180;
 
 export type CloudStorageMachine = Pick<RemoteExecutionEnv, "exec">;
 
+/** A coding session not used for this long is idle: its packages can go without slowing down work under way. */
+export const IDLE_SESSION_MS = 14 * 24 * 60 * 60_000;
+
+/** The disk is nearly full from here, whatever the next save needs. */
+const DISK_NEARLY_FULL = 0.8;
+/** A save packs ~/cloud onto the same disk before it is uploaded: about the last copy's size, and some growth. */
+const SAVE_ROOM = 1.2;
+
+/** What the app warns of (the `cloud_alert` frame): the last save failed, or the next one may not fit. */
+export type CloudAlert =
+	| { readonly kind: "save-failed"; readonly at: number; readonly lastSavedAt?: number }
+	| { readonly kind: "disk-low"; readonly at: number; readonly usedBytes: number; readonly totalBytes: number };
+
+/** A failed save comes first: what it left out is already at risk. `saves` is false where ~/cloud isn't kept. */
+export function cloudAlert(known: {
+	readonly saves: boolean;
+	readonly saved?: { readonly savedAt: number; readonly size?: number };
+	readonly failed?: { readonly at: number };
+	readonly disk?: CloudDisk & { readonly at: number };
+}): CloudAlert | undefined {
+	const { saves, saved, failed, disk } = known;
+	if (saves && failed !== undefined && failed.at > (saved?.savedAt ?? 0)) {
+		return { kind: "save-failed", at: failed.at, ...(saved !== undefined && { lastSavedAt: saved.savedAt }) };
+	}
+	if (disk === undefined || disk.totalBytes <= 0) return undefined;
+	const noRoom = saves && saved?.size !== undefined && disk.freeBytes < saved.size * SAVE_ROOM;
+	if (!noRoom && disk.usedBytes < disk.totalBytes * DISK_NEARLY_FULL) return undefined;
+	return { kind: "disk-low", at: disk.at, usedBytes: disk.usedBytes, totalBytes: disk.totalBytes };
+}
+
 export type CloudCacheKind = "npm" | "uv" | "go";
 
 export type CloudSessionUsage = {
@@ -35,11 +67,7 @@ export type CloudSessionUsage = {
 
 export type CloudStorageReport = {
 	readonly measuredAt: number;
-	readonly disk: {
-		readonly totalBytes: number;
-		readonly usedBytes: number;
-		readonly freeBytes: number;
-	};
+	readonly disk: CloudDisk;
 	readonly cloudBytes: number;
 	readonly nodeModulesBytes: number;
 	readonly nodeModulesCount: number;
@@ -81,6 +109,7 @@ function commonPrelude(home: string): string {
 		`  rel="$1"; cur="$cloud_real"; oldifs="$IFS"; IFS='/'`,
 		`  for seg in $rel; do`,
 		`    [ -n "$seg" ] || continue`,
+		`    case "$seg" in .|..) IFS="$oldifs"; return 1 ;; esac`,
 		`    cur="$cur/$seg"`,
 		`    [ ! -L "$cur" ] && [ -d "$cur" ] || { IFS="$oldifs"; return 1; }`,
 		`  done`,
@@ -175,7 +204,7 @@ export function buildMeasureScript(home: string): string {
 
 	return [
 		commonPrelude(home),
-		`df -Pk "$cloud_real" 2>/dev/null | awk 'NR==2 {printf "PI_DISK\\t%s\\t%s\\t%s\\n", $2+0, $3+0, $4+0}'`,
+		diskLine('"$cloud_real"'),
 		`cloud_kib="$(dir_kib "$cloud_real")"`,
 		`printf 'PI_CLOUD\\t%s\\n' "\${cloud_kib:-0}"`,
 		`npm_kib=0; safe_rel_dir ".cache/npm" && npm_kib="$(dir_kib "$cloud_real/.cache/npm")"`,
@@ -212,8 +241,27 @@ export function buildMeasureScript(home: string): string {
 	].join("\n");
 }
 
-/** Build the POSIX `/bin/sh` script that checks for active ~/cloud background processes (Linux `/proc`) and deletes only fixed re-downloadable targets. */
-export function buildCleanScript(home: string): string {
+/**
+ * Build the POSIX `/bin/sh` script that checks for active ~/cloud background processes (Linux `/proc`) and deletes only
+ * fixed re-downloadable targets. `sessions` (folders under ~/cloud/sessions) limits it to those checkouts' node_modules.
+ */
+export function buildCleanScript(home: string, sessions?: readonly string[]): string {
+	const cleanCaches = [
+		`clean_cache() {`,
+		`  kind="$1"; rel="$2"`,
+		`  safe_rel_dir "$rel" || return 0`,
+		`  target="$cloud_real/$rel"`,
+		`  if ! rm -rf -- "$target" 2>/dev/null; then`,
+		`    chmod -R u+w -- "$target" 2>/dev/null || true`,
+		`    rm -rf -- "$target" 2>/dev/null || return 0`,
+		`  fi`,
+		`  printf 'PI_CLEAN_CACHE\\t%s\\n' "$kind"`,
+		`}`,
+		`clean_cache npm ".cache/npm"`,
+		`clean_cache uv ".cache/uv"`,
+		`clean_cache go ".go/pkg/mod/cache"`,
+		`clean_cache go ".cache/go-build"`,
+	];
 	const removeNm = [
 		`cloud_real="$1"; shift`,
 		NM_CLASSIFY_SH,
@@ -265,21 +313,15 @@ export function buildCleanScript(home: string): string {
 		`    esac`,
 		`  done`,
 		`fi`,
-		`find . ${FIND_PRUNE} -o -type d -name node_modules -prune -exec sh -c ${quote(removeNm)} _ "$cloud_real" {} + || exit $?`,
-		`clean_cache() {`,
-		`  kind="$1"; rel="$2"`,
-		`  safe_rel_dir "$rel" || return 0`,
-		`  target="$cloud_real/$rel"`,
-		`  if ! rm -rf -- "$target" 2>/dev/null; then`,
-		`    chmod -R u+w -- "$target" 2>/dev/null || true`,
-		`    rm -rf -- "$target" 2>/dev/null || return 0`,
-		`  fi`,
-		`  printf 'PI_CLEAN_CACHE\\t%s\\n' "$kind"`,
-		`}`,
-		`clean_cache npm ".cache/npm"`,
-		`clean_cache uv ".cache/uv"`,
-		`clean_cache go ".go/pkg/mod/cache"`,
-		`clean_cache go ".cache/go-build"`,
+		...(sessions === undefined
+			? [`find . ${FIND_PRUNE} -o -type d -name node_modules -prune -exec sh -c ${quote(removeNm)} _ "$cloud_real" {} + || exit $?`, ...cleanCaches]
+			: [
+					`clean_session() {`,
+					`  safe_rel_dir "sessions/$1" || return 0`,
+					`  find "./sessions/$1" ${FIND_PRUNE} -o -type d -name node_modules -prune -exec sh -c ${quote(removeNm)} _ "$cloud_real" {} + || exit $?`,
+					`}`,
+					...sessions.map((name) => `clean_session ${quote(name)}`),
+				]),
 	].join("\n");
 }
 
@@ -290,7 +332,7 @@ const kib = (raw: string | undefined): number => {
 
 /** Parse the stdout of `buildMeasureScript` into a `CloudStorageReport`. */
 export function parseMeasureOutput(output: string, measuredAt = Date.now()): CloudStorageReport | undefined {
-	let disk: CloudStorageReport["disk"] | undefined;
+	let disk: CloudDisk | undefined;
 	let cloudBytes = 0;
 	let npmBytes = 0;
 	let uvBytes = 0;
@@ -306,7 +348,7 @@ export function parseMeasureOutput(output: string, measuredAt = Date.now()): Clo
 		const parts = line.split("\t");
 		switch (parts[0]) {
 			case "PI_DISK":
-				disk = { totalBytes: kib(parts[1]), usedBytes: kib(parts[2]), freeBytes: kib(parts[3]) };
+				disk = diskOf(line);
 				break;
 			case "PI_CLOUD":
 				cloudBytes = kib(parts[1]);
@@ -379,7 +421,7 @@ export async function measureCloudStorage(machine: CloudStorageMachine, home: st
 export async function cleanCloudStorage(
 	machine: CloudStorageMachine,
 	home: string,
-	options: { beforeDelete?: () => Promise<string | undefined>; now?: () => number } = {},
+	options: { beforeDelete?: () => Promise<string | undefined>; now?: () => number; sessions?: readonly string[] } = {},
 ): Promise<CloudCleanOutcome> {
 	const now = options.now ?? (() => Date.now());
 	const before = await measureCloudStorage(machine, home, now());
@@ -389,7 +431,7 @@ export async function cleanCloudStorage(
 	if (refused !== undefined) return { ok: false, busy: true, error: refused, before: before.report };
 
 	let out = "";
-	const cleaned = await machine.exec(buildCleanScript(home), { timeout: CLEAN_TIMEOUT_S, onOutput: (text) => (out += text) }, context);
+	const cleaned = await machine.exec(buildCleanScript(home, options.sessions), { timeout: CLEAN_TIMEOUT_S, onOutput: (text) => (out += text) }, context);
 	if (!cleaned.ok) return { ok: false, error: cleaned.error.message, before: before.report };
 
 	let removedNodeModules = 0;

@@ -100,7 +100,7 @@ async function connectCloud(
 			seen.push(cmd);
 			const stream = (text: string) => send({ type: "output", id: c.id, text });
 
-			if (cmd.includes("PI_DISK")) {
+			if (cmd.includes("PI_CLOUD")) {
 				options.onMeasure?.();
 				stream(`${cleaned ? MEASURE_AFTER : MEASURE_BEFORE}\n`);
 				send({ type: "result", id: c.id, ok: true, value: { exitCode: 0 } });
@@ -120,6 +120,7 @@ async function connectCloud(
 			}
 			if (cmd.includes("cmp -s - cloud/.pi-term-inventory")) {
 				// Simulate workspaceChanged() reporting unchanged (node_modules/caches are excluded from inventory).
+				stream("PI_DISK\t8388608\t6710886\t1677722\n");
 				if (!options.workspaceUnchanged) stream("newer\n");
 				send({ type: "result", id: c.id, ok: true, value: { exitCode: 0 } });
 				return;
@@ -263,6 +264,82 @@ describe("cloud storage routes, tool, busy guards, and forced save", () => {
 		expect(seen.some((cmd) => cmd.includes("-czf cloud/.pi-term-workspace.tgz"))).toBe(true);
 		expect(await env.FILES!.head(WORKSPACE_KEY)).not.toBeNull();
 		runner.socket.close();
+	});
+
+	it("cleans only idle sessions' checkouts when asked to, named from the sessions' records", async () => {
+		const stub = agent("storage-idle");
+		const { runner, seen } = await connectCloud(stub);
+		const cleans = () => seen.filter((cmd) => cmd.includes("PI_CLEAN_NM_REMOVED"));
+
+		expect((await call(stub, "/sandbox/storage/clean", "POST", { scope: "idle" })).status).toBe(409);
+		expect((await call(stub, "/sandbox/storage/clean", "POST", { scope: "some" })).status).toBe(400);
+		expect((await stub.fetch("https://agent/sandbox/storage/clean", { method: "POST", body: "{" })).status).toBe(400);
+		expect(cleans()).toHaveLength(0);
+
+		const day = 24 * 60 * 60_000;
+		await inside(stub, (instance, state) => {
+			const add = (id: number, branch: string, daysAgo: number, deleted = false) => {
+				const at = Date.now() - daysAgo * day;
+				state.storage.sql.exec("INSERT INTO pt_conversations (id, kind, created_at, updated_at, deleted_at) VALUES (?, 'session', ?, ?, ?)", id, at, at, deleted ? at : null);
+				instance.sessions.add({ conversationId: id, projectId: "p", repo: "azs06/pi-term", branch, base: "main" });
+			};
+			add(901, "pi/old", 15);
+			add(902, "pi/recent", 13);
+			add(903, "pi/deleted", 1, true);
+		});
+		await inside(stub, (instance) => expect(instance.idleSessions({ sessions: ["901-pi-old", "902-pi-recent"].map((name) => ({ name: `azs06/pi-term/${name}`, bytes: 2, nodeModulesBytes: 1 })) })).toEqual(["azs06/pi-term/901-pi-old"]));
+
+		const cleaned = await call(stub, "/sandbox/storage/clean", "POST", { scope: "idle" });
+		expect(cleaned.body.cleaned).toMatchObject({ saved: true });
+		expect(cleans()).toHaveLength(1);
+		expect(cleans()[0]).toContain("clean_session 'azs06/pi-term/901-pi-old'");
+		expect(cleans()[0]).toContain("clean_session 'azs06/pi-term/903-pi-deleted'");
+		expect(cleans()[0]).not.toContain("902-pi-recent");
+		expect(cleans()[0]).not.toContain("clean_cache");
+		runner.socket.close();
+	});
+
+	it("tells clients when a save fails, on connecting too, and when a save works again", async () => {
+		const stub = agent("storage-alert");
+		const failing = await connectCloud(stub, { tarFails: true });
+		const alerts: any[] = [];
+		const watch = async () => {
+			const response = await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } });
+			const socket = response.webSocket!;
+			socket.accept();
+			socket.addEventListener("message", (event) => {
+				const frame = JSON.parse(String(event.data));
+				if (frame.type === "cloud_alert") alerts.push(frame.alert);
+			});
+			return socket;
+		};
+		const first = await watch();
+		await expect.poll(() => alerts.length).toBe(1);
+		expect(alerts[0]).toBeNull();
+
+		await inside(stub, (instance) => instance.saveCloud("stop"));
+		await expect.poll(() => alerts.at(-1)?.kind).toBe("save-failed");
+		first.close();
+
+		alerts.length = 0;
+		const second = await watch();
+		await expect.poll(() => alerts.at(-1)?.kind).toBe("save-failed");
+		failing.runner.socket.close();
+
+		// The disk is measured even when nothing is there to save: packages alone can fill it.
+		const { runner } = await connectCloud(stub, { workspaceUnchanged: true });
+		await inside(stub, (_instance, state) => {
+			state.storage.kv.delete("cloud-workspace-failed");
+			// Packed on the same disk, which has 1.6 GB free.
+			state.storage.kv.put("cloud-workspace", { savedAt: 1, size: 2.7 * 1024 ** 3 });
+		});
+		expect((await inside(stub, (instance) => instance.saveCloud("stop"))) as any).toMatchObject({ saved: false, error: "unchanged" });
+		await expect.poll(() => alerts.at(-1)?.kind).toBe("disk-low");
+
+		await call(stub, "/sandbox/storage/clean", "POST");
+		await expect.poll(() => alerts.at(-1)).toBeNull();
+		runner.socket.close();
+		second.close();
 	});
 
 	it("reports save failure honestly after clean instead of claiming done", async () => {

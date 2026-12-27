@@ -71,6 +71,17 @@ export type WorkspaceMachine = Pick<RemoteExecutionEnv, "exec" | "fileInfo" | "u
 
 export const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
+export type CloudDisk = { readonly totalBytes: number; readonly usedBytes: number; readonly freeBytes: number };
+
+/** A shell command printing the disk `folder` (shell words) is on, as `diskOf` reads it. */
+export const diskLine = (folder: string) => `df -Pk ${folder} 2>/dev/null | awk 'NR==2 {printf "PI_DISK\\t%s\\t%s\\t%s\\n", $2+0, $3+0, $4+0}'`;
+
+/** The disk as `diskLine` printed it in `output`; undefined when it couldn't be read. */
+export function diskOf(output: string): CloudDisk | undefined {
+	const found = /^PI_DISK\t(\d+)\t(\d+)\t(\d+)\r?$/m.exec(output);
+	return found === null ? undefined : { totalBytes: Number(found[1]) * 1024, usedBytes: Number(found[2]) * 1024, freeBytes: Number(found[3]) * 1024 };
+}
+
 /** Run from home: what counts as work under ~/cloud (caches, installed tools, node_modules, the mirror and pi-term's files aside). */
 const CLOUD_FILES = `find cloud -mindepth 1 \\( -path cloud/.cache -o -path cloud/.go -o -path cloud/.local -o -path cloud/${MIRROR} -o -path cloud/${PROJECTS_FOLDER} -o -name node_modules -o -name '.pi-term-*' \\) -prune -o ! -type d`;
 /** Run from /: each git repository in /tmp (up to three folders deep), one per line, as tmp/<path>. */
@@ -88,16 +99,19 @@ const PRELUDE = [
  * Whether there is work to save: a file newer than the last full save, or a file added or deleted since the last save
  * or restore (the inventory). Never saved, or the check fails: yes.
  */
-export async function workspaceChanged(machine: Pick<RemoteExecutionEnv, "exec">, home: string): Promise<boolean> {
+export async function workspaceChanged(machine: Pick<RemoteExecutionEnv, "exec">, home: string, onDisk?: (disk: CloudDisk) => void): Promise<boolean> {
 	const script = [
 		`cd ${quote(home)} || exit 2; ${PRELUDE}`,
+		`${diskLine("cloud")};`,
 		`[ -e cloud/${MARKER} ] && [ -e cloud/${INVENTORY} ] || { echo never; exit 0; };`,
 		`[ -n "$(files -newer "$PWD/cloud/${MARKER}" | head -1)" ] && { echo newer; exit 0; };`,
 		`files | cmp -s - cloud/${INVENTORY} || echo listed`,
 	].join(" ");
 	let out = "";
 	const result = await machine.exec(script, { timeout: CHECK_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch(() => undefined);
-	return !result?.ok || result.value.exitCode !== 0 || out.trim() !== "";
+	const disk = diskOf(out);
+	if (disk !== undefined) onDisk?.(disk);
+	return !result?.ok || result.value.exitCode !== 0 || out.replace(/^PI_DISK\t.*$/m, "").trim() !== "";
 }
 
 /**
@@ -140,7 +154,7 @@ export function formatTarFailure(exitCode: number, output: string): string {
 			continue;
 		}
 		const trimmed = raw.trim();
-		if (trimmed) lines.push(trimmed);
+		if (trimmed && !trimmed.startsWith("PI_DISK\t")) lines.push(trimmed);
 	}
 	const freeText =
 		freeBytes === undefined
@@ -151,13 +165,15 @@ export function formatTarFailure(exitCode: number, output: string): string {
 }
 
 /** Pack ~/cloud (with the mirror of /tmp's repositories) and store it; a failure leaves the last saved copy in place. */
-export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<FileShares, "store">, home: string): Promise<{ saved: boolean; size?: number; error?: string; kept?: string[] }> {
+export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<FileShares, "store">, home: string, onDisk?: (disk: CloudDisk) => void): Promise<{ saved: boolean; size?: number; error?: string; kept?: string[] }> {
 	const kept = await mirrorTmp(machine, home);
 	const tarball = `${home}/cloud/${TARBALL}`;
 	let tarOut = "";
+	let seen = false;
 	const packed = await machine.exec(
 		[
 			`cd ${quote(home)} || exit 2; ${PRELUDE}`,
+			`rm -f cloud/${TARBALL}; ${diskLine("cloud")};`,
 			`rm -f cloud/${TARBALL} && touch cloud/${MARKER}.new && files > cloud/${INVENTORY}.new &&`,
 			// Anchored: only ~/cloud/projects, not a clone's own cloud/projects folder (the inventory's `-path` is whole-path too).
 			`tar --exclude=cloud/${TARBALL} --anchored --exclude=cloud/${PROJECTS_FOLDER} --no-anchored --exclude=cloud/${MARKER}.new --exclude='cloud/${DELTA_MARKER}*' --exclude='cloud/${INVENTORY}*' -czf cloud/${TARBALL} cloud;`,
@@ -169,6 +185,12 @@ export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<File
 			timeout: SAVE_TIMEOUT_S,
 			onOutput: (text) => {
 				tarOut += text;
+				// Printed first, so read before a long tar's words push it out.
+				const disk = seen ? undefined : diskOf(tarOut);
+				if (disk !== undefined) {
+					seen = true;
+					onDisk?.(disk);
+				}
 				if (tarOut.length > 8192) tarOut = tarOut.slice(-8192);
 			},
 		},
