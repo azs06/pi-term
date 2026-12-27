@@ -566,7 +566,14 @@ export function transcript(state) {
 			items.push({ kind: "plugin", id: entry.id, title: `${entry.data?.source ?? "Integration"}: ${entry.data?.title ?? ""}`, text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
 	}
 	if (state.live) pushAssistant(items, toolItems, state.live, "live", true, answering, state);
-	if (!state.busy && state.runFailure && state.runFailure.reason !== "aborted" && state.runFailure.reason !== "reset" && state.runFailure.reason !== "stale" && !hasTrailingError(items)) {
+	if (
+		!state.busy &&
+		state.runFailure &&
+		state.runFailure.reason !== "aborted" &&
+		state.runFailure.reason !== "reset" &&
+		state.runFailure.reason !== "stale" &&
+		!(state.runFailure.reason === "model_error" && hasTrailingError(items))
+	) {
 		items.push({ kind: "error", id: `run-failure:${state.runFailure.taskId ?? state.runFailure.reason ?? "error"}`, text: runFailureText(state.runFailure) });
 	}
 	// What the user just sent and the server hasn't placed yet (addSending): last, as it will be once placed.
