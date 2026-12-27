@@ -1801,11 +1801,13 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 	if (message.stopReason === "error") items.push({ kind: "error", id: `${id}:error`, text: message.errorMessage || "The model request failed." });
 }
 
+const RUN_ITEM_KINDS = new Set(["user", "assistant", "thinking", "tool", "ask", "agent-ask", "session", "divider"]);
+
 function hasTrailingError(items) {
 	for (let i = items.length - 1; i >= 0; i--) {
 		const kind = items[i]?.kind;
 		if (kind === "error") return true;
-		if (kind === "user") return false;
+		if (RUN_ITEM_KINDS.has(kind)) return false;
 	}
 	return false;
 }
