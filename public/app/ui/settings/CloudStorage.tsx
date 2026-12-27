@@ -125,6 +125,7 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 										: "Workspace saving is off"}
 							</span>
 							{storage.lastSave?.size !== undefined && <small>{`Saved copy: ${formatStorageBytes(storage.lastSave.size)} packed`}</small>}
+							{storage.snapshot && <small>{`Disk snapshot: ${formatStorageDate(storage.snapshot.at)}, ${formatStorageBytes(storage.snapshot.size)}`}</small>}
 							{storage.lastFailure && (
 								<small className="setting-blocked">{`Last save failed ${formatStorageDate(storage.lastFailure.at)}: ${storage.lastFailure.error}`}</small>
 							)}

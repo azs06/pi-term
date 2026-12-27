@@ -76,11 +76,12 @@ import { mistralWithV5 } from "./mistral-models.ts";
 import { opencodeGoClientProvider } from "./opencode-go-models.ts";
 import { type ChatMachine, CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus, type SandboxResult, type TaggedMessage } from "./clients.ts";
 import type { CloudUsage } from "./cloud/awake.ts";
-import { CLOUD_RUNNER, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cloud/box.ts";
+import { CLOUD_RUNNER, CLOUD_TOOLS, type CloudFlush, type KeptNotes, type TakenSnapshot } from "./cloud/box.ts";
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
 import { type InstanceSize, instanceOf, isSizeId, largerSize, lifetimeText, machineLabel, type ProviderId, type ProviderInfo, PROVIDERS, sizeAt, type SizeId, sizeText } from "./cloud/providers.ts";
 import { type SandboxHost, SandboxInputError, SandboxSettings } from "./cloud/sandbox.ts";
 import { type CloudAlert, type CloudCacheKind, type CloudStorageReport, IDLE_SESSION_MS, cleanCloudStorage, cloudAlert, formatBytes, measureCloudStorage } from "./cloud/storage.ts";
+import { type CloudSnapshot, clearMark, markDisk, readMark, sameDisk, usable } from "./cloud/snapshot.ts";
 import { cloudTimings, recordTiming, StageClock } from "./cloud/timing.ts";
 import { type CloudDisk, DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
@@ -966,7 +967,7 @@ function artifactsNotes(artifacts: Artifacts): NotesHub {
 /** Starts the cloud machine. The default drives the Box container; tests connect a fake runner instead. */
 export type CloudMachine = {
 	/** `host`: the account at another provider to start it on (src/cloud/sandbox.ts); none for the Box's own container. */
-	start(options: { token: string; home: string; author?: GitIdentity; size?: InstanceSize; host?: SandboxHost }): Promise<void>;
+	start(options: { token: string; home: string; author?: GitIdentity; size?: InstanceSize; host?: SandboxHost; snapshot?: { id: string; image: string } }): Promise<void>;
 	touch(): Promise<void>;
 	/** Stop it now, its work saved first, unless a run is using it. */
 	stopIfIdle?(): Promise<void>;
@@ -974,6 +975,8 @@ export type CloudMachine = {
 	usage?(timeZone: string): Promise<CloudUsage>;
 };
 
+/** KV: the last snapshot of the cloud machine's disk (src/cloud/snapshot.ts). */
+const CLOUD_SNAPSHOT_KEY = "cloud-snapshot";
 /** KV: the provider the cloud machine last started on. */
 const CLOUD_HOST_KEY = "cloud-host";
 /** The size a message tagged ("@sandbox-large"), by its submission, and when: kept as long as a tag's record. `told`: its run applied it, or its agent heard why not. */
@@ -1447,6 +1450,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly cloudCallsDone: (() => void)[] = [];
 	/** A restore of ~/cloud in progress: no save may store a half-restored ~/cloud. */
 	private restoringCloud = false;
+	/** The last stop's save found nothing changed (prepareCloudSnapshot). */
+	private stopUnchanged = false;
 	/**
 	 * Shell calls the user approved that are under way, by conversation and task, with the machine they run on and their
 	 * run: the run doesn't change machines until they end (leaveMac, DeferredExecutionEnv's `moved`).
@@ -9975,9 +9980,10 @@ export class AgentDO extends DurableObject<Env> {
 			kv.put(CLOUD_HOST_KEY, provider.id);
 			kv.put(CLOUD_SIZE_KEY, size);
 			// Commits the agent makes there are the user's, as on the Mac (and as notes commits are).
+			const snapshot = host === undefined && mine !== undefined ? this.snapshotFor(instanceOf(provider, size).diskMb, mine) : undefined;
 			requested();
 			try {
-				await cloud.start({ token, home, author: this.gitIdentity(), size: instanceOf(provider, size), ...(host && { host }) });
+				await cloud.start({ token, home, author: this.gitIdentity(), size: instanceOf(provider, size), ...(host && { host }), ...(snapshot && { snapshot }) });
 			} catch (error) {
 				// A lost provider response can arrive after the runner connected. Only this start's restored runner counts.
 				if (mine === undefined || mine !== this.tokens.stamp(CLOUD_RUNNER) || !(await this.cloudReady()) || mine !== this.tokens.stamp(CLOUD_RUNNER)) throw error;
@@ -11302,7 +11308,15 @@ export class AgentDO extends DurableObject<Env> {
 		const begun = () => clock?.began();
 		kv.put("cloud-deltas", deltas);
 		const unrestored = kv.get<string[]>("cloud-deltas-unrestored") ?? [];
-		if (kv.get("cloud-workspace") === undefined) {
+		// Started from a snapshot, if the disk says so: ~/cloud is there, and only what was stored after it is to be put back.
+		const asked = kv.get<CloudSnapshot>(CLOUD_SNAPSHOT_KEY);
+		const snapshot = asked?.tried !== undefined && asked.tried === this.tokens.stamp(CLOUD_RUNNER) && (await readMark(machine, home)) === asked.nonce ? asked : undefined;
+		const todo = snapshot === undefined ? deltas : deltas.filter((key) => !snapshot.deltas.includes(key));
+		if (snapshot !== undefined) {
+			clock?.stage("snapshot", snapshot.size);
+			// What it has that R2 doesn't would be missing under a delta there: none until a full save.
+			if (!snapshot.complete) kv.put("cloud-deltas-paused", true);
+		} else if (kv.get("cloud-workspace") === undefined) {
 			const failed = kv.get<{ error: string }>("cloud-workspace-failed");
 			if (deltas.length === 0 && failed !== undefined) {
 				this.machineNotice(`The cloud machine started with an empty ~/cloud: it could not be saved when it last stopped (${failed.error}), so nothing from before is there. Use cloud_machine with action "storage" or "clean" (or Settings → Sandbox → Storage) to check or free space.`);
@@ -11324,16 +11338,16 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		kv.delete("cloud-restore-incomplete");
 		let applied = 0;
-		for (const key of deltas) {
+		for (const key of todo) {
 			clock?.stage("delta", sizes.get(key));
 			let restored = await restoreDelta(machine, home, this.workspaceUrl(key), begun);
 			if (!restored.restored) restored = await restoreDelta(machine, home, this.workspaceUrl(key), begun);
 			if (!restored.restored) {
 				// Later deltas build on this one: all of them wait, kept, rather than half applying.
 				console.warn(`~/cloud delta not restored: ${restored.error}`);
-				const rest = deltas.slice(applied);
+				const rest = todo.slice(applied);
 				kv.put("cloud-deltas-unrestored", [...(kv.get<string[]>("cloud-deltas-unrestored") ?? []), ...rest]);
-				kv.put("cloud-deltas", deltas.slice(0, applied));
+				kv.put("cloud-deltas", deltas.filter((key) => !rest.includes(key)));
 				this.machineNotice(`Changes from ${rest.length} of your last tool calls on the cloud machine could not be restored (${restored.error}). They are kept, and unpacked under ~/cloud/recovered/ (now, or else at the next start) for you to compare and merge; check your clones (git status) before carrying on.`);
 				break;
 			}
@@ -11342,6 +11356,11 @@ export class AgentDO extends DurableObject<Env> {
 		clock?.stage("settle");
 		const putBack = await settleRestore(machine, home, begun);
 		await this.recoverCloudDeltas(machine, home);
+		if (snapshot !== undefined) {
+			await clearMark(machine, home);
+			const { tried: _tried, ...kept } = snapshot;
+			kv.put(CLOUD_SNAPSHOT_KEY, { ...kept, usedAt: Date.now() } satisfies CloudSnapshot);
+		}
 		// A restart after a crash says so itself (restartCloud).
 		if (this.crashRestart) return { restored: true };
 		const saved = kv.get<{ savedAt: number }>("cloud-workspace");
@@ -11349,12 +11368,58 @@ export class AgentDO extends DurableObject<Env> {
 		const when = saved ? new Date(saved.savedAt).toISOString() : "unknown";
 		const since = applied > 0 ? `, and the changes of your tool calls after it` : "";
 		this.machineNotice(
-			failed !== undefined && failed.at > (saved?.savedAt ?? 0) && applied === 0
+			snapshot !== undefined
+				? `The cloud machine started again with ~/cloud as it was at ${new Date(snapshot.at).toISOString()}${since}, installed packages too. Nothing else from before is there (no processes, and not /tmp, except its git repositories): check your clones (git status) before carrying on.`
+				: failed !== undefined && failed.at > (saved?.savedAt ?? 0) && applied === 0
 				? `The cloud machine started again with ~/cloud as saved at ${when}; the last save failed (${failed.error}), so changes after that are gone. Use cloud_machine with action "storage" or "clean" (or Settings → Sandbox → Storage) to free space if disk or archive size caused it. Nothing else from before is there: check your clones (git status) before carrying on.`
 				: `The cloud machine started again with ~/cloud as saved at ${when}${since}. Nothing else from before is there (not /tmp, except its git repositories): check your clones (git status) before carrying on.`,
 		);
 		if (putBack.length > 0) this.machineNotice(`Git repositories you had in /tmp are back where they were: ${putBack.slice(0, 10).join(", ")}${putBack.length > 10 ? ", …" : ""}.`);
 		return { restored: true };
+	}
+
+	private get keepsSnapshots(): boolean {
+		return this.keepsWorkspace && this.env.CLOUD_SNAPSHOTS !== "off";
+	}
+
+	/** The snapshot a start with this disk is to use, if there is one; marked as tried by it until it has (restoreCloudWorkspaceNow). */
+	private snapshotFor(diskMb: number, stamp: number): { id: string; image: string } | undefined {
+		const kv = this.ctx.storage.kv;
+		const snapshot = kv.get<CloudSnapshot>(CLOUD_SNAPSHOT_KEY);
+		if (!this.keepsSnapshots || !usable(snapshot, { at: Date.now(), savedAt: kv.get<{ savedAt: number }>("cloud-workspace")?.savedAt, diskMb })) return undefined;
+		kv.put(CLOUD_SNAPSHOT_KEY, { ...snapshot, tried: stamp } satisfies CloudSnapshot);
+		return { id: snapshot.id, image: snapshot.image };
+	}
+
+	private cloudDiskMb(): number {
+		return instanceOf(PROVIDERS.cloudflare, this.cloudSize()).diskMb;
+	}
+
+	/**
+	 * The Box is about to snapshot the machine's disk, after a stop's save: mark it. False when none is wanted: ~/cloud
+	 * isn't whole there, or the last snapshot has all that is on it (each one is kept 30 days, and can't be deleted from here).
+	 */
+	async prepareCloudSnapshot(nonce: string): Promise<boolean> {
+		const kv = this.ctx.storage.kv;
+		const home = this.link(CLOUD_RUNNER)?.hello?.home;
+		if (!this.keepsSnapshots || home === undefined || !this.link(CLOUD_RUNNER)?.alive || this.cloudRestoreGuard() !== undefined) return false;
+		const last = kv.get<CloudSnapshot>(CLOUD_SNAPSHOT_KEY);
+		const now = { at: Date.now(), savedAt: kv.get<{ savedAt: number }>("cloud-workspace")?.savedAt, diskMb: this.cloudDiskMb() };
+		if (this.stopUnchanged && usable(last, now) && sameDisk(last, kv.get<CloudDisk>("cloud-disk")?.usedBytes)) return false;
+		return markDisk(this.cloudShell(home), home, nonce);
+	}
+
+	/** The Box took it: the next start uses it, unless something is saved meanwhile. */
+	async cloudSnapshotTaken(taken: TakenSnapshot): Promise<void> {
+		const kv = this.ctx.storage.kv;
+		const saved = kv.get<{ savedAt: number }>("cloud-workspace");
+		const failed = kv.get<{ at: number }>("cloud-workspace-failed");
+		const deltas = kv.get<string[]>("cloud-deltas") ?? [];
+		const at = Date.now();
+		const usedBytes = kv.get<CloudDisk>("cloud-disk")?.usedBytes;
+		const complete = saved !== undefined && (failed?.at ?? 0) <= saved.savedAt && deltas.length === 0 && kv.get<boolean>("cloud-deltas-paused") !== true;
+		kv.put(CLOUD_SNAPSHOT_KEY, { ...taken, at, usedAt: at, diskMb: this.cloudDiskMb(), ...(usedBytes !== undefined && { usedBytes }), deltas, complete } satisfies CloudSnapshot);
+		console.log(`cloud machine's disk snapshotted: ${formatBytes(taken.size)}${complete ? "" : ", with work that is not in R2"}`);
 	}
 
 	/**
@@ -11392,7 +11457,9 @@ export class AgentDO extends DurableObject<Env> {
 		// off, a write-back that failed) goes back to R2 now.
 		const open = this.projects.opened();
 		if (open?.kind === "folder") await this.projectWriteBack(open, "stop").catch(() => undefined);
-		return this.saveCloud("stop");
+		const saved = await this.saveCloud("stop");
+		this.stopUnchanged = saved.error === "unchanged";
+		return saved;
 	}
 
 	/**
@@ -11537,7 +11604,8 @@ export class AgentDO extends DurableObject<Env> {
 		// Deltas are folded into a full save whenever there are some, so they never pile up.
 		// A clean always forces a full save because workspaceChanged() ignores node_modules and caches.
 		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
-		if (when !== "clean" && deltas.length === 0 && !(await workspaceChanged(machine, home, onDisk))) return { saved: false, error: "unchanged" };
+		// Deltas paused: what changed since is stored nowhere yet, even if the inventory no longer shows it.
+		if (when !== "clean" && deltas.length === 0 && this.ctx.storage.kv.get<boolean>("cloud-deltas-paused") !== true && !(await workspaceChanged(machine, home, onDisk))) return { saved: false, error: "unchanged" };
 		const result = await saveWorkspace(machine, this.shares!, home, onDisk);
 		if (result.saved) {
 			this.ctx.storage.kv.put("cloud-workspace", { savedAt: Date.now(), size: result.size, ...(result.kept ? { kept: result.kept } : {}) });
@@ -11553,7 +11621,7 @@ export class AgentDO extends DurableObject<Env> {
 		} else {
 			console.warn(`~/cloud not saved: ${result.error}`);
 			this.ctx.storage.kv.put("cloud-workspace-failed", { at: Date.now(), error: result.error ?? "unknown" });
-			this.clients.broadcastNotice(`The cloud machine stopped, and ~/cloud could not be saved (${result.error}): changes there since its last save are gone. Free space in Settings → Sandbox → Storage or with cloud_machine clean.`);
+			this.clients.broadcastNotice(`The cloud machine stopped, and ~/cloud could not be saved (${result.error}): ${this.keepsSnapshots && this.cloudRunsOn() === "cloudflare" ? "changes there since its last save are only in its disk snapshot, if one could be taken" : "changes there since its last save are gone"}. Free space in Settings → Sandbox → Storage or with cloud_machine clean.`);
 		}
 		return result;
 	}
@@ -11888,6 +11956,7 @@ export class AgentDO extends DurableObject<Env> {
 			busy,
 			...(unavailable !== undefined && { unavailable }),
 			lastSave: saved ? { savedAt: saved.savedAt, ...(saved.size !== undefined && { size: saved.size }) } : null,
+			...(this.keepsSnapshots && kv.get<CloudSnapshot>(CLOUD_SNAPSHOT_KEY) !== undefined && { snapshot: { at: kv.get<CloudSnapshot>(CLOUD_SNAPSHOT_KEY)!.at, size: kv.get<CloudSnapshot>(CLOUD_SNAPSHOT_KEY)!.size } }),
 			lastFailure,
 			report,
 			idleSessions: this.idleSessions(report),
@@ -12223,7 +12292,7 @@ export class AgentDO extends DurableObject<Env> {
 		const agent = this.ctx.id.name ?? "root";
 		const box = () => BOX.get(BOX.idFromName(agent));
 		return {
-			start: ({ token, home, author, size, host }) => box().start({ agent, token, stamp: this.tokens.stamp(CLOUD_RUNNER), url: PUBLIC_URL, home, author, size, host }),
+			start: ({ token, home, author, size, host, snapshot }) => box().start({ agent, token, stamp: this.tokens.stamp(CLOUD_RUNNER), url: PUBLIC_URL, home, author, size, host, snapshot }),
 			touch: () => box().touch(),
 			stopIfIdle: () => box().stopIfIdle(),
 			usage: (timeZone) => box().usage(timeZone),

@@ -2,7 +2,7 @@
 export type CloudTimingView = { kind: string; at: number; totalMs: number; ok: boolean; stages: readonly { name: string; ms: number; waitMs?: number; bytes?: number }[]; early?: true; partial?: true };
 
 /** A stage of a start or a checkout, as the row names it; one it doesn't know keeps its own name. */
-const STAGES: Record<string, string> = { container: "container", connect: "connecting", workspace: "workspace", files: "saved files", delta: "later changes", settle: "finishing", queue: "waiting its turn", clone: "clone", fetch: "fetch", branch: "branch" };
+const STAGES: Record<string, string> = { container: "container", connect: "connecting", workspace: "workspace", snapshot: "disk snapshot", files: "saved files", delta: "later changes", settle: "finishing", queue: "waiting its turn", clone: "clone", fetch: "fetch", branch: "branch" };
 
 const took = (ms: number): string => {
 	const s = Math.round(ms / 1000);
