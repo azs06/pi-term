@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import { WORKSPACE_KEY } from "../src/cloud/workspace.ts";
 import worker, { type Env } from "../src/index.ts";
+import { Sessions } from "../src/sessions/sessions.ts";
 import type { CallFrame, FromRunner, RunnerHello } from "../src/runner/protocol.ts";
 import { fakeRunner, mintReservedToken } from "./helpers.ts";
 
@@ -287,15 +288,20 @@ describe("cloud storage routes, tool, busy guards, and forced save", () => {
 				instance.sessions.add({ conversationId: id, projectId: "p", repo: "azs06/pi-term", branch, base: "main" });
 			};
 			add(901, "pi/old", 15);
+			instance.sessions.setBranch(901, "pi/first");
+			instance.sessions.setBranch(901, "pi/old");
 			add(902, "pi/recent", 13);
 			add(903, "pi/deleted", 1, true);
 			add(904, "pi/used-meanwhile", 15);
 			add(905, "pi/purged", 1, true);
+			// One from before the digests were kept gets its own at the next start.
+			state.storage.sql.exec("DELETE FROM pt_session_checkouts WHERE conversation_id = 905");
+			new Sessions(state.storage);
 			state.storage.sql.exec("DELETE FROM pt_sessions WHERE conversation_id = 905");
 			state.storage.sql.exec("DELETE FROM pt_conversations WHERE id = 905");
 		});
 		// 905 was deleted and purged; the rest never were a session's, or aren't named as theirs.
-		measured.sessions = ["901-pi-old", "902-pi-recent", "903-pi-deleted", "904-pi-used-meanwhile", "905-pi-purged", "main-1", "901-pi-other", "906-a b", "2026-experiment", "0905-manual"].map((name) => `azs06/pi-term/${name}`);
+		measured.sessions = ["901-pi-old", "902-pi-recent", "903-pi-deleted", "904-pi-used-meanwhile", "905-pi-purged", "main-1", "901-pi-other", "906-a b", "2026-experiment", "0905-manual", "905-backup", "901-pi-first"].map((name) => `azs06/pi-term/${name}`);
 		const seenIdle = (await call(stub, "/sandbox/storage")).body.idleSessions.map((name: string) => name.split("/")[2]);
 		expect(seenIdle).toEqual(["901-pi-old", "903-pi-deleted", "904-pi-used-meanwhile", "905-pi-purged"]);
 
