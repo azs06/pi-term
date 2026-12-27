@@ -1,12 +1,13 @@
-import { defineExtension, hook, type ToolExecutionResult, ToolTask } from "@earendil-works/pi-durable";
+import { defineExtension, GenerationTask, hook, type ToolExecutionResult, ToolTask } from "@earendil-works/pi-durable";
+import { hydrateToolImages, MAX_REQUEST_IMAGE_CHARS, MAX_STORED_IMAGE_CHARS, offloadToolImages, type ToolImageStore } from "./tool-images.ts";
 
 /**
- * The most base64 a tool result's images may hold together. A result is one transcript row, and a row holds 2 MB (a
- * Durable Object's SQLite refuses a larger value): this leaves 190 KB for the result's text, which the harness bounds
- * at 50 KB, its diagnostics and details. Higher than a message's photos get (src/photos.ts), so that a screenshot that
- * was stored before still is.
+ * The most base64 a tool result's images may hold together when stored inline (or one image row in `pt_tool_images`).
+ * A Durable Object's SQLite refuses a value over 2 MB: this leaves 190 KB for the result's text, which the harness
+ * bounds at 50 KB, its diagnostics and details. Higher than a message's photos get (src/photos.ts), so that a
+ * screenshot that was stored before still is.
  */
-export const MAX_RESULT_IMAGE_CHARS = 1_900_000;
+export const MAX_RESULT_IMAGE_CHARS = MAX_STORED_IMAGE_CHARS;
 
 const sizeOf = (chars: number) => `${((chars * 0.75) / (1024 * 1024)).toFixed(1)} MB`;
 
@@ -32,7 +33,44 @@ export function withoutOversizedImages(result: ToolExecutionResult): ToolExecuti
 	};
 }
 
-export const resultLimits = defineExtension({
-	name: "result-limits",
-	hooks: [hook(ToolTask, { afterTool: (_call, result) => withoutOversizedImages(result) })],
-});
+/**
+ * Result limits + out-of-band tool-image storage (`pt_tool_images`).
+ *
+ * - `afterTool`: for top-level calls (`call.parent === undefined`), moves each image `<= MAX_RESULT_IMAGE_CHARS` into
+ *   `pt_tool_images` (one row per image) with refs in `result.details`, then runs `withoutOversizedImages` as the
+ *   safety net (catching nested calls or any single image exceeding the 2 MB SQLite row limit).
+ * - `beforeRequest`: hydrates tool-result images from `pt_tool_images` statelessly (must be registered AFTER `memory`
+ *   and `agent-profile` so earlier runs dropped by memory view or `shortenOldResults` are never hydrated).
+ */
+export function resultLimitsExtension(store?: ToolImageStore, maxRequestImageChars = MAX_REQUEST_IMAGE_CHARS) {
+	return defineExtension({
+		name: "result-limits",
+		hooks: [
+			hook(ToolTask, {
+				afterTool(call, result, api) {
+					let next = result;
+					// Skip nested calls (call.parent set): their results return to the calling script, not the chat transcript.
+					if (store !== undefined && call.parent === undefined) {
+						const offloaded = offloadToolImages(store, Number(api.conversationId), next);
+						if (offloaded !== undefined) next = offloaded;
+					}
+					const limited = withoutOversizedImages(next);
+					if (limited !== undefined) return limited;
+					return next === result ? undefined : next;
+				},
+			}),
+			...(store === undefined
+				? []
+				: [
+						hook(GenerationTask, {
+							beforeRequest(request, api) {
+								const messages = hydrateToolImages(store, Number(api.conversationId), request.messages, maxRequestImageChars);
+								return messages === undefined ? undefined : { messages };
+							},
+						}),
+					]),
+		],
+	});
+}
+
+export const resultLimits = resultLimitsExtension();

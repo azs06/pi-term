@@ -8,8 +8,9 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import { RUNNER_BROWSER_DIR } from "../../src/runner/protocol.ts";
 import { marked } from "marked";
-import { MAX_RESULT_IMAGE_CHARS, withoutOversizedImages } from "../../src/result-limits.ts";
+import { MAX_RESULT_IMAGE_CHARS } from "../../src/result-limits.ts";
 import { FULL_PAGE_PART, FULL_PAGE_PARTS, MAX_SCREENSHOT_BYTES, fullPageOf, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, PAGE_NOT_AS_EXPECTED, SVG_SIZE, imageType, isAllowedImagePath, isAllowedPageUrl, machineFilePath, notSetUpOnMac, savedPaths, screenshotCommand, screenshotExtension, svgImageCommand, svgNotShown } from "../../src/screenshot.ts";
+import { MAX_REQUEST_IMAGE_CHARS } from "../../src/tool-images.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -255,18 +256,24 @@ describe("the screenshot tool's whole page and kept file", () => {
 		expect((await run({ url: "http://localhost/", full_page: true }, shotMachine().env)).isError).toBe(true);
 		for (const bad of [{ parts: 0, height: 10 }, { parts: FULL_PAGE_PARTS + 1, height: 10 }, { parts: "3", height: 10 }, { parts: 2 }]) expect(fullPageOf(new TextEncoder().encode(JSON.stringify(bad)))).toBeUndefined();
 		expect(fullPageOf(new TextEncoder().encode("parts 3"))).toBeUndefined();
-		// Parts too big together for MAX_RESULT_IMAGE_CHARS (even when well under 5 MB): keeps the first parts, says how
-		// many were left out, skips reading the rest, and survives withoutOversizedImages() with pictures intact.
-		const partBytes = 450_000; // 600,000 base64 chars each -> 3 fit (1,800,000 <= 1,900,000), 4th pushes over
+		// An 8-part full_page capture with each part under 1.4 MB (~500 KB JPEG -> 667k base64 chars) keeps ALL 8 parts
+		// (stored one per row in pt_tool_images, total ~5.33M <= 6M MAX_REQUEST_IMAGE_CHARS).
+		const eight = shotMachine({ page: { parts: 8, height: 12_800, cut: false, pane: false }, bytes: new Uint8Array(500_000) });
+		const eightResult = await run({ url: "http://localhost/", full_page: true }, eight.env);
+		expect(eightResult.isError).toBeUndefined();
+		expect(eightResult.output.slice(1)).toHaveLength(8);
+		expect(eightResult.output[0].text).not.toContain("left out");
+		// Parts too big together for MAX_REQUEST_IMAGE_CHARS (~4.3 MB): keeps the first parts, says how many were left out,
+		// and skips reading the rest.
+		const partBytes = 1_200_000; // 1,600,000 base64 chars each (<= 1.9M per row) -> 3 fit (4.8M <= 6.0M), 4th pushes over
 		const big = shotMachine({ page: { parts: 6, height: 9000, cut: false, pane: false }, bytes: new Uint8Array(partBytes) });
 		const shown = await run({ url: "http://localhost/", full_page: true }, big.env);
 		expect(shown.output.slice(1)).toHaveLength(3);
-		expect(shown.output[0].text).toContain("the last 3 are left out here, being over 1.4 MB together");
+		expect(shown.output[0].text).toContain("the last 3 are left out here, being over 4.3 MB together");
 		expect(big.read.filter((path) => path.endsWith(".jpg"))).toHaveLength(4);
-		expect(withoutOversizedImages(shown)).toBeUndefined();
-		const delivered = withoutOversizedImages(shown) ?? shown;
-		expect(delivered.output.filter((b: { type: string }) => b.type === "image")).toHaveLength(3);
-		// First part alone over MAX_RESULT_IMAGE_CHARS: error says 1.4 MB and suggests a smaller width.
+		for (const block of shown.output.slice(1) as { data: string }[]) expect(block.data.length).toBeLessThanOrEqual(MAX_RESULT_IMAGE_CHARS);
+		expect((shown.output.slice(1) as { data: string }[]).reduce((s, b) => s + b.data.length, 0)).toBeLessThanOrEqual(MAX_REQUEST_IMAGE_CHARS);
+		// First part alone over MAX_RESULT_IMAGE_CHARS (2 MB SQLite row limit): error says 1.4 MB and suggests a smaller width.
 		const tooWide = shotMachine({ page: { parts: 2, height: 3000, cut: false, pane: false }, bytes: new Uint8Array(Math.floor((MAX_RESULT_IMAGE_CHARS * 3) / 4) + 3) });
 		const wideResult = await run({ url: "http://localhost/", full_page: true }, tooWide.env);
 		expect(wideResult.isError).toBe(true);
@@ -311,14 +318,13 @@ describe("the screenshot tool's whole page and kept file", () => {
 			["image/jpeg", Buffer.from(JPEG_BYTES).toString("base64")],
 		]);
 		expect(parts.output[0].text).toContain("Kept at /tmp/page-1.png, /tmp/page-2.png (replacing what was at /tmp/page-2.png): embed them in your reply to show the user (![part 1](/tmp/page-1.png) ![part 2](/tmp/page-2.png)).");
-		// save_to keeps every part as a real PNG even when later parts are left out of the model's output for exceeding MAX_RESULT_IMAGE_CHARS.
-		const big = shotMachine({ page: { parts: 4, height: 6000, cut: false, pane: false }, bytes: new Uint8Array(600_000), pngBytes: PNG });
+		// save_to keeps every part as a real PNG even when later parts are left out of the model's output for exceeding MAX_REQUEST_IMAGE_CHARS.
+		const big = shotMachine({ page: { parts: 6, height: 9000, cut: false, pane: false }, bytes: new Uint8Array(1_200_000), pngBytes: PNG });
 		const savedBig = await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/big.png" }, big.env);
-		expect(big.written).toEqual(["/tmp/big-1.png", "/tmp/big-2.png", "/tmp/big-3.png", "/tmp/big-4.png"]);
-		expect(big.writtenBytes["/tmp/big-4.png"]).toEqual(PNG);
-		expect(savedBig.output.slice(1)).toHaveLength(2);
-		expect(savedBig.output[0].text).toContain("the last 2 are left out here, being over 1.4 MB together");
-		expect(withoutOversizedImages(savedBig)).toBeUndefined();
+		expect(big.written).toEqual(["/tmp/big-1.png", "/tmp/big-2.png", "/tmp/big-3.png", "/tmp/big-4.png", "/tmp/big-5.png", "/tmp/big-6.png"]);
+		expect(big.writtenBytes["/tmp/big-6.png"]).toEqual(PNG);
+		expect(savedBig.output.slice(1)).toHaveLength(3);
+		expect(savedBig.output[0].text).toContain("the last 3 are left out here, being over 4.3 MB together");
 	});
 
 	it("says exactly what was kept when keeping fails part way, and never names a file that wasn't", async () => {
@@ -699,9 +705,9 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 		expect(shell.page).toEqual({ parts: 1, height: 600, cut: false, pane: true });
 	}, 90_000);
 
-	it("keeps the first parts of a heavy full_page capture under MAX_RESULT_IMAGE_CHARS so withoutOversizedImages() keeps them, while save_to writes every part", async () => {
-		// 6 parts of 2×2-block pseudo-random noise (~350-500 KB JPEG per part): together over MAX_RESULT_IMAGE_CHARS
-		// (~1.4 MB) yet under 5 MB, so before this fix withoutOversizedImages() replaced every picture with a note.
+	it("keeps every part of a heavy 6-part full_page capture under the per-row and per-request limits, while save_to writes every part", async () => {
+		// 6 parts of 2×2-block pseudo-random noise (~350-500 KB JPEG per part): together over 1.4 MB (each part fits
+		// under the 1.4 MB per-row limit and all 6 fit under the 4.5 MB per-request budget for pt_tool_images).
 		const server = createServer((_request, response) => {
 			response.setHeader("content-type", "text/html; charset=utf-8");
 			response.end(`<!doctype html><body style="margin:0"><canvas id="c" width="1280" height="9000"></canvas><script>
@@ -755,14 +761,14 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 			try {
 				const result = await run({ url: `http://127.0.0.1:${port}/`, width: 1280, height: 800, full_page: true, save_to: saveTo }, toolEnv);
 				expect(result.isError).toBeUndefined();
-				expect(result.output[0].text).toContain("being over 1.4 MB together");
-				expect(withoutOversizedImages(result)).toBeUndefined();
-				const delivered = withoutOversizedImages(result) ?? result;
-				const images = delivered.output.filter((block: { type: string }) => block.type === "image");
-				expect(images.length).toBeGreaterThanOrEqual(1);
+				const images = result.output.filter((block: { type: string }) => block.type === "image");
+				expect(images.length).toBeGreaterThanOrEqual(2);
 				expect(images.length).toBeLessThan(6);
+				expect(result.output[0].text).toContain("being over 4.3 MB together");
+				for (const image of images) expect(image.data.length).toBeLessThanOrEqual(MAX_RESULT_IMAGE_CHARS);
 				const totalChars = images.reduce((sum: number, block: { data: string }) => sum + block.data.length, 0);
-				expect(totalChars).toBeLessThanOrEqual(MAX_RESULT_IMAGE_CHARS);
+				expect(totalChars).toBeGreaterThan(MAX_RESULT_IMAGE_CHARS);
+				expect(totalChars).toBeLessThanOrEqual(MAX_REQUEST_IMAGE_CHARS);
 				// Every part was still saved as a real lossless PNG on disk.
 				expect(savedFiles).toHaveLength(6);
 				for (const saved of savedFiles) expect(imageType(new Uint8Array(readFileSync(saved)))).toBe("image/png");

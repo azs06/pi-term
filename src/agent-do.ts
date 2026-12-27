@@ -33,7 +33,8 @@ import {
 } from "@earendil-works/pi-durable";
 import { type AgentEvent, watchEvents } from "./conversations/events.ts";
 import { harnessWrote } from "./harness-results.ts";
-import { resultLimits } from "./result-limits.ts";
+import { resultLimitsExtension } from "./result-limits.ts";
+import { pruneConversationToolImages, TOOL_IMAGES_TABLE, ToolImageStore } from "./tool-images.ts";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { Type } from "typebox";
 import { Captures } from "./capture.ts";
@@ -1283,6 +1284,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly toolCalls: ToolLedger;
 	private readonly conversations: Conversations;
 	private readonly agents: Agents;
+	/** Out-of-band tool-result image blobs (`pt_tool_images`), hydrated statelessly in `beforeRequest` and pruned when idle. */
+	private readonly toolImages: ToolImageStore;
 	/** What Main proposed for them (`propose_agent`, `propose_edit`), waiting for the user's card (src/agents/drafts.ts). */
 	private readonly drafts: AgentDrafts;
 	private readonly notesHistory: NotesHistory;
@@ -1458,6 +1461,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.usage = new UsageLedger(ctx.storage);
 		this.toolCalls = new ToolLedger(ctx.storage, () => this.reminders.timeZone);
 		this.agents = new Agents(ctx.storage);
+		this.toolImages = new ToolImageStore(ctx.storage);
 		this.skillsStore = new SkillsStore(ctx.storage);
 		this.drafts = new AgentDrafts(ctx.storage.kv);
 		this.notesHistory = new NotesHistory(ctx.storage.kv);
@@ -1812,6 +1816,7 @@ export class AgentDO extends DurableObject<Env> {
 			};
 			// What a helper gets (src/helpers/): what a job run gets, minus the job's report; no memory, scheduling, sharing, or
 			// helpers. `parent`: the chat that starts it; an agent's helper reads through the integrations the agent has.
+			const resultLimits = resultLimitsExtension(this.toolImages);
 			const helperAgent = (asked: boolean, parent?: ConversationId): AgentChange => {
 				// A scout's gets nothing that reaches the machine or private data.
 				const scout = this.scoutChat(parent);
@@ -2058,7 +2063,6 @@ export class AgentDO extends DurableObject<Env> {
 				...(browserTools === undefined ? [] : [browserTools]),
 				screenshot,
 				usageTap,
-				resultLimits,
 				claudeCode,
 				...(imageTools === undefined ? [] : [imageTools]),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
@@ -2119,7 +2123,8 @@ export class AgentDO extends DurableObject<Env> {
 				};
 				mainChat.push(codemodeExtension({ loader: env.LOADER, tools: mainChat.flatMap((extension) => extension.tools ?? []), more, outward, pluginRead: (name) => this.plugins?.scriptable(name) ?? false, journal: this.scripts, account, remark: (conversationId, hosts) => this.readIn(conversationId, hosts) }));
 			}
-			mainChat.push(toolFailures, today);
+			// `resultLimits` runs after `memoryTools` so Main's `beforeRequest` drops earlier runs before image hydration.
+			mainChat.push(toolFailures, resultLimits, today);
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
 			const builtIn = [...mainChat, jobRun, jobAgentReads, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools, ...(reviewReads === undefined ? [] : [reviewReads])];
@@ -2188,7 +2193,6 @@ export class AgentDO extends DurableObject<Env> {
 				...(browserTools === undefined ? [] : [{ extension: browserTools }]),
 				{ extension: screenshot, with: CodingTools.name },
 				{ extension: usageTap, with: "" },
-				{ extension: resultLimits, with: "" },
 				{ extension: claudeCode },
 				...(imageTools === undefined ? [] : [{ extension: imageTools }]),
 				{ extension: files },
@@ -2225,6 +2229,7 @@ export class AgentDO extends DurableObject<Env> {
 						...(attachmentReads === undefined ? [] : [attachmentReads]),
 						...(folder ? [folderChatTools] : [projectTools, sessionTools]),
 						toolFailures,
+						resultLimits,
 						today,
 					];
 					return {
@@ -2263,8 +2268,9 @@ export class AgentDO extends DurableObject<Env> {
 					// An agent's profile, notes and ask_main (src/agents/profile.ts), its messages to other agents
 					// (src/agents/messages.ts), and its limits (src/agents/caps.ts), come with every agent, last.
 					// A coding session's project section and notes come right after where its tools run, as in the main chat.
-					// Today's date is last in every chat's.
-					extensions: [...picked.flatMap((each) => (spec.session === true && each.extension === machine ? [machine, projectTools] : [each.extension])), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), toolFailures, ...(spec.temp === true ? [this.tempNotice] : []), today],
+					// Today's date is last in every chat's; `resultLimits` runs after `profileTools` (`shortenOldResults`) so
+					// earlier agent runs' dropped images are never hydrated back.
+					extensions: [...picked.flatMap((each) => (spec.session === true && each.extension === machine ? [machine, projectTools] : [each.extension])), ...(spec.extensions === undefined ? [] : [profileTools, commsTools, agentCapsTools]), toolFailures, resultLimits, ...(spec.temp === true ? [this.tempNotice] : []), today],
 					// An agent's change says it outright, so an edit that drops its allowlist clears the stored one.
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 					compaction: AUTO_COMPACT,
@@ -2543,6 +2549,9 @@ export class AgentDO extends DurableObject<Env> {
 					void this.notifyFrom(conversationId, events).catch((error) => console.error(`push: ${String(error)}`));
 					// An agent's run is checked against its daily limit after each answer, and settled at its end.
 					void this.agentCaps.onEvents(conversationId, events).catch((error: unknown) => console.warn(`agent caps: ${String(error)}`));
+					if (events.some((event) => event.type === "run_end" || event.type === "snapshot")) {
+						void this.pruneToolImages(conversationId).catch((error: unknown) => console.warn(`tool images prune: ${String(error)}`));
+					}
 					// A scheduled check's run (docs/threads.md §18.6): its spend counted from its start, its outcome from its end.
 					if (this.conversations.agentOf(conversationId) === undefined) return;
 					for (const event of events) {
@@ -2633,6 +2642,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Before `harness.resume()`, no `GenerationTask.prepare` can be in flight, so even an interrupted run's
 			// pre-run history can be trimmed safely (`allowBusy: true`).
 			await this.trimMainContext({ allowBusy: true }).catch((error: unknown) => console.error(`main context trim: ${String(error)}`));
+			await this.pruneIdleToolImages().catch((error: unknown) => console.error(`tool images prune: ${String(error)}`));
 			const t6 = mark();
 			this.clients.reattach();
 			// Temporary chats no client came back to (the instance before stopped with them open): the grace period starts now.
@@ -8003,6 +8013,7 @@ export class AgentDO extends DurableObject<Env> {
 					{ table: "pt_agents", column: "conversation_id" },
 					{ table: "pt_sessions", column: "conversation_id" },
 					{ table: "pt_project_chats", column: "conversation_id" },
+					{ table: TOOL_IMAGES_TABLE, column: "conversation_id" },
 				],
 			});
 			if (purged.length === 0) return;
@@ -11849,6 +11860,27 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
+	 * Prune `pt_tool_images` for one conversation ONLY when it is idle (`live.run === undefined`).
+	 * Main, dedicated agents, and side conversations (helpers/jobs/readers/reviewers) never resend prior runs' tool
+	 * images, so all of theirs can go once idle; threads/sessions keep the active window's recent images up to budget.
+	 */
+	private async pruneToolImages(conversationId: ConversationId): Promise<number> {
+		const numId = Number(conversationId);
+		const conversation = await this.harness.conversation(conversationId, context);
+		if (conversation === undefined) return 0;
+		const chat = this.conversations.row(numId);
+		const mode = numId === ROOT_CONVERSATION_ID || chat === undefined || chat.kind === "agent" ? "all" : "active";
+		return await pruneConversationToolImages(conversation, this.toolImages, mode, context);
+	}
+
+	/** At boot, prune `pt_tool_images` for any conversation that is currently idle (never touching active runs). */
+	private async pruneIdleToolImages(): Promise<void> {
+		for (const id of this.toolImages.conversationsWithImages()) {
+			await this.pruneToolImages(id as unknown as ConversationId).catch((error: unknown) => console.error(`tool images prune (${id}): ${String(error)}`));
+		}
+	}
+
+	/**
 	 * Index the transcript into the memory log as entries land, so the compactor works during a run (a turn with many
 	 * tool calls would otherwise leave the next turn waiting on a long sequential backlog).
 	 */
@@ -11863,7 +11895,10 @@ export class AgentDO extends DurableObject<Env> {
 			const ended = events.some((e) => e.type === "run_end" || e.type === "snapshot");
 			if (ended) void this.reconcileUsage();
 			await this.memory.index();
-			if (ended) await this.trimMainContext().catch((error: unknown) => console.error(`main context trim: ${String(error)}`));
+			if (ended) {
+				await this.trimMainContext().catch((error: unknown) => console.error(`main context trim: ${String(error)}`));
+				await this.pruneToolImages(this.root.id).catch((error: unknown) => console.error(`tool images prune: ${String(error)}`));
+			}
 			if (this.memory.needsKeepAlive) await this.keepAlive();
 		});
 		void stream.closed.then((end) => {
