@@ -13,6 +13,7 @@
 - [Work across several machines](machines.md)
 - [Use threads, helpers, and advisors](chats-and-agents.md)
 - [Schedule jobs, reminders, and live tickers](automation.md)
+- [Keep multi-step tasks going until they are done](task-contracts.md)
 - [Manage tool approvals](approvals.md)
 - [Connect services, Telegram, and email](integrations.md)
 - [Search the web, browse, and create images](tools.md)
