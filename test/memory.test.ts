@@ -5,7 +5,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { MEMORY_HEAD_KIND, trimMainContext } from "../src/memory/extension.ts";
+import { MEMORY_HEAD_KIND, rewriteCompactedRequest, trimMainContext } from "../src/memory/extension.ts";
 import { type MemoryOptions, messageDate, recallMoment } from "../src/memory/memory.ts";
 
 type Msg = { role: string; content: unknown; sections?: Record<string, string> };
@@ -491,4 +491,15 @@ it("skips trimming while a run is busy so queued follow-ups never lose their sys
 		expect(Object.keys(system.sections ?? {}).length).toBeGreaterThan(0);
 		expect((system.toolsAdded ?? []).length).toBeGreaterThan(0);
 	}
+});
+
+it("puts a compacted run's first message, its photos, the summary and a message sent meanwhile in one user message", () => {
+	const text = (value: string) => ({ type: "text" as const, text: value });
+	const photo = { type: "image" as const, data: "AA==", mimeType: "image/png" };
+	const user = (content: string | (typeof photo | ReturnType<typeof text>)[]) => ({ role: "user" as const, content, timestamp: 1 });
+	const system = { role: "system" as const, content: "Be brief.", timestamp: 0 };
+	const answer = fauxAssistantMessage("On it.");
+	const sent = rewriteCompactedRequest([system, user([text("the summary")]), user("also this"), answer], user([text("look at this"), photo]), ["<chat>\n</chat>"]);
+	expect(sent.map((message) => message.role)).toEqual(["system", "user", "assistant"]);
+	expect(sent[1].content).toEqual([text("<chat>\n</chat>"), text("look at this"), photo, text("the summary"), text("also this")]);
 });

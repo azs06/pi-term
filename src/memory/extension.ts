@@ -1,6 +1,9 @@
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import {
+	AssistantEntry,
+	CompactionEntry,
+	CompactionTask,
 	type Conversation,
 	type ConversationId,
 	defineExtension,
@@ -62,15 +65,54 @@ export function rewriteRequest(messages: readonly Message[], runStart: number, v
 	return [...(system ? [system] : []), withView, ...messages.slice(runStart + 1)];
 }
 
+/**
+ * The most characters of one text block of a run's first message sent again beside its summary, and how much of a longer
+ * one's end is kept. No compaction can shrink that message, so a long one (a pasted log) sent whole could keep every
+ * request over the limit, and pay for a summary at each tool round.
+ */
+export const COMPACTED_FIRST_MAX_CHARS = 20_000;
+const COMPACTED_FIRST_TAIL_CHARS = 5_000;
+
+function cutFirst(text: string): string {
+	if (text.length <= COMPACTED_FIRST_MAX_CHARS) return text;
+	const start = text.slice(0, COMPACTED_FIRST_MAX_CHARS - COMPACTED_FIRST_TAIL_CHARS).toWellFormed();
+	const end = text.slice(-COMPACTED_FIRST_TAIL_CHARS).toWellFormed();
+	return `${start}\n[… ${text.length - COMPACTED_FIRST_MAX_CHARS} characters of this message left out here; the summary below was written from all of it …]\n${end}`;
+}
+
+/**
+ * `rewriteRequest` for a run whose older part was compacted (src/conversations/compaction.ts): its request starts at the
+ * summary, so its first message is not in it. The message goes back in front of the summary, with the view: [system]
+ * [view + the run's first message + summary] [the rest of the run]. One message, since some providers refuse two of the
+ * user's in a row. The first message is word for word, but for the middle of a very long one (`cutFirst`).
+ */
+export function rewriteCompactedRequest(messages: readonly Message[], first: Extract<Message, { role: "user" }>, view: readonly string[]): Message[] {
+	const start = messages.findIndex((message) => message.role !== "system");
+	const at = start < 0 ? messages.length : start;
+	const blocks = (content: typeof first.content) => (typeof content === "string" ? [{ type: "text" as const, text: content }] : content);
+	// The summary, and a message sent during the run when what is kept starts with one.
+	let rest = at;
+	while (messages[rest]?.role === "user") rest++;
+	const following = messages.slice(at, rest) as Extract<Message, { role: "user" }>[];
+	const opening = {
+		...first,
+		content: [
+			...blocks(first.content).map((block) => (block.type === "text" ? { ...block, text: cutFirst(block.text) } : block)),
+			...following.flatMap((message) => blocks(message.content)),
+		],
+	};
+	return rewriteRequest([...messages.slice(0, at), opening, ...messages.slice(rest)], at, view);
+}
+
 type Stamped = { role: string; timestamp?: number; content?: unknown };
 
 const sameUserMessage = (candidate: Stamped | undefined, first: Stamped) =>
 	candidate !== undefined && candidate.role === "user" && candidate.timestamp === first.timestamp && JSON.stringify(candidate.content) === JSON.stringify(first.content);
 
 /**
- * Silent head marker for Main chat's `pi-durable` active context. Main disables compaction because OptChat's memory
- * view replaces older turns on every request, so without advancing a head marker `pi-durable`'s `context()` would scan
- * every entry ever written to Main (including base64 screenshots) and exceed the 128 MB Durable Object memory limit.
+ * Silent head marker for Main chat's `pi-durable` active context. OptChat's memory view replaces older turns on every
+ * request, and Main compacts only within a long run, so without advancing a head marker `pi-durable`'s `context()` would
+ * scan every entry ever written to Main (including base64 screenshots) and exceed the 128 MB Durable Object memory limit.
  * The full transcript stays intact in SQLite for history, memory indexing/rebuilds, recall/zoom, and forgetting.
  */
 export const MEMORY_HEAD_KIND = "pt.memory-head";
@@ -320,12 +362,35 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 							runStart = matches[matches.length - 1 - after];
 						}
 					}
+					if (runStart === undefined && first !== undefined) {
+						// Its first message is behind a summary of the run's older part.
+						const head = await root().commit((tx) => tx.latestHeadMarker(api.conversationId), context);
+						if (head !== undefined && head.kind === CompactionEntry.kind && head.id > firstEntry && head.head > firstEntry) {
+							const view = await memory().runView(run as unknown as number, firstEntry as unknown as number, context.abortSignal);
+							return { messages: rewriteCompactedRequest(request.messages, first as Extract<Message, { role: "user" }>, view) };
+						}
+					}
 					if (runStart === undefined) {
 						log(`run ${run}: could not place its first message in the request; sending it unchanged`);
 						return undefined;
 					}
 					const view = await memory().runView(run as unknown as number, firstEntry as unknown as number, context.abortSignal);
 					return { messages: rewriteRequest(request.messages, runStart, view) };
+				},
+			}),
+			hook(CompactionTask, {
+				/**
+				 * Main compacts only a run's own work. What came before the run is left out of its requests anyway (the view
+				 * stands for it), but pi-durable counts it at a run's first request: the run before may have ended near the
+				 * limit. Declined, that request goes out as it is, with no summary paid for.
+				 */
+				async beforeCompact(compaction, api, context) {
+					if (!isRoot(api.conversationId)) return undefined;
+					const { run, firstEntry } = await runUnderway(api, context);
+					if (run === undefined) return undefined;
+					// A run with no message of its own (a continue; Main has none today) has no work told apart from the run before.
+					if (firstEntry === undefined) return { kind: "decline" };
+					return compaction.entries.some((entry) => entry.kind === AssistantEntry.kind && entry.id > firstEntry) ? undefined : { kind: "decline" };
 				},
 			}),
 		],
