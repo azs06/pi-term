@@ -151,7 +151,7 @@ export class ApiClient implements ConnectorClient {
 		return loadDocs(this.api.docs, this.config, this.fetcher);
 	}
 
-	async callTool(name: string, args: Record<string, unknown>): Promise<McpCallResult> {
+	async callTool(name: string, args: Record<string, unknown>): Promise<McpCallResult & { effectUnconfirmed?: true }> {
 		if (name === "docs" && this.api.docs !== undefined) {
 			const docs = await this.docs();
 			const text = typeof args.operation === "string" ? operationDetail(docs, args.operation) : searchDocs(docs, typeof args.search === "string" ? args.search : "");
@@ -169,7 +169,8 @@ export class ApiClient implements ConnectorClient {
 		text = blank(text);
 		const next = response.headers.get("link");
 		const head = [`HTTP ${response.status}${type ? ` ${type}` : ""}`, ...(next ? [`Link: ${blank(next).slice(0, 1_000)}`] : [])].join("\n");
-		return { content: [{ type: "text", text: `${head}\n\n${text}${cut ? "\n[… the answer was over 2 MB: only its start was read]" : ""}` }], ...(!response.ok && { isError: true }) };
+		return { content: [{ type: "text", text: `${head}\n\n${text}${cut ? "\n[… the answer was over 2 MB: only its start was read]" : ""}` }], ...(!response.ok && { isError: true }),
+			...(request.method !== "GET" && (response.status === 408 || response.status >= 500) && { effectUnconfirmed: true }) };
 	}
 
 	/** Sent once, never again on its own: a change whose answer is lost may have been made. */

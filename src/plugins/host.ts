@@ -976,6 +976,7 @@ export class PluginHost {
 					const sent: string[] = [];
 					const state: CallState = { writes: 0, hits: new Set(), signal: context.abortSignal, sent, ...(bound === undefined ? {} : { bound }) };
 					// What went out, in the host's words: every change sent, whatever came of it.
+					const failed = (text: string): ToolExecutionResult => state.landed ? { ...error(text), details: { effectUnconfirmed: true } } : error(text);
 					const withSent = (text: string) => (sent.length === 0 ? text : `${text}\n${sent.map((each) => `Sent: ${each}`).join("\n")}`);
 					const ctx: ToolCtx = {
 						http: (url, init) => this.request(plugin, tool, state, url, init),
@@ -1005,16 +1006,16 @@ export class PluginHost {
 						});
 					} catch (thrown) {
 						// The host's own refusals are its words; anything else the plugin threw may carry the API's answer.
-						if (thrown instanceof PluginRefused) return error(withSent(`${tool.name} failed: ${thrown.message}`));
+						if (thrown instanceof PluginRefused) return failed(withSent(`${tool.name} failed: ${thrown.message}`));
 						await this.deps.readIn?.(conversationId, []);
-						return error(withSent(`${tool.name} failed:\n${framed(plugin, { text: thrown instanceof Error ? thrown.message : String(thrown) })}`));
+						return failed(withSent(`${tool.name} failed:\n${framed(plugin, { text: thrown instanceof Error ? thrown.message : String(thrown) })}`));
 					}
 					// A refusal is the plugin's text, which may quote the API's error: framed like any other.
 					if (output.refused !== undefined) {
 						await this.deps.readIn?.(conversationId, []);
 						const refused = framed(plugin, { text: output.refused });
 						// No link to post it by hand when it may have gone through already: that would post it twice.
-						return error(withSent(tool.effect === "write" && state.landed !== true ? this.withHandoff(plugin, tool, args, refused) : refused));
+						return failed(withSent(tool.effect === "write" && state.landed !== true ? this.withHandoff(plugin, tool, args, refused) : refused));
 					}
 					const items = output.items ?? [];
 					await this.deps.readIn?.(conversationId, this.linkedHosts(items));

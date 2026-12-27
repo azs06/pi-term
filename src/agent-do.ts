@@ -2344,7 +2344,8 @@ export class AgentDO extends DurableObject<Env> {
 				storage,
 				{
 					models: harnessModels,
-					registry: runtime ? runtimeRegistry(registry, storage, ctx.storage, runtime, recordSummary) : registry,
+					registry: runtime ? runtimeRegistry(registry, storage, ctx.storage, runtime, recordSummary,
+						new Set(["mcp", ...pluginList.flatMap((plugin) => plugin.tools.filter((tool) => tool.effect === "write").map((tool) => tool.name))])) : registry,
 					onReport: (report) => {
 						const detail = report.error instanceof Error ? (report.error.stack ?? report.error.message) : String(report.error);
 						const task = "task" in report && report.task ? ` task=${report.task.id} (${report.task.kind}, c=${report.task.conversationId})` : "";

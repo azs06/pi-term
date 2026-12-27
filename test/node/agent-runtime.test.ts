@@ -1,3 +1,4 @@
+import { fork } from "node:child_process";
 import { once } from "node:events";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vitest";
@@ -447,4 +448,74 @@ it("queues model steps in order, drops aborted waiters and releases capacity on 
 	release.resolve();
 	expect((await pending).map((item) => item.status)).toEqual(["fulfilled", "rejected", "rejected", "fulfilled"]);
 	expect(started).toEqual([1, 3, 4]);
+});
+
+it("allows a continuation's first assistant as its proposal on a new replica, never an earlier one", async () => {
+	const proposal = batch(["a"]);
+	const round = resume(1, proposal, false);
+	const messages = [...request.messages, proposal, receipt("a")];
+	const run = (first: number) => new RuntimeRounds().advance({ ...round, first }, "continued", messages,
+		new AbortController().signal, async () => fauxAssistantMessage("Done."));
+	await expect(run(round.receipt.assistant + 1)).rejects.toThrow("Invalid tool receipt");
+	await expect(run(round.receipt.assistant)).resolves.toMatchObject({ type: "final" });
+});
+
+it("plans initial dispatch and backs off retries only while there is a queue", async () => {
+	const scheduler = new RuntimeScheduler(1);
+	const signal = new AbortController().signal;
+	const constraints = { serial: [] as string[], retryBaseMs: 2000 };
+	const proposal = batch(["a", "b"]);
+	const release = Promise.withResolvers<void>();
+	const active = scheduler.run(signal, () => release.promise);
+	const waiting = scheduler.run(signal, async () => {});
+	expect(scheduler.plan(proposal, constraints)).toEqual({ execution: "sequential", retryBaseMs: 4000 });
+	release.resolve();
+	await Promise.all([active, waiting]);
+	expect(scheduler.plan(proposal, constraints)).toEqual({ execution: "parallel", retryBaseMs: 2000 });
+	expect(scheduler.plan(proposal, { ...constraints, serial: ["remind"] }).execution).toBe("sequential");
+});
+
+it("rejects a schedule that skips serialization or shortens the host backoff", async () => {
+	const { model, close } = await fixture();
+	try {
+		for (const plan of [{ execution: "parallel", retryBaseMs: 2000 }, { execution: "sequential", retryBaseMs: 0 }, undefined]) {
+			const runtime = { origin, token, constraints: { serial: ["remind"], retryBaseMs: 2000 },
+				fetch: (async (_url, init) => new Response(frame({
+					attempt: new Headers(init?.headers).get(ATTEMPT_HEADER), type: "tools", message: { ...batch(["a"]), model: MODEL, provider: model.provider, api: model.api }, plan,
+				}), { headers: { "Content-Type": MEDIA } })) as typeof fetch };
+			expect(await remoteGeneration(runtime, model, request, options).result()).toMatchObject({ stopReason: "error", content: [] });
+		}
+	} finally {
+		close();
+	}
+});
+
+it("resumes a continuation on a second Node process after losing the proposing process", async () => {
+	const model = fauxProvider({ api: "replica-test", provider: "anthropic", models: [{ id: MODEL }] }).provider.getModels()[0];
+	const launch = (role: string) => fork("test/node/runtime-replica.ts", [role], { execArgv: [] });
+	const a = launch("first");
+	const b = launch("second");
+	try {
+		const [[portA], [portB]] = await Promise.all([once(a, "message"), once(b, "message")]);
+		const connect = (port: number) => ({
+			origin, token, constraints: { serial: ["remind"], retryBaseMs: 2000 },
+			fetch: (async (_url, init) => fetch("http://127.0.0.1:" + port + PATH, init)) as typeof fetch,
+		});
+		const proposal = await remoteGeneration(connect(portA), model, request, options).result();
+		expect(proposal.stopReason).toBe("toolUse");
+		const exited = once(a, "exit");
+		a.disconnect();
+		await exited;
+		const round = resume(1, proposal, false);
+		round.first = round.receipt.assistant;
+		const next = { ...connect(portB), round };
+		const messages = [...request.messages, proposal, receipt("a")];
+		expect((await remoteGeneration({ ...next, round: step(1) }, model, { messages }, options).result()).stopReason).toBe("error");
+		expect(await remoteGeneration(next, model, { messages }, options).result()).toMatchObject({
+			stopReason: "stop", content: [{ text: "Recovered on another replica." }],
+		});
+	} finally {
+		if (a.connected) a.disconnect();
+		if (b.connected) b.disconnect();
+	}
 });

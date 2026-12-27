@@ -15,7 +15,7 @@ function receipts(round: Round, messages: Message[], expected?: string) {
 	if (!calls || (expected && digest(calls) !== expected)) throw new Error("Unexpected tool round");
 	const results = messages.slice(at + 1).filter((message) => message.role === "toolResult");
 	const proof = round.receipt;
-	if (!proof || !Number.isSafeInteger(proof.assistant) || proof.assistant <= round.first || proof.assistant >= round.cutoff ||
+	if (!proof || !Number.isSafeInteger(proof.assistant) || proof.assistant < round.first || proof.assistant >= round.cutoff ||
 		!Number.isSafeInteger(proof.generation) || proof.generation <= 0 || proof.proposal !== digest(calls) ||
 		!Array.isArray(proof.results) || proof.results.length !== calls.length) throw new Error("Invalid tool receipt");
 	const entries = new Set<number>();

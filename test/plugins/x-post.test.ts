@@ -396,6 +396,7 @@ describe("x_post: what it sends", () => {
 				const { host } = hostOf(kv, fetcher);
 				const result = await run(host, { text: `maybe up ${status}` });
 				expect(result.isError).toBe(true);
+				expect(result.details).toEqual({ effectUnconfirmed: true });
 				expect(result.text).toContain(`X answered HTTP ${status}: Service Unavailable, so it may have been posted anyway: the user looks on x.com before posting it again`);
 				expect(result.text).not.toContain("refused");
 				expect(result.text).not.toContain("x.com/intent/post");

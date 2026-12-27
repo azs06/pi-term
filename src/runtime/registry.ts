@@ -8,21 +8,28 @@ import { remoteGeneration, type AgentRuntime } from "./client.ts";
 import { scheduledTools } from "./schedule.ts";
 import { committedRound } from "./receipts.ts";
 import { persistAttempt } from "./leases.ts";
-import { MODEL, type Round } from "./protocol.ts";
+import { MODEL, type Plan, type Round } from "./protocol.ts";
 import { mainTranscript, summarySource } from "./transcript.ts";
 
 type Phase = PhaseHandler<unknown, { model?: ModelRef; firstKept?: EntryId; tail?: EntryId; cutoff?: EntryId; attempt?: number }, unknown, unknown, object>;
 
-/** Only decorate the four phases that read a model context. Their durable checkpoints, commits, hooks and
+/** Decorate context readers and the post-tool scheduling boundary. Their durable checkpoints, commits, hooks and
  * retry machinery are still the installed harness's. A stopped invocation cannot reuse another's references. */
 export function runtimeRegistry(registry: RegistryReader, storage: Storage, durable: DurableObjectStorage, server: AgentRuntime,
-	record: (reply: AssistantMessage, session?: string) => Promise<void>): RegistryReader {
+	record: (reply: AssistantMessage, session?: string) => Promise<void>, writes: ReadonlySet<string>): RegistryReader {
 	function wrap(run: Phase, phase: string): Phase {
 		return async (task, runtime, context) => {
 			if (runtime.conversationId !== ROOT_CONVERSATION_ID) return run(task, runtime, context);
 			const checkpoint = task.state.checkpoint;
 			const model = checkpoint.model ?? (await runtime.agent(context)).model;
 			if (model?.provider !== "anthropic" || model.modelId !== MODEL) return run(task, runtime, context);
+			let plan: Plan | undefined;
+			const policy = runtime.settings;
+			const constraints = phase === "request" ? {
+				serial: (await runtime.agent(context)).tools.filter((tool) => writes.has(tool.name) ||
+					tool.executionMode === "sequential" || policy.toolExecution === "sequential").map((tool) => tool.name),
+				retryBaseMs: policy.retry.baseDelayMs,
+			} : undefined;
 			let selected: Message[] | undefined;
 			let round: Round | undefined;
 			const original = runtime.context.bind(runtime);
@@ -52,7 +59,7 @@ export function runtimeRegistry(registry: RegistryReader, storage: Storage, dura
 				const persist = persistAttempt(durable, { task: Number(runtime.taskId), phase, attempt: checkpoint.attempt, cutoff: Number(cutoff) });
 				const step = round;
 				const readRound = step && (() => committedRound(storage, context, step, request.messages));
-				return remoteGeneration({ ...server, persist, round: readRound }, target, request, options, messages ? "summary" : "reply",
+				return remoteGeneration({ ...server, persist, round: readRound, constraints, apply: (next) => { plan = next; } }, target, request, options, messages ? "summary" : "reply",
 					messages && ((template) => summarySource(template, messages)));
 			};
 			const models = new Proxy(runtime.models, {
@@ -70,11 +77,20 @@ export function runtimeRegistry(registry: RegistryReader, storage: Storage, dura
 			// The harness keys provider sessions and crash accounting by runtime identity. It creates a
 			// private runtime per invocation, so scope the overrides to this phase and keep that identity.
 			const descriptors = Object.getOwnPropertyDescriptors(runtime);
-			Object.defineProperties(runtime, { context: { value: read }, models: { value: models } });
+			const settingsOf = descriptors.settings.get;
+			if (!settingsOf) throw new Error("Unsupported pi-durable settings accessor");
+			Object.defineProperties(runtime, { context: { value: read }, models: { value: models },
+				settings: { get() {
+					const settings = settingsOf.call(runtime);
+					if (!plan) return settings;
+					return { ...settings, toolExecution: settings.toolExecution === "sequential" ? "sequential" : plan.execution,
+						retry: { ...settings.retry, baseDelayMs: Math.max(settings.retry.baseDelayMs, plan.retryBaseMs) } };
+				} },
+			});
 			try {
 				await run(task, runtime, context);
 			} finally {
-				Object.defineProperties(runtime, { context: descriptors.context, models: descriptors.models });
+				Object.defineProperties(runtime, { context: descriptors.context, models: descriptors.models, settings: descriptors.settings });
 			}
 		};
 	}
@@ -85,7 +101,7 @@ export function runtimeRegistry(registry: RegistryReader, storage: Storage, dura
 			if (typeof phases[name] !== "function") throw new Error("Unsupported pi-durable runtime phase");
 			phases[name] = wrap(phases[name] as Phase, name);
 		}
-		if (task === GenerationTask) phases.tools = scheduledTools(server, durable) as Phase;
+		if (task === GenerationTask) phases.tools = scheduledTools(server, durable, writes) as Phase;
 		return { definition: { ...task.definition, phases } };
 	}
 	const generation = decorate(GenerationTask, ["prepare", "request"]);

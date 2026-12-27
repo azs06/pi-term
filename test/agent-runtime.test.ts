@@ -2,13 +2,13 @@ import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { env } from "cloudflare:workers";
 import type { Message } from "@earendil-works/pi-ai";
-import { schedule } from "../scripts/runtime-scheduler.ts";
+import { RuntimeScheduler, schedule } from "../scripts/runtime-scheduler.ts";
 import { RuntimeRounds } from "../scripts/runtime-rounds.ts";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { ATTEMPT_HEADER, type Round, type Boundary, SCHEDULE_PATH, frame, frames, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_PATH } from "../src/runtime/protocol.ts";
+import { ATTEMPT_HEADER, type Round, type Boundary, type Constraints, SCHEDULE_PATH, frame, frames, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_PATH } from "../src/runtime/protocol.ts";
 
 function release(init: RequestInit) {
 	const input = JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) as Boundary;
@@ -39,9 +39,9 @@ it.each(["evict", "abort"])("keeps Main’s tools and empty-reply retry across a
 					requests.push(lines);
 					if (requests.length === 3) loop = new RuntimeRounds();
 					const message = { ...responses.shift()!, provider: "anthropic", model: MODEL, api: models.getModel("anthropic", MODEL)!.api };
-					const header = lines[0] as { round?: Round; options: { sessionId: string } };
+					const header = lines[0] as { constraints?: Constraints; round?: Round; options: { sessionId: string } };
 					const decision = await loop.advance(header.round, header.options.sessionId, lines.slice(1) as Message[], init!.signal!, async () => message);
-					return new Response(frame({ attempt: new Headers(init?.headers).get(ATTEMPT_HEADER), ...decision }), { headers: { "Content-Type": MEDIA } });
+					return new Response(frame({ attempt: new Headers(init?.headers).get(ATTEMPT_HEADER), ...decision, plan: header.constraints && new RuntimeScheduler().plan(message, header.constraints) }), { headers: { "Content-Type": MEDIA } });
 				},
 			},
 		};
@@ -115,9 +115,9 @@ it.each([false, true])("routes Main compaction through the runtime and lets pi-d
 					if (path === PATH && summaryInput.length) resumed = lines;
 					const answer = path === SUMMARY_PATH ? summary : calls.shift() ?? fauxAssistantMessage("Done.");
 					const message = { ...answer, provider: "anthropic", model: MODEL, api: models.getModel("anthropic", MODEL)!.api };
-					const header = lines[0] as { round?: Round; options: { sessionId: string } };
+					const header = lines[0] as { constraints?: Constraints; round?: Round; options: { sessionId: string } };
 					const decision = await loop.advance(header.round, header.options.sessionId, lines.slice(1) as Message[], init!.signal!, async () => message);
-					return new Response(frame({ attempt: new Headers(init?.headers).get(ATTEMPT_HEADER), ...decision }), { headers: { "Content-Type": MEDIA } });
+					return new Response(frame({ attempt: new Headers(init?.headers).get(ATTEMPT_HEADER), ...decision, plan: header.constraints && new RuntimeScheduler().plan(message, header.constraints) }), { headers: { "Content-Type": MEDIA } });
 				},
 			},
 		};
@@ -205,7 +205,7 @@ it("retires a crashed Main request and gives the harness retry a fresh durable l
 					ids.push(attempt);
 					if (ids.length === 1) return new Promise<Response>(() => {});
 					const message = { ...fauxAssistantMessage("Recovered."), provider: "anthropic", model: MODEL, api: models.getModel("anthropic", MODEL)!.api };
-					return new Response(frame({ attempt, type: message.stopReason === "toolUse" ? "tools" : "final", message }), { headers: { "Content-Type": MEDIA } });
+					return new Response(frame({ attempt, plan: { execution: "parallel", retryBaseMs: 2000 }, type: message.stopReason === "toolUse" ? "tools" : "final", message }), { headers: { "Content-Type": MEDIA } });
 				},
 			},
 		};
@@ -260,13 +260,15 @@ it.each(["effect", "schedule", "stale", "denied", "lost"])("recovers Main at a s
 						if (failure === "stale") return new Response(frame({ attempt: "stale", type: "dispatch", call: "second" }), { headers: { "Content-Type": MEDIA } });
 						return release(init!);
 					}
-					for await (const _ of frames(init!.body as ReadableStream<Uint8Array>, MAX_REQUEST)) { /* drain */ }
+					const lines = [];
+					for await (const line of frames(init!.body as ReadableStream<Uint8Array>, MAX_REQUEST)) lines.push(line);
 					const answer = ++generations === 1 ? fauxAssistantMessage([
 						fauxToolCall("mcp", { action: "call", server: "cal", tool: "add_event", arguments: {} }, { id: "first" }),
-						fauxToolCall("view_image", { path: "/tmp/missing.png" }, { id: "second" }),
+						fauxToolCall("remind", { action: "list" }, { id: "second" }),
 					], { stopReason: "toolUse" }) : fauxAssistantMessage("Finished.");
 					const message = { ...answer, provider: "anthropic", model: MODEL, api: models.getModel("anthropic", MODEL)!.api };
-					return new Response(frame({ attempt, type: generations === 1 ? "tools" : "final", message }), { headers: { "Content-Type": MEDIA } });
+					const plan = new RuntimeScheduler().plan(message, (lines[0] as { constraints: Constraints }).constraints);
+					return new Response(frame({ attempt, plan, type: generations === 1 ? "tools" : "final", message }), { headers: { "Content-Type": MEDIA } });
 				},
 			},
 		};

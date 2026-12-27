@@ -40,7 +40,7 @@ async function requestSchedule(server: AgentRuntime, durable: DurableObjectStora
 
 /** The tools checkpoint survives eviction. Node can only release its next call or the final
  * post-tool boundary. The pinned harness still owns the atomic transition and all approvals. */
-export function scheduledTools(server: AgentRuntime, durable: DurableObjectStorage): Tools {
+export function scheduledTools(server: AgentRuntime, durable: DurableObjectStorage, writes: ReadonlySet<string>): Tools {
 	const local = GenerationTask.definition.phases.tools;
 	return async (task, runtime, context) => {
 		if (runtime.conversationId !== MAIN || cutOffTooOften(task, runtime)) return local(task, runtime, context);
@@ -66,10 +66,10 @@ export function scheduledTools(server: AgentRuntime, durable: DurableObjectStora
 				detail = "The " + calls[index].name + " tool may have partially run. Check the external result before retrying. No further steps were started.";
 				break;
 			}
-			if (calls[index].name === "mcp") {
+			if (writes.has(calls[index].name)) {
 				const result = (await runtime.entry(ToolResultEntry, outcome.result.entryId, context))?.model?.[0];
 				const meta = result?.role === "toolResult" ? result.details : undefined;
-				if (result?.role !== "toolResult" || result.toolCallId !== slot.callId || result.toolName !== "mcp" ||
+				if (result?.role !== "toolResult" || result.toolCallId !== slot.callId || result.toolName !== calls[index].name ||
 					(meta && typeof meta === "object" && "effectUnconfirmed" in meta && meta.effectUnconfirmed === true)) {
 					detail = "The connector did not confirm the action. Check the external result before retrying.";
 					break;
