@@ -291,6 +291,8 @@ export type CloudStorageAnswer =
 			lastSave: { savedAt: number; size?: number } | null;
 			lastFailure: { at: number; error: string } | null;
 			report: CloudStorageReport | null;
+			/** Coding sessions unused for two weeks that still have packages, by name as in `report.sessions`. */
+			idleSessions?: string[];
 			stale: boolean;
 			measureError?: string;
 	  };

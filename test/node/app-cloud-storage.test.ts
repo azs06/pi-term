@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../../public/app/store/app.ts";
 import { queryClient } from "../../public/app/store/queries.ts";
 import { confirming, confirmNow } from "../../public/app/ui/common/confirm.ts";
+import { alertDue } from "../../public/app/store/cloudAlert.ts";
+import { CloudAlertBanner } from "../../public/app/ui/machines/CloudAlertBanner.tsx";
 import { CloudStorageSection, formatStorageBytes } from "../../public/app/ui/settings/CloudStorage.tsx";
 import type { CloudCleanAnswer, CloudStorageAnswer, CloudStorageReport } from "../../public/app/ui/settings/types.ts";
 
@@ -63,6 +65,7 @@ const storage = (more: Partial<Storage> = {}): Storage => ({
 
 let host: HTMLDivElement;
 let root: Root;
+let bodies: (string | undefined)[];
 let calls: { path: string; method: string }[];
 let storageAnswer: CloudStorageAnswer;
 let wakeAnswer: CloudStorageAnswer;
@@ -84,6 +87,7 @@ async function draw(first: CloudStorageAnswer) {
 
 beforeEach(() => {
 	calls = [];
+	bodies = [];
 	cleanError = undefined;
 	wakeAnswer = storage({ awake: true, stale: false });
 	cleanAnswer = {
@@ -96,6 +100,7 @@ beforeEach(() => {
 	vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
 		const method = init.method ?? "GET";
 		calls.push({ path, method });
+		bodies.push(init.body as string | undefined);
 		if (path === "/sandbox/storage/wake" && method === "POST") {
 			return new Response(JSON.stringify(wakeAnswer), { status: 200, headers: { "content-type": "application/json" } });
 		}
@@ -177,6 +182,52 @@ describe("Settings → Sandbox → Storage", () => {
 		expect(calls.at(-1)).toEqual({ path: "/sandbox/storage/clean", method: "POST" });
 		await until(() => host.textContent!.includes("600 MB packed"));
 		expect(app.getState().ui.toast?.text).toContain("Freed 5.1 GB");
+	});
+
+	it("offers to clean idle sessions only when some have packages, and asks for just those", async () => {
+		await draw(storage());
+		expect(button("Clean idle sessions")).toBeUndefined();
+		queryClient.clear();
+		act(() => root.unmount());
+		root = createRoot(host);
+		await draw(storage({ idleSessions: ["azs06/pi-term/main-1"] }));
+		expect(host.textContent).toContain("azs06/pi-term/main-1 · idle");
+		act(() => button("Clean idle sessions")!.click());
+		const ask = confirming.getState().ask!;
+		expect(ask.title).toBe("Clean up 1 idle coding session?");
+		expect(ask.body).toContain("two weeks");
+		await act(async () => void (await confirmNow()));
+		expect(calls.at(-1)).toMatchObject({ path: "/sandbox/storage/clean", method: "POST" });
+		expect(JSON.parse(bodies.at(-1)!)).toEqual({ scope: "idle" });
+	});
+
+	it("keeps the warning until it is over, or for a day after Not now, by kind", async () => {
+		const show = (ui: object) => act(() => app.setState((s) => ({ ui: { ...s.ui, ...ui } })));
+		const banner = () => host.querySelector<HTMLElement>("#cloud-alert")!;
+		show({ tab: "agent", cloudAlert: undefined, cloudAlertLater: undefined });
+		act(() => root.render(createElement(CloudAlertBanner)));
+		expect(banner().hidden).toBe(true);
+		show({ cloudAlert: { kind: "save-failed", at: 1, lastSavedAt: Date.UTC(2026, 11, 22, 12) } });
+		expect(banner().hidden).toBe(false);
+		expect(banner().textContent).toContain("couldn't be saved. Last saved 22 Dec.");
+		show({ tab: "settings" });
+		expect(banner().hidden).toBe(true);
+		show({ tab: "agent" });
+		act(() => banner().querySelector<HTMLButtonElement>(".cloud-alert-later")!.click());
+		expect(banner().hidden).toBe(true);
+		show({ cloudAlert: { kind: "disk-low", at: 2, usedBytes: 9, totalBytes: 10 } });
+		expect(banner().textContent).toContain("90% full");
+		// Putting this one off as well doesn't bring the first back.
+		act(() => banner().querySelector<HTMLButtonElement>(".cloud-alert-later")!.click());
+		expect(banner().hidden).toBe(true);
+		show({ cloudAlert: { kind: "save-failed", at: 3 } });
+		expect(banner().hidden).toBe(true);
+		show({ cloudAlert: undefined });
+		expect(banner().hidden).toBe(true);
+
+		const alert = { kind: "save-failed", at: 1 } as const;
+		expect(alertDue(alert, { "save-failed": 100 }, 99)).toBe(false);
+		expect(alertDue(alert, { "save-failed": 100 }, 100)).toBe(true);
 	});
 
 	it("reports save failure clearly instead of saying clean succeeded", async () => {

@@ -4,8 +4,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildCleanScript, buildMeasureScript, cleanCloudStorage, type CloudStorageMachine, measureCloudStorage } from "../../src/cloud/storage.ts";
-import { formatTarFailure } from "../../src/cloud/workspace.ts";
+import { buildCleanScript, buildMeasureScript, cleanCloudStorage, cloudAlert, type CloudStorageMachine, measureCloudStorage } from "../../src/cloud/storage.ts";
+import { type CloudDisk, diskOf, formatTarFailure, workspaceChanged } from "../../src/cloud/workspace.ts";
 
 const tempDirs: string[] = [];
 
@@ -196,6 +196,81 @@ describe("cloud storage measure and clean (real shell)", () => {
 		expect(replay.freedBytes).toBe(0);
 	});
 
+	it("with sessions given, removes only their packages and keeps caches, other checkouts and clones", async () => {
+		const home = makeTemp("pi-cloud-idle-");
+		const outside = makeTemp("pi-cloud-idle-out-");
+		const cloud = join(home, "cloud");
+		const project = (...at: string[]) => {
+			const dir = join(cloud, ...at);
+			initGit(dir);
+			writeFileSync(join(dir, "package.json"), "{}\n");
+			writeSized(join(dir, "node_modules", "a.js"));
+			return dir;
+		};
+		const idle = project("sessions", "o", "r", "7-pi-old");
+		const idleNested = project("sessions", "o", "r", "7-pi-old", "packages", "it's here");
+		const active = project("sessions", "o", "r", "8-pi-new");
+		const clone = project("clone");
+		writeSized(join(cloud, ".cache", "npm", "blob"));
+		writeSized(join(outside, "node_modules", "keep.js"));
+		writeFileSync(join(outside, "package.json"), "{}\n");
+		symlinkSync(outside, join(cloud, "sessions", "o", "r", "9-pi-link"));
+
+		const cleaned = await cleanCloudStorage(shellMachine(home), home, {
+			sessions: () => ["o/r/7-pi-old", "o/r/9-pi-link", "o/r/10-gone", "../clone", "o/r/$(touch pwned)'"],
+		});
+		expect(cleaned).toMatchObject({ ok: true, removedNodeModules: 2, clearedCaches: [] });
+		expect(existsSync(join(idle, "node_modules"))).toBe(false);
+		expect(existsSync(join(idleNested, "node_modules"))).toBe(false);
+		expect(existsSync(join(idle, "package.json"))).toBe(true);
+		expect(existsSync(join(active, "node_modules", "a.js"))).toBe(true);
+		expect(existsSync(join(clone, "node_modules", "a.js"))).toBe(true);
+		expect(existsSync(join(cloud, ".cache", "npm", "blob"))).toBe(true);
+		expect(existsSync(join(outside, "node_modules", "keep.js"))).toBe(true);
+		expect(existsSync(join(cloud, "pwned"))).toBe(false);
+	});
+
+	it("reads the disk with the check for changes, and still sees whether there were any", async () => {
+		const home = makeTemp("pi-cloud-disk-");
+		mkdirSync(join(home, "cloud"));
+		const disks: CloudDisk[] = [];
+		// The check looks at /tmp's git repositories too, where other tests on Linux keep theirs: it gets a root of its own.
+		const root = makeTemp("pi-cloud-root-");
+		const shell = shellMachine(home);
+		const machine: CloudStorageMachine = {
+			exec: (command, ...rest) => {
+				const own = String(command).replaceAll("cd / &&", `cd '${root}' &&`);
+				expect(own).not.toBe(command);
+				return shell.exec(own, ...rest);
+			},
+		};
+		const changed = () => workspaceChanged(machine, home, (disk) => disks.push(disk));
+		expect(await changed()).toBe(true); // never saved
+		writeFileSync(join(home, "cloud", ".pi-term-inventory"), "");
+		writeFileSync(join(home, "cloud", ".pi-term-saved"), "");
+		expect(await changed()).toBe(false);
+		expect(disks).toHaveLength(2);
+		expect(disks[0]!.totalBytes).toBeGreaterThan(disks[0]!.freeBytes);
+		expect(diskOf("df: no such file\n")).toBeUndefined();
+		expect(diskOf("PI_DISK\t100\t50\t5")).toBeUndefined(); // the rest of the line is still to come
+		expect(diskOf("PI_DISK\t100\t50\t50\n")).toMatchObject({ freeBytes: 50 * 1024 });
+	});
+
+	it("warns of a failed save first, then of a disk without room for the next one", () => {
+		const GB = 1024 ** 3;
+		const disk = (used: number) => ({ at: 5, totalBytes: 8 * GB, usedBytes: used * GB, freeBytes: (8 - used) * GB });
+		const saved = { savedAt: 10, size: 1 * GB };
+		expect(cloudAlert({ saves: true })).toBeUndefined();
+		expect(cloudAlert({ saves: true, saved, disk: disk(6) })).toBeUndefined();
+		expect(cloudAlert({ saves: true, saved, disk: disk(6.4) })).toMatchObject({ kind: "disk-low" });
+		// 5.4 GB used is under 80%, but a 2.7 GB copy is packed on the same disk.
+		expect(cloudAlert({ saves: true, saved: { savedAt: 10, size: 2.7 * GB }, disk: disk(5.4) })).toMatchObject({ kind: "disk-low" });
+		expect(cloudAlert({ saves: false, saved: { savedAt: 10, size: 2.7 * GB }, disk: disk(5.4) })).toBeUndefined();
+		expect(cloudAlert({ saves: true, saved, failed: { at: 11 }, disk: disk(7) })).toEqual({ kind: "save-failed", at: 11, lastSavedAt: 10 });
+		expect(cloudAlert({ saves: true, saved, failed: { at: 9 }, disk: disk(1) })).toBeUndefined();
+		expect(cloudAlert({ saves: true, failed: { at: 9 } })).toEqual({ kind: "save-failed", at: 9 });
+	});
+
 	it("never follows a symlinked cache directory outside ~/cloud", async () => {
 		const home = makeTemp("pi-cloud-symcache-");
 		const outside = makeTemp("pi-cloud-symcache-out-");
@@ -208,6 +283,28 @@ describe("cloud storage measure and clean (real shell)", () => {
 		expect(cleaned.ok).toBe(true);
 		expect(cleaned.clearedCaches).toEqual([]);
 		expect(existsSync(join(outside, "npm-target", "keep"))).toBe(true);
+	});
+
+	it("keeps node_modules an outer repository tracks when an inner one doesn't, or is corrupt", async () => {
+		const home = makeTemp("pi-cloud-nested-git-");
+		const outer = join(home, "cloud", "sessions", "o", "r", "7-pi-[x]");
+		initGit(outer);
+		for (const name of ["tracked", "broken", "free"]) {
+			writeSized(join(outer, name, "package.json"), 2);
+			writeSized(join(outer, name, "node_modules", "a.js"));
+		}
+		execFileSync("git", ["add", "-f", "tracked"], { cwd: outer });
+		for (const name of ["tracked", "broken", "free"]) initGit(join(outer, name));
+		writeFileSync(join(outer, "broken", ".git", "HEAD"), "garbage\n");
+		// Told apart from its sibling "free" only by a newline, which $(…) drops.
+		writeSized(join(outer, "free\n", "node_modules", "a.js"));
+		execFileSync("git", ["add", "-f", "free\n"], { cwd: outer });
+
+		expect(await cleanCloudStorage(shellMachine(home), home)).toMatchObject({ ok: true, removedNodeModules: 1, skippedTrackedNodeModules: 3 });
+		expect(existsSync(join(outer, "free\n", "node_modules", "a.js"))).toBe(true);
+		expect(existsSync(join(outer, "tracked", "node_modules", "a.js"))).toBe(true);
+		expect(existsSync(join(outer, "broken", "node_modules", "a.js"))).toBe(true);
+		expect(existsSync(join(outer, "free", "node_modules"))).toBe(false);
 	});
 
 	it("fails closed on a corrupt .git repo while still handling unborn and detached HEADs", async () => {

@@ -11,6 +11,7 @@
  * write, never changed in place, or no selector sees it.
  */
 import { subscribeWithSelector } from "zustand/middleware";
+import type { AlertLater, CloudAlert } from "./cloudAlert.ts";
 import type { ReadingPlace } from "./seen.ts";
 import { createStore } from "zustand/vanilla";
 import { emptyState, MAIN_CONVERSATION } from "../state.js";
@@ -120,6 +121,9 @@ export type UiSlice = {
 	update?: string;
 	/** The build whose offer the user put off: not offered again. */
 	updateDismissed?: string;
+	/** The cloud machine's standing warning (store/cloudAlert.ts), and "Not now" pressed on this page. */
+	cloudAlert?: CloudAlert;
+	cloudAlertLater?: AlertLater;
 };
 
 export type ComposerSlice = {

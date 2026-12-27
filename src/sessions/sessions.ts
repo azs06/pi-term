@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { quote } from "../cloud/workspace.ts";
 import type { RunnerHello } from "../runner/protocol.ts";
 
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS pt_sessions (
 );
 CREATE INDEX IF NOT EXISTS pt_sessions_branch ON pt_sessions (repo, branch);
 CREATE INDEX IF NOT EXISTS pt_sessions_project ON pt_sessions (project_id);
+CREATE TABLE IF NOT EXISTS pt_session_checkouts (conversation_id INTEGER PRIMARY KEY, digest TEXT NOT NULL);
 `;
 
 type Row = { conversation_id: number; project_id: string; repo: string; branch: string; base: string; pr: number | null; created_at: number; pr_state: "merged" | "closed" | null; from_chat: number | null };
@@ -89,6 +91,13 @@ export class Sessions {
 		const columns = storage.sql.exec<{ name: string }>("PRAGMA table_info(pt_sessions)").toArray();
 		if (!columns.some((column) => column.name === "pr_state")) storage.sql.exec("ALTER TABLE pt_sessions ADD COLUMN pr_state TEXT");
 		if (!columns.some((column) => column.name === "from_chat")) storage.sql.exec("ALTER TABLE pt_sessions ADD COLUMN from_chat INTEGER");
+		// Sessions from before the table.
+		for (const row of storage.sql.exec<Row>("SELECT * FROM pt_sessions WHERE conversation_id NOT IN (SELECT conversation_id FROM pt_session_checkouts)").toArray()) this.keepCheckout(fromRow(row));
+	}
+
+	/** Kept when the session is purged, to know its folder by; a digest, since the branch has words of its title. */
+	private keepCheckout(record: Pick<SessionRecord, "conversationId" | "repo" | "branch">): void {
+		this.sql("INSERT OR REPLACE INTO pt_session_checkouts (conversation_id, digest) VALUES (?, ?)", record.conversationId, checkoutDigest(cloudCheckout(record)));
 	}
 
 	private sql<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]) {
@@ -98,6 +107,7 @@ export class Sessions {
 	add(record: Omit<SessionRecord, "createdAt">): SessionRecord {
 		const createdAt = this.now();
 		this.sql("INSERT INTO pt_sessions (conversation_id, project_id, repo, branch, base, pr, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", record.conversationId, record.projectId, record.repo, record.branch, record.base, record.pr ?? null, createdAt);
+		this.keepCheckout(record);
 		return { ...record, createdAt };
 	}
 
@@ -129,11 +139,27 @@ export class Sessions {
 	}
 
 	/**
+	 * Of these cloud checkouts (folders under ~/cloud/sessions), those of sessions deleted or with nothing said in them
+	 * since `before`. A deleted session's records are purged within a day while its folder stays: `pt_session_checkouts`
+	 * keeps that folder's digest. Any other folder is never among them.
+	 */
+	idleCheckouts(folders: readonly string[], before: number): string[] {
+		return folders.filter((folder) => {
+			const id = this.sql<{ conversation_id: number }>("SELECT conversation_id FROM pt_session_checkouts WHERE digest = ?", checkoutDigest(folder)).toArray()[0]?.conversation_id;
+			if (id === undefined) return false;
+			const conversation = this.sql<{ updated_at: number; deleted_at: number | null }>("SELECT updated_at, deleted_at FROM pt_conversations WHERE id = ?", id).toArray()[0];
+			return conversation === undefined || conversation.deleted_at !== null || conversation.updated_at < before;
+		});
+	}
+
+	/**
 	 * A session's branch named anew: only for one started with nothing to name it from, at its first message, before any
 	 * run of it (so before its checkout, its prompt and anything pushed carry the old name).
 	 */
 	setBranch(conversationId: number, branch: string): void {
 		this.sql("UPDATE pt_sessions SET branch = ? WHERE conversation_id = ?", branch, conversationId);
+		const record = this.get(conversationId);
+		if (record !== undefined) this.keepCheckout(record);
 	}
 
 	/** Which chat its work came from: the first one's to say so (a rerun of the start, or another chat's later task, changes nothing). */
@@ -169,6 +195,11 @@ export class Sessions {
  * sessions apart whose branches read the same that way (`pi/a-b` and `pi/a/b`).
  */
 const checkoutName = (record: Pick<SessionRecord, "conversationId" | "branch">) => `${record.conversationId}-${record.branch.replaceAll("/", "-")}`;
+
+/** Its checkout on the cloud machine, under ~/cloud/sessions. */
+const cloudCheckout = (record: Pick<SessionRecord, "conversationId" | "repo" | "branch">) => `${record.repo}/${checkoutName(record)}`;
+
+const checkoutDigest = (folder: string) => createHash("sha256").update(folder).digest("hex");
 
 const normalizePosix = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
 const withinPosix = (path: string, root: string) => path === root || (root === "/" ? path.startsWith("/") : path.startsWith(`${root}/`));
@@ -235,7 +266,7 @@ export function checkoutPath(
 	const expand = (path: string) => expandHelloPath(path, home);
 	if (cloud) {
 		const root = `${home}/cloud`;
-		return { dir: `${root}/sessions/${record.repo}/${checkoutName(record)}`, root };
+		return { dir: `${root}/sessions/${cloudCheckout(record)}`, root };
 	}
 	const synced = expand(hello.workspace ?? "~/workspace");
 	if (localPath !== undefined) {

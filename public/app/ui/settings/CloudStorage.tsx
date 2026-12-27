@@ -22,7 +22,7 @@ export function formatStorageDate(ms: number): string {
 
 export function CloudStorageSection({ open }: { open: boolean }) {
 	const { data, error, isFetching } = useQuery(cloudStorageQuery(open));
-	const [busyAction, setBusyAction] = useState<"wake" | "clean" | undefined>();
+	const [busyAction, setBusyAction] = useState<"wake" | "clean" | "idle" | undefined>();
 	const [failure, setFailure] = useState<string>();
 
 	if (data?.configured === false || (data === undefined && !error)) return null;
@@ -47,11 +47,11 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 		}
 	};
 
-	const clean = async () => {
-		setBusyAction("clean");
+	const clean = async (scope: "all" | "idle") => {
+		setBusyAction(scope === "idle" ? "idle" : "clean");
 		setFailure(undefined);
 		try {
-			const answer = await api<CloudCleanAnswer>("/sandbox/storage/clean", { method: "POST" });
+			const answer = await api<CloudCleanAnswer>("/sandbox/storage/clean", { method: "POST", body: JSON.stringify({ scope }) });
 			queryClient.setQueryData(qk.cloudStorage, answer.storage);
 			if (answer.cleaned.saved) {
 				const savedWord = answer.cleaned.saveSize !== undefined ? ` Saved copy is now ${formatStorageBytes(answer.cleaned.saveSize)}.` : "";
@@ -84,7 +84,17 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 			title: "Free up space on the cloud machine?",
 			body: "Deletes installed packages (in folders with a package.json) and download caches, which can be downloaded again, then saves your cloud workspace right away. Keeps your code, git history, sessions, and any packages without a package.json or tracked by git. You'll need to reinstall packages before running a project.",
 			action: "Free up space",
-			run: clean,
+			run: () => clean("all"),
+		});
+
+	const idle = new Set(storage?.idleSessions);
+	const idleBytes = (report?.sessions ?? []).reduce((sum, each) => sum + (idle.has(each.name) ? each.nodeModulesBytes : 0), 0);
+	const askCleanIdle = () =>
+		askToConfirm({
+			title: `Clean up ${idle.size} idle coding session${idle.size === 1 ? "" : "s"}?`,
+			body: `Deletes the packages installed in coding sessions you deleted or haven't used for two weeks (about ${formatStorageBytes(idleBytes)}), then saves your cloud workspace right away. Keeps all your code, the download caches, and packages everywhere else. You'll need to reinstall packages if you go back to one of these sessions.`,
+			action: "Clean up",
+			run: () => clean("idle"),
 		});
 
 	const canClean = Boolean(storage?.awake && !storage.restoring && !storage.restoreIncomplete && !storage.busy && busyAction === undefined);
@@ -143,6 +153,11 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 									>
 										Refresh
 									</button>
+									{idle.size > 0 && (
+										<button type="button" className="ghost" disabled={!canClean} onClick={askCleanIdle}>
+											{busyAction === "idle" ? "Cleaning up…" : "Clean idle sessions"}
+										</button>
+									)}
 									<button type="button" className="ghost" disabled={!canClean} onClick={askClean}>
 										{busyAction === "clean" ? "Freeing space…" : "Free up space"}
 									</button>
@@ -197,7 +212,10 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 									<ul className="cloud-storage-session-list">
 										{report.sessions.map((session) => (
 											<li key={session.name} className="cloud-storage-session">
-												<span className="cloud-storage-session-name">{session.name}</span>
+												<span className="cloud-storage-session-name">
+													{session.name}
+													{idle.has(session.name) && " · idle"}
+												</span>
 												<span className="cloud-storage-val">
 													{`${formatStorageBytes(session.bytes)}${session.nodeModulesBytes > 0 ? ` (${formatStorageBytes(session.nodeModulesBytes)} node_modules)` : ""}`}
 												</span>
