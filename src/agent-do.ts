@@ -10752,6 +10752,8 @@ export class AgentDO extends DurableObject<Env> {
 		// each other's clone. A failed one is forgotten, so the next call tries again. Also re-prepare when the project's
 		// localPath changes or clears so live sessions do not stay pinned to the old directory.
 		const key = `${conversationId}:${runnerId}`;
+		// A save may be deleting it (removeFinishedCheckouts), which forgets it here first: one prepared before is only good after.
+		while (runnerId === CLOUD_RUNNER && this.savingCloud !== undefined) await this.savingCloud.catch(() => undefined);
 		const known = this.checkouts.get(key);
 		const isDirect = path.direct === true;
 		if (known?.link === link && !link.closed && known.dir === path.dir && known.direct === isDirect) {
@@ -11576,13 +11578,17 @@ export class AgentDO extends DurableObject<Env> {
 			if (this.conversations.live(each.conversationId) !== undefined && (await this.currentRun(id)) !== undefined) continue;
 			finished.push(each);
 		}
-		// Asked last, with nothing awaited before the folders are forgotten: a run from here on prepares its checkout anew, after the save.
-		const going = finished.filter(({ conversationId }) => {
+		// Asked last, with nothing awaited before the folders are forgotten: something may have begun, or a pull request been
+		// reopened, meanwhile. A run from here on waits for the save, then prepares its checkout anew (sessionCheckout).
+		if (when === "stop" && this.cloudCalls > 0) return;
+		const going = this.sessions.finishedCheckouts(finished.map(({ folder }) => folder)).filter(({ conversationId }) => {
 			const id = conversationId as unknown as ConversationId;
 			return !this.earlyStarts.has(id) && !this.preparingCloud.has(id);
 		});
 		for (const { conversationId } of going) this.checkouts.delete(`${conversationId}:${CLOUD_RUNNER}`);
-		const { removed, kept } = await removeCheckouts(machine, home, going.map(({ folder }) => folder));
+		const done = await removeCheckouts(machine, home, going.map(({ folder }) => folder));
+		if (done === undefined) return console.warn("finished checkouts not removed: the machine did not answer");
+		const { removed, kept } = done;
 		this.ctx.storage.kv.put(CHECKOUTS_KEPT_KEY, kept);
 		if (going.length > 0) console.log(`finished checkouts: ${removed.length} removed, ${Object.keys(kept).length} kept`);
 	}

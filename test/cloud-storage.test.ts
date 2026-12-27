@@ -375,6 +375,43 @@ describe("cloud storage routes, tool, busy guards, and forced save", () => {
 		runner.socket.close();
 	});
 
+	it("never deletes a checkout under a run that begins meanwhile, nor one whose pull request is reopened", async () => {
+		const stub = agent("storage-finished-races");
+		const names = ["931-pi-starts", "932-pi-reopened"].map((name) => `azs06/pi-term/${name}`);
+		const { runner, seen } = await connectCloud(stub, { checkouts: () => names });
+		await inside(stub, async (instance, state) => {
+			for (const [id, branch] of [[931, "pi/starts"], [932, "pi/reopened"]] as const) {
+				state.storage.sql.exec("INSERT INTO pt_conversations (id, kind, created_at, updated_at) VALUES (?, 'session', ?, ?)", id, id, id);
+				instance.sessions.add({ conversationId: id, projectId: "p", repo: "azs06/pi-term", branch, base: "main", pr: id });
+				instance.sessions.setPrState("azs06/pi-term", id, "merged");
+			}
+			const link = instance.link("cloud");
+			const dir = "/Users/test/cloud/sessions/azs06/pi-term/931-pi-starts";
+			instance.checkouts.set("931:cloud", { link, dir, direct: false, result: Promise.resolve({ ok: true, dir }) });
+			const prepared: number[] = [];
+			instance.prepareCheckout = async (id: number) => {
+				prepared.push(seen.filter((cmd) => cmd.includes("remove_checkout()")).length);
+				return { ok: true, dir: `anew ${id}` };
+			};
+			let checkout: Promise<unknown> | undefined;
+			const currentRun = instance.currentRun.bind(instance);
+			instance.currentRun = async (id: number) => {
+				// 931's run asks for its checkout, and 932's pull request is reopened, while the runs are looked up.
+				if (id === 931) checkout ??= instance.sessionCheckout(931, "cloud");
+				if (id === 932) instance.sessions.setPrState("azs06/pi-term", 932, undefined);
+				return id === 931 || id === 932 ? undefined : currentRun(id);
+			};
+			await instance.saveCloud("stop");
+			expect(await checkout).toEqual({ ok: true, dir: "anew 931" });
+			expect(prepared).toEqual([1]);
+		});
+		const removal = seen.find((cmd) => cmd.includes("remove_checkout()"))!;
+		expect(removal.match(/^remove_checkout '.*'$/gm)).toEqual([`remove_checkout '${names[0]}'`]);
+		// What a delete cut off half way left is not packed.
+		expect(seen.find((cmd) => cmd.includes("-czf cloud/.pi-term-workspace.tgz"))).toContain("--anchored --exclude=cloud/projects --exclude='cloud/.pi-term-removing.*' --no-anchored");
+		runner.socket.close();
+	});
+
 	it("tells clients when a save fails, on connecting too, and when a save works again", async () => {
 		const stub = agent("storage-alert");
 		const failing = await connectCloud(stub, { tarFails: true });

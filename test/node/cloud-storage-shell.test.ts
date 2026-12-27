@@ -553,7 +553,15 @@ describe("finished sessions' checkouts (real shell and git)", () => {
 		expect(listed).toContain("o/r/2-it's here");
 		expect(listed).not.toContain("o/r/15-link");
 		const asked = [...listed.filter((name) => name !== "o/r/14-not-asked"), "o/r/15-link", "../sessions/o/r/14-not-asked", "../../..", "o/r/none"];
-		const { removed, kept } = await removeCheckouts(machine, home, asked);
+		// Never sessions itself, a repo's folder or one inside a checkout, though each here is a clean clone.
+		for (const dir of [sessions, join(sessions, "deep"), join(sessions, "o/r/14-not-asked/node_modules/inner")]) {
+			mkdirSync(dir, { recursive: true });
+			execFileSync("git", ["clone", "-q", "--bare", origin, join(dir, ".git")]);
+			git(dir, "config", "core.bare", "false");
+			git(dir, "reset", "-q", "--hard");
+		}
+		asked.push("", "deep", "o/deep", "/o/r/14-not-asked", "o/r/14-not-asked/", "o//r/14-not-asked", "o/r/14-not-asked/node_modules/inner", "o/r/14*", "*/*/*");
+		const { removed, kept } = (await removeCheckouts(machine, home, asked))!;
 
 		expect(removed.sort()).toEqual(["o/r/1-pushed", "o/r/2-it's here", "other/repo/3-alone"]);
 		expect(kept).toEqual({
@@ -573,6 +581,11 @@ describe("finished sessions' checkouts (real shell and git)", () => {
 		expect(execFileSync("/bin/sh", ["-c", "ls -A"], { cwd: join(home, "cloud") }).toString()).not.toContain(".pi-term-removing");
 	});
 
+	it("keeps what is known when the machine doesn't answer", async () => {
+		const silent: CloudStorageMachine = { exec: async () => ({ ok: false, error: { kind: "exec", code: "timeout", message: "gone" } }) as never };
+		expect(await removeCheckouts(silent, "/h", ["o/r/1"])).toBeUndefined();
+	});
+
 	it("restoring a delta that lists a whole checkout as deleted leaves no empty clone behind", async () => {
 		const home = makeTemp("pi-cloud-delta-");
 		const outside = makeTemp("pi-cloud-delta-out-");
@@ -580,6 +593,7 @@ describe("finished sessions' checkouts (real shell and git)", () => {
 		writeSized(join(sessions, "1-gone", ".git", "HEAD"));
 		writeSized(join(sessions, "1-gone", "src", "a.ts"));
 		writeSized(join(sessions, "1-gone", "node_modules", "p", "x.js"));
+		chmodSync(join(sessions, "1-gone", "node_modules", "p"), 0o555);
 		writeSized(join(sessions, "2-here", ".git", "HEAD"));
 		writeSized(join(sessions, "3-broken", ".git", "config"));
 		writeSized(join(outside, "cloud", "new.txt"));

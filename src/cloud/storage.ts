@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { RemoteExecutionEnv } from "../runner/remote-env.ts";
-import { type CloudDisk, diskLine, diskOf, MIRROR, PROJECTS_FOLDER, quote } from "./workspace.ts";
+import { type CloudDisk, diskLine, diskOf, MIRROR, PROJECTS_FOLDER, quote, REMOVING } from "./workspace.ts";
 
 /**
  * Measure and clean re-downloadable space on the cloud machine (`~/cloud`).
@@ -110,13 +110,14 @@ function commonPrelude(home: string): string {
 		`cd "$cloud_real" || exit 2`,
 		`safe_rel_dir() {`,
 		`  rel="$1"; cur="$cloud_real"; oldifs="$IFS"; IFS='/'`,
-		`  for seg in $rel; do`,
+		// No globbing: a folder named "*" is only itself.
+		`  set -f; for seg in $rel; do set +f`,
 		`    [ -n "$seg" ] || continue`,
 		`    case "$seg" in .|..) IFS="$oldifs"; return 1 ;; esac`,
 		`    cur="$cur/$seg"`,
 		`    [ ! -L "$cur" ] && [ -d "$cur" ] || { IFS="$oldifs"; return 1; }`,
 		`  done`,
-		`  IFS="$oldifs"`,
+		`  set +f; IFS="$oldifs"`,
 		`  resolved="$(cd -P -- "$cur" 2>/dev/null && pwd -P)" || return 1`,
 		`  case "$resolved" in "$cloud_real"/*) return 0 ;; *) return 1 ;; esac`,
 		`}`,
@@ -337,9 +338,6 @@ export type CheckoutKept = "changes" | "commits" | "stash" | "submodules" | "wor
 
 const KEPT_REASONS: ReadonlySet<string> = new Set<CheckoutKept>(["changes", "commits", "stash", "submodules", "worktrees", "unreadable", "undeletable"]);
 
-/** Where a checkout is moved before it is deleted, so one cut off half way is never taken for a checkout. */
-const REMOVING = ".pi-term-removing";
-
 /**
  * Build the POSIX `/bin/sh` script that deletes these checkouts (folders under ~/cloud/sessions) whole. One stays if
  * it has changed or untracked files, a stash, commits on any branch that origin's branches don't have, submodules or
@@ -365,6 +363,8 @@ export function buildRemoveCheckoutsScript(home: string, names: readonly string[
 		`  [ "$(printf '%s\\n' "$out" | grep -c '^worktree ')" -le 1 ] || echo worktrees`,
 		`}`,
 		`remove_checkout() {`,
+		// Exactly owner/repo/name: never a folder that holds checkouts, nor one inside a checkout.
+		`  case "$1" in /*|*/|*//*|*/*/*/*) return 0 ;; */*/*) ;; *) return 0 ;; esac`,
 		`  safe_rel_dir "sessions/$1" || return 0`,
 		`  dir="$cloud_real/sessions/$1"`,
 		`  why="$(unsaved "$dir")"`,
@@ -391,14 +391,15 @@ export async function listCheckouts(machine: CloudStorageMachine, home: string):
 	return out.split(/\r?\n/).flatMap((line) => (line.startsWith("PI_CHECKOUT\t") ? [line.slice("PI_CHECKOUT\t".length)] : []));
 }
 
-/** Delete these finished sessions' checkouts, but those with something to lose. One neither removed nor kept wasn't there. */
-export async function removeCheckouts(machine: CloudStorageMachine, home: string, names: readonly string[]): Promise<{ removed: string[]; kept: Record<string, CheckoutKept> }> {
+/** Delete these finished sessions' checkouts, but those with something to lose. One neither removed nor kept wasn't there. Undefined: the machine didn't say. */
+export async function removeCheckouts(machine: CloudStorageMachine, home: string, names: readonly string[]): Promise<{ removed: string[]; kept: Record<string, CheckoutKept> } | undefined> {
 	const removed: string[] = [];
 	const kept: Record<string, CheckoutKept> = {};
 	if (names.length === 0) return { removed, kept };
 	let out = "";
 	// Cut off by the timeout, what it said it did is still so.
-	await machine.exec(buildRemoveCheckoutsScript(home, names), { timeout: REMOVE_TIMEOUT_S, onOutput: (text) => (out += text) }, context);
+	const result = await machine.exec(buildRemoveCheckoutsScript(home, names), { timeout: REMOVE_TIMEOUT_S, onOutput: (text) => (out += text) }, context);
+	if (!result.ok && out === "") return undefined;
 	for (const line of out.split(/\r?\n/)) {
 		const [kind, first = "", ...rest] = line.split("\t");
 		if (kind === "PI_CHECKOUT_REMOVED") removed.push([first, ...rest].join("\t"));
