@@ -62,6 +62,7 @@ const MEASURE_BEFORE = [
 	"PI_CACHE\tgo\t51200",
 	"PI_NM\t4613734\t./sessions/azs06/pi-term/main-1/node_modules",
 	"PI_NM_SKIP",
+	"PI_NM_NOPKG",
 	"PI_SESSION\t5000000\t4613734\tazs06/pi-term/main-1",
 ].join("\n");
 
@@ -72,6 +73,7 @@ const MEASURE_AFTER = [
 	"PI_CACHE\tuv\t0",
 	"PI_CACHE\tgo\t0",
 	"PI_NM_SKIP",
+	"PI_NM_NOPKG",
 	"PI_SESSION\t386266\t0\tazs06/pi-term/main-1",
 ].join("\n");
 
@@ -112,7 +114,7 @@ async function connectCloud(
 					return;
 				}
 				cleaned = true;
-				stream("PI_CLEAN_NM_REMOVED\nPI_CLEAN_NM_SKIP\nPI_CLEAN_CACHE\tnpm\nPI_CLEAN_CACHE\tuv\nPI_CLEAN_CACHE\tgo\n");
+				stream("PI_CLEAN_NM_REMOVED\nPI_CLEAN_NM_SKIP\nPI_CLEAN_NM_NOPKG\nPI_CLEAN_CACHE\tnpm\nPI_CLEAN_CACHE\tuv\nPI_CLEAN_CACHE\tgo\n");
 				send({ type: "result", id: c.id, ok: true, value: { exitCode: 0 } });
 				return;
 			}
@@ -248,6 +250,7 @@ describe("cloud storage routes, tool, busy guards, and forced save", () => {
 			saved: true,
 			removedNodeModules: 1,
 			skippedTrackedNodeModules: 1,
+			skippedNoPackageJson: 1,
 			clearedCaches: ["npm", "uv", "go"],
 			saveSize: 512 * 1024 * 1024,
 		});
@@ -365,9 +368,11 @@ describe("cloud storage routes, tool, busy guards, and forced save", () => {
 		expect(results[0]!.isError).toBeFalsy();
 		expect(results[0]!.text).toContain("azs06/pi-term/main-1");
 		expect(results[0]!.text).toContain("Removable node_modules");
+		expect(results[0]!.text).toContain("1 without package.json kept");
 
 		expect(results[1]!.isError).toBeFalsy();
 		expect(results[1]!.text).toContain("Freed");
+		expect(results[1]!.text).toContain("without package.json");
 		expect(results[1]!.text).toContain("Saved ~/cloud");
 		expect(results[1]!.text).toContain("npm ci");
 

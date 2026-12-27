@@ -22,6 +22,7 @@ const REPORT: CloudStorageReport = {
 	nodeModulesBytes: Math.round(4.4 * GIB),
 	nodeModulesCount: 5,
 	skippedTrackedNodeModules: 1,
+	skippedNoPackageJson: 2,
 	cachesBytes: 700 * MIB,
 	caches: { npmBytes: 600 * MIB, uvBytes: 50 * MIB, goBytes: 50 * MIB },
 	sessions: [
@@ -161,17 +162,16 @@ describe("Settings → Sandbox → Storage", () => {
 		await draw(storage());
 		const text = host.textContent!;
 		expect(text).toContain("6.4 GB of 8.0 GB used · 1.6 GB free");
-		expect(text).toContain("5 folders · 1 git-tracked kept");
+		expect(text).toContain("5 folders · 1 git-tracked kept · 2 without package.json kept");
 		expect(text).toContain("azs06/pi-term/main-1");
 
 		act(() => button("Free up space")!.click());
 		const ask = confirming.getState().ask!;
 		expect(ask.title).toBe("Free up space on the cloud machine?");
-		expect(ask.body).toContain("node_modules");
-		expect(ask.body).toContain("npm, uv and Go");
-		expect(ask.body).toContain(".tmp-repos");
-		expect(ask.body).toContain("~/.local");
-		expect(ask.body).toContain("npm ci");
+		expect(ask.body).toContain("installed packages");
+		expect(ask.body).toContain("download caches");
+		expect(ask.body).toContain("without a package.json");
+		expect(ask.body).toContain("reinstall packages");
 
 		await act(async () => void (await confirmNow()));
 		expect(calls.at(-1)).toEqual({ path: "/sandbox/storage/clean", method: "POST" });

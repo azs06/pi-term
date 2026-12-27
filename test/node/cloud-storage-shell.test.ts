@@ -60,35 +60,45 @@ describe("cloud storage measure and clean (real shell)", () => {
 		const cloud = join(home, "cloud");
 		mkdirSync(cloud, { recursive: true });
 
-		// 1. Coding session with untracked node_modules and source code
+		// 1. Coding session with package.json + untracked node_modules and source code
 		const sess1 = join(cloud, "sessions", "azs06", "pi-term", "main-1");
 		initGit(sess1);
+		writeFileSync(join(sess1, "package.json"), '{"name":"pi-term"}\n');
 		writeSized(join(sess1, "src", "app.ts"), 4096);
-		execFileSync("git", ["add", "src/app.ts"], { cwd: sess1 });
+		execFileSync("git", ["add", "package.json", "src/app.ts"], { cwd: sess1 });
 		execFileSync("git", ["commit", "-qm", "init"], { cwd: sess1 });
 		writeSized(join(sess1, "node_modules", "pkg", "index.js"), 65_536);
 
-		// 2. Coding session with SPACES in folder name + nested workspace node_modules
+		// 2. Coding session with SPACES in folder name + nested workspace node_modules (both with package.json)
 		const sessSpace = join(cloud, "sessions", "my org", "my repo", "fix branch");
 		initGit(sessSpace);
+		writeFileSync(join(sessSpace, "package.json"), '{"name":"root"}\n');
 		writeSized(join(sessSpace, "README.md"), 4096);
-		execFileSync("git", ["add", "README.md"], { cwd: sessSpace });
+		mkdirSync(join(sessSpace, "packages", "web app"), { recursive: true });
+		writeFileSync(join(sessSpace, "packages", "web app", "package.json"), '{"name":"web-app"}\n');
+		execFileSync("git", ["add", "package.json", "README.md", "packages/web app/package.json"], { cwd: sessSpace });
 		execFileSync("git", ["commit", "-qm", "init"], { cwd: sessSpace });
 		writeSized(join(sessSpace, "node_modules", "a.js"), 32_768);
 		writeSized(join(sessSpace, "packages", "web app", "node_modules", "b.js"), 32_768);
 
-		// 3. Clone with spaces + untracked node_modules
+		// 3. Clone with spaces + package.json + untracked node_modules
 		const cloneSpace = join(cloud, "my clone");
 		initGit(cloneSpace);
+		writeFileSync(join(cloneSpace, "package.json"), '{"name":"clone"}\n');
 		writeSized(join(cloneSpace, "index.ts"), 4096);
 		writeSized(join(cloneSpace, "node_modules", "dep.js"), 49_152);
 
-		// 4. Clone whose node_modules IS tracked by git (must survive!)
+		// 4. Clone whose node_modules IS tracked by git (must survive even with package.json!)
 		const trackedRepo = join(cloud, "tracked-repo");
 		initGit(trackedRepo);
+		writeFileSync(join(trackedRepo, "package.json"), '{"name":"tracked"}\n');
 		writeSized(join(trackedRepo, "node_modules", "vendor.js"), 16_384);
-		execFileSync("git", ["add", "-f", "node_modules/vendor.js"], { cwd: trackedRepo });
+		execFileSync("git", ["add", "-f", "package.json", "node_modules/vendor.js"], { cwd: trackedRepo });
 		execFileSync("git", ["commit", "-qm", "track vendor"], { cwd: trackedRepo });
+
+		// 4b. Folder with node_modules and NO package.json beside it (like ~/cloud/shots or pw — npm ci can't bring it back!)
+		const shotsDir = join(cloud, "shots");
+		writeSized(join(shotsDir, "node_modules", "tool", "index.js"), 32_768);
 
 		// 5. Protected folders that MUST survive (even with node_modules inside them)
 		writeSized(join(cloud, ".tmp-repos", "tmp-app", "node_modules", "keep.js"), 8192);
@@ -127,6 +137,7 @@ describe("cloud storage measure and clean (real shell)", () => {
 		expect(before.report.cloudBytes).toBeGreaterThan(0);
 		expect(before.report.nodeModulesCount).toBe(4); // sess1 + sessSpace root + sessSpace/packages/web app + cloneSpace
 		expect(before.report.skippedTrackedNodeModules).toBe(1); // tracked-repo
+		expect(before.report.skippedNoPackageJson).toBe(1); // shots/node_modules
 		expect(before.report.caches.npmBytes).toBeGreaterThan(0);
 		expect(before.report.caches.uvBytes).toBeGreaterThan(0);
 		expect(before.report.caches.goBytes).toBeGreaterThan(0);
@@ -140,9 +151,11 @@ describe("cloud storage measure and clean (real shell)", () => {
 		expect(cleaned.ok).toBe(true);
 		expect(cleaned.removedNodeModules).toBe(4);
 		expect(cleaned.skippedTrackedNodeModules).toBe(1);
+		expect(cleaned.skippedNoPackageJson).toBe(1);
 		expect(cleaned.clearedCaches).toEqual(expect.arrayContaining(["npm", "uv", "go"]));
 		expect(cleaned.freedBytes).toBeGreaterThan(0);
 		expect(cleaned.after!.nodeModulesCount).toBe(0);
+		expect(cleaned.after!.skippedNoPackageJson).toBe(1);
 		expect(cleaned.after!.cachesBytes).toBe(0);
 
 		// Targets removed
@@ -163,6 +176,7 @@ describe("cloud storage measure and clean (real shell)", () => {
 		expect(existsSync(join(cloneSpace, "index.ts"))).toBe(true);
 		expect(existsSync(join(cloneSpace, ".git"))).toBe(true);
 		expect(existsSync(join(trackedRepo, "node_modules", "vendor.js"))).toBe(true);
+		expect(existsSync(join(shotsDir, "node_modules", "tool", "index.js"))).toBe(true);
 		expect(existsSync(join(cloud, ".tmp-repos", "tmp-app", "node_modules", "keep.js"))).toBe(true);
 		expect(existsSync(join(cloud, "projects", "folder-proj", "node_modules", "keep.js"))).toBe(true);
 		expect(existsSync(join(cloud, "recovered-notes", "2026-12-27", "node_modules", "keep.js"))).toBe(true);
@@ -196,9 +210,80 @@ describe("cloud storage measure and clean (real shell)", () => {
 		expect(existsSync(join(outside, "npm-target", "keep"))).toBe(true);
 	});
 
+	it("fails closed on a corrupt .git repo while still handling unborn and detached HEADs", async () => {
+		const home = makeTemp("pi-cloud-git-edges-");
+		const cloud = join(home, "cloud");
+		mkdirSync(cloud, { recursive: true });
+
+		// 1. Corrupt repo: committed vendor/node_modules + garbage in .git/HEAD -> MUST stay (fail closed), both at root and nested!
+		const corrupt = join(cloud, "corrupt-repo");
+		initGit(corrupt);
+		writeFileSync(join(corrupt, "package.json"), '{"name":"corrupt"}\n');
+		writeSized(join(corrupt, "node_modules", "vendor.js"), 16_384);
+		mkdirSync(join(corrupt, "packages", "sub"), { recursive: true });
+		writeFileSync(join(corrupt, "packages", "sub", "package.json"), '{"name":"sub"}\n');
+		writeSized(join(corrupt, "packages", "sub", "node_modules", "nested.js"), 16_384);
+		execFileSync("git", ["add", "-f", "."], { cwd: corrupt });
+		execFileSync("git", ["commit", "-qm", "commit vendor"], { cwd: corrupt });
+		writeFileSync(join(corrupt, ".git", "HEAD"), "garbage-not-a-ref\n");
+
+		// 2. Unborn HEAD (git init, no commits yet): untracked node_modules removed, staged node_modules kept!
+		const unbornUntracked = join(cloud, "unborn-untracked");
+		initGit(unbornUntracked);
+		writeFileSync(join(unbornUntracked, "package.json"), '{"name":"u1"}\n');
+		writeSized(join(unbornUntracked, "node_modules", "dep.js"), 16_384);
+
+		const unbornStaged = join(cloud, "unborn-staged");
+		initGit(unbornStaged);
+		writeFileSync(join(unbornStaged, "package.json"), '{"name":"u2"}\n');
+		writeSized(join(unbornStaged, "node_modules", "staged.js"), 16_384);
+		execFileSync("git", ["add", "-f", "node_modules/staged.js"], { cwd: unbornStaged });
+
+		// 3. Detached HEAD: untracked node_modules removed, tracked node_modules kept!
+		const detachedUntracked = join(cloud, "detached-untracked");
+		initGit(detachedUntracked);
+		writeFileSync(join(detachedUntracked, "package.json"), '{"name":"d1"}\n');
+		execFileSync("git", ["add", "package.json"], { cwd: detachedUntracked });
+		execFileSync("git", ["commit", "-qm", "init"], { cwd: detachedUntracked });
+		execFileSync("git", ["checkout", "--detach", "-q", "HEAD"], { cwd: detachedUntracked });
+		writeSized(join(detachedUntracked, "node_modules", "dep.js"), 16_384);
+
+		const detachedTracked = join(cloud, "detached-tracked");
+		initGit(detachedTracked);
+		writeFileSync(join(detachedTracked, "package.json"), '{"name":"d2"}\n');
+		writeSized(join(detachedTracked, "node_modules", "keep.js"), 16_384);
+		execFileSync("git", ["add", "-f", "package.json", "node_modules/keep.js"], { cwd: detachedTracked });
+		execFileSync("git", ["commit", "-qm", "init"], { cwd: detachedTracked });
+		execFileSync("git", ["checkout", "--detach", "-q", "HEAD"], { cwd: detachedTracked });
+
+		const machine = shellMachine(home);
+		const measured = await measureCloudStorage(machine, home);
+		expect(measured.ok).toBe(true);
+		if (!measured.ok) throw new Error(measured.error);
+		// Only unborn-untracked + detached-untracked are counted as removable; the 2 corrupt + unborn-staged + detached-tracked are skipped.
+		expect(measured.report.nodeModulesCount).toBe(2);
+		expect(measured.report.skippedTrackedNodeModules).toBe(4);
+		expect(measured.report.skippedNoPackageJson).toBe(0);
+
+		const cleaned = await cleanCloudStorage(machine, home);
+		expect(cleaned.ok).toBe(true);
+		expect(cleaned.removedNodeModules).toBe(2);
+		expect(cleaned.skippedTrackedNodeModules).toBe(4);
+		expect(cleaned.skippedNoPackageJson).toBe(0);
+
+		expect(existsSync(join(corrupt, "node_modules", "vendor.js"))).toBe(true);
+		expect(existsSync(join(corrupt, "packages", "sub", "node_modules", "nested.js"))).toBe(true);
+		expect(existsSync(join(unbornStaged, "node_modules", "staged.js"))).toBe(true);
+		expect(existsSync(join(detachedTracked, "node_modules", "keep.js"))).toBe(true);
+		expect(existsSync(join(unbornUntracked, "node_modules"))).toBe(false);
+		expect(existsSync(join(detachedUntracked, "node_modules"))).toBe(false);
+	});
+
 	it("aborts before deleting anything when beforeDelete reports busy", async () => {
 		const home = makeTemp("pi-cloud-busy-");
 		const cloud = join(home, "cloud");
+		mkdirSync(join(cloud, "repo"), { recursive: true });
+		writeFileSync(join(cloud, "repo", "package.json"), '{"name":"r"}\n');
 		writeSized(join(cloud, "repo", "node_modules", "a.js"), 16_384);
 		writeSized(join(cloud, ".cache", "npm", "b"), 16_384);
 
@@ -215,6 +300,8 @@ describe("cloud storage measure and clean (real shell)", () => {
 	it.runIf(process.platform === "linux")("refuses on Linux when an unrelated background process has its cwd inside ~/cloud", async () => {
 		const home = makeTemp("pi-cloud-proc-");
 		const sess = join(home, "cloud", "sessions", "org", "repo", "b1");
+		mkdirSync(sess, { recursive: true });
+		writeFileSync(join(sess, "package.json"), '{"name":"b1"}\n');
 		writeSized(join(sess, "node_modules", "a.js"), 16_384);
 		const bg = spawn("sleep", ["30"], { cwd: sess, stdio: "ignore" });
 		try {

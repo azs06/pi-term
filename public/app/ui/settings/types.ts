@@ -272,6 +272,7 @@ export type CloudStorageReport = {
 	nodeModulesBytes: number;
 	nodeModulesCount: number;
 	skippedTrackedNodeModules: number;
+	skippedNoPackageJson?: number;
 	cachesBytes: number;
 	caches: { npmBytes: number; uvBytes: number; goBytes: number };
 	sessions: CloudSessionUsage[];
@@ -300,6 +301,7 @@ export type CloudCleanAnswer = {
 		freedBytes: number;
 		removedNodeModules: number;
 		skippedTrackedNodeModules: number;
+		skippedNoPackageJson?: number;
 		clearedCaches: ("npm" | "uv" | "go")[];
 		saved: boolean;
 		saveSize?: number;

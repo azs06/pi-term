@@ -7,12 +7,14 @@ import { MIRROR, PROJECTS_FOLDER, quote } from "./workspace.ts";
  *
  * Shared by Settings → Sandbox → Storage and the agent's `cloud_machine` tool (`storage` and `clean`).
  * Clean only ever removes fixed, re-downloadable targets:
- *   - untracked `node_modules` directories under `~/cloud/sessions` and clones inside `~/cloud`
+ *   - untracked `node_modules` directories that have a `package.json` beside them, under `~/cloud/sessions`
+ *     and clones inside `~/cloud`
  *   - npm (`~/cloud/.cache/npm`), uv (`~/cloud/.cache/uv`), and Go (`~/cloud/.go/pkg/mod/cache`,
  *     `~/cloud/.cache/go-build`) download/build caches
- * Never accepts a path from the caller, never follows symlinks out of `~/cloud`, never removes git-tracked
- * `node_modules`, and never touches session folders, source files, `.git`, `.tmp-repos`, `projects`,
- * `recovered-notes`, `recovered`, or `.local` / `~/.local`.
+ * Never accepts a path from the caller, never follows symlinks out of `~/cloud`, fails closed if git cannot
+ * inspect a repository, keeps git-tracked `node_modules` and `node_modules` without a sibling `package.json`,
+ * and never touches session folders, source files, `.git`, `.tmp-repos`, `projects`, `recovered-notes`,
+ * `recovered`, or `.local` / `~/.local`.
  */
 
 const context = BACKGROUND_CONTEXT;
@@ -42,6 +44,7 @@ export type CloudStorageReport = {
 	readonly nodeModulesBytes: number;
 	readonly nodeModulesCount: number;
 	readonly skippedTrackedNodeModules: number;
+	readonly skippedNoPackageJson: number;
 	readonly cachesBytes: number;
 	readonly caches: {
 		readonly npmBytes: number;
@@ -61,6 +64,7 @@ export type CloudCleanOutcome = {
 	readonly freedBytes?: number;
 	readonly removedNodeModules?: number;
 	readonly skippedTrackedNodeModules?: number;
+	readonly skippedNoPackageJson?: number;
 	readonly clearedCaches?: readonly CloudCacheKind[];
 };
 
@@ -91,16 +95,40 @@ function commonPrelude(home: string): string {
 		`  case "$resolved" in "$cloud_real"/*) return 0 ;; *) return 1 ;; esac`,
 		`}`,
 		`dir_kib() { du -skP -- "$1" 2>/dev/null | awk 'NR==1 {print $1+0}'; }`,
-		`is_tracked_nm() {`,
-		`  parent="$(dirname -- "$1")"`,
-		`  if git -C "$parent" rev-parse --is-inside-work-tree >/dev/null 2>&1; then`,
-		`    tracked="$(git -C "$parent" ls-files -- node_modules 2>/dev/null)" || return 0`,
-		`    [ -n "$tracked" ] && return 0`,
-		`  fi`,
-		`  return 1`,
-		`}`,
 	].join("\n");
 }
+
+/**
+ * Shared POSIX `/bin/sh` classifier for candidate `node_modules` directories, used by both measure and clean so
+ * reported figures always match what clean actually removes.
+ *
+ * Expects `$cloud_real` in scope. Prints:
+ *   - `no_pkg`  when the parent directory has no sibling `package.json` (not re-downloadable via `npm ci`)
+ *   - `tracked` when any ancestor up to `$cloud_real` has `.git` and either `git ls-files` finds tracked files
+ *               under `node_modules` OR `git ls-files` fails (fail closed on corrupt/unreadable repos)
+ *   - `ok`      when safe to remove
+ */
+const NM_CLASSIFY_SH = [
+	`has_git_ancestor() {`,
+	`  cur="$(cd -P -- "$1" 2>/dev/null && pwd -P)" || return 0`,
+	`  while :; do`,
+	`    [ -e "$cur/.git" ] && return 0`,
+	`    [ "$cur" = "$cloud_real" ] && return 1`,
+	`    next="$(dirname -- "$cur")"`,
+	`    [ "$next" = "$cur" ] && return 1`,
+	`    case "$next" in "$cloud_real"|"$cloud_real"/*) cur="$next" ;; *) return 1 ;; esac`,
+	`  done`,
+	`}`,
+	`classify_nm() {`,
+	`  parent="$(dirname -- "$1")"`,
+	`  [ -f "$parent/package.json" ] || { printf 'no_pkg\\n'; return 0; }`,
+	`  if has_git_ancestor "$parent"; then`,
+	`    tracked="$(git -C "$parent" ls-files -- node_modules 2>/dev/null)" || { printf 'tracked\\n'; return 0; }`,
+	`    [ -n "$tracked" ] && { printf 'tracked\\n'; return 0; }`,
+	`  fi`,
+	`  printf 'ok\\n'`,
+	`}`,
+].join("\n");
 
 /**
  * Prune expression for `find .` inside `$cloud_real`:
@@ -113,20 +141,18 @@ const FIND_PRUNE = `\\( -path './.cache' -o -path './.go' -o -path './.local' -o
 export function buildMeasureScript(home: string): string {
 	const checkNm = [
 		`cloud_real="$1"; shift`,
-		`is_tracked_nm() {`,
-		`  parent="$(dirname -- "$1")"`,
-		`  if git -C "$parent" rev-parse --is-inside-work-tree >/dev/null 2>&1; then`,
-		`    tracked="$(git -C "$parent" ls-files -- node_modules 2>/dev/null)" || return 0`,
-		`    [ -n "$tracked" ] && return 0`,
-		`  fi`,
-		`  return 1`,
-		`}`,
+		NM_CLASSIFY_SH,
 		`for d in "$@"; do`,
 		`  [ ! -L "$d" ] && [ -d "$d" ] || continue`,
 		`  resolved="$(cd -P -- "$d" 2>/dev/null && pwd -P)" || continue`,
 		`  case "$resolved" in "$cloud_real"/*) ;; *) continue ;; esac`,
-		`  if is_tracked_nm "$d"; then`,
+		`  verdict="$(classify_nm "$d")"`,
+		`  if [ "$verdict" = "tracked" ]; then`,
 		`    printf 'PI_NM_SKIP\\n'`,
+		`    continue`,
+		`  fi`,
+		`  if [ "$verdict" = "no_pkg" ]; then`,
+		`    printf 'PI_NM_NOPKG\\n'`,
 		`    continue`,
 		`  fi`,
 		`  kib="$(du -skP -- "$d" 2>/dev/null | awk 'NR==1 {print $1+0}')"`,
@@ -188,20 +214,18 @@ export function buildMeasureScript(home: string): string {
 export function buildCleanScript(home: string): string {
 	const removeNm = [
 		`cloud_real="$1"; shift`,
-		`is_tracked_nm() {`,
-		`  parent="$(dirname -- "$1")"`,
-		`  if git -C "$parent" rev-parse --is-inside-work-tree >/dev/null 2>&1; then`,
-		`    tracked="$(git -C "$parent" ls-files -- node_modules 2>/dev/null)" || return 0`,
-		`    [ -n "$tracked" ] && return 0`,
-		`  fi`,
-		`  return 1`,
-		`}`,
+		NM_CLASSIFY_SH,
 		`for d in "$@"; do`,
 		`  [ ! -L "$d" ] && [ -d "$d" ] || continue`,
 		`  resolved="$(cd -P -- "$d" 2>/dev/null && pwd -P)" || continue`,
 		`  case "$resolved" in "$cloud_real"/*) ;; *) continue ;; esac`,
-		`  if is_tracked_nm "$d"; then`,
+		`  verdict="$(classify_nm "$d")"`,
+		`  if [ "$verdict" = "tracked" ]; then`,
 		`    printf 'PI_CLEAN_NM_SKIP\\n'`,
+		`    continue`,
+		`  fi`,
+		`  if [ "$verdict" = "no_pkg" ]; then`,
+		`    printf 'PI_CLEAN_NM_NOPKG\\n'`,
 		`    continue`,
 		`  fi`,
 		`  if ! rm -rf -- "$d" 2>/dev/null; then`,
@@ -271,6 +295,7 @@ export function parseMeasureOutput(output: string, measuredAt = Date.now()): Clo
 	let nodeModulesBytes = 0;
 	let nodeModulesCount = 0;
 	let skippedTrackedNodeModules = 0;
+	let skippedNoPackageJson = 0;
 	const sessions: CloudSessionUsage[] = [];
 
 	for (const line of output.split(/\r?\n/)) {
@@ -295,6 +320,9 @@ export function parseMeasureOutput(output: string, measuredAt = Date.now()): Clo
 			case "PI_NM_SKIP":
 				skippedTrackedNodeModules++;
 				break;
+			case "PI_NM_NOPKG":
+				skippedNoPackageJson++;
+				break;
 			case "PI_SESSION": {
 				const name = parts.slice(3).join("\t").trim();
 				if (name) sessions.push({ name, bytes: kib(parts[1]), nodeModulesBytes: kib(parts[2]) });
@@ -311,6 +339,7 @@ export function parseMeasureOutput(output: string, measuredAt = Date.now()): Clo
 		nodeModulesBytes,
 		nodeModulesCount,
 		skippedTrackedNodeModules,
+		skippedNoPackageJson,
 		cachesBytes: npmBytes + uvBytes + goBytes,
 		caches: { npmBytes, uvBytes, goBytes },
 		sessions,
@@ -350,6 +379,7 @@ export async function cleanCloudStorage(
 
 	let removedNodeModules = 0;
 	let skippedTrackedNodeModules = 0;
+	let skippedNoPackageJson = 0;
 	const cleared = new Set<CloudCacheKind>();
 	let busyProc: { pid: string; comm: string } | undefined;
 
@@ -359,6 +389,7 @@ export async function cleanCloudStorage(
 		if (parts[0] === "PI_CLEAN_BUSY") busyProc = { pid: parts[1] ?? "?", comm: parts[2] ?? "process" };
 		else if (parts[0] === "PI_CLEAN_NM_REMOVED") removedNodeModules++;
 		else if (parts[0] === "PI_CLEAN_NM_SKIP") skippedTrackedNodeModules++;
+		else if (parts[0] === "PI_CLEAN_NM_NOPKG") skippedNoPackageJson++;
 		else if (parts[0] === "PI_CLEAN_CACHE" && (parts[1] === "npm" || parts[1] === "uv" || parts[1] === "go")) cleared.add(parts[1]);
 	}
 
@@ -371,7 +402,17 @@ export async function cleanCloudStorage(
 	}
 
 	const after = await measureCloudStorage(machine, home, now());
-	if (!after.ok) return { ok: false, error: `cleaned ~/cloud, but measuring afterwards failed: ${after.error}`, before: before.report, removedNodeModules, skippedTrackedNodeModules, clearedCaches: [...cleared] };
+	if (!after.ok) {
+		return {
+			ok: false,
+			error: `cleaned ~/cloud, but measuring afterwards failed: ${after.error}`,
+			before: before.report,
+			removedNodeModules,
+			skippedTrackedNodeModules,
+			skippedNoPackageJson,
+			clearedCaches: [...cleared],
+		};
+	}
 
 	const freedBytes = Math.max(0, before.report.cloudBytes - after.report.cloudBytes);
 	return {
@@ -381,6 +422,7 @@ export async function cleanCloudStorage(
 		freedBytes,
 		removedNodeModules,
 		skippedTrackedNodeModules,
+		skippedNoPackageJson,
 		clearedCaches: [...cleared],
 	};
 }

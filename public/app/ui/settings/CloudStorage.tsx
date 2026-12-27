@@ -82,7 +82,7 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 	const askClean = () =>
 		askToConfirm({
 			title: "Free up space on the cloud machine?",
-			body: "Removes untracked node_modules under ~/cloud/sessions and clones, and clears the npm, uv and Go download caches, then saves ~/cloud right away. Keeps session folders, source code, .git, .tmp-repos, projects, recovered-notes, ~/.local and git-tracked node_modules. Run npm ci again in projects afterwards.",
+			body: "Deletes installed packages (in folders with a package.json) and download caches, which can be downloaded again, then saves your cloud workspace right away. Keeps your code, git history, sessions, and any packages without a package.json or tracked by git. You'll need to reinstall packages before running a project.",
 			action: "Free up space",
 			run: clean,
 		});
@@ -171,7 +171,13 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 								<span className="cloud-storage-label">
 									node_modules
 									<small className="cloud-storage-sub">
-										{`${report.nodeModulesCount} folder${report.nodeModulesCount === 1 ? "" : "s"}${report.skippedTrackedNodeModules > 0 ? ` · ${report.skippedTrackedNodeModules} git-tracked kept` : ""}`}
+										{[
+											`${report.nodeModulesCount} folder${report.nodeModulesCount === 1 ? "" : "s"}`,
+											report.skippedTrackedNodeModules > 0 ? `${report.skippedTrackedNodeModules} git-tracked kept` : "",
+											(report.skippedNoPackageJson ?? 0) > 0 ? `${report.skippedNoPackageJson} without package.json kept` : "",
+										]
+											.filter(Boolean)
+											.join(" · ")}
 									</small>
 								</span>
 								<span className="cloud-storage-val">{formatStorageBytes(report.nodeModulesBytes)}</span>

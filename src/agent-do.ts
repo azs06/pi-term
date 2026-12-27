@@ -664,7 +664,7 @@ function machineExtension(
 			? undefined
 			: defineTool({
 					name: "cloud_machine",
-					description: `Check on the cloud machine, wake it, or inspect and free its disk space. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). PiTerm tries one start a run by itself; once a start has failed, PiTerm stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they deny it, unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most). size picks how big it is for the work at hand, and is only for this start; leave it out for the size the user chose, which suits most work. "tiny" for a light task (notes, text, a small script, a git change): only worth it before the machine is up, so call this before your first tool that uses a machine. "large" when the work needs it (a big build or test suite, heavy data or browser work, or a command that ran out of memory). One that is up is never made smaller; for a larger size its work is saved and it restarts, which takes a minute or so and ends the processes on it, and is refused while another chat uses it. storage: read-only report of disk used/free, ~/cloud size, node_modules, package caches, coding sessions, and the last saved copy or save failure (when stopped, reports last known figures without waking it). clean: removes only re-downloadable files (untracked node_modules under ~/cloud/sessions and clones, and npm, uv and Go caches — never session folders, source, .git, .tmp-repos, projects, recovered-notes, ~/.local or git-tracked node_modules) and forces a full save of ~/cloud; refused while another chat, coding session or background process uses the machine, or if ~/cloud wasn't restored. After cleaning, run npm ci (or reinstall packages) again before building or running projects.`,
+					description: `Check on the cloud machine, wake it, or inspect and free its disk space. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). PiTerm tries one start a run by itself; once a start has failed, PiTerm stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they deny it, unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most). size picks how big it is for the work at hand, and is only for this start; leave it out for the size the user chose, which suits most work. "tiny" for a light task (notes, text, a small script, a git change): only worth it before the machine is up, so call this before your first tool that uses a machine. "large" when the work needs it (a big build or test suite, heavy data or browser work, or a command that ran out of memory). One that is up is never made smaller; for a larger size its work is saved and it restarts, which takes a minute or so and ends the processes on it, and is refused while another chat uses it. storage: read-only report of disk used/free, ~/cloud size, node_modules, package caches, coding sessions, and the last saved copy or save failure (when stopped, reports last known figures without waking it). clean: removes only re-downloadable files (untracked node_modules with a sibling package.json under ~/cloud/sessions and clones, and npm, uv and Go caches — never session folders, source, .git, .tmp-repos, projects, recovered-notes, ~/.local, git-tracked node_modules or node_modules without a package.json) and forces a full save of ~/cloud; refused while another chat, coding session or background process uses the machine, or if ~/cloud wasn't restored. After cleaning, run npm ci (or reinstall packages) again before building or running projects.`,
 					parameters: Type.Object({
 						action: Type.Union([Type.Literal("status"), Type.Literal("start"), Type.Literal("storage"), Type.Literal("clean")], {
 							description: "status: machine status; start: wake it (after a failed start, ask the user) and wait; storage: inspect disk and ~/cloud usage (read-only); clean: remove untracked node_modules and package caches, then force a full save",
@@ -11758,6 +11758,7 @@ export class AgentDO extends DurableObject<Env> {
 		freedBytes?: number;
 		removedNodeModules?: number;
 		skippedTrackedNodeModules?: number;
+		skippedNoPackageJson?: number;
 		clearedCaches?: readonly CloudCacheKind[];
 		before?: CloudStorageReport;
 		after?: CloudStorageReport;
@@ -11828,6 +11829,7 @@ export class AgentDO extends DurableObject<Env> {
 						freedBytes: cleaned.freedBytes,
 						removedNodeModules: cleaned.removedNodeModules,
 						skippedTrackedNodeModules: cleaned.skippedTrackedNodeModules,
+						skippedNoPackageJson: cleaned.skippedNoPackageJson,
 						clearedCaches: cleaned.clearedCaches,
 						before: cleaned.before,
 						after: cleaned.after,
@@ -11848,6 +11850,7 @@ export class AgentDO extends DurableObject<Env> {
 					freedBytes: cleaned.freedBytes,
 					removedNodeModules: cleaned.removedNodeModules,
 					skippedTrackedNodeModules: cleaned.skippedTrackedNodeModules,
+					skippedNoPackageJson: cleaned.skippedNoPackageJson,
 					clearedCaches: cleaned.clearedCaches,
 					before: cleaned.before,
 					after: this.ctx.storage.kv.get<CloudStorageReport>("cloud-storage-last") ?? cleaned.after,
@@ -11902,7 +11905,13 @@ export class AgentDO extends DurableObject<Env> {
 			lines.push(view.stale ? `Last known usage (measured ${when(r.measuredAt)}):` : "Current usage:");
 			lines.push(`- Disk: ${formatBytes(r.disk.usedBytes)} used, ${formatBytes(r.disk.freeBytes)} free of ${formatBytes(r.disk.totalBytes)}`);
 			lines.push(`- ~/cloud total: ${formatBytes(r.cloudBytes)}`);
-			lines.push(`- Removable node_modules: ${formatBytes(r.nodeModulesBytes)} (${r.nodeModulesCount} folder${r.nodeModulesCount === 1 ? "" : "s"}${r.skippedTrackedNodeModules > 0 ? `, ${r.skippedTrackedNodeModules} git-tracked kept` : ""})`);
+			const keptNotes = [
+				r.skippedTrackedNodeModules > 0 ? `${r.skippedTrackedNodeModules} git-tracked/unreadable kept` : "",
+				(r.skippedNoPackageJson ?? 0) > 0 ? `${r.skippedNoPackageJson} without package.json kept` : "",
+			].filter(Boolean);
+			lines.push(
+				`- Removable node_modules: ${formatBytes(r.nodeModulesBytes)} (${r.nodeModulesCount} folder${r.nodeModulesCount === 1 ? "" : "s"}${keptNotes.length > 0 ? `, ${keptNotes.join(", ")}` : ""})`,
+			);
 			lines.push(`- Package caches: ${formatBytes(r.cachesBytes)} (npm ${formatBytes(r.caches.npmBytes)}, uv ${formatBytes(r.caches.uvBytes)}, Go ${formatBytes(r.caches.goBytes)})`);
 			if (r.sessions.length > 0) {
 				lines.push("- Coding sessions:");
@@ -11920,7 +11929,13 @@ export class AgentDO extends DurableObject<Env> {
 		const res = await this.cleanCloudStorageNow(conversationId);
 		if (res.error !== undefined) return { text: res.error, isError: true };
 		const parts: string[] = [];
-		parts.push(`Freed ${formatBytes(res.freedBytes ?? 0)} on the cloud machine (removed ${res.removedNodeModules ?? 0} node_modules folder${res.removedNodeModules === 1 ? "" : "s"}${res.skippedTrackedNodeModules ? `, kept ${res.skippedTrackedNodeModules} git-tracked` : ""}${(res.clearedCaches?.length ?? 0) > 0 ? `; cleared ${res.clearedCaches!.join(", ")} cache${res.clearedCaches!.length === 1 ? "" : "s"}` : ""}).`);
+		const keptNotes = [
+			res.skippedTrackedNodeModules ? `${res.skippedTrackedNodeModules} git-tracked/unreadable` : "",
+			res.skippedNoPackageJson ? `${res.skippedNoPackageJson} without package.json` : "",
+		].filter(Boolean);
+		parts.push(
+			`Freed ${formatBytes(res.freedBytes ?? 0)} on the cloud machine (removed ${res.removedNodeModules ?? 0} node_modules folder${res.removedNodeModules === 1 ? "" : "s"}${keptNotes.length > 0 ? `, kept ${keptNotes.join(" and ")}` : ""}${(res.clearedCaches?.length ?? 0) > 0 ? `; cleared ${res.clearedCaches!.join(", ")} cache${res.clearedCaches!.length === 1 ? "" : "s"}` : ""}).`,
+		);
 		if (res.after) {
 			parts.push(`Now: ~/cloud is ${formatBytes(res.after.cloudBytes)}, disk has ${formatBytes(res.after.disk.freeBytes)} free of ${formatBytes(res.after.disk.totalBytes)}.`);
 		}
@@ -11993,6 +12008,7 @@ export class AgentDO extends DurableObject<Env> {
 					freedBytes: res.freedBytes ?? 0,
 					removedNodeModules: res.removedNodeModules ?? 0,
 					skippedTrackedNodeModules: res.skippedTrackedNodeModules ?? 0,
+					skippedNoPackageJson: res.skippedNoPackageJson ?? 0,
 					clearedCaches: res.clearedCaches ?? [],
 					saved: res.saved === true,
 					...(res.saveSize !== undefined && { saveSize: res.saveSize }),
