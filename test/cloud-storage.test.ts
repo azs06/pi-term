@@ -1,0 +1,425 @@
+/** Worker + AgentDO tests for /sandbox/storage routes (auth, asleep, wake, clean, forced save, failures, busy/restore guards, overlap) and cloud_machine storage/clean. */
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { beforeEach, describe, expect, it } from "vitest";
+import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
+import { WORKSPACE_KEY } from "../src/cloud/workspace.ts";
+import worker, { type Env } from "../src/index.ts";
+import type { CallFrame, FromRunner, RunnerHello } from "../src/runner/protocol.ts";
+import { fakeRunner, mintReservedToken } from "./helpers.ts";
+
+const faux = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
+let starts: { token: string }[];
+let touches: number;
+
+const CLOUD_HELLO: RunnerHello = {
+	type: "hello",
+	runnerId: "cloud",
+	hostname: "cloud",
+	platform: "linux",
+	home: "/Users/test",
+	version: "test",
+	access: { folders: [{ path: "~/cloud", access: "read-write" }] },
+	defaultCwd: "/Users/test/workspace",
+};
+
+beforeEach(() => {
+	starts = [];
+	touches = 0;
+	cloudTiming.startMs = 5_000;
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		return {
+			models,
+			model: { provider: "faux", modelId: "tools" },
+			cloud: {
+				start: async (options) => void starts.push(options),
+				touch: async () => void touches++,
+			},
+		};
+	});
+});
+
+const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
+const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+
+async function call(stub: DurableObjectStub, path: string, method = "GET", body?: unknown) {
+	const response = await stub.fetch(`https://agent${path}`, {
+		method,
+		...(body === undefined ? {} : { body: JSON.stringify(body) }),
+	});
+	return { status: response.status, body: (await response.json()) as any };
+}
+
+const MEASURE_BEFORE = [
+	"PI_DISK\t8388608\t6710886\t1677722",
+	"PI_CLOUD\t6710886",
+	"PI_CACHE\tnpm\t716800",
+	"PI_CACHE\tuv\t102400",
+	"PI_CACHE\tgo\t51200",
+	"PI_NM\t4613734\t./sessions/azs06/pi-term/main-1/node_modules",
+	"PI_NM_SKIP",
+	"PI_SESSION\t5000000\t4613734\tazs06/pi-term/main-1",
+].join("\n");
+
+const MEASURE_AFTER = [
+	"PI_DISK\t8388608\t1228800\t7159808",
+	"PI_CLOUD\t1228800",
+	"PI_CACHE\tnpm\t0",
+	"PI_CACHE\tuv\t0",
+	"PI_CACHE\tgo\t0",
+	"PI_NM_SKIP",
+	"PI_SESSION\t386266\t0\tazs06/pi-term/main-1",
+].join("\n");
+
+/** Fake cloud runner answering measure, clean, workspaceChanged (unchanged!), and saveWorkspace (pack + upload). */
+async function connectCloud(
+	stub: DurableObjectStub,
+	options: {
+		token?: string;
+		tarFails?: boolean;
+		workspaceUnchanged?: boolean;
+		cleanBusyProc?: boolean;
+		onClean?: () => void;
+		onMeasure?: () => void;
+		onSave?: () => Promise<void> | void;
+	} = {},
+) {
+	const token = options.token ?? (await mintReservedToken(stub, "cloud"));
+	let cleaned = false;
+	const seen: string[] = [];
+
+	const handle = async (c: CallFrame, send: (frame: FromRunner) => void) => {
+		if (c.method === "exec") {
+			const cmd = String(c.args[0] ?? "");
+			seen.push(cmd);
+			const stream = (text: string) => send({ type: "output", id: c.id, text });
+
+			if (cmd.includes("PI_DISK")) {
+				options.onMeasure?.();
+				stream(`${cleaned ? MEASURE_AFTER : MEASURE_BEFORE}\n`);
+				send({ type: "result", id: c.id, ok: true, value: { exitCode: 0 } });
+				return;
+			}
+			if (cmd.includes("PI_CLEAN_NM_REMOVED")) {
+				options.onClean?.();
+				if (options.cleanBusyProc) {
+					stream("PI_CLEAN_BUSY\t4242\tnode\n");
+					send({ type: "result", id: c.id, ok: true, value: { exitCode: 3 } });
+					return;
+				}
+				cleaned = true;
+				stream("PI_CLEAN_NM_REMOVED\nPI_CLEAN_NM_SKIP\nPI_CLEAN_CACHE\tnpm\nPI_CLEAN_CACHE\tuv\nPI_CLEAN_CACHE\tgo\n");
+				send({ type: "result", id: c.id, ok: true, value: { exitCode: 0 } });
+				return;
+			}
+			if (cmd.includes("cmp -s - cloud/.pi-term-inventory")) {
+				// Simulate workspaceChanged() reporting unchanged (node_modules/caches are excluded from inventory).
+				if (!options.workspaceUnchanged) stream("newer\n");
+				send({ type: "result", id: c.id, ok: true, value: { exitCode: 0 } });
+				return;
+			}
+			if (cmd.includes("-czf cloud/.pi-term-workspace.tgz")) {
+				await options.onSave?.();
+				if (options.tarFails) {
+					stream("gzip: stdout: No space left on device\n__PI_TAR_FREE__=0\n");
+					send({ type: "result", id: c.id, ok: true, value: { exitCode: 2 } });
+					return;
+				}
+				send({ type: "result", id: c.id, ok: true, value: { exitCode: 0 } });
+				return;
+			}
+			send({ type: "result", id: c.id, ok: true, value: { exitCode: 0 } });
+			return;
+		}
+		if (c.method === "fileInfo") {
+			send({ type: "result", id: c.id, ok: true, value: { name: ".pi-term-workspace.tgz", path: String(c.args[0]), kind: "file", size: 512 * 1024 * 1024, mtimeMs: 1 } });
+			return;
+		}
+		if (c.method === "absolutePath") {
+			send({ type: "result", id: c.id, ok: true, value: String(c.args[0]) });
+			return;
+		}
+		if (c.method === "uploadFile") {
+			const url = `${String(c.args[1])}&part=1`;
+			const bytes = new Uint8Array([1, 2, 3, 4]);
+			const res = await stub.fetch(url, { method: "PUT", headers: { "content-length": String(bytes.byteLength) }, body: bytes });
+			expect(res.status).toBe(200);
+			send({ type: "result", id: c.id, ok: true, value: { size: 512 * 1024 * 1024, parts: 1 } });
+			return;
+		}
+		send({ type: "result", id: c.id, ok: true, value: {} });
+	};
+
+	const runner = await fakeRunner(stub, {
+		runnerId: "cloud",
+		token,
+		hello: CLOUD_HELLO,
+		onCall: (c, send) => void handle(c, send),
+	});
+	return { runner, seen };
+}
+
+describe("cloud storage routes, tool, busy guards, and forced save", () => {
+	it("requires user auth on /sandbox/storage, /sandbox/storage/wake, and /sandbox/storage/clean", async () => {
+		const authedEnv = { ...(env as unknown as Env), PI_TERM_TOKEN: "top-secret" };
+		for (const [method, path] of [
+			["GET", "/sandbox/storage"],
+			["POST", "/sandbox/storage/wake"],
+			["POST", "/sandbox/storage/clean"],
+		] as const) {
+			const unauthed = await worker.fetch(new Request(`https://pi.example${path}?agent=storage-auth`, { method }), authedEnv);
+			expect(unauthed.status).toBe(401);
+		}
+		const authed = await worker.fetch(
+			new Request("https://pi.example/sandbox/storage?agent=storage-auth", {
+				method: "GET",
+				headers: { authorization: "Bearer top-secret" },
+			}),
+			authedEnv,
+		);
+		expect(authed.status).toBe(200);
+		expect(await authed.json()).toMatchObject({ configured: true, awake: false });
+		// Reading storage while asleep never starts the cloud machine.
+		expect(starts).toHaveLength(0);
+	});
+
+	it("returns last save, last failure, and last known figures while asleep, and wakes only on explicit POST /sandbox/storage/wake", async () => {
+		const stub = agent("storage-asleep-wake");
+		await inside(stub, (_instance, state) => {
+			state.storage.kv.put("cloud-workspace", { savedAt: 1000, size: 2_700_000_000 });
+			state.storage.kv.put("cloud-workspace-failed", { at: 2000, error: "tar exited with 2 (0 MB free on disk): No space left on device" });
+			state.storage.kv.put("cloud-storage-last", {
+				measuredAt: 1500,
+				disk: { totalBytes: 8 * 1024 ** 3, usedBytes: 6 * 1024 ** 3, freeBytes: 2 * 1024 ** 3 },
+				cloudBytes: 6 * 1024 ** 3,
+				nodeModulesBytes: 4 * 1024 ** 3,
+				nodeModulesCount: 3,
+				skippedTrackedNodeModules: 0,
+				cachesBytes: 700 * 1024 ** 2,
+				caches: { npmBytes: 700 * 1024 ** 2, uvBytes: 0, goBytes: 0 },
+				sessions: [],
+			});
+		});
+
+		const asleep = await call(stub, "/sandbox/storage");
+		expect(asleep.status).toBe(200);
+		expect(asleep.body).toMatchObject({
+			configured: true,
+			awake: false,
+			stale: true,
+			lastSave: { savedAt: 1000, size: 2_700_000_000 },
+			lastFailure: { at: 2000, error: expect.stringContaining("No space left on device") },
+		});
+		expect(starts).toHaveLength(0);
+
+		// Clean while asleep is refused without waking.
+		const cleanAsleep = await call(stub, "/sandbox/storage/clean", "POST");
+		expect(cleanAsleep.status).toBe(409);
+		expect(cleanAsleep.body.error).toContain("asleep");
+		expect(starts).toHaveLength(0);
+
+		// Explicit wake starts the cloud machine and returns live figures once connected.
+		const waking = call(stub, "/sandbox/storage/wake", "POST");
+		await expect.poll(() => starts.length).toBe(1);
+		// Restore won't fetch real tarball since R2 has none unless seeded; clear cloud-workspace so restore is a no-op here.
+		await inside(stub, (_instance, state) => state.storage.kv.delete("cloud-workspace"));
+		const { runner } = await connectCloud(stub, { token: starts[0]!.token });
+		const woken = await waking;
+		expect(woken.status).toBe(200);
+		expect(woken.body).toMatchObject({ configured: true, awake: true, stale: false });
+		expect(woken.body.report.sessions[0].name).toBe("azs06/pi-term/main-1");
+		runner.socket.close();
+	});
+
+	it("forces a full save after clean even when workspaceChanged() would say unchanged, and clears prior save failure", async () => {
+		const stub = agent("storage-forced-save");
+		await inside(stub, (_instance, state) => {
+			state.storage.kv.put("cloud-workspace-failed", { at: 1000, error: "tar exited with 2 (0 MB free on disk)" });
+		});
+		const { runner, seen } = await connectCloud(stub, { workspaceUnchanged: true });
+
+		const cleaned = await call(stub, "/sandbox/storage/clean", "POST");
+		expect(cleaned.status).toBe(200);
+		expect(cleaned.body.cleaned).toMatchObject({
+			saved: true,
+			removedNodeModules: 1,
+			skippedTrackedNodeModules: 1,
+			clearedCaches: ["npm", "uv", "go"],
+			saveSize: 512 * 1024 * 1024,
+		});
+		expect(cleaned.body.cleaned.freedBytes).toBeGreaterThan(0);
+		expect(cleaned.body.storage.lastFailure).toBeNull();
+		expect(cleaned.body.storage.stale).toBe(false);
+		expect(cleaned.body.storage.lastSave.size).toBe(512 * 1024 * 1024);
+		// workspaceChanged() was NOT called to skip the save; tar ran directly!
+		expect(seen.some((cmd) => cmd.includes("cmp -s - cloud/.pi-term-inventory"))).toBe(false);
+		expect(seen.some((cmd) => cmd.includes("-czf cloud/.pi-term-workspace.tgz"))).toBe(true);
+		expect(await env.FILES!.head(WORKSPACE_KEY)).not.toBeNull();
+		runner.socket.close();
+	});
+
+	it("reports save failure honestly after clean instead of claiming done", async () => {
+		const stub = agent("storage-failed-save");
+		const { runner } = await connectCloud(stub, { tarFails: true, workspaceUnchanged: true });
+
+		const cleaned = await call(stub, "/sandbox/storage/clean", "POST");
+		expect(cleaned.status).toBe(200);
+		expect(cleaned.body.cleaned.saved).toBe(false);
+		expect(cleaned.body.cleaned.saveError).toContain("tar exited with 2 (0 MB free on disk): gzip: stdout: No space left on device");
+		expect(cleaned.body.storage.lastFailure.error).toContain("No space left on device");
+		runner.socket.close();
+	});
+
+	it("refuses clean when restore guards are set (cloud-restore-incomplete or restoringCloud)", async () => {
+		const stub = agent("storage-restore-guard");
+		const { runner, seen } = await connectCloud(stub);
+		await inside(stub, (_instance, state) => state.storage.kv.put("cloud-restore-incomplete", true));
+
+		const refused = await call(stub, "/sandbox/storage/clean", "POST");
+		expect(refused.status).toBe(409);
+		expect(refused.body.error).toContain("could not be restored");
+		expect(seen.some((cmd) => cmd.includes("PI_CLEAN_NM_REMOVED"))).toBe(false);
+		expect(seen.some((cmd) => cmd.includes("-czf cloud/.pi-term-workspace.tgz"))).toBe(false);
+		runner.socket.close();
+	});
+
+	it("refuses clean when another chat, coding session, or background helper is using the cloud machine, and re-checks just before deleting", async () => {
+		const stub = agent("storage-busy");
+		const { runner, seen } = await connectCloud(stub);
+
+		// 1. Coding session preparing checkout on cloud
+		await inside(stub, (instance) => instance.preparingCloud.add(99));
+		expect((await call(stub, "/sandbox/storage/clean", "POST")).status).toBe(409);
+		await inside(stub, (instance) => instance.preparingCloud.delete(99));
+
+		// 2. Coding session in earlyStarts
+		await inside(stub, (instance) => instance.earlyStarts.add(88));
+		expect((await call(stub, "/sandbox/storage/clean", "POST")).status).toBe(409);
+		await inside(stub, (instance) => instance.earlyStarts.delete(88));
+
+		// 3. Running background helper with machine access on cloud
+		await inside(stub, (_instance, state) => {
+			state.storage.kv.put("helper-run:bg1", { id: "bg1", title: "work", task: "x", machine: true, conversationId: 42, startedAt: Date.now() });
+			state.storage.kv.put("pinned-runner:42", { runnerId: "cloud", run: 1 });
+		});
+		expect((await call(stub, "/sandbox/storage/clean", "POST")).status).toBe(409);
+		await inside(stub, (_instance, state) => {
+			state.storage.kv.delete("helper-run:bg1");
+			state.storage.kv.delete("pinned-runner:42");
+		});
+
+		// 4. Another chat pinned to cloud with an active run
+		await inside(stub, (instance, state) => {
+			state.storage.kv.put("pinned-runner:7", { runnerId: "cloud", run: 5 });
+			instance.currentRun = async (id: number) => (id === 7 ? 5 : undefined);
+		});
+		expect((await call(stub, "/sandbox/storage/clean", "POST")).status).toBe(409);
+
+		// Clear chat 7's active run, then simulate a background shell process inside ~/cloud (PI_CLEAN_BUSY / exit 3).
+		await inside(stub, (instance) => {
+			instance.currentRun = async () => undefined;
+		});
+		runner.socket.close();
+
+		const { runner: runnerProc } = await connectCloud(stub, { cleanBusyProc: true });
+		const procBusy = await call(stub, "/sandbox/storage/clean", "POST");
+		expect(procBusy.status).toBe(409);
+		expect(procBusy.body.error).toContain("background process");
+		expect(procBusy.body.error).toContain("node (pid 4242)");
+		runnerProc.socket.close();
+
+		// Simulate another chat becoming busy DURING measurement (re-checked right before deleting!).
+		const { runner: runner2, seen: seen2 } = await connectCloud(stub, {
+			onMeasure: () => {
+				void inside(stub, (instance) => instance.earlyStarts.add(77));
+			},
+		});
+		const midBusy = await call(stub, "/sandbox/storage/clean", "POST");
+		expect(midBusy.status).toBe(409);
+		expect(midBusy.body.error).toContain("started using the cloud machine");
+		expect(seen.some((cmd) => cmd.includes("PI_CLEAN_NM_REMOVED"))).toBe(false);
+		expect(seen2.some((cmd) => cmd.includes("PI_CLEAN_NM_REMOVED"))).toBe(false);
+		await inside(stub, (instance) => instance.earlyStarts.delete(77));
+		runner2.socket.close();
+	});
+
+	it("Main's own run does not block itself when calling cloud_machine storage and clean, tells the agent to run npm ci, and reports failed saves", async () => {
+		const stub = agent("storage-tool-main");
+		const { runner } = await connectCloud(stub, { workspaceUnchanged: true });
+
+		// Pin Main (conversation 1) to cloud and invoke cloud_machine storage + clean from Main's own run!
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("cloud_machine", { action: "storage" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("cloud_machine", { action: "clean" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Cleaned and saved."),
+		]);
+		const submitted = (await call(stub, "/submit?conversation=1", "POST", { text: "check and clean cloud storage" })).body;
+		await call(stub, `/wait?submission=${submitted.submissionId}`);
+		const entries = (await call(stub, "/context?conversation=1")).body;
+		const results = entries.filter((m: any) => m.role === "toolResult").map((m: any) => ({ text: m.content.map((b: any) => b.text).join(""), isError: m.isError }));
+
+		expect(results[0]!.isError).toBeFalsy();
+		expect(results[0]!.text).toContain("azs06/pi-term/main-1");
+		expect(results[0]!.text).toContain("Removable node_modules");
+
+		expect(results[1]!.isError).toBeFalsy();
+		expect(results[1]!.text).toContain("Freed");
+		expect(results[1]!.text).toContain("Saved ~/cloud");
+		expect(results[1]!.text).toContain("npm ci");
+
+		// Now test failed save via cloud_machine clean: must return isError: true and explain the save failure.
+		runner.socket.close();
+		const { runner: runnerFail } = await connectCloud(stub, { tarFails: true, workspaceUnchanged: true });
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("cloud_machine", { action: "clean" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Save failed."),
+		]);
+		const sub2 = (await call(stub, "/submit?conversation=1", "POST", { text: "clean again" })).body;
+		await call(stub, `/wait?submission=${sub2.submissionId}`);
+		const entries2 = (await call(stub, "/context?conversation=1")).body;
+		const lastResult = entries2.filter((m: any) => m.role === "toolResult").at(-1);
+		expect(lastResult.isError).toBe(true);
+		expect(lastResult.content.map((b: any) => b.text).join("")).toContain("saving ~/cloud FAILED");
+		expect(lastResult.content.map((b: any) => b.text).join("")).toContain("No space left on device");
+		runnerFail.socket.close();
+	});
+
+	it("serializes clean+save with an in-flight save so they never overlap", async () => {
+		const stub = agent("storage-no-overlap");
+		const order: string[] = [];
+		let releaseFirstSave!: () => void;
+		const firstSaveGate = new Promise<void>((resolve) => (releaseFirstSave = resolve));
+		let saveCount = 0;
+
+		const { runner } = await connectCloud(stub, {
+			onSave: async () => {
+				saveCount++;
+				order.push(`save-${saveCount}-start`);
+				if (saveCount === 1) await firstSaveGate;
+				order.push(`save-${saveCount}-end`);
+			},
+			onClean: () => {
+				order.push("clean");
+			},
+		});
+
+		// Start a normal save in the background, then kick off a clean while it's in flight.
+		const firstSave = inside(stub, (instance) => instance.saveCloud("run-end"));
+		await expect.poll(() => order).toContain("save-1-start");
+		const cleanReq = call(stub, "/sandbox/storage/clean", "POST");
+		await new Promise((r) => setTimeout(r, 30));
+		// Clean must NOT have started while save-1 is still running!
+		expect(order).toEqual(["save-1-start"]);
+		releaseFirstSave();
+		await firstSave;
+		const cleanRes = await cleanReq;
+		expect(cleanRes.status).toBe(200);
+		expect(cleanRes.body.cleaned.saved).toBe(true);
+		expect(order).toEqual(["save-1-start", "save-1-end", "clean", "save-2-start", "save-2-end"]);
+		runner.socket.close();
+	});
+});

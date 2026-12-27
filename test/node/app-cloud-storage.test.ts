@@ -1,0 +1,218 @@
+// @vitest-environment jsdom
+/** Settings → Sandbox → Storage (public/app/ui/settings/CloudStorage.tsx): asleep, awake, clean, failed save, busy, restore-incomplete. */
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { app } from "../../public/app/store/app.ts";
+import { queryClient } from "../../public/app/store/queries.ts";
+import { confirming, confirmNow } from "../../public/app/ui/common/confirm.ts";
+import { CloudStorageSection, formatStorageBytes } from "../../public/app/ui/settings/CloudStorage.tsx";
+import type { CloudCleanAnswer, CloudStorageAnswer, CloudStorageReport } from "../../public/app/ui/settings/types.ts";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const GIB = 1024 ** 3;
+const MIB = 1024 ** 2;
+
+const REPORT: CloudStorageReport = {
+	measuredAt: Date.UTC(2026, 11, 27, 12, 0),
+	disk: { totalBytes: 8 * GIB, usedBytes: Math.round(6.4 * GIB), freeBytes: Math.round(1.6 * GIB) },
+	cloudBytes: Math.round(6.4 * GIB),
+	nodeModulesBytes: Math.round(4.4 * GIB),
+	nodeModulesCount: 5,
+	skippedTrackedNodeModules: 1,
+	cachesBytes: 700 * MIB,
+	caches: { npmBytes: 600 * MIB, uvBytes: 50 * MIB, goBytes: 50 * MIB },
+	sessions: [
+		{ name: "azs06/pi-term/main-1", bytes: Math.round(3.2 * GIB), nodeModulesBytes: Math.round(2.4 * GIB) },
+		{ name: "azs06/other/fix-2", bytes: 900 * MIB, nodeModulesBytes: 700 * MIB },
+	],
+};
+
+const AFTER_REPORT: CloudStorageReport = {
+	...REPORT,
+	disk: { totalBytes: 8 * GIB, usedBytes: Math.round(1.3 * GIB), freeBytes: Math.round(6.7 * GIB) },
+	cloudBytes: Math.round(1.3 * GIB),
+	nodeModulesBytes: 0,
+	nodeModulesCount: 0,
+	cachesBytes: 0,
+	caches: { npmBytes: 0, uvBytes: 0, goBytes: 0 },
+	sessions: [
+		{ name: "azs06/pi-term/main-1", bytes: 800 * MIB, nodeModulesBytes: 0 },
+		{ name: "azs06/other/fix-2", bytes: 200 * MIB, nodeModulesBytes: 0 },
+	],
+};
+
+type Storage = Extract<CloudStorageAnswer, { configured: true }>;
+
+const storage = (more: Partial<Storage> = {}): Storage => ({
+	configured: true,
+	keepsWorkspace: true,
+	awake: true,
+	restoring: false,
+	restoreIncomplete: false,
+	busy: false,
+	lastSave: { savedAt: Date.UTC(2026, 11, 22, 10, 0), size: Math.round(2.7 * GIB) },
+	lastFailure: null,
+	report: REPORT,
+	stale: false,
+	...more,
+});
+
+let host: HTMLDivElement;
+let root: Root;
+let calls: { path: string; method: string }[];
+let storageAnswer: CloudStorageAnswer;
+let wakeAnswer: CloudStorageAnswer;
+let cleanAnswer: CloudCleanAnswer;
+let cleanError: string | undefined;
+
+const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+async function until(shown: () => unknown) {
+	for (let i = 0; i < 200 && !shown(); i++) await act(async () => await new Promise((resolve) => setTimeout(resolve, 5)));
+	expect(shown()).toBeTruthy();
+}
+const button = (name: string) => [...host.querySelectorAll("button")].find((each) => each.textContent?.trim() === name);
+
+async function draw(first: CloudStorageAnswer) {
+	storageAnswer = first;
+	act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(CloudStorageSection, { open: true }))));
+	await until(() => host.querySelector("#setting-cloud-storage") || (first.configured === false && calls.length > 0));
+}
+
+beforeEach(() => {
+	calls = [];
+	cleanError = undefined;
+	wakeAnswer = storage({ awake: true, stale: false });
+	cleanAnswer = {
+		storage: storage({ report: AFTER_REPORT, lastSave: { savedAt: Date.UTC(2026, 11, 27, 13, 0), size: 600 * MIB }, lastFailure: null }),
+		cleaned: { freedBytes: Math.round(5.1 * GIB), removedNodeModules: 5, skippedTrackedNodeModules: 1, clearedCaches: ["npm", "uv", "go"], saved: true, saveSize: 600 * MIB },
+	};
+	queryClient.clear();
+	app.setState((s) => ({ ui: { ...s.ui, toast: undefined }, session: { ...s.session, connected: true } }));
+	vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+	vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
+		const method = init.method ?? "GET";
+		calls.push({ path, method });
+		if (path === "/sandbox/storage/wake" && method === "POST") {
+			return new Response(JSON.stringify(wakeAnswer), { status: 200, headers: { "content-type": "application/json" } });
+		}
+		if (path === "/sandbox/storage/clean" && method === "POST") {
+			if (cleanError) return new Response(JSON.stringify({ error: cleanError }), { status: 409, headers: { "content-type": "application/json" } });
+			return new Response(JSON.stringify(cleanAnswer), { status: 200, headers: { "content-type": "application/json" } });
+		}
+		return new Response(JSON.stringify(storageAnswer), { status: 200, headers: { "content-type": "application/json" } });
+	});
+	host = document.createElement("div");
+	document.body.appendChild(host);
+	root = createRoot(host);
+});
+
+afterEach(() => {
+	act(() => root.unmount());
+	host.remove();
+	vi.unstubAllGlobals();
+});
+
+describe("Settings → Sandbox → Storage", () => {
+	it("formats byte sizes cleanly", () => {
+		expect(formatStorageBytes(0)).toBe("0 B");
+		expect(formatStorageBytes(512 * 1024)).toBe("512 KB");
+		expect(formatStorageBytes(700 * MIB)).toBe("700 MB");
+		expect(formatStorageBytes(Math.round(2.7 * GIB))).toBe("2.7 GB");
+	});
+
+	it("hides when there is no cloud machine", async () => {
+		await draw({ configured: false });
+		await settle();
+		expect(host.querySelector("#setting-cloud-storage")).toBeNull();
+	});
+
+	it("when asleep, shows last save, last failure, last known figures with date, and asks before waking", async () => {
+		await draw(
+			storage({
+				awake: false,
+				stale: true,
+				lastFailure: { at: Date.UTC(2026, 11, 27, 11, 0), error: "tar exited with 2 (0 MB free on disk): No space left on device" },
+			}),
+		);
+		// Only GET /sandbox/storage ran — never wakes on its own.
+		expect(calls).toEqual([{ path: "/sandbox/storage", method: "GET" }]);
+		const text = host.textContent!;
+		expect(text).toContain("Saved copy: 2.7 GB packed");
+		expect(text).toContain("No space left on device");
+		expect(text).toContain("Showing last known figures from");
+		expect(text).toContain("Waking it bills while it runs.");
+		expect(text).toContain("4.4 GB");
+		expect(button("Free up space")).toBeUndefined();
+
+		// Clicking Wake machine opens an explicit confirmation before POST /sandbox/storage/wake.
+		act(() => button("Wake machine")!.click());
+		expect(confirming.getState().ask!.title).toBe("Wake the cloud machine?");
+		expect(confirming.getState().ask!.body).toContain("bills while awake");
+		expect(calls).toHaveLength(1);
+		await act(async () => void (await confirmNow()));
+		expect(calls.at(-1)).toEqual({ path: "/sandbox/storage/wake", method: "POST" });
+		await until(() => button("Free up space"));
+	});
+
+	it("when awake, shows breakdown and confirms what goes and what stays before freeing space", async () => {
+		await draw(storage());
+		const text = host.textContent!;
+		expect(text).toContain("6.4 GB of 8.0 GB used · 1.6 GB free");
+		expect(text).toContain("5 folders · 1 git-tracked kept");
+		expect(text).toContain("azs06/pi-term/main-1");
+
+		act(() => button("Free up space")!.click());
+		const ask = confirming.getState().ask!;
+		expect(ask.title).toBe("Free up space on the cloud machine?");
+		expect(ask.body).toContain("node_modules");
+		expect(ask.body).toContain("npm, uv and Go");
+		expect(ask.body).toContain(".tmp-repos");
+		expect(ask.body).toContain("~/.local");
+		expect(ask.body).toContain("npm ci");
+
+		await act(async () => void (await confirmNow()));
+		expect(calls.at(-1)).toEqual({ path: "/sandbox/storage/clean", method: "POST" });
+		await until(() => host.textContent!.includes("600 MB packed"));
+		expect(app.getState().ui.toast?.text).toContain("Freed 5.1 GB");
+	});
+
+	it("reports save failure clearly instead of saying clean succeeded", async () => {
+		cleanAnswer = {
+			storage: storage({
+				report: AFTER_REPORT,
+				lastFailure: { at: Date.UTC(2026, 11, 27, 13, 0), error: "tar exited with 2 (0 MB free on disk): No space left on device" },
+			}),
+			cleaned: {
+				freedBytes: 500 * MIB,
+				removedNodeModules: 2,
+				skippedTrackedNodeModules: 0,
+				clearedCaches: ["npm"],
+				saved: false,
+				saveError: "tar exited with 2 (0 MB free on disk): No space left on device",
+			},
+		};
+		await draw(storage());
+		act(() => button("Free up space")!.click());
+		await act(async () => void (await confirmNow()));
+		await until(() => host.querySelector('[role="alert"]'));
+		expect(host.querySelector('[role="alert"]')!.textContent).toContain("saving ~/cloud failed");
+		expect(host.querySelector('[role="alert"]')!.textContent).toContain("No space left on device");
+		expect(app.getState().ui.toast).toBeUndefined();
+	});
+
+	it("disables Free up space when busy or when restore was incomplete", async () => {
+		await draw(storage({ busy: true }));
+		expect(button("Free up space")!.disabled).toBe(true);
+		expect(host.textContent).toContain("Another chat or coding session is using the cloud machine");
+
+		queryClient.clear();
+		act(() => root.unmount());
+		root = createRoot(host);
+		await draw(storage({ restoreIncomplete: true }));
+		expect(button("Free up space")!.disabled).toBe(true);
+		expect(host.textContent).toContain("cleaning and saving are paused");
+	});
+});

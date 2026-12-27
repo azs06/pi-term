@@ -18,6 +18,7 @@ import { AlertsRow } from "../pages/AlertsSection.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { ExperimentalRow } from "../sidebar/Experimental.tsx";
 import { AdvisorSection } from "./AdvisorSection.tsx";
+import { CloudStorageSection } from "./CloudStorage.tsx";
 import { CloudUsageSection } from "./CloudUsage.tsx";
 import { ApprovalsSection } from "./Approvals.tsx";
 import { handoff } from "./boot.ts";
@@ -141,7 +142,10 @@ export function SettingsPage() {
 		if (!shown) return;
 		const back = () => {
 			if (document.visibilityState !== "visible") return;
-			if (section === "sandbox") void queryClient.invalidateQueries({ queryKey: qk.sandbox });
+			if (section === "sandbox") {
+				void queryClient.invalidateQueries({ queryKey: qk.sandbox });
+				void queryClient.invalidateQueries({ queryKey: qk.cloudStorage });
+			}
 			if (section === "skills") void queryClient.invalidateQueries({ queryKey: qk.skills });
 			if (section === "connectors") void queryClient.invalidateQueries({ queryKey: qk.connectors });
 			if (section === "connectors") void queryClient.invalidateQueries({ queryKey: qk.events });
@@ -331,6 +335,7 @@ export function SettingsPage() {
 						{section === "integration" && shownPlugin !== undefined && <IntegrationPage key={shownPlugin} />}
 					</section>
 					<SandboxSection open={ready} />
+					<CloudStorageSection open={ready} />
 					<CloudUsageSection open={ready} />
 					<ApprovalsSection open={ready} />
 				</IntegrationsProvider>
