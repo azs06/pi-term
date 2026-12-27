@@ -69,6 +69,8 @@ import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
 import { ToolLedger } from "./usage/tools.ts";
 import { toolFailuresExtension } from "./tool-failures/guard.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
+import { type AgentRuntime, remoteGeneration } from "./runtime/client.ts";
+import { MODEL as RUNTIME_MODEL } from "./runtime/protocol.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { mistralWithV5 } from "./mistral-models.ts";
@@ -987,6 +989,7 @@ function bearerOf(secret: ConnectorSecret | undefined): string | undefined {
 }
 
 export type AgentDeps = {
+	runtime?: AgentRuntime;
 	models: MutableModels;
 	model: ModelRef;
 	memory?: Partial<MemoryOptions>;
@@ -1177,6 +1180,7 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	const fallbacks = env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, ...flash] : flash;
 	return {
 		models,
+		runtime: env.AGENT_RUNTIME_ORIGIN ? { origin: env.AGENT_RUNTIME_ORIGIN, token: env.AGENT_RUNTIME_TOKEN ?? "" } : undefined,
 		// A new chat or agent starts on a model the Worker's own keys answer, with no machine awake (the owner's decision,
 		// 2026-12-03): the first of the models that already answer when a relayed one can't. A relayed model is a choice.
 		model: fallbacks[0],
@@ -1554,7 +1558,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
 			this.migrateCloudTasks();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
+			const { models, model, runtime, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -2322,6 +2326,11 @@ export class AgentDO extends DurableObject<Env> {
 					}
 					if (key === "streamSimple") {
 						return (model: Parameters<typeof target.streamSimple>[0], ctx: Parameters<typeof target.streamSimple>[1], options?: Parameters<typeof target.streamSimple>[2]) => {
+							// Only a known Main session opts in. Other conversations stay on their registered providers.
+							if (runtime && !ctx.tools && !ctx.systemPrompt && model.provider === "anthropic" && model.id === RUNTIME_MODEL && options?.sessionId &&
+								this.relaySessions.get(options.sessionId) === ROOT_CONVERSATION_ID) {
+								return remoteGeneration(runtime, model, ctx, options);
+							}
 							const capped = this.capAdvisorStream(model, options);
 							return target.streamSimple(capped.model, ctx, capped.options);
 						};
