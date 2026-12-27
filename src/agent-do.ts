@@ -80,7 +80,7 @@ import { CLOUD_RUNNER, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cl
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
 import { type InstanceSize, instanceOf, isSizeId, largerSize, lifetimeText, machineLabel, type ProviderId, type ProviderInfo, PROVIDERS, sizeAt, type SizeId, sizeText } from "./cloud/providers.ts";
 import { type SandboxHost, SandboxInputError, SandboxSettings } from "./cloud/sandbox.ts";
-import { type CloudAlert, type CloudCacheKind, type CloudStorageReport, IDLE_SESSION_MS, cleanCloudStorage, cloudAlert, formatBytes, measureCloudStorage } from "./cloud/storage.ts";
+import { type CheckoutKept, type CloudAlert, type CloudCacheKind, type CloudStorageReport, IDLE_SESSION_MS, cleanCloudStorage, cloudAlert, formatBytes, listCheckouts, measureCloudStorage, removeCheckouts } from "./cloud/storage.ts";
 import { cloudTimings, recordTiming, StageClock } from "./cloud/timing.ts";
 import { type CloudDisk, DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
@@ -915,6 +915,8 @@ const chatNoticesKey = (conversationId: number) => `chat:${conversationId}-notic
 /** Which live coding session currently owns a direct local checkout folder on a machine (prevents branch clobbering). */
 const directCheckoutKey = (runnerId: string, dir: string) => `direct-checkout:${runnerId}:${dir}`;
 type DirectCheckoutOwner = { readonly conversationId: number; readonly branch: string };
+/** The finished sessions' checkouts the last save left on the cloud machine, by folder, with why (removeFinishedCheckouts). */
+const CHECKOUTS_KEPT_KEY = "cloud-checkouts-kept";
 /** Sticky prepared checkout for a session on a personal machine so unrelated grant or PR changes don't relocate it mid-flight. */
 const sessionCheckoutKey = (conversationId: number, runnerId: string) => `session-checkout:${conversationId}:${runnerId}`;
 type StickyCheckout = { readonly dir: string; readonly direct?: true; readonly localPath?: string };
@@ -10750,6 +10752,8 @@ export class AgentDO extends DurableObject<Env> {
 		// each other's clone. A failed one is forgotten, so the next call tries again. Also re-prepare when the project's
 		// localPath changes or clears so live sessions do not stay pinned to the old directory.
 		const key = `${conversationId}:${runnerId}`;
+		// A save may be deleting it (removeFinishedCheckouts), which forgets it here first: one prepared before is only good after.
+		while (runnerId === CLOUD_RUNNER && this.savingCloud !== undefined) await this.savingCloud.catch(() => undefined);
 		const known = this.checkouts.get(key);
 		const isDirect = path.direct === true;
 		if (known?.link === link && !link.closed && known.dir === path.dir && known.direct === isDirect) {
@@ -11534,6 +11538,8 @@ export class AgentDO extends DurableObject<Env> {
 		// Read even when nothing changed: node_modules and caches, which don't count as changes, are what fills the disk.
 		const start = this.tokens.stamp(CLOUD_RUNNER);
 		const onDisk = (disk: CloudDisk) => this.keepCloudDisk({ ...disk, at: Date.now() }, start);
+		// First, so the save has their room: it is packed on the same disk.
+		if (when !== "run-end") await this.removeFinishedCheckouts(machine, home, when).catch((error: unknown) => console.warn(`finished checkouts not removed: ${String(error)}`));
 		// Deltas are folded into a full save whenever there are some, so they never pile up.
 		// A clean always forces a full save because workspaceChanged() ignores node_modules and caches.
 		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
@@ -11556,6 +11562,35 @@ export class AgentDO extends DurableObject<Env> {
 			this.clients.broadcastNotice(`The cloud machine stopped, and ~/cloud could not be saved (${result.error}): changes there since its last save are gone. Free space in Settings → Sandbox → Storage or with cloud_machine clean.`);
 		}
 		return result;
+	}
+
+	/**
+	 * Before a stop's or a clean's save: delete the checkouts of finished coding sessions (merged, closed or deleted)
+	 * that have nothing GitHub doesn't. Its chat stays, and a message in it clones the repo again.
+	 */
+	private async removeFinishedCheckouts(machine: RemoteExecutionEnv, home: string, when: "stop" | "clean"): Promise<void> {
+		// A clean has asked already, and may be a run's own.
+		if (when === "stop" && (this.cloudCalls > 0 || (await this.cloudBusy()))) return;
+		const folders = await listCheckouts(machine, home);
+		const finished: { folder: string; conversationId: number }[] = [];
+		for (const each of this.sessions.finishedCheckouts(folders)) {
+			const id = each.conversationId as unknown as ConversationId;
+			if (this.conversations.live(each.conversationId) !== undefined && (await this.currentRun(id)) !== undefined) continue;
+			finished.push(each);
+		}
+		// Asked last, with nothing awaited before the folders are forgotten: something may have begun, or a pull request been
+		// reopened, meanwhile. A run from here on waits for the save, then prepares its checkout anew (sessionCheckout).
+		if (when === "stop" && this.cloudCalls > 0) return;
+		const going = this.sessions.finishedCheckouts(finished.map(({ folder }) => folder)).filter(({ conversationId }) => {
+			const id = conversationId as unknown as ConversationId;
+			return !this.earlyStarts.has(id) && !this.preparingCloud.has(id);
+		});
+		for (const { conversationId } of going) this.checkouts.delete(`${conversationId}:${CLOUD_RUNNER}`);
+		const done = await removeCheckouts(machine, home, going.map(({ folder }) => folder));
+		if (done === undefined) return console.warn("finished checkouts not removed: the machine did not answer");
+		const { removed, kept } = done;
+		this.ctx.storage.kv.put(CHECKOUTS_KEPT_KEY, kept);
+		if (going.length > 0) console.log(`finished checkouts: ${removed.length} removed, ${Object.keys(kept).length} kept`);
 	}
 
 	/** What one cloud tool call changed, stored as a delta on top of the last full save (src/cloud/workspace.ts). */
@@ -11891,9 +11926,16 @@ export class AgentDO extends DurableObject<Env> {
 			lastFailure,
 			report,
 			idleSessions: this.idleSessions(report),
+			finishedSessions: this.finishedSessions(report),
 			stale,
 			...(measureError !== undefined && { measureError }),
 		};
+	}
+
+	/** Of the coding sessions measured, those finished: the next stop or clean removes them, but one `kept` for that reason. */
+	private finishedSessions(report: CloudStorageReport | null): { name: string; kept?: CheckoutKept }[] {
+		const kept = this.ctx.storage.kv.get<Record<string, CheckoutKept>>(CHECKOUTS_KEPT_KEY) ?? {};
+		return this.sessions.finishedCheckouts((report?.sessions ?? []).map((each) => each.name)).map(({ folder }) => ({ name: folder, ...(Object.hasOwn(kept, folder) && { kept: kept[folder]! }) }));
 	}
 
 	/** Of the coding sessions measured, those idle (IDLE_SESSION_MS) with packages to remove. */
@@ -12012,15 +12054,20 @@ export class AgentDO extends DurableObject<Env> {
 				}
 
 				const saved = await this.saveCloudNow("clean");
+				let freedBytes = cleaned.freedBytes;
 				// Measure disk again after save in case packing affected free space, keeping the latest numbers in KV.
 				if (saved.saved) {
 					const post = await measureCloudStorage(machine, home).catch(() => undefined);
-					if (post?.ok) this.keepCloudReport(post.report, start);
+					if (post?.ok) {
+						this.keepCloudReport(post.report, start);
+						// With the finished sessions' checkouts, removed before the save.
+						if (cleaned.before) freedBytes = Math.max(0, cleaned.before.cloudBytes - post.report.cloudBytes);
+					}
 				}
 				return {
 					ok: saved.saved,
 					status: 200,
-					freedBytes: cleaned.freedBytes,
+					freedBytes,
 					removedNodeModules: cleaned.removedNodeModules,
 					skippedTrackedNodeModules: cleaned.skippedTrackedNodeModules,
 					skippedNoPackageJson: cleaned.skippedNoPackageJson,
