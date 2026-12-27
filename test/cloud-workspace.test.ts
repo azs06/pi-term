@@ -4,7 +4,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { DELTA_PREFIX, MAX_DELTA_BYTES, MAX_WORKSPACE_BYTES, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "../src/cloud/workspace.ts";
+import { DELTA_PREFIX, formatTarFailure, MAX_DELTA_BYTES, MAX_WORKSPACE_BYTES, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "../src/cloud/workspace.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 
@@ -32,7 +32,7 @@ describe("saving the cloud workspace", () => {
 		expect(commands[1]).toContain("tar --exclude=cloud/.pi-term-workspace.tgz --anchored --exclude=cloud/projects --no-anchored --exclude=cloud/.pi-term-saved.new --exclude='cloud/.pi-term-delta*' --exclude='cloud/.pi-term-inventory*' -czf cloud/.pi-term-workspace.tgz cloud;");
 		// Folder projects' copies are kept in R2 (src/projects/), not in ~/cloud's save.
 		expect(commands[1]).toContain("-o -path cloud/projects -o");
-		expect(commands[1]).toContain("[ $? -le 1 ]"); // tar's "changed as we read it" (its own tarball grows there) is not a failure
+		expect(commands[1]).toContain('rc=$?; if [ "$rc" -le 1 ]; then exit 0; fi;'); // tar's "changed as we read it" (its own tarball grows there) is not a failure
 		// Stored: the marker and the list of files move into place, so the next save sees only later changes.
 		expect(commands).toContain("cd '/Users/me' && mv -f cloud/.pi-term-saved.new cloud/.pi-term-saved && mv -f cloud/.pi-term-inventory.new cloud/.pi-term-inventory && rm -f cloud/.pi-term-delta");
 		expect(stored).toEqual([`${WORKSPACE_KEY} /Users/me/cloud/.pi-term-workspace.tgz 1234`]);
@@ -99,7 +99,29 @@ describe("saving the cloud workspace", () => {
 		const result = await saveWorkspace(machine(MAX_WORKSPACE_BYTES + 1, commands), { store: async () => 0 } as never, "/Users/me");
 		expect(result.saved).toBe(false);
 		expect(result.error).toContain("over the 3 GB kept");
+		expect(result.error).toContain('cloud_machine action "clean"');
 		expect(commands.at(-1)).toContain("rm -f");
+	});
+
+	it("reports tar's real exit code, stderr tail, and free disk space when packing fails", async () => {
+		const failing = {
+			exec: async (command: string, options?: { onOutput?: (text: string) => void }) => {
+				if (command.includes("-czf cloud/.pi-term-workspace.tgz")) {
+					options?.onOutput?.("gzip: stdout: No space left on device\n__PI_TAR_FREE__=0\n");
+					return ok({ exitCode: 2 });
+				}
+				return ok({ exitCode: 0 });
+			},
+			fileInfo: async () => ok({ name: "", path: "", kind: "file" as const, size: 0, mtimeMs: 0 }),
+			absolutePath: async (path: string) => ok(path),
+			uploadFile: async () => ok({ size: 0, parts: 1 }),
+		} as never;
+		const result = await saveWorkspace(failing, { store: async () => 0 } as never, "/Users/me");
+		expect(result).toEqual({
+			saved: false,
+			error: "tar exited with 2 (0 MB free on disk): gzip: stdout: No space left on device",
+		});
+		expect(formatTarFailure(2, "line1\nline2\n__PI_TAR_FREE__=512000\n")).toBe("tar exited with 2 (500 MB free on disk): line1 | line2");
 	});
 
 	it("unpacks into ~/cloud from the one-time URL", async () => {

@@ -23,7 +23,7 @@ import type { RemoteExecutionEnv } from "../runner/remote-env.ts";
 const context = BACKGROUND_CONTEXT;
 
 export const WORKSPACE_KEY = "workspace/cloud.tgz";
-/** Larger workspaces are not kept (and the last saved one stays); the agent is told to tidy ~/cloud. */
+/** Larger workspaces are not kept (and the last saved one stays); the agent is told to free space with cloud_machine clean. */
 export const MAX_WORKSPACE_BYTES = 3 * 1024 ** 3;
 export const DELTA_PREFIX = "workspace/cloud-delta/";
 /** A delta past this is not stored (a build's output, say); deltas pause until the next full save. */
@@ -129,10 +129,32 @@ function uploaderOf(machine: WorkspaceMachine) {
 	};
 }
 
+/** Format tar's failure output with its real exit code, free disk space (if reported), and stderr tail. */
+export function formatTarFailure(exitCode: number, output: string): string {
+	let freeBytes: number | undefined;
+	const lines: string[] = [];
+	for (const raw of output.split(/\r?\n/)) {
+		const match = /^__PI_TAR_FREE__=(\d+)$/.exec(raw.trim());
+		if (match) {
+			freeBytes = Number(match[1]) * 1024;
+			continue;
+		}
+		const trimmed = raw.trim();
+		if (trimmed) lines.push(trimmed);
+	}
+	const freeText =
+		freeBytes === undefined
+			? ""
+			: ` (${freeBytes < 1024 ** 3 ? `${Math.round(freeBytes / 1024 ** 2)} MB` : `${(freeBytes / 1024 ** 3).toFixed(1)} GB`} free on disk)`;
+	const tail = lines.slice(-3).join(" | ").replace(/\s+/g, " ").trim().slice(0, 220);
+	return `tar exited with ${exitCode}${freeText}${tail ? `: ${tail}` : ""}`;
+}
+
 /** Pack ~/cloud (with the mirror of /tmp's repositories) and store it; a failure leaves the last saved copy in place. */
 export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<FileShares, "store">, home: string): Promise<{ saved: boolean; size?: number; error?: string; kept?: string[] }> {
 	const kept = await mirrorTmp(machine, home);
 	const tarball = `${home}/cloud/${TARBALL}`;
+	let tarOut = "";
 	const packed = await machine.exec(
 		[
 			`cd ${quote(home)} || exit 2; ${PRELUDE}`,
@@ -140,17 +162,26 @@ export async function saveWorkspace(machine: WorkspaceMachine, shares: Pick<File
 			// Anchored: only ~/cloud/projects, not a clone's own cloud/projects folder (the inventory's `-path` is whole-path too).
 			`tar --exclude=cloud/${TARBALL} --anchored --exclude=cloud/${PROJECTS_FOLDER} --no-anchored --exclude=cloud/${MARKER}.new --exclude='cloud/${DELTA_MARKER}*' --exclude='cloud/${INVENTORY}*' -czf cloud/${TARBALL} cloud;`,
 			// Exit 1 is a file that changed while being read (the tarball itself grows in ~/cloud): the archive is whole.
-			`[ $? -le 1 ]`,
+			`rc=$?; if [ "$rc" -le 1 ]; then exit 0; fi;`,
+			`free_kib="$(df -Pk cloud 2>/dev/null | awk 'NR==2 {print $4+0}')"; rm -f cloud/${TARBALL}; printf '\\n__PI_TAR_FREE__=%s\\n' "$free_kib"; exit "$rc"`,
 		].join(" "),
-		{ timeout: SAVE_TIMEOUT_S },
+		{
+			timeout: SAVE_TIMEOUT_S,
+			onOutput: (text) => {
+				tarOut += text;
+				if (tarOut.length > 8192) tarOut = tarOut.slice(-8192);
+			},
+		},
 		context,
 	);
 	if (!packed.ok) return { saved: false, error: packed.error.message };
-	if (packed.value.exitCode !== 0) return { saved: false, error: `tar exited with ${packed.value.exitCode}` };
+	if (packed.value.exitCode !== 0) return { saved: false, error: formatTarFailure(packed.value.exitCode, tarOut) };
 	try {
 		const info = await machine.fileInfo(tarball, context);
 		if (!info.ok) return { saved: false, error: info.error.message };
-		if (info.value.size > MAX_WORKSPACE_BYTES) return { saved: false, error: `~/cloud is ${Math.round(info.value.size / 1024 ** 2)} MB, over the ${MAX_WORKSPACE_BYTES / 1024 ** 3} GB kept` };
+		if (info.value.size > MAX_WORKSPACE_BYTES) {
+			return { saved: false, error: `~/cloud is ${Math.round(info.value.size / 1024 ** 2)} MB, over the ${MAX_WORKSPACE_BYTES / 1024 ** 3} GB kept (free space with cloud_machine action "clean" or Settings → Sandbox → Storage)` };
+		}
 		const size = await shares.store(uploaderOf(machine), tarball, info.value.size, WORKSPACE_KEY, context);
 		// Stored: changes from here on are the next save's (the marker's time is when this one started packing), and the
 		// next delta starts from this save.

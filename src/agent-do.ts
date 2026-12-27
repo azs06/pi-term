@@ -80,6 +80,7 @@ import { CLOUD_RUNNER, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cl
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
 import { type InstanceSize, instanceOf, isSizeId, largerSize, lifetimeText, machineLabel, type ProviderId, type ProviderInfo, PROVIDERS, sizeAt, type SizeId, sizeText } from "./cloud/providers.ts";
 import { type SandboxHost, SandboxInputError, SandboxSettings } from "./cloud/sandbox.ts";
+import { type CloudCacheKind, type CloudStorageReport, cleanCloudStorage, formatBytes, measureCloudStorage } from "./cloud/storage.ts";
 import { cloudTimings, recordTiming, StageClock } from "./cloud/timing.ts";
 import { DELTA_PREFIX, recoverDelta, restoreDelta, restoreWorkspace, saveDelta, saveWorkspace, settleRestore, sweepWorkspaceTokens, WORKSPACE_KEY, WORKSPACE_TOKEN_PREFIX, workspaceChanged } from "./cloud/workspace.ts";
 import { randomId } from "./files/shares.ts";
@@ -628,7 +629,7 @@ function machineExtension(
 	/** The cloud machine's mark after a failed wake, for the prompt. */
 	unavailable: () => { at: number; reason: string } | undefined,
 	/** The agent's cloud_machine; undefined without a cloud machine, which leaves the tool out. */
-	cloudMachine: ((conversationId: ConversationId, action: "status" | "start", size: SizeId | undefined, taskId: string, context: Context) => Promise<{ text: string; isError?: boolean }>) | undefined,
+	cloudMachine: ((conversationId: ConversationId, action: "status" | "start" | "storage" | "clean", size: SizeId | undefined, taskId: string, context: Context) => Promise<{ text: string; isError?: boolean }>) | undefined,
 ) {
 	const stay = defineTool({
 		name: "stay_on_cloud",
@@ -663,9 +664,11 @@ function machineExtension(
 			? undefined
 			: defineTool({
 					name: "cloud_machine",
-					description: `Check on the cloud machine, or ask to wake it. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). PiTerm tries one start a run by itself; once a start has failed, PiTerm stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they deny it, unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most). size picks how big it is for the work at hand, and is only for this start; leave it out for the size the user chose, which suits most work. "tiny" for a light task (notes, text, a small script, a git change): only worth it before the machine is up, so call this before your first tool that uses a machine. "large" when the work needs it (a big build or test suite, heavy data or browser work, or a command that ran out of memory). One that is up is never made smaller; for a larger size its work is saved and it restarts, which takes a minute or so and ends the processes on it, and is refused while another chat uses it.`,
+					description: `Check on the cloud machine, wake it, or inspect and free its disk space. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). PiTerm tries one start a run by itself; once a start has failed, PiTerm stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they deny it, unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most). size picks how big it is for the work at hand, and is only for this start; leave it out for the size the user chose, which suits most work. "tiny" for a light task (notes, text, a small script, a git change): only worth it before the machine is up, so call this before your first tool that uses a machine. "large" when the work needs it (a big build or test suite, heavy data or browser work, or a command that ran out of memory). One that is up is never made smaller; for a larger size its work is saved and it restarts, which takes a minute or so and ends the processes on it, and is refused while another chat uses it. storage: read-only report of disk used/free, ~/cloud size, node_modules, package caches, coding sessions, and the last saved copy or save failure (when stopped, reports last known figures without waking it). clean: removes only re-downloadable files (untracked node_modules with a sibling package.json under ~/cloud/sessions and clones, and npm, uv and Go caches — never session folders, source, .git, .tmp-repos, projects, recovered-notes, ~/.local, git-tracked node_modules or node_modules without a package.json) and forces a full save of ~/cloud; refused while another chat, coding session or background process uses the machine, or if ~/cloud wasn't restored. After cleaning, run npm ci (or reinstall packages) again before building or running projects.`,
 					parameters: Type.Object({
-						action: Type.Union([Type.Literal("status"), Type.Literal("start")], { description: "status: report only; start: wake it (after a failed start, ask the user to) and wait" }),
+						action: Type.Union([Type.Literal("status"), Type.Literal("start"), Type.Literal("storage"), Type.Literal("clean")], {
+							description: "status: machine status; start: wake it (after a failed start, ask the user) and wait; storage: inspect disk and ~/cloud usage (read-only); clean: remove untracked node_modules and package caches, then force a full save",
+						}),
 						size: Type.Optional(Type.Union([Type.Literal("tiny"), Type.Literal("standard"), Type.Literal("large")], { description: "with start: how big, when the task needs other than the user's usual size" })),
 					}),
 					replay: "safe",
@@ -1420,6 +1423,10 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly earlyStarts = new Set<ConversationId>();
 	/** The coding sessions whose checkout is being prepared now, on any machine: the app says so. */
 	private readonly preparing = new Set<ConversationId>();
+	/** The coding sessions whose checkout is being prepared on the cloud machine right now (cloudBusy). */
+	private readonly preparingCloud = new Set<ConversationId>();
+	/** A storage clean + forced save of ~/cloud is in progress (keeps Box from stopping it mid-clean). */
+	private cleaningCloud = false;
 	/** The start in progress follows a crash: restartCloud's notice says what came back, not the restore's. */
 	private crashRestart = false;
 	/** The size a chat's cloud_machine call asks for, while that call has its machine chosen or restarted (wakeCloud). */
@@ -1714,7 +1721,16 @@ export class AgentDO extends DurableObject<Env> {
 				(conversationId, machine, force, taskId, context) => this.useMachine(conversationId, machine, force, taskId, context).finally(() => this.clients.broadcastMachines()),
 				() => void this.saveCloud("delta").catch((error: unknown) => console.warn(`~/cloud delta not saved: ${String(error)}`)),
 				() => this.cloudUnavailable(),
-				this.cloud === undefined ? undefined : (conversationId, action, size, taskId, context) => (action === "start" ? this.wakeCloudAt(conversationId, taskId, context, size) : this.cloudStatus(conversationId)),
+				this.cloud === undefined
+					? undefined
+					: (conversationId, action, size, taskId, context) =>
+							action === "start"
+								? this.wakeCloudAt(conversationId, taskId, context, size)
+								: action === "storage"
+									? this.cloudStorageTool()
+									: action === "clean"
+										? this.cloudCleanTool(conversationId)
+										: this.cloudStatus(conversationId),
 			);
 			// Only when the App is set up: otherwise the prompt would tell the agent about access it does not have.
 			const githubTools =
@@ -10734,10 +10750,12 @@ export class AgentDO extends DurableObject<Env> {
 			stages(text);
 		};
 		this.preparing.add(conversationId);
+		if (runnerId === CLOUD_RUNNER) this.preparingCloud.add(conversationId);
 		this.clients.broadcastMachines();
 		const env = new RemoteExecutionEnv(runnerId, path.root, () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId));
 		const ran = await env.exec(prepareScript(session, path.dir, path.direct === true), { timeout: CLONE_TIMEOUT_S, onOutput }, context).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
 		this.preparing.delete(conversationId);
+		if (runnerId === CLOUD_RUNNER) this.preparingCloud.delete(conversationId);
 		this.clients.broadcastMachines();
 		if (runnerId === CLOUD_RUNNER) recordTiming(this.ctx.storage.kv, clock.end(ran.ok && ran.value.exitCode === 0));
 		out = withoutStages(out);
@@ -11168,7 +11186,9 @@ export class AgentDO extends DurableObject<Env> {
 		const unrestored = kv.get<string[]>("cloud-deltas-unrestored") ?? [];
 		if (kv.get("cloud-workspace") === undefined) {
 			const failed = kv.get<{ error: string }>("cloud-workspace-failed");
-			if (deltas.length === 0 && failed !== undefined) this.machineNotice(`The cloud machine started with an empty ~/cloud: it could not be saved when it last stopped (${failed.error}), so nothing from before is there.`);
+			if (deltas.length === 0 && failed !== undefined) {
+				this.machineNotice(`The cloud machine started with an empty ~/cloud: it could not be saved when it last stopped (${failed.error}), so nothing from before is there. Use cloud_machine with action "storage" or "clean" (or Settings → Sandbox → Storage) to check or free space.`);
+			}
 			// Never saved: nothing to put back.
 			if (deltas.length === 0 && unrestored.length === 0) return { restored: true };
 		} else {
@@ -11212,7 +11232,7 @@ export class AgentDO extends DurableObject<Env> {
 		const since = applied > 0 ? `, and the changes of your tool calls after it` : "";
 		this.machineNotice(
 			failed !== undefined && failed.at > (saved?.savedAt ?? 0) && applied === 0
-				? `The cloud machine started again with ~/cloud as saved at ${when}; the last save failed (${failed.error}), so changes after that are gone. Nothing else from before is there: check your clones (git status) before carrying on.`
+				? `The cloud machine started again with ~/cloud as saved at ${when}; the last save failed (${failed.error}), so changes after that are gone. Use cloud_machine with action "storage" or "clean" (or Settings → Sandbox → Storage) to free space if disk or archive size caused it. Nothing else from before is there: check your clones (git status) before carrying on.`
 				: `The cloud machine started again with ~/cloud as saved at ${when}${since}. Nothing else from before is there (not /tmp, except its git repositories): check your clones (git status) before carrying on.`,
 		);
 		if (putBack.length > 0) this.machineNotice(`Git repositories you had in /tmp are back where they were: ${putBack.slice(0, 10).join(", ")}${putBack.length > 10 ? ", …" : ""}.`);
@@ -11349,7 +11369,7 @@ export class AgentDO extends DurableObject<Env> {
 		});
 	}
 
-	private async saveCloudNow(when: "stop" | "run-end"): Promise<{ saved: boolean; size?: number; error?: string }> {
+	private async saveCloudNow(when: "stop" | "run-end" | "clean"): Promise<{ saved: boolean; size?: number; error?: string }> {
 		const link = this.link(CLOUD_RUNNER);
 		const home = link?.hello?.home;
 		if (!this.keepsWorkspace || !link?.alive || home === undefined) return { saved: false, error: "not kept" };
@@ -11357,8 +11377,9 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.restoringCloud || this.cloudUnrestored() || this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) return { saved: false, error: "not restored" };
 		const machine = this.cloudShell(home);
 		// Deltas are folded into a full save whenever there are some, so they never pile up.
+		// A clean always forces a full save because workspaceChanged() ignores node_modules and caches.
 		const deltas = this.ctx.storage.kv.get<string[]>("cloud-deltas") ?? [];
-		if (deltas.length === 0 && !(await workspaceChanged(machine, home))) return { saved: false, error: "unchanged" };
+		if (when !== "clean" && deltas.length === 0 && !(await workspaceChanged(machine, home))) return { saved: false, error: "unchanged" };
 		const result = await saveWorkspace(machine, this.shares!, home);
 		if (result.saved) {
 			this.ctx.storage.kv.put("cloud-workspace", { savedAt: Date.now(), size: result.size, ...(result.kept ? { kept: result.kept } : {}) });
@@ -11367,10 +11388,13 @@ export class AgentDO extends DurableObject<Env> {
 		} else if (when === "run-end") {
 			// The stop tries again; only what that one leaves behind is lost.
 			console.warn(`~/cloud not saved after a run: ${result.error}`);
+		} else if (when === "clean") {
+			console.warn(`~/cloud not saved after clean: ${result.error}`);
+			this.ctx.storage.kv.put("cloud-workspace-failed", { at: Date.now(), error: result.error ?? "unknown" });
 		} else {
 			console.warn(`~/cloud not saved: ${result.error}`);
 			this.ctx.storage.kv.put("cloud-workspace-failed", { at: Date.now(), error: result.error ?? "unknown" });
-			this.clients.broadcastNotice(`The cloud machine stopped, and ~/cloud could not be saved (${result.error}): changes there since its last save are gone.`);
+			this.clients.broadcastNotice(`The cloud machine stopped, and ~/cloud could not be saved (${result.error}): changes there since its last save are gone. Free space in Settings → Sandbox → Storage or with cloud_machine clean.`);
 		}
 		return result;
 	}
@@ -11628,14 +11652,303 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/** Whether a run of any conversation (but `except`) is using the cloud machine; the Box asks before stopping it for idleness. */
-	async cloudBusy(except?: ConversationId): Promise<boolean> {
+	async cloudBusy(except?: ConversationId, options: { ignoreClean?: boolean } = {}): Promise<boolean> {
+		if (!options.ignoreClean && this.cleaningCloud) return true;
 		// Being made ready for a session whose run hasn't called a tool yet, so has no pin: a stop now would cut its restore off.
 		if ([...this.earlyStarts].some((id) => id !== except)) return true;
+		if ([...this.preparingCloud].some((id) => id !== except)) return true;
+		for (const run of this.background?.running() ?? []) {
+			if (!run.machine || run.conversationId === except) continue;
+			const pin = this.ctx.storage.kv.get<Pin>(pinKey(run.conversationId));
+			if (pin?.runnerId === CLOUD_RUNNER || (pin === undefined && (await this.machineOf(run.conversationId)) === CLOUD_RUNNER)) return true;
+		}
+		for (const [id, calls] of this.approvedCalls) {
+			if (id === except) continue;
+			for (const held of calls.values()) if (held.runnerId === CLOUD_RUNNER) return true;
+		}
 		for (const [key, pin] of this.ctx.storage.kv.list<Pin>({ prefix: PIN_PREFIX })) {
 			if (pin.runnerId !== CLOUD_RUNNER || pin.run === undefined || pinned(key) === except) continue;
 			if (pin.run === (await this.currentRun(pinned(key)))) return true;
 		}
 		return false;
+	}
+
+	/** Restore guard reason for storage clean/save: never clean or save when ~/cloud wasn't cleanly restored. */
+	private cloudRestoreGuard(): string | undefined {
+		if (this.restoringCloud || this.cloudUnrestored()) return "the cloud machine is still restoring ~/cloud";
+		if (this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) {
+			return "the last saved ~/cloud could not be restored on this machine, so cleaning and saving are disabled until a clean restore succeeds";
+		}
+		return undefined;
+	}
+
+	/**
+	 * Settings → Sandbox → Storage (and cloud_machine "storage"): last save, last failure (if newer than the last
+	 * save), live measurement when the machine is up and ready, or last stored measurement when asleep. Never wakes the
+	 * cloud machine on its own.
+	 */
+	private async cloudStorageView(measureLive = true, freshReport?: CloudStorageReport): Promise<Record<string, unknown>> {
+		if (this.cloud === undefined) return { configured: false };
+		const kv = this.ctx.storage.kv;
+		const saved = kv.get<{ savedAt: number; size?: number }>("cloud-workspace");
+		const failed = kv.get<{ at: number; error: string }>("cloud-workspace-failed");
+		const lastFailure = failed !== undefined && failed.at > (saved?.savedAt ?? 0) ? failed : null;
+		const link = this.link(CLOUD_RUNNER);
+		const home = link?.hello?.home;
+		const awake = link?.alive === true && home !== undefined;
+		const restoring = this.restoringCloud || (awake && this.cloudUnrestored());
+		const restoreIncomplete = kv.get<boolean>("cloud-restore-incomplete") === true;
+		const busy = await this.cloudBusy();
+		const unavailable = this.cloudUnavailable();
+
+		let report = freshReport ?? kv.get<CloudStorageReport>("cloud-storage-last") ?? null;
+		let stale = freshReport === undefined && report !== null;
+		let measureError: string | undefined;
+
+		if (measureLive && freshReport === undefined && awake && !restoring) {
+			const measured = await measureCloudStorage(this.cloudShell(home), home);
+			if (measured.ok) {
+				report = measured.report;
+				stale = false;
+				kv.put("cloud-storage-last", report);
+			} else {
+				measureError = measured.error;
+			}
+		}
+
+		return {
+			configured: true,
+			keepsWorkspace: this.keepsWorkspace,
+			awake,
+			restoring,
+			restoreIncomplete,
+			busy,
+			...(unavailable !== undefined && { unavailable }),
+			lastSave: saved ? { savedAt: saved.savedAt, ...(saved.size !== undefined && { size: saved.size }) } : null,
+			lastFailure,
+			report,
+			stale,
+			...(measureError !== undefined && { measureError }),
+		};
+	}
+
+	/** Explicit user wake from Settings → Sandbox → Storage (never automatic). */
+	private async wakeCloudStorage(): Promise<{ ok: true; storage: Record<string, unknown> } | { ok: false; status: number; error: string; storage: Record<string, unknown> }> {
+		if (this.cloud === undefined) return { ok: false, status: 404, error: "There is no cloud machine here.", storage: { configured: false } };
+		if (!this.link(CLOUD_RUNNER)?.alive) {
+			const started = await this.startCloud(undefined);
+			if (!started.up || !this.link(CLOUD_RUNNER)?.alive) {
+				this.startFailed(started, undefined);
+				const reason = started.up ? "it stopped as soon as it started" : started.reason;
+				return { ok: false, status: 503, error: `The cloud machine could not start: ${reason}`, storage: await this.cloudStorageView(false) };
+			}
+		}
+		if (this.cloudUnrestored()) await this.readyCloud();
+		return { ok: true, storage: await this.cloudStorageView(true) };
+	}
+
+	/**
+	 * Shared clean + forced full save for both `cloud_machine` "clean" and `POST /sandbox/storage/clean`.
+	 * Serialized with `holdingCloud` and `this.savingCloud` so it never overlaps tool calls, deltas, saves, or stops.
+	 */
+	private async cleanCloudStorageNow(except?: ConversationId): Promise<{
+		ok: boolean;
+		status: number;
+		error?: string;
+		freedBytes?: number;
+		removedNodeModules?: number;
+		skippedTrackedNodeModules?: number;
+		skippedNoPackageJson?: number;
+		clearedCaches?: readonly CloudCacheKind[];
+		before?: CloudStorageReport;
+		after?: CloudStorageReport;
+		saved?: boolean;
+		saveSize?: number;
+		saveError?: string;
+	}> {
+		if (this.cloud === undefined) return { ok: false, status: 404, error: "There is no cloud machine here." };
+		const linkNow = this.link(CLOUD_RUNNER);
+		if (!linkNow?.alive || linkNow.hello?.home === undefined) {
+			return { ok: false, status: 409, error: "The cloud machine is asleep. Wake it first before freeing space." };
+		}
+		const earlyGuard = this.cloudRestoreGuard();
+		if (earlyGuard !== undefined) return { ok: false, status: 409, error: `Cannot clean ~/cloud: ${earlyGuard}.` };
+		if (await this.cloudBusy(except)) {
+			return { ok: false, status: 409, error: "Cannot clean ~/cloud while another chat, coding session, or background helper is using the cloud machine." };
+		}
+
+		const ran = await this.holdingCloud(HANDOFF_DRAIN_MS, async () => {
+			this.cleaningCloud = true;
+			void this.cloud?.touch().catch(() => {});
+			const previous = this.savingCloud;
+			let releaseSave!: () => void;
+			const mine = new Promise<void>((resolve) => (releaseSave = resolve));
+			this.savingCloud = mine;
+			try {
+				await previous?.catch(() => undefined);
+				const link = this.link(CLOUD_RUNNER);
+				const home = link?.hello?.home;
+				if (!link?.alive || home === undefined) {
+					return { ok: false, status: 409, error: "The cloud machine stopped before cleaning began." };
+				}
+				const guard = this.cloudRestoreGuard();
+				if (guard !== undefined) return { ok: false, status: 409, error: `Cannot clean ~/cloud: ${guard}.` };
+				if (await this.cloudBusy(except, { ignoreClean: true })) {
+					return { ok: false, status: 409, error: "Cannot clean ~/cloud while another chat, coding session, or background helper is using the cloud machine." };
+				}
+
+				const machine = this.cloudShell(home);
+				const cleaned = await cleanCloudStorage(machine, home, {
+					beforeDelete: async () => {
+						const liveLink = this.link(CLOUD_RUNNER);
+						if (!liveLink?.alive) return "The cloud machine disconnected before cleaning began.";
+						const g = this.cloudRestoreGuard();
+						if (g !== undefined) return `Cannot clean ~/cloud: ${g}.`;
+						if (await this.cloudBusy(except, { ignoreClean: true })) {
+							return "Another chat, coding session, or background helper started using the cloud machine.";
+						}
+						return undefined;
+					},
+				});
+
+				if (!cleaned.ok) {
+					return {
+						ok: false,
+						status: cleaned.busy ? 409 : 500,
+						error: cleaned.error ?? "cleaning ~/cloud failed",
+						...(cleaned.before && { before: cleaned.before }),
+					};
+				}
+
+				if (cleaned.after) this.ctx.storage.kv.put("cloud-storage-last", cleaned.after);
+
+				if (!this.keepsWorkspace) {
+					return {
+						ok: true,
+						status: 200,
+						freedBytes: cleaned.freedBytes,
+						removedNodeModules: cleaned.removedNodeModules,
+						skippedTrackedNodeModules: cleaned.skippedTrackedNodeModules,
+						skippedNoPackageJson: cleaned.skippedNoPackageJson,
+						clearedCaches: cleaned.clearedCaches,
+						before: cleaned.before,
+						after: cleaned.after,
+						saved: false,
+						saveError: "workspace saving is turned off (CLOUD_WORKSPACE=off)",
+					};
+				}
+
+				const saved = await this.saveCloudNow("clean");
+				// Measure disk again after save in case packing affected free space, keeping the latest numbers in KV.
+				if (saved.saved) {
+					const post = await measureCloudStorage(machine, home).catch(() => undefined);
+					if (post?.ok) this.ctx.storage.kv.put("cloud-storage-last", post.report);
+				}
+				return {
+					ok: saved.saved,
+					status: 200,
+					freedBytes: cleaned.freedBytes,
+					removedNodeModules: cleaned.removedNodeModules,
+					skippedTrackedNodeModules: cleaned.skippedTrackedNodeModules,
+					skippedNoPackageJson: cleaned.skippedNoPackageJson,
+					clearedCaches: cleaned.clearedCaches,
+					before: cleaned.before,
+					after: this.ctx.storage.kv.get<CloudStorageReport>("cloud-storage-last") ?? cleaned.after,
+					saved: saved.saved,
+					...(saved.size !== undefined && { saveSize: saved.size }),
+					...(!saved.saved && { saveError: saved.error ?? "unknown error" }),
+				};
+			} finally {
+				if (this.savingCloud === mine) this.savingCloud = undefined;
+				releaseSave();
+				this.cleaningCloud = false;
+				void this.cloud?.touch().catch(() => {});
+			}
+		});
+
+		if (ran === undefined) {
+			return { ok: false, status: 409, error: `Cannot clean ~/cloud: a command was still running on the cloud machine after ${HANDOFF_DRAIN_MS / 1000} s.` };
+		}
+		return ran;
+	}
+
+	private async cloudStorageTool(): Promise<{ text: string; isError?: boolean }> {
+		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
+		const view = (await this.cloudStorageView(true)) as {
+			awake: boolean;
+			restoring: boolean;
+			restoreIncomplete: boolean;
+			lastSave: { savedAt: number; size?: number } | null;
+			lastFailure: { at: number; error: string } | null;
+			report: CloudStorageReport | null;
+			stale: boolean;
+			measureError?: string;
+		};
+		const lines: string[] = [];
+		lines.push(view.awake ? (view.restoring ? "The cloud machine is up, still restoring ~/cloud." : "The cloud machine is up.") : "The cloud machine is asleep (not woken; read-only).");
+		if (view.lastSave) {
+			lines.push(`Last full save: ${when(view.lastSave.savedAt)}${view.lastSave.size !== undefined ? ` (${formatBytes(view.lastSave.size)} packed)` : ""}.`);
+		} else {
+			lines.push("Last full save: none yet.");
+		}
+		if (view.lastFailure) {
+			lines.push(`Last save FAILED (${when(view.lastFailure.at)}): ${view.lastFailure.error}`);
+		}
+		if (view.restoreIncomplete) {
+			lines.push("Warning: ~/cloud failed to restore at the last start, so cleaning and saving are disabled until a clean restore succeeds.");
+		}
+		if (view.measureError) {
+			lines.push(`Could not measure live disk usage: ${view.measureError}`);
+		}
+		const r = view.report;
+		if (r) {
+			lines.push(view.stale ? `Last known usage (measured ${when(r.measuredAt)}):` : "Current usage:");
+			lines.push(`- Disk: ${formatBytes(r.disk.usedBytes)} used, ${formatBytes(r.disk.freeBytes)} free of ${formatBytes(r.disk.totalBytes)}`);
+			lines.push(`- ~/cloud total: ${formatBytes(r.cloudBytes)}`);
+			const keptNotes = [
+				r.skippedTrackedNodeModules > 0 ? `${r.skippedTrackedNodeModules} git-tracked/unreadable kept` : "",
+				(r.skippedNoPackageJson ?? 0) > 0 ? `${r.skippedNoPackageJson} without package.json kept` : "",
+			].filter(Boolean);
+			lines.push(
+				`- Removable node_modules: ${formatBytes(r.nodeModulesBytes)} (${r.nodeModulesCount} folder${r.nodeModulesCount === 1 ? "" : "s"}${keptNotes.length > 0 ? `, ${keptNotes.join(", ")}` : ""})`,
+			);
+			lines.push(`- Package caches: ${formatBytes(r.cachesBytes)} (npm ${formatBytes(r.caches.npmBytes)}, uv ${formatBytes(r.caches.uvBytes)}, Go ${formatBytes(r.caches.goBytes)})`);
+			if (r.sessions.length > 0) {
+				lines.push("- Coding sessions:");
+				for (const s of r.sessions) {
+					lines.push(`  - ${s.name}: ${formatBytes(s.bytes)}${s.nodeModulesBytes > 0 ? ` (${formatBytes(s.nodeModulesBytes)} in node_modules)` : ""}`);
+				}
+			}
+		} else if (!view.awake) {
+			lines.push('No prior disk measurement recorded. Call cloud_machine with action "start" to wake the machine if you need live numbers.');
+		}
+		return { text: lines.join("\n") };
+	}
+
+	private async cloudCleanTool(conversationId: ConversationId): Promise<{ text: string; isError?: boolean }> {
+		const res = await this.cleanCloudStorageNow(conversationId);
+		if (res.error !== undefined) return { text: res.error, isError: true };
+		const parts: string[] = [];
+		const keptNotes = [
+			res.skippedTrackedNodeModules ? `${res.skippedTrackedNodeModules} git-tracked/unreadable` : "",
+			res.skippedNoPackageJson ? `${res.skippedNoPackageJson} without package.json` : "",
+		].filter(Boolean);
+		parts.push(
+			`Freed ${formatBytes(res.freedBytes ?? 0)} on the cloud machine (removed ${res.removedNodeModules ?? 0} node_modules folder${res.removedNodeModules === 1 ? "" : "s"}${keptNotes.length > 0 ? `, kept ${keptNotes.join(" and ")}` : ""}${(res.clearedCaches?.length ?? 0) > 0 ? `; cleared ${res.clearedCaches!.join(", ")} cache${res.clearedCaches!.length === 1 ? "" : "s"}` : ""}).`,
+		);
+		if (res.after) {
+			parts.push(`Now: ~/cloud is ${formatBytes(res.after.cloudBytes)}, disk has ${formatBytes(res.after.disk.freeBytes)} free of ${formatBytes(res.after.disk.totalBytes)}.`);
+		}
+		if (res.saved) {
+			parts.push(`Saved ~/cloud${res.saveSize !== undefined ? ` (${formatBytes(res.saveSize)} packed)` : ""}. Run \`npm ci\` (or reinstall packages) again before building or running projects.`);
+			return { text: parts.join(" ") };
+		}
+		if (!this.keepsWorkspace) {
+			parts.push("Workspace saving is turned off here (CLOUD_WORKSPACE=off). Run `npm ci` (or reinstall packages) again before building or running projects.");
+			return { text: parts.join(" ") };
+		}
+		parts.push(`However, saving ~/cloud FAILED: ${res.saveError ?? "unknown error"}. The previous saved copy is still in place, so the next start will restore the old files unless a save succeeds. Run \`npm ci\` again if you continue working on this machine.`);
+		return { text: parts.join(" "), isError: true };
 	}
 
 
@@ -11676,6 +11989,33 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async sandboxRoute(request: Request, url: URL): Promise<Response> {
 		if (this.cloud === undefined) return Response.json({ configured: false });
+		if (url.pathname === "/sandbox/storage") {
+			if (request.method !== "GET") return Response.json({ error: "not found" }, { status: 404 });
+			return Response.json(await this.cloudStorageView(true));
+		}
+		if (url.pathname === "/sandbox/storage/wake") {
+			if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
+			const woken = await this.wakeCloudStorage();
+			return Response.json(woken.ok ? woken.storage : { error: woken.error, storage: woken.storage }, { status: woken.ok ? 200 : woken.status });
+		}
+		if (url.pathname === "/sandbox/storage/clean") {
+			if (request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
+			const res = await this.cleanCloudStorageNow();
+			if (res.error !== undefined) return Response.json({ error: res.error }, { status: res.status });
+			return Response.json({
+				storage: await this.cloudStorageView(false, res.after),
+				cleaned: {
+					freedBytes: res.freedBytes ?? 0,
+					removedNodeModules: res.removedNodeModules ?? 0,
+					skippedTrackedNodeModules: res.skippedTrackedNodeModules ?? 0,
+					skippedNoPackageJson: res.skippedNoPackageJson ?? 0,
+					clearedCaches: res.clearedCaches ?? [],
+					saved: res.saved === true,
+					...(res.saveSize !== undefined && { saveSize: res.saveSize }),
+					...(res.saveError !== undefined && { saveError: res.saveError }),
+				},
+			});
+		}
 		const id = url.pathname.startsWith("/sandbox/providers/") ? decodeURIComponent(url.pathname.slice("/sandbox/providers/".length)) : undefined;
 		if (id === undefined && url.pathname !== "/sandbox") return Response.json({ error: "not found" }, { status: 404 });
 		const body = async () => {

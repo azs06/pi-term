@@ -263,6 +263,59 @@ export const sandboxQuery = (open: boolean) =>
 		refetchInterval: (query) => (query.state.data?.configured && query.state.data.providers.some((each) => each.state === "building" || (each.update !== undefined && each.update.failed === undefined)) ? 10_000 : false),
 	});
 
+export type CloudSessionUsage = { name: string; bytes: number; nodeModulesBytes: number };
+
+export type CloudStorageReport = {
+	measuredAt: number;
+	disk: { totalBytes: number; usedBytes: number; freeBytes: number };
+	cloudBytes: number;
+	nodeModulesBytes: number;
+	nodeModulesCount: number;
+	skippedTrackedNodeModules: number;
+	skippedNoPackageJson?: number;
+	cachesBytes: number;
+	caches: { npmBytes: number; uvBytes: number; goBytes: number };
+	sessions: CloudSessionUsage[];
+};
+
+export type CloudStorageAnswer =
+	| { configured: false }
+	| {
+			configured: true;
+			keepsWorkspace: boolean;
+			awake: boolean;
+			restoring: boolean;
+			restoreIncomplete: boolean;
+			busy: boolean;
+			unavailable?: { at: number; reason: string };
+			lastSave: { savedAt: number; size?: number } | null;
+			lastFailure: { at: number; error: string } | null;
+			report: CloudStorageReport | null;
+			stale: boolean;
+			measureError?: string;
+	  };
+
+export type CloudCleanAnswer = {
+	storage: CloudStorageAnswer;
+	cleaned: {
+		freedBytes: number;
+		removedNodeModules: number;
+		skippedTrackedNodeModules: number;
+		skippedNoPackageJson?: number;
+		clearedCaches: ("npm" | "uv" | "go")[];
+		saved: boolean;
+		saveSize?: number;
+		saveError?: string;
+	};
+};
+
+export const cloudStorageQuery = (open: boolean) =>
+	queryOptions({
+		queryKey: qk.cloudStorage,
+		queryFn: () => api<CloudStorageAnswer>("/sandbox/storage"),
+		enabled: open,
+	});
+
 export type AdvisorModelRef = { provider: string; modelId: string };
 export type AdvisorModelOption = {
 	value: string;

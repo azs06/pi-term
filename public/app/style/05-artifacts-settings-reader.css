@@ -602,6 +602,94 @@ label.setting {
 	color: var(--color-text);
 	margin: 0;
 }
+.cloud-storage-row {
+	flex-wrap: wrap;
+	align-items: flex-start;
+}
+.cloud-storage-row > .setting-text {
+	flex-basis: calc(100% - var(--size-36) - var(--space-3));
+}
+.cloud-storage-row > .setting-text small {
+	overflow-wrap: anywhere;
+}
+.cloud-storage-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-left: calc(var(--size-36) + var(--space-3));
+}
+@media (min-width: 720px) {
+	.cloud-storage-row {
+		flex-wrap: nowrap;
+		align-items: center;
+	}
+	.cloud-storage-row > .setting-text {
+		flex-basis: 0;
+	}
+	.cloud-storage-actions {
+		margin-left: 0;
+		flex-shrink: 0;
+	}
+}
+.cloud-storage-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	border-top: 1px solid var(--color-border-subtle);
+}
+.cloud-storage-item {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: var(--space-1) var(--space-3);
+	padding: var(--space-2) var(--space-4);
+	border-top: 1px solid var(--color-border-subtle);
+	font: var(--type-small);
+}
+.cloud-storage-item:first-child {
+	border-top: 0;
+}
+.cloud-storage-label {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	color: var(--color-text);
+}
+.cloud-storage-sub {
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+}
+.cloud-storage-val {
+	color: var(--color-text-muted);
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
+}
+.cloud-storage-sessions {
+	padding: var(--space-2) var(--space-4) var(--space-3);
+	border-top: 1px solid var(--color-border-subtle);
+	font: var(--type-small);
+}
+.cloud-storage-session-list {
+	list-style: none;
+	margin: var(--space-1-5) 0 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+}
+.cloud-storage-session {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: var(--space-0-5) var(--space-3);
+}
+.cloud-storage-session-name {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	color: var(--color-text-muted);
+}
 .connector-error {
 	font: var(--type-body);
 	color: var(--color-danger);

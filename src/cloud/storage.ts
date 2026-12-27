@@ -1,0 +1,453 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { RemoteExecutionEnv } from "../runner/remote-env.ts";
+import { MIRROR, PROJECTS_FOLDER, quote } from "./workspace.ts";
+
+/**
+ * Measure and clean re-downloadable space on the cloud machine (`~/cloud`).
+ *
+ * Shared by Settings → Sandbox → Storage and the agent's `cloud_machine` tool (`storage` and `clean`).
+ * Clean only ever removes fixed, re-downloadable targets:
+ *   - untracked `node_modules` directories that have a `package.json` beside them, under `~/cloud/sessions`
+ *     and clones inside `~/cloud`
+ *   - npm (`~/cloud/.cache/npm`), uv (`~/cloud/.cache/uv`), and Go (`~/cloud/.go/pkg/mod/cache`,
+ *     `~/cloud/.cache/go-build`) download/build caches
+ * Never accepts a path from the caller, never follows symlinks out of `~/cloud`, fails closed if git cannot
+ * inspect a repository, keeps git-tracked `node_modules` and `node_modules` without a sibling `package.json`,
+ * and never touches session folders, source files, `.git`, `.tmp-repos`, `projects`, `recovered-notes`,
+ * `recovered`, or `.local` / `~/.local`.
+ */
+
+const context = BACKGROUND_CONTEXT;
+
+const MEASURE_TIMEOUT_S = 120;
+const CLEAN_TIMEOUT_S = 180;
+
+export type CloudStorageMachine = Pick<RemoteExecutionEnv, "exec">;
+
+export type CloudCacheKind = "npm" | "uv" | "go";
+
+export type CloudSessionUsage = {
+	/** Relative path under ~/cloud/sessions (e.g. "owner/repo/branch-12"). */
+	readonly name: string;
+	readonly bytes: number;
+	readonly nodeModulesBytes: number;
+};
+
+export type CloudStorageReport = {
+	readonly measuredAt: number;
+	readonly disk: {
+		readonly totalBytes: number;
+		readonly usedBytes: number;
+		readonly freeBytes: number;
+	};
+	readonly cloudBytes: number;
+	readonly nodeModulesBytes: number;
+	readonly nodeModulesCount: number;
+	readonly skippedTrackedNodeModules: number;
+	readonly skippedNoPackageJson: number;
+	readonly cachesBytes: number;
+	readonly caches: {
+		readonly npmBytes: number;
+		readonly uvBytes: number;
+		readonly goBytes: number;
+	};
+	/** Coding sessions under ~/cloud/sessions, sorted largest first. */
+	readonly sessions: readonly CloudSessionUsage[];
+};
+
+export type CloudCleanOutcome = {
+	readonly ok: boolean;
+	readonly busy?: boolean;
+	readonly error?: string;
+	readonly before?: CloudStorageReport;
+	readonly after?: CloudStorageReport;
+	readonly freedBytes?: number;
+	readonly removedNodeModules?: number;
+	readonly skippedTrackedNodeModules?: number;
+	readonly skippedNoPackageJson?: number;
+	readonly clearedCaches?: readonly CloudCacheKind[];
+};
+
+/**
+ * Pure POSIX `/bin/sh` helpers shared by measure and clean scripts.
+ * `home` is the only parameter (the runner's configured home); targets are fixed inside `$HOME/cloud`.
+ */
+function commonPrelude(home: string): string {
+	return [
+		`home_dir=${quote(home)}`,
+		`cloud_real="$(cd -P -- "$home_dir/cloud" 2>/dev/null && pwd -P)" || exit 2`,
+		`cd "$cloud_real" || exit 2`,
+		`safe_rel_dir() {`,
+		`  rel="$1"; cur="$cloud_real"; oldifs="$IFS"; IFS='/'`,
+		`  for seg in $rel; do`,
+		`    [ -n "$seg" ] || continue`,
+		`    cur="$cur/$seg"`,
+		`    [ ! -L "$cur" ] && [ -d "$cur" ] || { IFS="$oldifs"; return 1; }`,
+		`  done`,
+		`  IFS="$oldifs"`,
+		`  resolved="$(cd -P -- "$cur" 2>/dev/null && pwd -P)" || return 1`,
+		`  case "$resolved" in "$cloud_real"/*) return 0 ;; *) return 1 ;; esac`,
+		`}`,
+		`safe_found_dir() {`,
+		`  d="$1"`,
+		`  [ ! -L "$d" ] && [ -d "$d" ] || return 1`,
+		`  resolved="$(cd -P -- "$d" 2>/dev/null && pwd -P)" || return 1`,
+		`  case "$resolved" in "$cloud_real"/*) return 0 ;; *) return 1 ;; esac`,
+		`}`,
+		`dir_kib() { du -skP -- "$1" 2>/dev/null | awk 'NR==1 {print $1+0}'; }`,
+	].join("\n");
+}
+
+/**
+ * Shared POSIX `/bin/sh` classifier for candidate `node_modules` directories, used by both measure and clean so
+ * reported figures always match what clean actually removes.
+ *
+ * Expects `$cloud_real` in scope. Prints:
+ *   - `no_pkg`  when the parent directory has no sibling `package.json` (not re-downloadable via `npm ci`)
+ *   - `tracked` when any ancestor up to `$cloud_real` has `.git` and either `git ls-files` finds tracked files
+ *               under `node_modules` OR `git ls-files` fails (fail closed on corrupt/unreadable repos)
+ *   - `ok`      when safe to remove
+ */
+const NM_CLASSIFY_SH = [
+	`has_git_ancestor() {`,
+	`  cur="$(cd -P -- "$1" 2>/dev/null && pwd -P)" || return 0`,
+	`  while :; do`,
+	`    [ -e "$cur/.git" ] && return 0`,
+	`    [ "$cur" = "$cloud_real" ] && return 1`,
+	`    next="$(dirname -- "$cur")"`,
+	`    [ "$next" = "$cur" ] && return 1`,
+	`    case "$next" in "$cloud_real"|"$cloud_real"/*) cur="$next" ;; *) return 1 ;; esac`,
+	`  done`,
+	`}`,
+	`classify_nm() {`,
+	`  parent="$(dirname -- "$1")"`,
+	`  [ -f "$parent/package.json" ] || { printf 'no_pkg\\n'; return 0; }`,
+	`  if has_git_ancestor "$parent"; then`,
+	`    tracked="$(git -C "$parent" ls-files -- node_modules 2>/dev/null)" || { printf 'tracked\\n'; return 0; }`,
+	`    [ -n "$tracked" ] && { printf 'tracked\\n'; return 0; }`,
+	`  fi`,
+	`  printf 'ok\\n'`,
+	`}`,
+].join("\n");
+
+/**
+ * Prune expression for `find .` inside `$cloud_real`:
+ * Never descend into caches, Go workspace, `.local`, `.tmp-repos`, `projects`, `recovered-notes`, `recovered`,
+ * a top-level `./node_modules`, `.git`, or pi-term metadata files.
+ */
+const FIND_PRUNE = `\\( -path './.cache' -o -path './.go' -o -path './.local' -o -path './${MIRROR}' -o -path './${PROJECTS_FOLDER}' -o -path './recovered-notes' -o -path './recovered' -o -path './node_modules' -o -name '.git' -o -name '.pi-term-*' \\) -prune`;
+
+/** Build the POSIX `/bin/sh` script that measures disk, ~/cloud, node_modules, caches, and sessions. */
+export function buildMeasureScript(home: string): string {
+	const checkNm = [
+		`cloud_real="$1"; shift`,
+		NM_CLASSIFY_SH,
+		`for d in "$@"; do`,
+		`  [ ! -L "$d" ] && [ -d "$d" ] || continue`,
+		`  resolved="$(cd -P -- "$d" 2>/dev/null && pwd -P)" || continue`,
+		`  case "$resolved" in "$cloud_real"/*) ;; *) continue ;; esac`,
+		`  verdict="$(classify_nm "$d")"`,
+		`  if [ "$verdict" = "tracked" ]; then`,
+		`    printf 'PI_NM_SKIP\\n'`,
+		`    continue`,
+		`  fi`,
+		`  if [ "$verdict" = "no_pkg" ]; then`,
+		`    printf 'PI_NM_NOPKG\\n'`,
+		`    continue`,
+		`  fi`,
+		`  [ "$verdict" = "ok" ] || continue`,
+		`  kib="$(du -skP -- "$d" 2>/dev/null | awk 'NR==1 {print $1+0}')"`,
+		`  printf 'PI_NM\\t%s\\t%s\\n' "\${kib:-0}" "$d"`,
+		`done`,
+	].join("\n");
+
+	const emitSession = [
+		`emit_session() {`,
+		`  sdir="$1"`,
+		`  safe_found_dir "$sdir" || return 0`,
+		`  total_kib="$(dir_kib "$sdir")"`,
+		`  s_out="$(find "$sdir" \\( -name '.git' -o -name '.pi-term-*' \\) -prune -o -type d -name node_modules -prune -exec sh -c ${quote(checkNm)} _ "$cloud_real" {} +)" || return $?`,
+		`  nm_kib="$(printf '%s\\n' "$s_out" | awk -F'\\t' '$1=="PI_NM" {s+=$2} END {print s+0}')"`,
+		`  rel="\${sdir#./sessions/}"`,
+		`  printf 'PI_SESSION\\t%s\\t%s\\t%s\\n' "\${total_kib:-0}" "\${nm_kib:-0}" "$rel"`,
+		`}`,
+	].join("\n");
+
+	return [
+		commonPrelude(home),
+		`df -Pk "$cloud_real" 2>/dev/null | awk 'NR==2 {printf "PI_DISK\\t%s\\t%s\\t%s\\n", $2+0, $3+0, $4+0}'`,
+		`cloud_kib="$(dir_kib "$cloud_real")"`,
+		`printf 'PI_CLOUD\\t%s\\n' "\${cloud_kib:-0}"`,
+		`npm_kib=0; safe_rel_dir ".cache/npm" && npm_kib="$(dir_kib "$cloud_real/.cache/npm")"`,
+		`uv_kib=0; safe_rel_dir ".cache/uv" && uv_kib="$(dir_kib "$cloud_real/.cache/uv")"`,
+		`go_mod_kib=0; safe_rel_dir ".go/pkg/mod/cache" && go_mod_kib="$(dir_kib "$cloud_real/.go/pkg/mod/cache")"`,
+		`go_build_kib=0; safe_rel_dir ".cache/go-build" && go_build_kib="$(dir_kib "$cloud_real/.cache/go-build")"`,
+		`printf 'PI_CACHE\\tnpm\\t%s\\n' "\${npm_kib:-0}"`,
+		`printf 'PI_CACHE\\tuv\\t%s\\n' "\${uv_kib:-0}"`,
+		`printf 'PI_CACHE\\tgo\\t%s\\n' "$(( \${go_mod_kib:-0} + \${go_build_kib:-0} ))"`,
+		`find . ${FIND_PRUNE} -o -type d -name node_modules -prune -exec sh -c ${quote(checkNm)} _ "$cloud_real" {} + || exit $?`,
+		emitSession,
+		`if safe_rel_dir "sessions"; then`,
+		`  for d1 in ./sessions/* ./sessions/.[!.]* ./sessions/..?*; do`,
+		`    [ -e "$d1" ] && [ ! -L "$d1" ] && [ -d "$d1" ] || continue`,
+		`    if [ -e "$d1/.git" ]; then emit_session "$d1" || exit $?; continue; fi`,
+		`    has2=0`,
+		`    for d2 in "$d1"/* "$d1"/.[!.]* "$d1"/..?*; do`,
+		`      [ -e "$d2" ] && [ ! -L "$d2" ] && [ -d "$d2" ] || continue`,
+		`      case "$(basename -- "$d2")" in node_modules) continue ;; esac`,
+		`      has2=1`,
+		`      if [ -e "$d2/.git" ]; then emit_session "$d2" || exit $?; continue; fi`,
+		`      has3=0`,
+		`      for d3 in "$d2"/* "$d2"/.[!.]* "$d2"/..?*; do`,
+		`        [ -e "$d3" ] && [ ! -L "$d3" ] && [ -d "$d3" ] || continue`,
+		`        case "$(basename -- "$d3")" in node_modules) continue ;; esac`,
+		`        has3=1`,
+		`        emit_session "$d3" || exit $?`,
+		`      done`,
+		`      if [ "$has3" -eq 0 ]; then emit_session "$d2" || exit $?; fi`,
+		`    done`,
+		`    if [ "$has2" -eq 0 ]; then emit_session "$d1" || exit $?; fi`,
+		`  done`,
+		`fi`,
+	].join("\n");
+}
+
+/** Build the POSIX `/bin/sh` script that checks for active ~/cloud background processes (Linux `/proc`) and deletes only fixed re-downloadable targets. */
+export function buildCleanScript(home: string): string {
+	const removeNm = [
+		`cloud_real="$1"; shift`,
+		NM_CLASSIFY_SH,
+		`for d in "$@"; do`,
+		`  [ ! -L "$d" ] && [ -d "$d" ] || continue`,
+		`  resolved="$(cd -P -- "$d" 2>/dev/null && pwd -P)" || continue`,
+		`  case "$resolved" in "$cloud_real"/*) ;; *) continue ;; esac`,
+		`  verdict="$(classify_nm "$d")"`,
+		`  if [ "$verdict" = "tracked" ]; then`,
+		`    printf 'PI_CLEAN_NM_SKIP\\n'`,
+		`    continue`,
+		`  fi`,
+		`  if [ "$verdict" = "no_pkg" ]; then`,
+		`    printf 'PI_CLEAN_NM_NOPKG\\n'`,
+		`    continue`,
+		`  fi`,
+		`  [ "$verdict" = "ok" ] || continue`,
+		`  if ! rm -rf -- "$d" 2>/dev/null; then`,
+		`    chmod -R u+w -- "$d" 2>/dev/null || true`,
+		`    rm -rf -- "$d" 2>/dev/null || continue`,
+		`  fi`,
+		`  printf 'PI_CLEAN_NM_REMOVED\\n'`,
+		`done`,
+	].join("\n");
+
+	return [
+		commonPrelude(home),
+		// On Linux (including the cloud container), refuse if an unrelated background process is currently working inside ~/cloud.
+		`if [ -d /proc ] && [ -r /proc/self/stat ]; then`,
+		`  anc=" $$ "`,
+		`  p="$$"; i=0`,
+		`  while [ "$i" -lt 16 ]; do`,
+		`    pp="$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | awk '{print $2}')" || break`,
+		`    [ -n "$pp" ] && [ "$pp" -gt 1 ] 2>/dev/null || break`,
+		`    anc="$anc$pp "; p="$pp"; i=$((i + 1))`,
+		`  done`,
+		`  for pdir in /proc/[0-9]*; do`,
+		`    pid="\${pdir#/proc/}"`,
+		`    case "$anc" in *" $pid "*) continue ;; esac`,
+		`    pp="$(sed 's/.*) //' "$pdir/stat" 2>/dev/null | awk '{print $2}')" || continue`,
+		`    [ "$pp" = "$$" ] && continue`,
+		`    cwd="$(readlink "$pdir/cwd" 2>/dev/null)" || continue`,
+		`    case "$cwd" in`,
+		`      "$cloud_real"|"$cloud_real"/*)`,
+		`        comm="$(cat "$pdir/comm" 2>/dev/null || echo process)"`,
+		`        printf 'PI_CLEAN_BUSY\\t%s\\t%s\\n' "$pid" "$comm"`,
+		`        exit 3`,
+		`        ;;`,
+		`    esac`,
+		`  done`,
+		`fi`,
+		`find . ${FIND_PRUNE} -o -type d -name node_modules -prune -exec sh -c ${quote(removeNm)} _ "$cloud_real" {} + || exit $?`,
+		`clean_cache() {`,
+		`  kind="$1"; rel="$2"`,
+		`  safe_rel_dir "$rel" || return 0`,
+		`  target="$cloud_real/$rel"`,
+		`  if ! rm -rf -- "$target" 2>/dev/null; then`,
+		`    chmod -R u+w -- "$target" 2>/dev/null || true`,
+		`    rm -rf -- "$target" 2>/dev/null || return 0`,
+		`  fi`,
+		`  printf 'PI_CLEAN_CACHE\\t%s\\n' "$kind"`,
+		`}`,
+		`clean_cache npm ".cache/npm"`,
+		`clean_cache uv ".cache/uv"`,
+		`clean_cache go ".go/pkg/mod/cache"`,
+		`clean_cache go ".cache/go-build"`,
+	].join("\n");
+}
+
+const kib = (raw: string | undefined): number => {
+	const value = Number(raw);
+	return Number.isFinite(value) && value >= 0 ? Math.round(value) * 1024 : 0;
+};
+
+/** Parse the stdout of `buildMeasureScript` into a `CloudStorageReport`. */
+export function parseMeasureOutput(output: string, measuredAt = Date.now()): CloudStorageReport | undefined {
+	let disk: CloudStorageReport["disk"] | undefined;
+	let cloudBytes = 0;
+	let npmBytes = 0;
+	let uvBytes = 0;
+	let goBytes = 0;
+	let nodeModulesBytes = 0;
+	let nodeModulesCount = 0;
+	let skippedTrackedNodeModules = 0;
+	let skippedNoPackageJson = 0;
+	const sessions: CloudSessionUsage[] = [];
+
+	for (const line of output.split(/\r?\n/)) {
+		if (!line.startsWith("PI_")) continue;
+		const parts = line.split("\t");
+		switch (parts[0]) {
+			case "PI_DISK":
+				disk = { totalBytes: kib(parts[1]), usedBytes: kib(parts[2]), freeBytes: kib(parts[3]) };
+				break;
+			case "PI_CLOUD":
+				cloudBytes = kib(parts[1]);
+				break;
+			case "PI_CACHE":
+				if (parts[1] === "npm") npmBytes = kib(parts[2]);
+				else if (parts[1] === "uv") uvBytes = kib(parts[2]);
+				else if (parts[1] === "go") goBytes = kib(parts[2]);
+				break;
+			case "PI_NM":
+				nodeModulesCount++;
+				nodeModulesBytes += kib(parts[1]);
+				break;
+			case "PI_NM_SKIP":
+				skippedTrackedNodeModules++;
+				break;
+			case "PI_NM_NOPKG":
+				skippedNoPackageJson++;
+				break;
+			case "PI_SESSION": {
+				const name = parts.slice(3).join("\t").trim();
+				if (name) sessions.push({ name, bytes: kib(parts[1]), nodeModulesBytes: kib(parts[2]) });
+				break;
+			}
+		}
+	}
+	if (disk === undefined) return undefined;
+	sessions.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
+	return {
+		measuredAt,
+		disk,
+		cloudBytes,
+		nodeModulesBytes,
+		nodeModulesCount,
+		skippedTrackedNodeModules,
+		skippedNoPackageJson,
+		cachesBytes: npmBytes + uvBytes + goBytes,
+		caches: { npmBytes, uvBytes, goBytes },
+		sessions,
+	};
+}
+
+/** Extract a compact non-protocol stderr/stdout tail for error reporting. */
+function errorTail(output: string): string {
+	const lines = output
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0 && !line.startsWith("PI_"));
+	return lines.slice(-3).join(" | ").replace(/\s+/g, " ").trim().slice(0, 220);
+}
+
+/** Measure disk, ~/cloud, removable node_modules, package caches, and coding sessions on `machine`. */
+export async function measureCloudStorage(machine: CloudStorageMachine, home: string, now = Date.now()): Promise<{ ok: true; report: CloudStorageReport } | { ok: false; error: string }> {
+	let out = "";
+	const result = await machine.exec(buildMeasureScript(home), { timeout: MEASURE_TIMEOUT_S, onOutput: (text) => (out += text) }, context);
+	if (!result.ok) return { ok: false, error: result.error.message };
+	if (result.value.exitCode !== 0) {
+		const tail = errorTail(out);
+		return { ok: false, error: `measuring ~/cloud exited with ${result.value.exitCode}${tail ? `: ${tail}` : ""}` };
+	}
+	const report = parseMeasureOutput(out, now);
+	if (report === undefined) return { ok: false, error: "could not read disk usage from ~/cloud" };
+	return { ok: true, report };
+}
+
+/**
+ * Measure before, optionally run a final busy/guard check right before deleting (`beforeDelete`), remove only the
+ * fixed re-downloadable targets, and measure after. Never takes a path from the caller.
+ */
+export async function cleanCloudStorage(
+	machine: CloudStorageMachine,
+	home: string,
+	options: { beforeDelete?: () => Promise<string | undefined>; now?: () => number } = {},
+): Promise<CloudCleanOutcome> {
+	const now = options.now ?? (() => Date.now());
+	const before = await measureCloudStorage(machine, home, now());
+	if (!before.ok) return { ok: false, error: before.error };
+
+	const refused = await options.beforeDelete?.();
+	if (refused !== undefined) return { ok: false, busy: true, error: refused, before: before.report };
+
+	let out = "";
+	const cleaned = await machine.exec(buildCleanScript(home), { timeout: CLEAN_TIMEOUT_S, onOutput: (text) => (out += text) }, context);
+	if (!cleaned.ok) return { ok: false, error: cleaned.error.message, before: before.report };
+
+	let removedNodeModules = 0;
+	let skippedTrackedNodeModules = 0;
+	let skippedNoPackageJson = 0;
+	const cleared = new Set<CloudCacheKind>();
+	let busyProc: { pid: string; comm: string } | undefined;
+
+	for (const line of out.split(/\r?\n/)) {
+		if (!line.startsWith("PI_CLEAN_")) continue;
+		const parts = line.split("\t");
+		if (parts[0] === "PI_CLEAN_BUSY") busyProc = { pid: parts[1] ?? "?", comm: parts[2] ?? "process" };
+		else if (parts[0] === "PI_CLEAN_NM_REMOVED") removedNodeModules++;
+		else if (parts[0] === "PI_CLEAN_NM_SKIP") skippedTrackedNodeModules++;
+		else if (parts[0] === "PI_CLEAN_NM_NOPKG") skippedNoPackageJson++;
+		else if (parts[0] === "PI_CLEAN_CACHE" && (parts[1] === "npm" || parts[1] === "uv" || parts[1] === "go")) cleared.add(parts[1]);
+	}
+
+	if (cleaned.value.exitCode === 3 || busyProc !== undefined) {
+		const who = busyProc ? `${busyProc.comm} (pid ${busyProc.pid})` : "another process";
+		return { ok: false, busy: true, error: `a background process is still running in ~/cloud: ${who}`, before: before.report };
+	}
+	if (cleaned.value.exitCode !== 0) {
+		const tail = errorTail(out);
+		return { ok: false, error: `cleaning ~/cloud exited with ${cleaned.value.exitCode}${tail ? `: ${tail}` : ""}`, before: before.report };
+	}
+
+	const after = await measureCloudStorage(machine, home, now());
+	if (!after.ok) {
+		return {
+			ok: false,
+			error: `cleaned ~/cloud, but measuring afterwards failed: ${after.error}`,
+			before: before.report,
+			removedNodeModules,
+			skippedTrackedNodeModules,
+			skippedNoPackageJson,
+			clearedCaches: [...cleared],
+		};
+	}
+
+	const freedBytes = Math.max(0, before.report.cloudBytes - after.report.cloudBytes);
+	return {
+		ok: true,
+		before: before.report,
+		after: after.report,
+		freedBytes,
+		removedNodeModules,
+		skippedTrackedNodeModules,
+		skippedNoPackageJson,
+		clearedCaches: [...cleared],
+	};
+}
+
+/** Human-readable byte size (e.g. "0 B", "512 KB", "42 MB", "2.7 GB"). */
+export function formatBytes(bytes: number): string {
+	if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+	if (bytes < 1024) return `${Math.round(bytes)} B`;
+	if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`;
+	if (bytes < 1024 ** 3) return `${Math.round(bytes / 1024 ** 2)} MB`;
+	return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+}

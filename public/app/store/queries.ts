@@ -83,6 +83,8 @@ export const qk = {
 	githubCi: ["github-ci"] as const,
 	/** GET /cloud-usage: the cloud machine's awake time and estimated cost this month (Settings' Sandbox). */
 	cloudUsage: ["cloud-usage"] as const,
+	/** GET /sandbox/storage: ~/cloud saved copy, save failures, disk usage and cleanable space (Settings' Sandbox). */
+	cloudStorage: ["cloud-storage"] as const,
 	/** GET /sandbox: where the cloud machine runs, and the providers it can (Settings' Sandbox). */
 	sandbox: ["sandbox"] as const,
 	/** GET /deploys: pi-term's live build and its last few Workers Builds (Settings' Deployment). */
