@@ -26,7 +26,9 @@ describe("explainFailure", () => {
 		["429 You exceeded your current quota, please check your plan and billing details. Please retry in 36s", "The model's usage limit is reached"],
 		['429 {"code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing details"}', "The provider account is out of credit"],
 		["Too many tokens, please wait before trying again", "The model's usage limit is reached"],
-		["Provider is not configured: deepseek (also tried: openai/x: no connected runner relays it (the Mac may be asleep))", "The provider refused the connection"],
+		["Provider is not configured: deepseek (also tried: openai/x: no connected runner relays it (the Mac may be asleep))", "The computer this model runs through is offline"],
+		["No model could answer: anthropic/x: 529 Overloaded; deepseek/y: 401 unauthorized", "The model is overloaded"],
+		["529 Overloaded (also tried: openai/x: something new)", "The model is overloaded"],
 	])("says what %s means, keeping its words", (detail, title) => {
 		expect(explainFailure("model_error", detail)).toMatchObject({ title, text: detail });
 	});
@@ -51,7 +53,7 @@ describe("the failure a chat ended on", () => {
 	});
 
 	it("offers no Retry for a run the user's words didn't start", () => {
-		for (const text of ['(The user approved "Push" in the app, after you had stopped waiting: x)', "(Passed on by Main from the user's chat.) Fix it"]) {
+		for (const text of ['(The user approved "Push" in the app, after you had stopped waiting: x)', "(Passed on by Main from the user's chat.) Fix it", '[Background helper "x" finished] ok', '[Event "push" from GitHub (1), received now. Not from the user]']) {
 			const [item] = errors(state([user(1, text), errored(2, "x")], { runFailure: failure }));
 			expect([item.latest, item.retry]).toEqual([true, undefined]);
 		}

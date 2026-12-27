@@ -237,7 +237,7 @@ type UntrustedRun = { readonly inputs?: readonly string[]; readonly hosts: reado
  * or a coding session's task from the app, by its requestId: the app's are
  * random ids. A task Main passed on (`session-task:coding_session:<id>`) isn't: it may be held as untrusted. What PiTerm submits itself (an agent's message, a check, an event, a late approval) is `<what>:<id>`.
  */
-const isUsersRequest = (requestId: string | undefined) => requestId === undefined || !requestId.includes(":") || /^(telegram|session-task|ask|mention):[^:]+$/.test(requestId);
+const isUsersRequest = (requestId: string | undefined) => requestId === undefined || !requestId.includes(":") || /^((telegram|session-task|ask):[^:]+|mention:[^:]+:[^:]+)$/.test(requestId);
 /** Whether a mark is the run whose inputs these are: one of them is (a run with none marks only a run with none). */
 const sameRun = (mark: UntrustedRun, inputs: readonly string[]) => (mark.inputs === undefined || mark.inputs.length === 0 ? inputs.length === 0 : inputs.some((input) => mark.inputs!.includes(input)));
 /**
@@ -3994,7 +3994,10 @@ export class AgentDO extends DurableObject<Env> {
 			if (untrusted) kv.put(key, { ...mark, inputs: [...new Set([...(mark.inputs ?? []), String(submission.id)])] } satisfies UntrustedRun);
 			for (const from of telegram) kv.delete(from);
 			// What the user's message asked for beside its words goes with it: the sandbox's size, and the chat it tagged this agent from.
+			// A message left queued, which runs with it, may have a tag of its own: the newer one, so it stands.
+			const joined = ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).filter((input) => input !== submission.id);
 			for (const prefix of [SANDBOX_TAG_PREFIX, MENTION_INPUT_PREFIX]) {
+				if (prefix === SANDBOX_TAG_PREFIX && joined.some((input) => kv.get(prefix + String(input)) !== undefined)) continue;
 				const last = failure.inputs.map((input) => kv.get<SandboxTag | MentionInput>(prefix + String(input))).findLast((record) => record !== undefined);
 				if (last !== undefined) kv.put(prefix + String(submission.id), last);
 			}
@@ -4024,6 +4027,12 @@ export class AgentDO extends DurableObject<Env> {
 			if ((await (await this.harness.submission(input as unknown as SubmissionId, context))?.status(context))?.requestId === mark.retry) return;
 		}
 		this.ctx.storage.kv.delete(key);
+	}
+
+	/** Whether the run these inputs started is the chat's latest, and failed. */
+	private async failedRun(id: ConversationId, inputs: readonly unknown[]): Promise<boolean> {
+		const failed = (await this.harness.snapshot(LiveDoc, id, context))?.runFailure?.inputs ?? [];
+		return failed.some((input) => inputs.some((other) => String(other) === String(input)));
 	}
 
 	/** A run ended: the scout's words it answered (`scoutToldInputKey`) bind nothing after it. */
@@ -4654,6 +4663,8 @@ export class AgentDO extends DurableObject<Env> {
 			const said = !main && run.after !== undefined && run.upTo !== undefined ? mentionRefs(this.conversations.texts(id, "user", run.after, run.upTo)) : [];
 			const kv = this.ctx.storage.kv;
 			let shown = false;
+			// Failed after some words: they are written apart, so its retry's answer (`retryRun`) is written too.
+			const partial = await this.failedRun(conversationId, run.inputs ?? []);
 			const origins = new Set<ConversationId>();
 			for (const ref of new Set([...this.mentionInputs(run.inputs), ...said])) {
 				const record = kv.get<MentionRecord>(`${MENTION_PREFIX}${ref}`);
@@ -4666,7 +4677,7 @@ export class AgentDO extends DurableObject<Env> {
 				const data: MentionAnswerData = { ref, agentId: agent.id, name: agent.name, text, at: Date.now() };
 				// Main reads it through its memory (src/memory/log.ts); another chat's model through the entry's own line.
 				const model = root ? {} : { model: [{ role: "user" as const, content: mentionAnswerLine(data), timestamp: data.at }] };
-				const submission = await into.submit({ type: "write", entry: { kind: MENTION_ANSWER_KIND, data, ...model }, requestId: `mention-answer:${ref}` }, context);
+				const submission = await into.submit({ type: "write", entry: { kind: MENTION_ANSWER_KIND, data, ...model }, requestId: `mention-answer:${ref}${partial ? ":partial" : ""}` }, context);
 				origins.add(into.id);
 				if (this.clients.viewing(into.id)) shown = true;
 				// The chat's row: a thread idle since is watched by nobody, so nothing else sees the entry. One still queued
@@ -12199,6 +12210,8 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async claimTelegramReply(inputs: readonly string[]): Promise<boolean> {
 		const kv = this.ctx.storage.kv;
+		// Failed after some words: they go, and the mark stays for its retry's answer (`retryRun`).
+		const failed = await this.failedRun(ROOT_CONVERSATION_ID, inputs);
 		const legacy = kv.get<TelegramReply | true>(TELEGRAM_REPLY_KEY);
 		// An earlier build's mark for "the current run", from before marks named their message: taken by this run, once.
 		if (legacy === true) {
@@ -12213,7 +12226,7 @@ export class AgentDO extends DurableObject<Env> {
 			// By the message's own id, or its retry's (`retryRun`).
 			if (requestId === undefined) continue;
 			if (kv.get(`${TELEGRAM_REPLY_PREFIX}${requestId}`) !== undefined) {
-				kv.delete(`${TELEGRAM_REPLY_PREFIX}${requestId}`);
+				if (!failed) kv.delete(`${TELEGRAM_REPLY_PREFIX}${requestId}`);
 				claimed = true;
 			}
 			if (legacy?.requestId === requestId) {

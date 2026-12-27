@@ -1851,13 +1851,13 @@ function markLatestError(state, items) {
 	if (at < 0 || HIDDEN_FAILURES.has(state.runFailure.reason)) return;
 	const input = items.slice(0, at).findLast(startsRun);
 	// A long run's message can be older than what is loaded: Retry then, and the server says if it can't be.
-	const retry = (input === undefined ? state.earlier === true : input.kind === "user") && !LATE_ANSWER.test(input?.text ?? "") && state.runFailure.reason !== "nothing_to_answer";
+	const retry = (input === undefined ? state.earlier === true : input.kind === "user") && !NOT_THE_USERS.test(input?.text ?? "") && state.runFailure.reason !== "nothing_to_answer";
 	items[at] = { ...items[at], latest: true, ...(retry && { retry: true }) };
 }
 
 const HIDDEN_FAILURES = new Set(["aborted", "reset", "stale"]);
-/** PiTerm's own words to the agent after a card was answered late (src/agent-do.ts): not the user's message. */
-const LATE_ANSWER = /^\((The user (approved|denied|answered|asked in the app to move)|Passed on (by Main )?from the user's chat)/;
+/** Inputs PiTerm writes itself, shown as the user's rows (late answers to cards, Main's tasks, helpers' reports, events): not the user's message. */
+const NOT_THE_USERS = /^\((The user (approved|denied|answered|asked in the app to move)|Passed on (by Main )?from the user's chat)|^\[(Background helper |Event ")/;
 const RUN_INPUTS = new Set(["user", "agent-message", "report", "brief"]);
 /** Whether a run can start at a row (a divider in the middle of one, a model changed or context summarized, doesn't). */
 const startsRun = (item) => RUN_INPUTS.has(item.kind) || item.starts === true;
@@ -1904,9 +1904,11 @@ export function explainFailure(reason, detail) {
 		default:
 			break;
 	}
-	// The first model's own failure, not those of the fallbacks tried after it.
-	const own = text.split(/ \(also tried: /)[0] ?? "";
-	const known = FAILURES.find(([words]) => words.test(own));
+	// Several models tried (src/runner/relay-provider.ts): the one asked for failed first, and is what the user can act
+	// on. It is the first "also tried", the words before that being the last fallback's.
+	const [last = "", tried] = text.split(" (also tried: ");
+	const each = tried === undefined ? last.replace(/^No model could answer: /, "").split("; ") : [...tried.split("; "), last];
+	const known = each.map((words) => FAILURES.find(([pattern]) => pattern.test(words))).find(Boolean);
 	return known ? { title: known[1], hint: known[2], text } : { title: "Couldn't reply", hint: "Retry, or send a message to continue.", text };
 }
 

@@ -557,7 +557,7 @@ describe("when an agent runs (PR 12)", () => {
 		const text = "[pi-term, not the user: scheduled check, 2026-10-22 14:00 (Asia/Dhaka)]\nThis is your scheduled check: …";
 		expect(tickDivider(text)).toBe("Scheduled check · 14:00");
 		const state = { ...emptyState(), entries: [{ id: 3, kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text }] }] }] };
-		expect(transcript(state)).toEqual([{ kind: "divider", id: 3, text: "Scheduled check · 14:00" }]);
+		expect(transcript(state)).toEqual([{ kind: "divider", id: 3, text: "Scheduled check · 14:00", starts: true }]);
 		expect(previewText({ text, from: "user", at: 1 })).toBe("Scheduled check · 14:00");
 	});
 });

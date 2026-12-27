@@ -74,7 +74,7 @@ describe("retry", () => {
 		expect(await kinds(stub)).toEqual(["user", "error"]);
 	});
 
-	it.each(["telegram:5", "session-task:3f2a", "ask:3f2a", "mention:3f2a"])("takes a run %s started", async (requestId) => {
+	it.each(["telegram:5", "session-task:3f2a", "ask:3f2a", "mention:3f2a:a1"])("takes a run %s started", async (requestId) => {
 		const stub = stubOf(`retry-taken-${requestId}`);
 		faux.setResponses([failed(), fauxAssistantMessage("Done.")]);
 		await say(stub, requestId);
@@ -135,7 +135,8 @@ describe("retry", () => {
 	it("answers Telegram when the message came from there, once", async () => {
 		const stub = stubOf("retry-telegram");
 		const sent: string[] = [];
-		faux.setResponses([failed(), failed(), fauxAssistantMessage("The answer.")]);
+		const checking = fauxAssistantMessage([{ type: "text", text: "Let me check." }, fauxToolCall("remind", { action: "list" })], { stopReason: "toolUse" });
+		faux.setResponses([checking, failed(), failed(), fauxAssistantMessage("The answer.")]);
 		await inside(stub, async (instance) => {
 			instance.telegram = { chatId: "5", send: async (text: string) => void sent.push(text) };
 			await instance.telegramUpdate({ update_id: 5, message: { message_id: 1, date: 1, chat: { id: 5, type: "private" }, from: { id: 5 }, text: "hello" } });
@@ -145,7 +146,27 @@ describe("retry", () => {
 			expect(await retry(stub)).toBeUndefined();
 			await idle(stub);
 		}
-		await expect.poll(() => sent).toEqual(["The answer."]);
+		await expect.poll(() => sent).toEqual(["Let me check.", "The answer."]);
 		expect(await inside(stub, async (instance) => [...instance.ctx.storage.kv.list({ prefix: "telegram-reply:" })])).toEqual([]);
+	});
+
+	it("keeps a newer size tagged in a message that was waiting", async () => {
+		const stub = stubOf("retry-newer-tag");
+		let size: unknown;
+		await inside(stub, async (instance) => {
+			const tag = async (content: string, picked: string) => {
+				const submission = await instance.root.submit({ type: "input", content, requestId: `u-${picked}`, whenBusy: "followUp" }, BACKGROUND_CONTEXT);
+				instance.ctx.storage.kv.put(`sandbox-tag:${submission.id}`, { size: picked, at: Date.now() });
+			};
+			faux.setResponses([
+				async () => (await tag("and this", "tiny"), failed()),
+				async () => ((size = (await instance.pickedSize(instance.root.id))?.size), fauxAssistantMessage("Done.")),
+			] as never);
+			await tag("build it", "large");
+		});
+		await idle(stub);
+		expect(await retry(stub)).toBeUndefined();
+		await idle(stub);
+		expect(size).toBe("tiny");
 	});
 });
