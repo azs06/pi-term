@@ -16,7 +16,7 @@ import { userReaction } from "../src/reactions.ts";
  * characters a token, and a first request twice (as input and as cache write): a thread's prompt and tools with a short
  * message come to ~13k, and LONG (20k) takes any chat over the limit.
  */
-const faux = fauxProvider({ provider: "faux", models: [{ id: "small", contextWindow: 40_000 }, { id: "big", contextWindow: 1_000_000 }] });
+const faux = fauxProvider({ provider: "faux", models: [{ id: "small", contextWindow: 40_000 }, { id: "medium", contextWindow: 80_000 }, { id: "big", contextWindow: 1_000_000 }] });
 /** The job model, which names chats; its own provider, so its answers never mix with the chat's. */
 const titler = fauxProvider({ provider: "titler", models: [{ id: "haiku" }] });
 const LONG = "words to keep in mind ".repeat(3_640);
@@ -326,7 +326,9 @@ describe("the main chat", () => {
 			expect(JSON.stringify(messages[1])).toContain("an earlier message");
 			expect(JSON.stringify(messages[1])).toContain("</chat>");
 			expect(JSON.stringify(messages[1])).toContain("Do the long thing for me");
-			expect(JSON.stringify(messages[2])).toContain(summary);
+			expect(JSON.stringify(messages[1])).toContain(summary);
+			// One message of the user's: some providers refuse two in a row.
+			expect(messages[2]!.role).toBe("assistant");
 			expect(prompts[at]).not.toContain(part);
 		}
 		expect((await kindsOf(stub, 1)).filter((kind) => kind === "pi.compaction")).toHaveLength(2);
@@ -341,6 +343,28 @@ describe("the main chat", () => {
 		expect(prompts[7]).toContain("</chat>");
 		expect(prompts[7]).not.toContain("The second summary.");
 		expect((await ledger(stub)).every((row) => row.chat === 1)).toBe(true);
+	});
+
+	it("doesn't pay for a summary at every step when the user's message is very long", async () => {
+		const stub = agent("compaction-main-long-message");
+		expect((await call(stub, "/configure", "POST", { model: { provider: "faux", modelId: "medium" } })).status).toBe(200);
+		// ~36k tokens, of a 56k limit (the prompt and tools are ~15k): sent whole beside the summary, it would keep every
+		// later request over the limit.
+		const pasted = `Start of the log. ${"log line ".repeat(16_000)} End of the log.`;
+		const step = () => reply(tool("x".repeat(20_000)));
+		// Whatever is asked: a summary gets one, and the first eight others a tool call.
+		let steps = 0;
+		const next = (context: unknown) => (isSummary(JSON.stringify(context)) ? reply(SUMMARY)(context) : ++steps <= 8 ? step()(context) : reply("Done.")(context));
+		faux.setResponses(Array.from({ length: 20 }, () => next));
+		expect(await ask(stub, 1, pasted)).toMatchObject({ status: "done" });
+		const summaries = prompts.map(isSummary);
+		expect(summaries).toContain(true);
+		// Sent whole, it takes four: one before every step from the first on.
+		expect(summaries.filter(Boolean).length, JSON.stringify(summaries)).toBeLessThanOrEqual(2);
+		const last = JSON.stringify(sent(prompts.at(-1)!)[1]);
+		expect(last).toContain("Start of the log.");
+		expect(last).toContain("End of the log.");
+		expect(last).toContain("characters of this message left out here");
 	});
 
 	it("pays for no summary at a run's first request, however long the run before was", async () => {
@@ -387,7 +411,7 @@ describe("the main chat", () => {
 		const last = sent(prompts.at(-1)!);
 		expect(last[0]!.role).toBe("system");
 		expect(JSON.stringify(last[1])).toContain("Do it across a restart");
-		expect(JSON.stringify(last[2])).toContain("What came before, in short.");
+		expect(JSON.stringify(last[1])).toContain("What came before, in short.");
 		expect((await kindsOf(stub, 1)).at(-1)).toBe("pi.assistant");
 	});
 
