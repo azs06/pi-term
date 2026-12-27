@@ -193,6 +193,7 @@ export function flush(): void {
 		approvals: state.approvals ?? EMPTY,
 		tickers: state.tickers ?? EMPTY,
 		tickerSkew: state.tickerSkew ?? 0,
+		task: keep(before.task, state.task ?? null),
 		runners: state.runners,
 		machine: keep(before.machine, state.machine ?? null),
 		choices: state.choices,

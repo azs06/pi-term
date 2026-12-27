@@ -267,6 +267,7 @@ export function reduce(state, message) {
 		next.notices = state.notices;
 		next.approvals = state.approvals ?? [];
 		next.tickers = state.tickers ?? [];
+		next.task = state.task ?? null;
 		next.tickerSkew = state.tickerSkew ?? 0;
 		next.memorySpend = state.memorySpend ?? 0;
 		next.pendingReactions = state.pendingReactions ?? [];
@@ -347,6 +348,11 @@ export function reduce(state, message) {
 		if (!inFocus(state, message)) return state;
 		state.tickers = message.tickers ?? [];
 		state.tickerSkew = typeof message.now === "number" ? Date.now() - message.now : 0;
+		return state;
+	}
+	// The chat's task card (src/contracts/), or none.
+	if (message.type === "task") {
+		if (inFocus(state, message)) state.task = message.task ?? null;
 		return state;
 	}
 	if (message.type === "error") {
@@ -524,6 +530,9 @@ export function transcript(state) {
 			const text = userText(message);
 			const matched = notesRequestMatch(text);
 			items.push({ kind: "brief", id: entry.id, title: `Notes update asked for ${matched.name}`, text: matched.body, ...(typeof message?.timestamp === "number" && { at: message.timestamp }) });
+		} else if (entry.kind === "pi.user" && userText(message).startsWith(TASK_CHECK_PREFIX)) {
+			// PiTerm carrying a task on (src/contracts/): not the user's words, so a quiet line.
+			items.push({ kind: "notice", id: entry.id, text: taskCheckLine(userText(message)) });
 		} else if (entry.kind === "pi.user" && userText(message).startsWith(TICK_INPUT_PREFIX)) {
 			// An agent's scheduled check (src/jobs/jobs.ts): pi-term's input, not the user's, so a divider with its time.
 			items.push({ kind: "divider", id: entry.id, text: tickDivider(userText(message)), starts: true });
@@ -933,6 +942,18 @@ export function mentionFor(text) {
 	const match = /^\[The user tagged you in their chat (.+?), where your answer is shown too(?: \(photos sent with it stayed there\))? · ref ([^\]\s]+)\]/.exec(String(text ?? ""));
 	if (!match) return undefined;
 	return { from: match[1], text: String(text).slice(match[0].length).replace(/^\s+/, "") };
+}
+
+/** How PiTerm's words for a task start: src/contracts/contracts.ts TASK_CHECK_PREFIX, which this must match. */
+const TASK_CHECK_PREFIX = "[pi-term, not the user: task check";
+
+/**
+ * The line for PiTerm carrying a task on: which automatic turn, or that it took the task up again.
+ * @param {string} text
+ */
+export function taskCheckLine(text) {
+	const match = /^\[pi-term, not the user: task check (\d+) of (\d+)\]/.exec(String(text ?? ""));
+	return match ? `PiTerm carried the task on (${match[1]} of ${match[2]})` : "PiTerm took the task up again";
 }
 
 /** How a scheduled check's input starts: src/jobs/jobs.ts TICK_INPUT_PREFIX, which this must match. */
@@ -2499,6 +2520,7 @@ export function resetConversation(state) {
 	state.inbox = [];
 	state.usage = { models: {}, tools: {} };
 	state.tickers = [];
+	state.task = null;
 	state.pendingReactions = [];
 	return state;
 }
@@ -2627,6 +2649,8 @@ export function lastMessage(entries, live) {
 			if (text.trim()) return { text: oneLine(text, 140), at: message.timestamp, from: "assistant" };
 		} else if (entry.kind === "pi.user" && message) {
 			const text = userText(message);
+			// PiTerm carrying a task on isn't what was last said.
+			if (text.startsWith(TASK_CHECK_PREFIX)) continue;
 			// As the server's summary has it (src/conversations/conversations.ts lastOf): the sender, and its words alone.
 			const sent = agentMessageFor(text);
 			if (sent) return { text: oneLine(sent.text, 140), at: message.timestamp, from: "user", agent: { id: sent.id, name: sent.name } };
@@ -3011,6 +3035,7 @@ export function previewText(last) {
 	if (last.from === "user" && last.text.startsWith(NOTES_REQUEST_PREFIX)) return notesRequestTitle(last.text);
 	// An agent's scheduled check is pi-term's input, not the user's.
 	if (last.from === "user" && last.text.startsWith(TICK_INPUT_PREFIX)) return tickDivider(last.text);
+	if (last.from === "user" && last.text.startsWith(TASK_CHECK_PREFIX)) return taskCheckLine(last.text);
 	// A message the user tagged this agent in from another chat: their words, without the header (cut short or not).
 	if (last.from === "user" && last.text.startsWith(MENTION_HEADER_PREFIX)) {
 		const end = last.text.indexOf("]");

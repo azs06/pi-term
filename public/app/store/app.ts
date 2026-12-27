@@ -15,7 +15,7 @@ import type { AlertLater, CloudAlert } from "./cloudAlert.ts";
 import type { ReadingPlace } from "./seen.ts";
 import { createStore } from "zustand/vanilla";
 import { emptyState, MAIN_CONVERSATION } from "../state.js";
-import type { Approval, ChatMachine, Draft, Focus, LastMessage, Mark, Meter, Notice, Runner, State, Summary, Tab, Temp, Ticker, TranscriptItem } from "./types.ts";
+import type { Approval, ChatMachine, Draft, Focus, LastMessage, Mark, Meter, Notice, Runner, State, Summary, Tab, TaskCard, Temp, Ticker, TranscriptItem } from "./types.ts";
 
 /** The conversation as components see it: immutable, rebuilt once per frame with unchanged rows keeping their refs. */
 export type ConvView = {
@@ -43,6 +43,7 @@ export type ConvView = {
 	conversations: State["conversations"];
 	approvals: Approval[];
 	tickers: Ticker[];
+	task: TaskCard | null;
 	tickerSkew: number;
 	runners: Runner[];
 	/** Where the chat shown runs its tools, and who relays its models: the server's `machine` frame (state.js ChatMachine). */
@@ -166,6 +167,7 @@ export function emptyView(state: State = emptyState()): ConvView {
 		approvals: state.approvals ?? [],
 		tickers: state.tickers ?? [],
 		tickerSkew: state.tickerSkew ?? 0,
+		task: state.task ?? null,
 		runners: state.runners,
 		machine: state.machine ?? null,
 		choices: state.choices,

@@ -313,7 +313,7 @@ function onFrame(message: Frame): void {
 }
 
 /** Messages that act on one conversation: each names the one shown when it was sent, so a replay goes there too. */
-const TARGETED = new Set(["submit", "abort", "retry", "react", "configure"]);
+const TARGETED = new Set(["submit", "abort", "retry", "react", "configure", "task_action"]);
 
 /** Returns the message as sent, naming its chat; undefined when it waits for a new chat to be made. */
 export function send(message: Outgoing): Outgoing | undefined {

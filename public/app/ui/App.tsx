@@ -36,6 +36,7 @@ import { Sidebar } from "./sidebar/Sidebar.tsx";
 import { Approvals } from "./transcript/Approvals.tsx";
 import { ChatAnnounce, ChatSyncing, ChatView } from "./transcript/ChatView.tsx";
 import { Notices } from "./transcript/Notices.tsx";
+import { TaskCard } from "./transcript/TaskCard.tsx";
 import { Tickers } from "./transcript/Tickers.tsx";
 
 type Parts = typeof import("./later.ts");
@@ -214,6 +215,7 @@ export function App() {
 				<CloudAlertBanner />
 				<TempBanner />
 				<Tickers />
+				<TaskCard />
 			</Guard>
 			<Guard name="the sidebar">
 				<Sidebar />
