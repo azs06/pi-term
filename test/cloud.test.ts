@@ -536,7 +536,7 @@ it("starts from the disk's snapshot, putting back only the deltas stored after i
 	await snapshotted(stub, (_instance, state) => {
 		state.storage.kv.put("cloud-workspace", { savedAt: at - 1 });
 		state.storage.kv.put("cloud-deltas", keys);
-		state.storage.kv.put("cloud-snapshot", { ...SNAPSHOT, at, usedAt: at, deltas: [keys[0]], complete: false });
+		state.storage.kv.put("cloud-snapshot", { ...SNAPSHOT, at, usedAt: at, deltas: [keys[0]], complete: true });
 	});
 	const results = scriptBash(1);
 	const submitted = submit(stub, "carry on");
@@ -549,10 +549,9 @@ it("starts from the disk's snapshot, putting back only the deltas stored after i
 	expect(text(results[0])).toContain("installed packages too");
 	await snapshotted(stub, (_instance, state) => {
 		const kept = state.storage.kv.get<any>("cloud-snapshot");
-		// It worked, so it can be used again; and with work R2 doesn't have, no delta is stored on top of it.
+		// It worked, so it can be used again.
 		expect(kept.tried).toBeUndefined();
 		expect(kept.usedAt).toBeGreaterThan(at);
-		expect(state.storage.kv.get("cloud-deltas-paused")).toBe(true);
 		expect(state.storage.kv.get("cloud-deltas")).toEqual(keys);
 	});
 	cloud.socket.close(1000, "stopped");
@@ -594,24 +593,107 @@ it("marks the disk for a snapshot unless the last one has it all, and records wh
 		for (const key of ["cloud-deltas", "cloud-deltas-paused", "cloud-workspace-failed"]) kv.delete(key);
 		kv.put("cloud-workspace", { savedAt: Date.now() - 1 });
 		kv.put("cloud-disk", { usedBytes: 4e9, totalBytes: 8e9, freeBytes: 4e9, at: 1 });
-		expect(await instance.prepareCloudSnapshot("n1")).toBe(true);
-		await instance.cloudSnapshotTaken({ id: "s1", size: 5, image: "img@1", nonce: "n1" });
-		expect(kv.get("cloud-snapshot")).toMatchObject({ id: "s1", nonce: "n1", diskMb: 8000, usedBytes: 4e9, deltas: [], complete: true });
+		const saved = (as: "saved" | "unchanged" | undefined) => {
+			instance.stopSave = as;
+			instance.stopCalls = instance.cloudCallsBegun;
+		};
+		const take = async (id: string, nonce: string) => {
+			expect(await instance.prepareCloudSnapshot(nonce)).toBe(true);
+			await instance.cloudSnapshotTaken({ id, size: 5, image: "img@1", nonce });
+		};
+		const kept = () => kv.get<any>("cloud-snapshot");
+		saved("saved");
+		await take("s1", "n1");
+		expect(kept()).toMatchObject({ id: "s1", nonce: "n1", diskMb: 8000, usedBytes: 4e9, deltas: [], complete: true });
 		// Nothing changed since, on a disk as full as it was.
-		instance.stopUnchanged = true;
+		saved("unchanged");
 		expect(await instance.prepareCloudSnapshot("n2")).toBe(false);
+		// But a call since that save may have changed something.
+		await instance.gateCloudCall(async () => undefined);
+		await take("s2", "n3");
+		expect(kept()).toMatchObject({ id: "s2", complete: false });
+		saved("unchanged");
 		kv.put("cloud-disk", { usedBytes: 5e9, totalBytes: 8e9, freeBytes: 3e9, at: 2 });
-		expect(await instance.prepareCloudSnapshot("n3")).toBe(true);
-		instance.stopUnchanged = false;
+		// s2 has work R2 lacks: this disk, unchanged and without it, never replaces it.
+		expect(await instance.prepareCloudSnapshot("n4")).toBe(false);
+		// A save cut off by the Box's limit: what the disk has isn't all in R2, whatever an earlier stop found.
+		instance.saveCloud = () => new Promise(() => {});
+		void instance.saveCloudWorkspace();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		await take("s3", "n5");
+		expect(kept()).toMatchObject({ id: "s3", complete: false });
+		// A failed save; and a delta stored while the snapshot is taken may not be in it.
+		saved(undefined);
 		kv.put("cloud-workspace-failed", { at: Date.now() + 1, error: "tar" });
 		kv.put("cloud-deltas", ["d1"]);
-		await instance.cloudSnapshotTaken({ id: "s2", size: 5, image: "img@1", nonce: "n3" });
-		expect(kv.get("cloud-snapshot")).toMatchObject({ id: "s2", deltas: ["d1"], complete: false });
+		expect(await instance.prepareCloudSnapshot("n6")).toBe(true);
+		kv.put("cloud-deltas", ["d1", "d2"]);
+		await instance.cloudSnapshotTaken({ id: "s4", size: 5, image: "img@1", nonce: "n6" });
+		expect(kept()).toMatchObject({ id: "s4", deltas: ["d1"], complete: false });
+		// One this object doesn't know of (it restarted) is not kept.
+		await instance.cloudSnapshotTaken({ id: "s5", size: 5, image: "img@1", nonce: "other" });
+		expect(kept().id).toBe("s4");
 		// Never one of a ~/cloud that did not come back whole.
 		kv.put("cloud-restore-incomplete", true);
-		expect(await instance.prepareCloudSnapshot("n4")).toBe(false);
+		expect(await instance.prepareCloudSnapshot("n7")).toBe(false);
 	});
-	expect(marks()).toBe(2);
+	expect(marks()).toBe(4);
+	cloud.socket.close(1000, "stopped");
+});
+
+it("on a disk too small for a snapshot with work R2 lacks, stores deltas again, and then never mixes them with it", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-snapshot-smaller"));
+	const at = Date.now() - 60_000;
+	await snapshotted(stub, (_instance, state) => {
+		state.storage.kv.put("cloud-workspace", { savedAt: at - 1 });
+		state.storage.kv.put("cloud-deltas-paused", true); // left by a start from it
+		state.storage.kv.put("cloud-snapshot", { ...SNAPSHOT, diskMb: 20_000, at, usedAt: at, deltas: [], complete: false });
+	});
+	scriptBash(1);
+	const submitted = submit(stub, "carry on");
+	const cloud = await cloudStarted(stub);
+	expect((starts[0] as any).snapshot).toBeUndefined();
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	await snapshotted(stub, async (instance, state) => {
+		await instance.savingCloud?.catch(() => undefined);
+		const kv = state.storage.kv;
+		expect(kv.get("cloud-deltas-paused")).toBeUndefined();
+		expect(kv.get<any>("cloud-snapshot").id).toBe("s1"); // still there for a machine that fits
+		kv.delete("cloud-deltas");
+		expect(instance.snapshotFor(20_000, 1)).toEqual({ id: "s1", image: "img@1" });
+		kv.put("cloud-snapshot", { ...kv.get<any>("cloud-snapshot"), tried: undefined });
+		kv.put("cloud-deltas", ["made-here"]);
+		expect(instance.snapshotFor(20_000, 1)).toBeUndefined();
+	});
+	cloud.socket.close(1000, "stopped");
+});
+
+it("keeps the snapshot's start on record until ~/cloud is ready, so a restart in between takes it for one again", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-snapshot-restart"));
+	const at = Date.now() - 60_000;
+	await snapshotted(stub, (instance, state) => {
+		state.storage.kv.put("cloud-workspace", { savedAt: at - 1 });
+		state.storage.kv.put("cloud-snapshot", { ...SNAPSHOT, at, usedAt: at, deltas: [], complete: false });
+		const restore = instance.restoreCloudWorkspace.bind(instance);
+		instance.restoreCloudWorkspace = async () => {
+			await restore();
+			// As after a restart: the same machine says hello again, not yet ready.
+			expect(state.storage.kv.get<any>("cloud-snapshot").tried).toBeDefined();
+			return restore();
+		};
+	});
+	scriptBash(1);
+	const submitted = submit(stub, "carry on");
+	const cloud = await cloudStarted(stub, false, { script: { answer: (command) => (command.includes("|| cat ") && command.includes(".pi-term-snapshot") ? "nonce-1" : undefined) } });
+	expect((await wait(stub, await submitted)).status).toBe("done");
+	const commands = cloud.all.map((frame) => String(frame.args[0]));
+	expect(commands.filter((command) => command.includes("|| cat ")).length).toBe(2);
+	expect(commands.some((command) => command.includes("--strip-components=1"))).toBe(false);
+	await snapshotted(stub, (_instance, state) => {
+		expect(state.storage.kv.get<any>("cloud-snapshot").tried).toBeUndefined();
+		// It has work R2 lacks: no delta is stored on top of that before a full save.
+		expect(state.storage.kv.get("cloud-deltas-paused")).toBe(true);
+	});
 	cloud.socket.close(1000, "stopped");
 });
 

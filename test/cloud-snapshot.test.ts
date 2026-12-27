@@ -11,7 +11,7 @@ const snapshot: CloudSnapshot = { id: "s1", size: 5, image: "img@1", nonce: "n",
 
 describe("which snapshot a start uses", () => {
 	it("only one newer than the last save, that still exists, fits, and hasn't failed a start", () => {
-		const now = { at: 101 * DAY, savedAt: 99 * DAY, diskMb: 8000 };
+		const now = { at: 101 * DAY, savedAt: 99 * DAY, diskMb: 8000, deltas: [] as string[] };
 		expect(usable(undefined, now)).toBe(false);
 		expect(usable(snapshot, now)).toBe(true);
 		expect(usable(snapshot, { ...now, savedAt: undefined, diskMb: 20_000 })).toBe(true);
@@ -20,6 +20,14 @@ describe("which snapshot a start uses", () => {
 		expect(usable({ ...snapshot, usedAt: 120 * DAY }, { ...now, at: 129 * DAY })).toBe(true);
 		expect(usable({ ...snapshot, diskMb: 20_000 }, now)).toBe(false);
 		expect(usable({ ...snapshot, tried: 7 }, now)).toBe(false);
+	});
+
+	it("not one with work R2 lacks, once a delta was made without that work", () => {
+		const now = { at: 101 * DAY, savedAt: 99 * DAY, diskMb: 8000 };
+		const partial = { ...snapshot, complete: false, deltas: ["d1"] };
+		expect(usable(partial, { ...now, deltas: ["d1"] })).toBe(true);
+		expect(usable(partial, { ...now, deltas: ["d1", "d2"] })).toBe(false);
+		expect(usable(snapshot, { ...now, deltas: ["d2"] })).toBe(true);
 	});
 
 	it("takes packages installed since for another disk", () => {
@@ -35,6 +43,7 @@ class FakeContainer {
 	running = false;
 	started: { image?: string; containerSnapshot?: { id: string }; entrypoint?: string[] }[] = [];
 	destroyed = 0;
+	destroyThrows = false;
 	broken: "throws" | "never runs" | "hangs" | undefined;
 	snapshots = 0;
 	snapping: () => Promise<void> = async () => {};
@@ -54,6 +63,7 @@ class FakeContainer {
 	async destroy() {
 		this.destroyed++;
 		this.running = false;
+		if (this.destroyThrows) throw new Error("destroy failed");
 	}
 	monitor() {
 		return new Promise<void>(() => {});
@@ -68,16 +78,16 @@ class FakeContainer {
 
 const START: BoxStart = { agent: "root", token: "t", url: "https://pi.example", home: "/Users/me" };
 
-async function bench(name: string, run: (bench: { box: Box; container: FakeContainer; calls: string[]; taken: TakenSnapshot[]; agent: { wants: boolean; saves: boolean } }) => Promise<void>) {
+async function bench(name: string, run: (bench: { box: Box; container: FakeContainer; calls: string[]; taken: TakenSnapshot[]; agent: { wants: boolean; saves: boolean; hangs: boolean } }) => Promise<void>) {
 	await runInDurableObject(env.STORAGE_PROBE.get(env.STORAGE_PROBE.idFromName(`snap-${name}`)), async (_probe, state) => {
 		const container = new FakeContainer();
 		const calls: string[] = [];
 		const taken: TakenSnapshot[] = [];
-		const agent = { wants: true, saves: true };
+		const agent = { wants: true, saves: true, hangs: false };
 		const stub = {
 			cloudBusy: async () => false,
 			flushCloudNotes: async () => (calls.push("flush"), { ok: true }),
-			saveCloudWorkspace: async () => (calls.push("save"), { saved: agent.saves }),
+			saveCloudWorkspace: async () => (calls.push("save"), agent.hangs ? new Promise<never>(() => {}) : { saved: agent.saves }),
 			cloudNotesUnsaved: async () => undefined,
 			prepareCloudSnapshot: async () => (calls.push("prepare"), agent.wants),
 			cloudSnapshotTaken: async (each: TakenSnapshot) => (calls.push("taken"), void taken.push(each)),
@@ -121,6 +131,33 @@ describe("the Box and its container's snapshot", () => {
 			});
 		});
 	}
+
+	it("starts the image though ending the snapshot's container reports an error", async () => {
+		startTiming.snapshotMs = 20;
+		await bench("destroy-throws", async ({ box, container }) => {
+			container.broken = "hangs";
+			container.destroyThrows = true;
+			await box.start({ ...START, snapshot: { id: "s0", image: "img@1" } });
+			expect(container.started.at(-1)).toMatchObject({ image: "img@1" });
+		});
+	});
+
+	it("waits less for the save after a slow flush, so the whole stop fits an alarm", async () => {
+		const { busyMs, savedByMs, snapshotMs, markMs, noticeMs, flushMs } = stopTiming;
+		expect(busyMs + savedByMs + 2 * markMs + snapshotMs + noticeMs).toBeLessThanOrEqual(14 * 60_000);
+		expect(savedByMs).toBeGreaterThan(flushMs);
+		stopTiming.savedByMs = 30;
+		try {
+			await bench("slow", async ({ box, container, agent }) => {
+				await box.start(START);
+				agent.hangs = true;
+				await box.alarm();
+				expect(container.running).toBe(false);
+			});
+		} finally {
+			stopTiming.savedByMs = savedByMs;
+		}
+	});
 
 	it("takes one at a stop after the save, whether or not that worked, then destroys", async () => {
 		await bench("stop", async ({ box, container, calls, taken, agent }) => {

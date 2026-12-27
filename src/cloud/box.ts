@@ -44,12 +44,12 @@ const FLUSH_ATTEMPTS = 5;
  * How long the stop waits on each of the AgentDO's answers before going on without it, so a hung call never keeps a
  * billed container up. Whether a run is busy: one that doesn't answer is taken for no (as an unreachable agent). The
  * flush: the AgentDO's own limit for the last one (cloudTiming.keepFlushMs, 2 minutes) and some. The save: 10 minutes,
- * and a minute for the disk's snapshot, so the whole
- * stop fits the 15 minutes an alarm handler may run (Cloudflare's limit). A save that
+ * less when the flush took long (`savedByMs`: both). Then a minute for the disk's snapshot, and `markMs` before and
+ * after it. All of it is 14 minutes, of the 15 an alarm handler may run (Cloudflare's limit). A save that
  * needs longer (packing ~/cloud and the /tmp mirror may take 8 minutes each, src/cloud/workspace.ts SAVE_TIMEOUT_S,
  * then the upload) is cut off by the destroy, and the last saved copy stays. Tests shorten these.
  */
-export const stopTiming = { busyMs: 30_000, flushMs: 150_000, saveMs: 10 * 60_000, snapshotMs: 60_000, noticeMs: 30_000 };
+export const stopTiming = { busyMs: 30_000, flushMs: 150_000, saveMs: 10 * 60_000, savedByMs: 700_000, snapshotMs: 60_000, markMs: 10_000, noticeMs: 30_000 };
 
 /** How long a start from a snapshot has to run a first command before the image is started instead. Tests shorten it. */
 export const startTiming = { snapshotMs: 75_000 };
@@ -61,6 +61,8 @@ export const startTiming = { snapshotMs: 75_000 };
 const STOP_SUCCESSOR_MS = 16 * 60_000;
 /** The Box's storage key for the StopMark; cleared by a start (touch). */
 const STOPPING = "stopping";
+/** The image's own ENV (cloud/Dockerfile), given again to a start from a snapshot: the docs don't say that one has it. */
+export const IMAGE_ENV = { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1", AGENT_BROWSER_EXECUTABLE_PATH: "/usr/bin/chromium" };
 /** The image the container was started from (or its snapshot was made from, which is the same). */
 const STARTED_IMAGE = "started-image";
 /** How many touches the Box has had: a stop that sees it change was overtaken by a run. */
@@ -145,6 +147,7 @@ export async function stopIdle(agent: AgentStub | undefined, container: { destro
 		if (!state.touched()) await state.done();
 		return "stopped";
 	};
+	const began = Date.now();
 	const earlier = state.mark();
 	// All of it done but the destroy, which failed or was cut off.
 	if (earlier?.stage === "ending") return end();
@@ -178,7 +181,7 @@ export async function stopIdle(agent: AgentStub | undefined, container: { destro
 	}
 	if (!mark({ stage: "saving", unsaved })) return "in use";
 	// Keep ~/cloud for the next start (clones, package caches, notes kept above); a failure leaves the last saved one.
-	const saved = agent === undefined ? { saved: false } : await settled(() => agent.saveCloudWorkspace(), { saved: false }, stopTiming.saveMs);
+	const saved = agent === undefined ? { saved: false } : await settled(() => agent.saveCloudWorkspace(), { saved: false }, Math.min(stopTiming.saveMs, began + stopTiming.savedByMs - Date.now()));
 	if (state.touched()) return "in use";
 	await container.snapshot?.().catch((error: unknown) => console.warn(`cloud machine's disk not snapshotted: ${String(error)}`));
 	if (!mark({ stage: "telling", unsaved, saved: saved.saved })) return "in use";
@@ -583,7 +586,7 @@ export class Box extends DurableObject<Env> {
 	private async startSnapshot(container: Container, id: string, instance: InstanceSize, env: Record<string, string>, began: () => void): Promise<boolean> {
 		let why = "it ran nothing in time";
 		try {
-			container.start({ containerSnapshot: { id }, entrypoint: [...FRESH_ENTRYPOINT], enableInternet: true, instance, env });
+			container.start({ containerSnapshot: { id }, entrypoint: [...FRESH_ENTRYPOINT], enableInternet: true, instance, env: { ...IMAGE_ENV, ...env } });
 			began();
 			// start() only checks its options: a command waits for the container, and fails if it doesn't start.
 			const up = async () => {
@@ -599,8 +602,15 @@ export class Box extends DurableObject<Env> {
 			why = error instanceof Error ? error.message : String(error);
 		}
 		console.warn(`cloud machine not started from its snapshot, so from the image: ${why}`);
-		if (container.running) await this.destroyContainer();
-		else this.observe();
+		if (container.running) {
+			try {
+				await this.destroyContainer();
+			} catch (error) {
+				// Still there: nothing else can start.
+				if (container.running) throw error;
+			}
+		}
+		this.observe();
 		return false;
 	}
 
@@ -608,14 +618,14 @@ export class Box extends DurableObject<Env> {
 	private async takeSnapshot(agent: BoxAgent, touched: () => boolean): Promise<void> {
 		const container = this.ctx.container!;
 		const nonce = crypto.randomUUID();
-		if (!(await settled(() => agent.prepareCloudSnapshot(nonce), false, stopTiming.noticeMs)) || touched()) return;
+		if (!(await settled(() => agent.prepareCloudSnapshot(nonce), false, stopTiming.markMs)) || touched()) return;
 		const image = this.ctx.storage.kv.get<string>(STARTED_IMAGE);
 		if (image === undefined) return;
 		const taken = await settled(() => container.snapshotContainer({ name: "pi-term-cloud" }), undefined, stopTiming.snapshotMs);
 		if (taken === undefined) return console.warn("cloud machine's disk not snapshotted: it failed or took too long");
 		// Used meanwhile: it isn't what the machine ends with.
 		if (touched()) return;
-		await settled(() => agent.cloudSnapshotTaken({ id: taken.id, size: taken.size, image, nonce }), undefined, stopTiming.noticeMs);
+		await settled(() => agent.cloudSnapshotTaken({ id: taken.id, size: taken.size, image, nonce }), undefined, stopTiming.markMs);
 	}
 
 	/**

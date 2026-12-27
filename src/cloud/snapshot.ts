@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { RemoteExecutionEnv } from "../runner/remote-env.ts";
-import { quote } from "./workspace.ts";
+import { quote, SNAPSHOT_MARK as MARK } from "./workspace.ts";
 
 /**
  * The cloud machine's whole disk kept as a Cloudflare Container snapshot (public beta since 2026-09-30:
@@ -11,7 +11,7 @@ import { quote } from "./workspace.ts";
  * one), expires 30 days after its last use, and is Cloudflare's own container only. Whenever it can't be used, a start
  * restores the tarball and the deltas as before.
  *
- * Only ~/cloud is taken from it (FRESH_ENTRYPOINT): /tmp, the notes clone and the runner's own files start afresh, as
+ * Only ~/cloud is taken from it (FRESH_ENTRYPOINT): /tmp, /var/tmp, the notes clone and the runner's own files start afresh, as
  * they do on a machine started from the image.
  */
 
@@ -37,15 +37,18 @@ export type CloudSnapshot = {
 	readonly tried?: number;
 };
 
-const MARK = ".pi-term-snapshot";
 /** Cloudflare keeps one 30 days from its last use; a day of margin. */
 const KEPT_MS = 29 * 24 * 60 * 60_000;
 /** The disk's use may differ by this much with nothing worth a new snapshot (logs, caches). */
 const SAME_DISK_BYTES = 50 * 1024 ** 2;
 
-/** Whether the next start, with a disk of `diskMb`, can use it: nothing was saved since, and it still exists. */
-export function usable(snapshot: CloudSnapshot | undefined, now: { readonly at: number; readonly savedAt?: number; readonly diskMb: number }): snapshot is CloudSnapshot {
-	return snapshot !== undefined && snapshot.tried === undefined && (now.savedAt ?? 0) <= snapshot.at && now.at - snapshot.usedAt < KEPT_MS && now.diskMb >= snapshot.diskMb;
+/**
+ * Whether the next start, with a disk of `diskMb`, can use it: nothing was saved since, and it still exists. One with
+ * work R2 lacks (not `complete`) can't once a delta was stored after it: a machine that started from R2 instead made
+ * that delta, on files without this work, so it doesn't fit here.
+ */
+export function usable(snapshot: CloudSnapshot | undefined, now: { readonly at: number; readonly savedAt?: number; readonly diskMb: number; readonly deltas: readonly string[] }): snapshot is CloudSnapshot {
+	return snapshot !== undefined && (snapshot.complete || now.deltas.every((key) => snapshot.deltas.includes(key))) && snapshot.tried === undefined && (now.savedAt ?? 0) <= snapshot.at && now.at - snapshot.usedAt < KEPT_MS && now.diskMb >= snapshot.diskMb;
 }
 
 /** Whether a disk whose files haven't changed is still as the snapshot has it (packages installed don't count as changes). */
@@ -60,14 +63,14 @@ export function sameDisk(snapshot: CloudSnapshot, usedBytes: number | undefined)
 export const FRESH_ENTRYPOINT = [
 	"/bin/sh",
 	"-c",
-	`: "\${HOME:?}"; rm -rf -- "$HOME/workspace" /var/lib/pi-term; find /tmp -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; exec /usr/local/bin/pi-term-entrypoint`,
+	`: "\${HOME:?}"; rm -rf -- "$HOME/workspace" /var/lib/pi-term; find /tmp /var/tmp -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; exec /usr/local/bin/pi-term-entrypoint`,
 ];
 
 type Shell = Pick<RemoteExecutionEnv, "exec">;
 
-/** Mark the disk just before its snapshot is taken; whether it is. */
+/** Mark the disk just before its snapshot is taken; whether it is. The mark may stay: the next one replaces it, and only a machine asked to start from a snapshot is looked at for it. */
 export async function markDisk(machine: Shell, home: string, nonce: string): Promise<boolean> {
-	const result = await machine.exec(`printf '%s' ${quote(nonce)} > ${quote(`${home}/cloud/${MARK}`)} && sync`, { timeout: 30 }, context).catch(() => undefined);
+	const result = await machine.exec(`printf '%s' ${quote(nonce)} > ${quote(`${home}/cloud/${MARK}`)} && sync`, { timeout: 10 }, context).catch(() => undefined);
 	return result?.ok === true && result.value.exitCode === 0;
 }
 
@@ -78,8 +81,4 @@ export async function readMark(machine: Shell, home: string): Promise<string> {
 	if (!result.ok) throw new Error(result.error.message);
 	if (result.value.exitCode !== 0) throw new Error(`reading the disk's mark exited with ${result.value.exitCode}`);
 	return out.trim();
-}
-
-export async function clearMark(machine: Shell, home: string): Promise<void> {
-	await machine.exec(`rm -f ${quote(`${home}/cloud/${MARK}`)}`, { timeout: 30 }, context).catch(() => undefined);
 }
