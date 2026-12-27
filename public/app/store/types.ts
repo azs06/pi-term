@@ -78,7 +78,11 @@ export type AgentMessageItem = Base & { kind: "agent-message"; name: string; age
 export type CardItem = Base & { kind: "job" | "ticker" | "capture" | "brief"; title?: string; text: string; at?: number };
 export type LinkCardItem = Base & { kind: "github" | "plugin"; title: string; text: string; url: string; at?: number; event?: string };
 export type LineItem = Base & { kind: "divider" | "notice"; text: string; fallback?: boolean };
-export type ErrorItem = Base & { kind: "error"; text: string };
+/**
+ * A reply that failed. `title`: what went wrong, in words; `hint`: what to do about it; `text`: the error as it came.
+ * `latest`: the chat ended on it, so it stands as a card, with Retry when `retry` (state.js `transcript`).
+ */
+export type ErrorItem = Base & { kind: "error"; text: string; title: string; hint?: string; latest?: boolean; retry?: boolean };
 
 /** One row of the chat: what state.js `groupTools(transcript(state))` returns. */
 export type TranscriptItem =

@@ -2307,3 +2307,45 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 	border-color: var(--color-border-subtle);
 	color: var(--color-text-muted);
 }
+
+/* A failed reply the chat has gone on from: its dot by the words, with one arrow, at the end. */
+.error-fold > summary {
+	align-items: center;
+	gap: var(--space-2);
+}
+.error-fold > summary > .status-dot {
+	flex: none;
+	margin-block: 0;
+}
+.error-fold > summary > .status-dot::after {
+	content: none;
+}
+/* The failure the chat ended on: what happened, what to do, and Retry. */
+.error-card {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-3) var(--space-4);
+	background: var(--color-surface);
+	border: 1px solid var(--color-danger-border);
+	border-radius: var(--radius-lg);
+}
+.error-card > .error-line {
+	min-height: 0;
+}
+.error-hint {
+	margin: 0;
+	color: var(--color-text-muted);
+}
+.error-details > summary {
+	font: var(--type-label);
+	color: var(--color-text-muted);
+	cursor: pointer;
+}
+.error-details > .error-text {
+	margin-top: var(--space-2);
+	max-height: 40vh;
+	overflow: auto;
+}
+.error-card > .card-actions {
+	margin: 0;
+}

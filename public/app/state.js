@@ -13,6 +13,7 @@
  *   tools: Map<string, LiveTool>,
  *   busy: boolean,
  *   runFailure?: { taskId?: number, reason?: string, detail?: string } | null,
+ *   retrying?: { attempt: number, error: string } | null,
  *   inbox: { id: number, mode: string }[],
  *   agent: any,
  *   usage: any,
@@ -250,6 +251,7 @@ export function reduce(state, message) {
 		}
 		next.busy = s.run !== undefined;
 		next.runFailure = s.run === undefined && s.runFailure ? clone(s.runFailure) : null;
+		next.retrying = s.generation?.retry ? { attempt: s.generation.attempt, error: s.generation.retry.error } : null;
 		next.compacting = (s.compactions ?? []).map((compaction) => compaction.taskId);
 		next.inbox = [...(s.inbox ?? [])];
 		next.agent = s.agent ?? {};
@@ -363,10 +365,12 @@ export function reduce(state, message) {
 			case "run_start":
 				state.busy = true;
 				state.runFailure = null;
+				state.retrying = null;
 				break;
 			case "run_end":
 				state.busy = false;
 				state.live = null;
+				state.retrying = null;
 				break;
 			case "message_start":
 				if (event.message.role === "assistant") state.live = clone(event.message);
@@ -405,17 +409,22 @@ export function reduce(state, message) {
 				state.usage = event.usage;
 				break;
 			case "auto_retry_start":
-				notice(state, "info", `Retrying (attempt ${event.attempt}): ${event.errorMessage}`);
+				state.retrying = { attempt: event.attempt, error: event.errorMessage };
+				break;
+			case "auto_retry_end":
+				state.retrying = null;
 				break;
 			case "task_failed":
 				// A failed compaction ends the run that waited for it, which says so itself (`submission`).
-				if (event.kind !== "pi.compaction") notice(state, "error", `${event.kind} failed: ${event.message}`);
+				// A failed run is said in the chat, on its own row.
+				if (event.kind !== "pi.compaction" && event.kind !== "pi.generation") notice(state, "error", `${event.kind} failed: ${event.message}`);
 				if (event.kind === "pi.generation") state.runFailure = { taskId: event.taskId, reason: "faulted", detail: event.message };
 				break;
 			case "submission":
 				if (event.record?.status === "unanswered") {
-					notice(state, "error", event.record.detail ?? `Not answered (${event.record.reason})`);
-					if (event.record.type !== "write" && event.record.reason !== "stale") {
+					const inChat = event.record.type !== "write" && event.record.reason !== "stale";
+					if (!inChat || HIDDEN_FAILURES.has(event.record.reason)) notice(state, "error", event.record.detail ?? `Not answered (${event.record.reason})`);
+					if (inChat) {
 						state.runFailure = {
 							...(state.runFailure?.taskId !== undefined ? { taskId: state.runFailure.taskId } : {}),
 							reason: event.record.reason,
@@ -574,8 +583,11 @@ export function transcript(state) {
 		state.runFailure.reason !== "stale" &&
 		!(state.runFailure.reason === "model_error" && hasTrailingError(state))
 	) {
-		items.push({ kind: "error", id: `run-failure:${state.runFailure.taskId ?? state.runFailure.reason ?? "error"}`, text: runFailureText(state.runFailure) });
+		items.push({ kind: "error", id: `run-failure:${state.runFailure.taskId ?? state.runFailure.reason ?? "error"}`, ...explainFailure(state.runFailure.reason, state.runFailure.detail) });
 	}
+	markLatestError(state, items);
+	// The model failed and is asked again by itself: said where its reply will be, until it answers or gives up.
+	if (state.retrying && state.busy) items.push({ kind: "notice", id: "retrying", text: `${explainFailure("model_error", state.retrying.error).title}. Trying again (attempt ${state.retrying.attempt})…` });
 	// What the user just sent and the server hasn't placed yet (addSending): last, as it will be once placed.
 	for (const copy of state.sending ?? []) {
 		if (copy.conversationId !== (state.focusId ?? MAIN_CONVERSATION)) continue;
@@ -1797,8 +1809,8 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 			if (block.id) toolItems.set(block.id, item);
 		}
 	});
-	if (!live && message.stopReason === "length") items.push({ kind: "error", id: `${id}:limit`, text: "The model reached its output limit. Send a message to continue." });
-	if (message.stopReason === "error") items.push({ kind: "error", id: `${id}:error`, text: message.errorMessage || "The model request failed." });
+	if (!live && message.stopReason === "length") items.push({ kind: "error", id: `${id}:limit`, title: "The reply was cut off", hint: "The model reached its output limit. Send a message to continue.", text: "" });
+	if (message.stopReason === "error") items.push({ kind: "error", id: `${id}:error`, ...explainFailure("model_error", message.errorMessage) });
 }
 
 const RUN_ENTRY_KINDS = new Set(["pi.user", "pi.assistant", "pi.tool-result", "pi.reset", "pi.compaction"]);
@@ -1820,20 +1832,70 @@ function hasTrailingError(state) {
 	return false;
 }
 
-function runFailureText(failure) {
-	switch (failure?.reason) {
+/**
+ * The chat ended on a failed reply: its row says so as a card, with Retry when the user's own message started the run
+ * (src/agent-do.ts `retryRun` refuses any other) and the server still has the failure. Not while a message is on its way.
+ * @param {State} state
+ * @param {any[]} items
+ */
+function markLatestError(state, items) {
+	if (state.busy || state.live || !state.runFailure || (state.sending ?? []).some((copy) => copy.conversationId === (state.focusId ?? MAIN_CONVERSATION))) return;
+	const at = items.findLastIndex((item) => item.kind === "error");
+	// Failed for a reason not shown (stopped by the user): the last error is an older run's.
+	if (at < 0 || HIDDEN_FAILURES.has(state.runFailure.reason)) return;
+	const input = items.slice(0, at).findLast((item) => RUN_INPUTS.has(item.kind));
+	const retry = input?.kind === "user" && !LATE_ANSWER.test(input.text) && state.runFailure.reason !== "nothing_to_answer";
+	items[at] = { ...items[at], latest: true, ...(retry && { retry: true }) };
+}
+
+const HIDDEN_FAILURES = new Set(["aborted", "reset", "stale"]);
+/** PiTerm's own words to the agent after a card was answered late (src/agent-do.ts): not the user's message. */
+const LATE_ANSWER = /^\((The user (approved|denied|answered)|Passed on (by Main )?from the user's chat)/;
+/** The rows a run can start from, or that end what came before. */
+const RUN_INPUTS = new Set(["user", "agent-message", "report", "brief", "divider"]);
+
+/**
+ * What the provider's words mean, the first that fits: a title, and what the user can do. The words themselves stay in
+ * the row's details.
+ * @type {[RegExp, string, string][]}
+ */
+const FAILURES = [
+	[/compaction failed/i, "Couldn't shorten this chat", "The chat has to be summarized before it can go on, and that failed. Retry, or start a new chat."],
+	[/prompt is too long|context.{0,20}(length|window)|too many tokens|maximum context/i, "This chat is too long for the model", "Pick a model with a larger context, or start a new chat."],
+	[/request_too_large|payload too large|\b413\b/i, "The message is too large for the model", "Send fewer or smaller images or files."],
+	[/credit balance|insufficient.{0,12}(credit|balance|quota|funds)|billing|payment required|\b402\b/i, "The provider account is out of credit", "Add credit with the provider, or pick another model."],
+	[/rate.?limit|too many requests|usage limit|quota|\b429\b/i, "The model's usage limit is reached", "Wait a little and retry, or pick another model."],
+	[/overloaded|at capacity|\b529\b|\b503\b|service unavailable/i, "The model is overloaded", "The provider is busy. Retry in a minute, or pick another model."],
+	[/no connected runner|asleep|waits for the mac/i, "The computer this model runs through is offline", "Wake it and retry, or pick a cloud model."],
+	[/authentication|unauthorized|invalid.{0,10}api.?key|permission_error|not configured|\b401\b|\b403\b/i, "The provider refused the connection", "Check its key or sign-in in Settings, or pick another model."],
+	[/empty reply|before writing an answer/i, "The model sent an empty reply", "Retry, or pick another model."],
+	[/timed? ?out|network|connection|econn|socket|fetch failed|terminated|stream ended/i, "The connection to the model dropped", "Retry to go on from where it stopped."],
+	[/internal server error|api_error|\b50[0-24]\b/i, "The provider had an error", "Retry in a minute, or pick another model."],
+];
+
+/**
+ * A failed run in words for its row: what happened, what to do, and the error as it came.
+ * @param {string | undefined} reason
+ * @param {string | undefined} detail
+ * @returns {{ title: string, hint: string, text: string }}
+ */
+export function explainFailure(reason, detail) {
+	const text = (detail ?? "").trim();
+	switch (reason) {
 		case "restart_limit":
 		case "interrupted":
-			return "The turn was interrupted before the model finished replying. Send a message to continue.";
+			return { title: "The reply was interrupted", hint: "PiTerm restarted before the model finished. Retry to go on from where it stopped.", text };
 		case "no_model":
-			return failure.detail || "No model is configured for this chat.";
+			return { title: "The model isn't available", hint: "Pick another model, then retry.", text };
 		case "turn_limit":
-			return "The turn reached its step limit before finishing.";
+			return { title: "The task reached its step limit", hint: "Retry to let it go on.", text };
 		case "nothing_to_answer":
-			return "There was nothing new to answer.";
+			return { title: "There was nothing new to answer", hint: "Send a message to continue.", text };
 		default:
-			return failure?.detail || "The turn stopped before the model could finish replying. Send a message to continue.";
+			break;
 	}
+	const known = FAILURES.find(([words]) => words.test(text));
+	return known ? { title: known[1], hint: known[2], text } : { title: "Couldn't reply", hint: "Retry, or send a message to continue.", text };
 }
 
 /**

@@ -1,0 +1,111 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setAgentDepsFactory } from "../src/agent-do.ts";
+
+// The app's Retry (ClientHub `retry`, AgentDO `retryRun`): a failed run goes on from where it stopped.
+
+const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
+beforeEach(() => {
+	faux.setResponses([]);
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		return { models, model: { provider: "faux", modelId: "chat" }, jobModel: { provider: "faux", modelId: "chat" }, fallbacks: [] };
+	});
+});
+const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any) => Promise<T>) => Promise<T>;
+const failed = () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "invalid_request_error: no" });
+const list = () => fauxAssistantMessage([fauxToolCall("remind", { action: "list" })], { stopReason: "toolUse" });
+
+const idle = (stub: DurableObjectStub) => inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
+async function say(stub: DurableObjectStub, requestId = crypto.randomUUID() as string) {
+	await inside(stub, (instance) => instance.root.submit({ type: "input", content: "do it", requestId }, BACKGROUND_CONTEXT));
+	await idle(stub);
+}
+/** Retry as the socket's message does; what it was refused with, if it was. */
+const retry = (stub: DurableObjectStub) =>
+	inside(stub, (instance) =>
+		instance.clients.onRetry(instance.root).then(
+			() => undefined,
+			(error: Error) => error.message,
+		),
+	);
+const kinds = (stub: DurableObjectStub) =>
+	inside(stub, async (instance) => {
+		const page = await instance.root.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT);
+		return (page.items as any[]).filter((entry) => /^pi\.(user|assistant|tool-result)$/.test(entry.kind)).map((entry) => (entry.model?.[0]?.stopReason === "error" ? "error" : entry.kind.slice(3)));
+	});
+const stubOf = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
+
+describe("retry", () => {
+	it("goes on from the failure with no second message, keeping the tool work done", async () => {
+		const stub = stubOf("retry-continues");
+		faux.setResponses([list(), failed(), fauxAssistantMessage("Done.")]);
+		await say(stub);
+		expect(await kinds(stub)).toEqual(["user", "assistant", "tool-result", "error"]);
+		expect(await retry(stub)).toBeUndefined();
+		await idle(stub);
+		expect(await kinds(stub)).toEqual(["user", "assistant", "tool-result", "error", "assistant"]);
+		expect(await retry(stub)).toBe("There is no failed reply to retry.");
+	});
+
+	it("can be asked for again when the retry fails too, and starts one run for two presses", async () => {
+		const stub = stubOf("retry-again");
+		faux.setResponses([failed(), failed(), fauxAssistantMessage("Done.")]);
+		await say(stub);
+		expect(await retry(stub)).toBeUndefined();
+		await idle(stub);
+		const answers = await inside(stub, (instance) => Promise.all([0, 1].map(() => instance.clients.onRetry(instance.root).then(() => "ok", (error: Error) => error.message))));
+		expect(answers.filter((answer) => answer === "ok")).toHaveLength(1);
+		await idle(stub);
+		expect(await kinds(stub)).toEqual(["user", "error", "error", "assistant"]);
+	});
+
+	it.each(["agent-msg:1", "agent-tick:7:1", "agent-event:x:y", "approval:9", "session-task:coding_session:c1"])("refuses a run %s started", async (requestId) => {
+		const stub = stubOf(`retry-refused-${requestId}`);
+		faux.setResponses([failed(), fauxAssistantMessage("Not asked for.")]);
+		await say(stub, requestId);
+		expect(await retry(stub)).toContain("Only a reply to your own message");
+		expect(await kinds(stub)).toEqual(["user", "error"]);
+	});
+
+	it.each(["telegram:5", "session-task:3f2a"])("takes a run %s started", async (requestId) => {
+		const stub = stubOf(`retry-taken-${requestId}`);
+		faux.setResponses([failed(), fauxAssistantMessage("Done.")]);
+		await say(stub, requestId);
+		expect(await retry(stub)).toBeUndefined();
+		await idle(stub);
+		expect(await kinds(stub)).toEqual(["user", "error", "assistant"]);
+	});
+
+	it("stays untrusted, with its hosts, when the failed run was, through a second retry; the next message is clean", async () => {
+		const stub = stubOf("retry-untrusted");
+		const seen: (readonly [boolean, readonly string[] | undefined])[] = [];
+		const look = (instance: any) => async () => void seen.push([await instance.untrusted("1"), (await instance.untrustedRun(1))?.hosts]);
+		await inside(stub, async (instance) => {
+			const see = look(instance);
+			faux.setResponses([
+				async () => (await instance.readIn("1", ["blog.example"]), await see(), failed()),
+				async () => (await see(), list()),
+				async () => (await see(), failed()),
+				async () => (await see(), list()),
+				async () => (await see(), fauxAssistantMessage("Done.")),
+				async () => (await see(), fauxAssistantMessage("Clean.")),
+			] as never);
+		});
+		await say(stub);
+		expect(await retry(stub)).toBeUndefined();
+		await idle(stub);
+		expect(await retry(stub)).toBeUndefined();
+		await idle(stub);
+		await say(stub);
+		expect(seen.map(([untrusted]) => untrusted)).toEqual([true, true, true, true, true, false]);
+		// By a tool's time its hosts are known too.
+		expect([seen[2], seen[4]].map((at) => at?.[1])).toEqual([["blog.example"], ["blog.example"]]);
+		expect(await inside(stub, async (instance) => [...instance.ctx.storage.kv.list({ prefix: "scout-told-input:" })].length + [...instance.ctx.storage.kv.list({ prefix: "untrusted-run:" })].length)).toBe(0);
+	});
+});

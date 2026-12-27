@@ -8,6 +8,8 @@ import { liveBlocks, type LivePrefix, markdown, markdownGeneration, subscribeMar
 import { useDayNow } from "../../lib/time.ts";
 import { app } from "../../store/app.ts";
 import { goToChat } from "../../store/chat.ts";
+import { isConnected, send } from "../../store/connection.ts";
+import { toast } from "../../lib/toast.ts";
 import { api } from "../../store/queries.ts";
 import { useConv, useLiveConv, useShallow, useTranscriptItem } from "../../store/hooks.ts";
 import type {
@@ -56,7 +58,7 @@ import { actionsFor, copyText } from "./actions.ts";
 import { COPIED_MS, copyToClipboard, enhanceCodeBlocks } from "./codeBlocks.ts";
 import { failureReason, groupLabel, shellCursor, summaryParts, TOOL_STATE_WORDS, type ToolState, toolState, traceSummary, waitingOnYou } from "./live.ts";
 import { ToolOutput } from "./ToolOutput.tsx";
-import { CHECK, CHEVRON_RIGHT, COPY, EDIT, errorHead, peek, SMILE_PLUS } from "./text.ts";
+import { CHECK, CHEVRON_RIGHT, COPY, EDIT, peek, SMILE_PLUS } from "./text.ts";
 
 /**
  * One row of the chat, by id. `last`: the newest reply, the chat's last word (actions.ts lastReplyId). `trace`: on a
@@ -978,33 +980,69 @@ function CardBody({ item }: { item: CardItem | LinkCardItem }) {
 	);
 }
 
+/** How long Retry waits for the run to start before it can be pressed again (its refusal comes as a toast). */
+const RETRY_WAIT_MS = 4000;
+
+/**
+ * A reply that failed. The one the chat ended on is a card: what happened, what to do, Retry, and the error's own words
+ * under Details. One the chat has gone on from is a line, folded.
+ */
 function ErrorRow({ item }: { item: ErrorItem }) {
-	// The error as it came, its whitespace kept (a stack's indent): only the head is trimmed.
-	const text = item.text;
-	const head = errorHead(text);
-	const label = (
-		<>
-			<StatusDot tone="failed" />
-			<span className="error-label">Couldn't reply</span>
-		</>
-	);
-	return (
-		<li className="item error">
-			{head ? (
+	if (!item.latest) {
+		return (
+			<li className="item error">
 				<details className="trace-fold error-fold">
 					<summary>
-						{label}
-						<span className="error-head">· {head}</span>
+						<StatusDot tone="failed" />
+						<span className="error-label">{item.title}</span>
 					</summary>
-					<div className="error-text">{text}</div>
+					<div className="error-text">{item.text || item.hint}</div>
 				</details>
-			) : (
-				<>
-					<div className="error-line">{label}</div>
-					<div className="error-text">{text}</div>
-				</>
-			)}
+			</li>
+		);
+	}
+	return (
+		<li className="item error">
+			<div className="error-card" role="alert">
+				<div className="error-line">
+					<StatusDot tone="failed" />
+					<span className="error-label">{item.title}</span>
+				</div>
+				{item.hint && <p className="error-hint">{item.hint}</p>}
+				{item.text && (
+					<details className="error-details">
+						<summary>Details</summary>
+						<div className="error-text">{item.text}</div>
+					</details>
+				)}
+				{item.retry && <RetryButton />}
+			</div>
 		</li>
+	);
+}
+
+function RetryButton() {
+	const [asked, setAsked] = useState(false);
+	useEffect(() => {
+		if (!asked) return;
+		const timer = setTimeout(() => setAsked(false), RETRY_WAIT_MS);
+		return () => clearTimeout(timer);
+	}, [asked]);
+	return (
+		<p className="card-actions">
+			<button
+				type="button"
+				disabled={asked}
+				onClick={() => {
+					// Not kept for later like a message: by then the chat may have gone on.
+					if (!isConnected()) return toast("error", "You're offline. Retry once PiTerm is connected again.");
+					setAsked(true);
+					send({ type: "retry" });
+				}}
+			>
+				{asked ? "Retrying…" : "Retry"}
+			</button>
+		</p>
 	);
 }
 

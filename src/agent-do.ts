@@ -9,7 +9,7 @@ import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
-import {
+import { ConversationBusy,
 	type AgentChange,
 	AgentDoc,
 	type Conversation,
@@ -231,6 +231,11 @@ const scoutToldKey = (conversationId: number) => `scout-told:${conversationId}`;
  */
 const untrustedRunKey = (conversationId: number) => `untrusted-run:${conversationId}`;
 type UntrustedRun = { readonly inputs?: readonly string[]; readonly hosts: readonly string[] };
+/**
+ * Whether an input is the user's own message, or a coding session's task from the app, by its requestId: the app's are
+ * random ids. A task Main passed on (`session-task:coding_session:<id>`) isn't: it may be held as untrusted. What PiTerm submits itself (an agent's message, a check, an event, a late approval) is `<what>:<id>`.
+ */
+const isUsersRequest = (requestId: string | undefined) => requestId === undefined || !requestId.includes(":") || /^(telegram|session-task):[^:]+$/.test(requestId);
 /** Whether a mark is the run whose inputs these are: one of them is (a run with none marks only a run with none). */
 const sameRun = (mark: UntrustedRun, inputs: readonly string[]) => (mark.inputs === undefined || mark.inputs.length === 0 ? inputs.length === 0 : inputs.some((input) => mark.inputs!.includes(input)));
 /**
@@ -1509,6 +1514,7 @@ export class AgentDO extends DurableObject<Env> {
 			const device = this.devices.get(id);
 			return device?.name ?? device?.autoLabel;
 		};
+		this.clients.onRetry = (conversation) => this.retryRun(conversation);
 		this.clients.onSubmitted = async (conversationId) => {
 			// A chat that only started a session is listed again once the user goes on in it.
 			if (this.projectChats.wrote(Number(conversationId))) this.conversations.changed();
@@ -3949,14 +3955,49 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * A chat's run ended: its mark goes, unless a run after it has already made its own. Only a mark kept by a run's inputs
-	 * (a chat of the user's); a helper's or job's is its whole task's.
+	 * The user retries a chat's failed run (the app's Retry): it goes on from where it stopped, with no new message, so
+	 * the tool work it had done isn't done again. Only a run the user's own messages started: work another agent, a
+	 * schedule or an event began is held to limits and approvals told by its inputs (`unattended`, `watchWoken`,
+	 * `untrusted`), which a new input would shed. What the failed run read still binds this one: its context holds it.
+	 */
+	private async retryRun(conversation: Conversation): Promise<void> {
+		const { id } = conversation;
+		const live = await this.harness.snapshot(LiveDoc, id, context);
+		const failure = live?.runFailure;
+		if (live?.run !== undefined) throw new Error("This chat is already working.");
+		if (failure === undefined) throw new Error("There is no failed reply to retry.");
+		for (const input of failure.inputs) {
+			const requestId = (await (await this.harness.submission(input, context))?.status(context))?.requestId;
+			if (!isUsersRequest(requestId)) throw new Error("Only a reply to your own message can be retried. Send a message to continue.");
+		}
+		const kv = this.ctx.storage.kv;
+		const key = untrustedRunKey(id as unknown as number);
+		const mark = kv.get<UntrustedRun>(key);
+		const untrusted = mark?.inputs !== undefined && sameRun(mark, failure.inputs.map(String));
+		// Marked by its requestId before it can start, then by its input like the run it goes on from (its hosts too).
+		const requestId = crypto.randomUUID();
+		if (untrusted) kv.put(scoutToldInputKey(requestId), id as unknown as number);
+		try {
+			const submission = await conversation.submit({ type: "continue", requestId }, context);
+			if (untrusted) kv.put(key, { ...mark, inputs: [...new Set([...(mark.inputs ?? []), String(submission.id)])] } satisfies UntrustedRun);
+		} catch (error) {
+			kv.delete(scoutToldInputKey(requestId));
+			throw error instanceof ConversationBusy ? new Error("This chat is already working.") : error;
+		}
+	}
+
+	/**
+	 * A chat's run ended: its mark goes, unless a run after it has already made its own, or it failed and can be retried
+	 * (`retryRun`): then it stays until another run ends. Only a mark kept by a run's inputs (a chat of the user's); a
+	 * helper's or job's is its whole task's.
 	 */
 	private async untrustedRunEnded(id: ConversationId): Promise<void> {
 		const key = untrustedRunKey(id as unknown as number);
 		const mark = this.ctx.storage.kv.get<UntrustedRun>(key);
 		if (mark?.inputs === undefined) return;
-		if (!sameRun(mark, ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String))) this.ctx.storage.kv.delete(key);
+		const live = await this.harness.snapshot(LiveDoc, id, context);
+		if (live?.runFailure !== undefined && sameRun(mark, live.runFailure.inputs.map(String))) return;
+		if (!sameRun(mark, (live?.run?.inputs ?? []).map(String))) this.ctx.storage.kv.delete(key);
 	}
 
 	/** A run ended: the scout's words it answered (`scoutToldInputKey`) bind nothing after it. */

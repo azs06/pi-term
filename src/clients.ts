@@ -67,6 +67,8 @@ export type ClientToServer =
 	 */
 	| ({ readonly type: "draft"; readonly conversationId: number; readonly base?: number } & DraftContent)
 	| { readonly type: "abort"; readonly conversationId?: number }
+	/** Run the chat again from where its last run failed: no new message, and the tool work it had done is kept. */
+	| { readonly type: "retry"; readonly conversationId?: number }
 	/** React to one of the agent's replies (transcript entry `entry`), or take it back (`on: false`); no run starts. */
 	| { readonly type: "react"; readonly entry: number; readonly emoji: string; readonly on: boolean; readonly key?: string; readonly requestId?: string; readonly conversationId?: number }
 	/** Ask for current runner status: a Mac falling asleep sends no event, so clients poll while visible. */
@@ -1055,6 +1057,12 @@ export class ClientHub {
 				await (await conversation()).abort(context);
 				return send(socket, { type: "ack", conversationId });
 			}
+			if (message.type === "retry") {
+				const into = await conversation();
+				await this.onRetry(into);
+				await this.onSubmitted(into.id);
+				return send(socket, { type: "ack", conversationId });
+			}
 			if (message.type === "configure") {
 				await this.configure(await conversation(), { model: message.model, thinkingLevel: message.thinkingLevel });
 				return send(socket, { type: "ack", conversationId });
@@ -1135,6 +1143,11 @@ export class ClientHub {
 
 	/** Set by the AgentDO: a message was admitted to this conversation; keeps the object alive while its run works. */
 	onSubmitted: (conversationId: ConversationId) => Promise<void> = async () => {};
+
+	/** Set by the AgentDO: the user asks for a chat's failed run again. Throws, in words for the user, when it can't be. */
+	onRetry: (conversation: Conversation) => Promise<void> = async () => {
+		throw new Error("This can't be retried here.");
+	};
 
 	closed(socket: WebSocket): void {
 		// Invalidate any in-flight attach so backfill stops immediately on disconnect.
