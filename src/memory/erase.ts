@@ -2,6 +2,7 @@ import { CompactionEntry } from "@earendil-works/pi-durable";
 import { parseMessage } from "../agents/messages.ts";
 import { AGENT_REPORT_KIND } from "../agents/reports.ts";
 import { REACTION_KIND } from "../reactions.ts";
+import { deleteToolImagesByIds, deleteToolImagesForConversation, isPlainObject, stripToolImageRefs, toolImageIdsInEntry } from "../tool-images.ts";
 import type { MemoryStore } from "./store.ts";
 import { splitUnbuilt } from "./view.ts";
 
@@ -416,7 +417,26 @@ function forgetInAgents(storage: DurableObjectStorage, agents: ReadonlySet<numbe
 			const message = record.model?.[0] === undefined ? undefined : forgetShown(record.model[0], shown);
 			if (message !== undefined) changed.set(row.id, JSON.stringify({ ...record, model: [message, ...record.model!.slice(1)] }));
 		}
-		for (const [id, record] of changed) storage.sql.exec("UPDATE entries SET record = ? WHERE id = ?", record, id);
+		for (const [id, record] of changed) {
+			const parsed = JSON.parse(record) as Record<string, unknown>;
+			// If a scrubbed agent entry carried offloaded tool images, delete their blobs and drop the refs too.
+			const ids = toolImageIdsInEntry(parsed);
+			let next = record;
+			if (ids.length > 0 && Array.isArray(parsed.model)) {
+				deleteToolImagesByIds(storage, ids);
+				const stripped = {
+					...parsed,
+					model: parsed.model.map((message) => {
+						if (!isPlainObject(message) || !("details" in message)) return message;
+						const details = stripToolImageRefs(message.details);
+						const { details: _prev, ...rest } = message;
+						return details === undefined ? rest : { ...rest, details };
+					}),
+				};
+				next = JSON.stringify(stripped);
+			}
+			storage.sql.exec("UPDATE entries SET record = ? WHERE id = ?", next, id);
+		}
 		rows += changed.size;
 		// Search's copy of their words (src/conversations/conversations.ts `indexText`), plain text.
 		if (hasTable(storage, "pt_thread_text")) {
@@ -473,11 +493,36 @@ export function applyForget(storage: DurableObjectStorage, store: MemoryStore, p
 	storage.transactionSync(() => {
 		const threads = threadConversations(storage);
 		const agents = agentConversations(storage);
+		const imageIds = new Set<string>();
+		const forgottenTasks = new Set<number>();
+		const forgottenSideConversations = new Set<number>();
 		for (const id of [...plan.entries, ...plan.repeating]) {
 			const record = entryRecord(storage, id);
 			if (record === undefined) continue;
+			// Read tool-image refs before redactEntry blanks details.
+			for (const imageId of toolImageIdsInEntry(record)) imageIds.add(imageId);
+			if (typeof record.byTaskId === "number") forgottenTasks.add(record.byTaskId);
+			if (typeof record.conversationId === "number" && record.conversationId !== 1 && !threads.has(record.conversationId) && !agents.has(record.conversationId)) {
+				forgottenSideConversations.add(record.conversationId);
+			}
 			storage.sql.exec("UPDATE entries SET record = ? WHERE id = ?", JSON.stringify(redactEntry(record)), id);
 			rows++;
+		}
+		if (forgottenTasks.size > 0 && hasTable(storage, "conversations")) {
+			const taskIds = [...forgottenTasks];
+			for (let i = 0; i < taskIds.length; i += 90) {
+				const chunk = taskIds.slice(i, i + 90);
+				const placeholders = chunk.map(() => "?").join(",");
+				for (const row of storage.sql.exec<{ id: number }>(`SELECT id FROM conversations WHERE owner_task_id IN (${placeholders})`, ...chunk)) {
+					if (!threads.has(row.id) && !agents.has(row.id)) forgottenSideConversations.add(row.id);
+				}
+			}
+		}
+		deleteToolImagesByIds(storage, [...imageIds]);
+		if (forgottenSideConversations.size > 0) {
+			for (const convId of under(storage, [...forgottenSideConversations])) {
+				if (!threads.has(convId) && !agents.has(convId)) deleteToolImagesForConversation(storage, convId);
+			}
 		}
 		rows += forgetSummaries(storage, [...plan.entries, ...plan.repeating], (id) => threads.has(id) || agents.has(id));
 		for (const { table, column } of COPIES) {

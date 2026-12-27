@@ -3,6 +3,7 @@ import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { MAX_RESULT_IMAGE_CHARS } from "./result-limits.ts";
 import { RUNNER_BROWSER_DIR } from "./runner/protocol.ts";
+import { MAX_REQUEST_IMAGE_CHARS } from "./tool-images.ts";
 
 /**
  * Screenshots on the run's machine (tracker rank 24): headless Chromium opens a page, usually the agent's own dev
@@ -13,8 +14,10 @@ import { RUNNER_BROWSER_DIR } from "./runner/protocol.ts";
  */
 
 export const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
-/** Approximate decoded size of MAX_RESULT_IMAGE_CHARS, matching src/result-limits.ts (`1.4 MB`). */
-const RESULT_IMAGE_LIMIT = `${((MAX_RESULT_IMAGE_CHARS * 0.75) / (1024 * 1024)).toFixed(1)} MB`;
+/** Approximate decoded size of one stored image row (`1.4 MB`), matching `pt_tool_images` / `src/result-limits.ts`. */
+const SINGLE_IMAGE_LIMIT = `${((MAX_RESULT_IMAGE_CHARS * 0.75) / (1024 * 1024)).toFixed(1)} MB`;
+/** Approximate decoded total across all parts of a `full_page` capture (`4.3 MB`), matching the per-request image budget. */
+const FULL_PAGE_IMAGE_LIMIT = `${((MAX_REQUEST_IMAGE_CHARS * 0.75) / (1024 * 1024)).toFixed(1)} MB`;
 /** JPEG quality for screenshots sent to the model: much smaller than lossless PNG while keeping UI text crisp. */
 export const SCREENSHOT_JPEG_QUALITY = 85;
 /** A whole page (`full_page`) comes as parts this tall at most, top to bottom: a model reads a tall strip badly. */
@@ -379,6 +382,7 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 				const images: { type: "image"; data: string; mimeType: string }[] = [];
 				let imageChars = 0;
 				let left = 0;
+				let droppedPartOverSingle: number | undefined;
 				for (const [i, file] of files.entries()) {
 					// When save_to is used, keep the lossless .png file even if later parts exceed the model's image cap.
 					if (saveTo !== undefined && notKept === undefined) {
@@ -402,10 +406,15 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 					}
 					const read = await api.env.readBinaryFile(file, context);
 					if (!read.ok) return out(`Could not read the screenshot: ${read.error.message}${keptText()}`, true);
-					// Count base64 chars against MAX_RESULT_IMAGE_CHARS (src/result-limits.ts) so a multi-part capture keeps
-					// the first parts instead of having withoutOversizedImages() drop every picture.
+					// Each image is stored in its own `pt_tool_images` row (capped at MAX_RESULT_IMAGE_CHARS, ~1.4 MB, under
+					// DO SQLite's 2 MB row limit), while all parts together fit within MAX_REQUEST_IMAGE_CHARS (~4.3 MB).
 					const encodedChars = Math.ceil(read.value.byteLength / 3) * 4;
-					if (imageChars + encodedChars > MAX_RESULT_IMAGE_CHARS) {
+					if (encodedChars > MAX_RESULT_IMAGE_CHARS) {
+						if (images.length > 0) droppedPartOverSingle = i + 1;
+						left++;
+						continue;
+					}
+					if (imageChars + encodedChars > MAX_REQUEST_IMAGE_CHARS) {
 						left++;
 						continue;
 					}
@@ -413,13 +422,19 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 					imageChars += data.length;
 					images.push({ type: "image" as const, data, mimeType: "image/jpeg" });
 				}
-				if (images.length === 0) return out(`${page === undefined ? `The screenshot is over ${RESULT_IMAGE_LIMIT}; try a smaller viewport.` : `The page's first part alone is over ${RESULT_IMAGE_LIMIT}; try a smaller width.`}${keptText()}`, true);
+				if (images.length === 0) return out(`${page === undefined ? `The screenshot is over ${SINGLE_IMAGE_LIMIT}; try a smaller viewport.` : `The page's first part alone is over ${SINGLE_IMAGE_LIMIT}; try a smaller width.`}${keptText()}`, true);
+				const leftNote =
+					left === 0
+						? ""
+						: droppedPartOverSingle !== undefined
+							? `; the last ${left} ${left === 1 ? "is" : "are"} left out here, as part ${droppedPartOverSingle} alone is over ${SINGLE_IMAGE_LIMIT}`
+							: `; the last ${left} ${left === 1 ? "is" : "are"} left out here, being over ${FULL_PAGE_IMAGE_LIMIT} together`;
 				const head =
 					page === undefined
 						? `Screenshot of ${args.url} at ${width}×${height}:`
 						: page.pane
 							? `${args.url} at ${width}×${height}: the page itself doesn't scroll, so this is its viewport only. A pane inside it scrolls, and what is below the fold of that pane is not shown:`
-							: `The whole page ${args.url} at ${width} px wide, ${page.height} px tall, top to bottom in ${page.parts} part${page.parts === 1 ? "" : "s"} of up to ${FULL_PAGE_PART} px${page.cut ? " (it is longer: cut after the last part)" : ""}${left > 0 ? `; the last ${left} ${left === 1 ? "is" : "are"} left out here, being over ${RESULT_IMAGE_LIMIT} together` : ""}:`;
+							: `The whole page ${args.url} at ${width} px wide, ${page.height} px tall, top to bottom in ${page.parts} part${page.parts === 1 ? "" : "s"} of up to ${FULL_PAGE_PART} px${page.cut ? " (it is longer: cut after the last part)" : ""}${leftNote}:`;
 				return { output: [{ type: "text" as const, text: `${head}${keptText()}` }, ...images] };
 			} finally {
 				await removeScratch(api.env, dir);
