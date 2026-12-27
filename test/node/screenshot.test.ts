@@ -12,6 +12,7 @@ import { FULL_PAGE_PART, FULL_PAGE_PARTS, MAX_SCREENSHOT_BYTES, fullPageOf, NOT_
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 4, 5, 6]);
 
 function machine(exitCode: number, output = "", bytes: Uint8Array = PNG) {
 	const commands: string[] = [];
@@ -199,10 +200,11 @@ describe("the screenshot tool", () => {
 
 describe("the screenshot tool's whole page and kept file", () => {
 	/** A machine after a good capture: the parts' manifest (or none), each part's bytes, and the files already there. */
-	function shotMachine(options: { page?: object; bytes?: Uint8Array; existing?: Record<string, "file" | "directory">; writeFails?: (path: string) => string | undefined; mkdirFails?: boolean } = {}) {
+	function shotMachine(options: { page?: object; bytes?: Uint8Array; pngBytes?: Uint8Array; existing?: Record<string, "file" | "directory">; writeFails?: (path: string) => string | undefined; mkdirFails?: boolean } = {}) {
 		const commands: string[] = [];
 		const read: string[] = [];
 		const written: string[] = [];
+		const writtenBytes: Record<string, Uint8Array> = {};
 		const env = {
 			absolutePath: async (path: string) => ok(resolve("/Users/me/workspace", path.replace(/^~(?=\/|$)/, "/Users/me"))),
 			exec: async (command: string) => {
@@ -212,17 +214,19 @@ describe("the screenshot tool's whole page and kept file", () => {
 			readBinaryFile: async (path: string) => {
 				read.push(path);
 				if (path.endsWith("/parts.json")) return options.page === undefined ? { ok: false as const, error: { message: "missing" } } : ok(new TextEncoder().encode(JSON.stringify(options.page)));
-				return ok(options.bytes ?? PNG);
+				if (path.endsWith(".png")) return ok(options.pngBytes ?? options.bytes ?? PNG);
+				return ok(options.bytes ?? JPEG_BYTES);
 			},
 			fileInfo: async (path: string) => (options.existing?.[path] ? ok({ kind: options.existing[path] }) : { ok: false as const, error: { code: "not_found", message: "missing" } }),
-			writeFile: async (path: string) => {
+			writeFile: async (path: string, data: Uint8Array) => {
 				const why = options.writeFails?.(path);
 				if (why !== undefined) return { ok: false as const, error: { message: why } };
 				written.push(path);
+				writtenBytes[path] = data;
 				return ok(undefined);
 			},
 		};
-		return { env, commands, read, written };
+		return { env, commands, read, written, writtenBytes };
 	}
 
 	it("takes the whole page in parts, top to bottom, and says how tall it is and where it was cut", async () => {
@@ -230,11 +234,15 @@ describe("the screenshot tool's whole page and kept file", () => {
 		const result = await run({ url: "http://localhost:5173/", full_page: true }, env);
 		expect(result.isError).toBeUndefined();
 		const dir = commands[0].match(/mkdir -p '(\/tmp\/pi-term-screenshot-[0-9a-f-]+)'/)?.[1];
-		expect(commands[0]).toBe(screenshotCommand("http://localhost:5173/", 1280, 800, dir!, true));
-		expect(commands[0].trimEnd().endsWith(`'${dir}' '' full`)).toBe(true);
-		expect(read).toEqual([`${dir}/parts.json`, `${dir}/shot-1.png`, `${dir}/shot-2.png`, `${dir}/shot-3.png`]);
+		expect(commands[0]).toBe(screenshotCommand("http://localhost:5173/", 1280, 800, dir!, true, false));
+		expect(commands[0].trimEnd().endsWith(`'${dir}' '' full jpeg`)).toBe(true);
+		expect(read).toEqual([`${dir}/parts.json`, `${dir}/shot-1.jpg`, `${dir}/shot-2.jpg`, `${dir}/shot-3.jpg`]);
 		expect(result.output[0].text).toBe(`The whole page http://localhost:5173/ at 1280 px wide, 3500 px tall, top to bottom in 3 parts of up to ${FULL_PAGE_PART} px:`);
-		expect(result.output.slice(1).map((part: { type: string }) => part.type)).toEqual(["image", "image", "image"]);
+		expect(result.output.slice(1).map((part: { type: string; mimeType: string }) => [part.type, part.mimeType])).toEqual([
+			["image", "image/jpeg"],
+			["image", "image/jpeg"],
+			["image", "image/jpeg"],
+		]);
 		const long = await run({ url: "http://localhost/", full_page: true }, shotMachine({ page: { parts: FULL_PAGE_PARTS, height: 20000, cut: true, pane: false } }).env);
 		expect(long.output[0].text).toContain("(it is longer: cut after the last part)");
 		// A page that doesn't scroll, with a pane that does: said as what it is, not as the whole page.
@@ -249,12 +257,13 @@ describe("the screenshot tool's whole page and kept file", () => {
 		const shown = await run({ url: "http://localhost/", full_page: true }, big.env);
 		expect(shown.output.slice(1)).toHaveLength(1);
 		expect(shown.output[0].text).toContain("the last 2 are left out here, being over 5 MB together");
-		expect(big.read.filter((path) => path.endsWith(".png"))).toHaveLength(2);
-		// The viewport alone, as before: the same command as ever, and no manifest asked for.
+		expect(big.read.filter((path) => path.endsWith(".jpg"))).toHaveLength(2);
+		// The viewport alone: JPEG only when save_to isn't set, and no manifest asked for.
 		const plain = shotMachine();
-		await run({ url: "http://localhost:5173/" }, plain.env);
-		expect(plain.commands[0].trimEnd().endsWith(`800 '${plain.commands[0].match(/mkdir -p '([^']+)'/)?.[1]}'`)).toBe(true);
+		const plainResult = await run({ url: "http://localhost:5173/" }, plain.env);
+		expect(plain.commands[0].trimEnd().endsWith(`800 '${plain.commands[0].match(/mkdir -p '([^']+)'/)?.[1]}' '' '' jpeg`)).toBe(true);
 		expect(plain.read.some((path) => path.endsWith("parts.json"))).toBe(false);
+		expect(plainResult.output[1]).toEqual({ type: "image", mimeType: "image/jpeg", data: Buffer.from(JPEG_BYTES).toString("base64") });
 	});
 
 	it("embeds a kept picture by the machine that has it when the agent says how (several machines paired)", async () => {
@@ -264,23 +273,35 @@ describe("the screenshot tool's whole page and kept file", () => {
 		expect(result.output[0].text).toContain("(![screenshot](/file?runner=work&path=%2Ftmp%2Fshot.png))");
 	});
 
-	it("keeps the picture where asked through the machine's file access, and says what it kept and replaced", async () => {
-		const { env, commands, written } = shotMachine();
+	it("keeps the picture where asked through the machine's file access as PNG while sending JPEG to the model", async () => {
+		const { env, commands, written, writtenBytes } = shotMachine();
 		const result = await run({ url: "http://localhost:5173/", save_to: "~/cloud/shots/home page.png" }, env);
+		// Captures both formats when save_to is set: real PNG goes to disk, JPEG goes to the model.
+		expect(commands[0].trimEnd().endsWith("'' '' both")).toBe(true);
 		// No command copies it: the folder is made, and the file is written as any file the agent writes.
 		expect(commands.slice(1, -1)).toEqual(["mkdir -p '/Users/me/cloud/shots'"]);
 		expect(written).toEqual(["/Users/me/cloud/shots/home page.png"]);
+		expect(writtenBytes["/Users/me/cloud/shots/home page.png"]).toEqual(PNG);
+		expect(result.output[1]).toEqual({ type: "image", mimeType: "image/jpeg", data: Buffer.from(JPEG_BYTES).toString("base64") });
 		expect(result.output[0].text).toBe("Screenshot of http://localhost:5173/ at 1280×800:\nKept at /Users/me/cloud/shots/home page.png: embed it in your reply to show the user (![screenshot](</Users/me/cloud/shots/home page.png>)).");
 		expect(commands.at(-1)).toMatch(/^rm -rf '\/tmp\/pi-term-screenshot-/);
 		// A whole page: a file for each part, numbered; one already there is replaced, and said to be.
 		expect(savedPaths("/tmp/page.png", 3)).toEqual(["/tmp/page-1.png", "/tmp/page-2.png", "/tmp/page-3.png"]);
 		const whole = shotMachine({ page: { parts: 2, height: 2000, cut: false, pane: false }, existing: { "/tmp/page-2.png": "file" } });
 		const parts = await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/page.png" }, whole.env);
+		expect(whole.commands[0].trimEnd().endsWith("'' full both")).toBe(true);
 		expect(whole.written).toEqual(["/tmp/page-1.png", "/tmp/page-2.png"]);
+		expect(whole.writtenBytes["/tmp/page-1.png"]).toEqual(PNG);
+		expect(whole.writtenBytes["/tmp/page-2.png"]).toEqual(PNG);
+		expect(parts.output.slice(1).map((p: { mimeType: string; data: string }) => [p.mimeType, p.data])).toEqual([
+			["image/jpeg", Buffer.from(JPEG_BYTES).toString("base64")],
+			["image/jpeg", Buffer.from(JPEG_BYTES).toString("base64")],
+		]);
 		expect(parts.output[0].text).toContain("Kept at /tmp/page-1.png, /tmp/page-2.png (replacing what was at /tmp/page-2.png): embed them in your reply to show the user (![part 1](/tmp/page-1.png) ![part 2](/tmp/page-2.png)).");
-		const big = shotMachine({ page: { parts: 3, height: 4000, cut: false, pane: false }, bytes: new Uint8Array(MAX_SCREENSHOT_BYTES / 2 + 1) });
+		const big = shotMachine({ page: { parts: 3, height: 4000, cut: false, pane: false }, bytes: new Uint8Array(MAX_SCREENSHOT_BYTES / 2 + 1), pngBytes: PNG });
 		await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/big.png" }, big.env);
 		expect(big.written).toEqual(["/tmp/big-1.png", "/tmp/big-2.png", "/tmp/big-3.png"]);
+		expect(big.writtenBytes["/tmp/big-3.png"]).toEqual(PNG);
 	});
 
 	it("says exactly what was kept when keeping fails part way, and never names a file that wasn't", async () => {
@@ -512,13 +533,22 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 				env = { ...process.env, HOME: `${dir}/home` };
 			}
 			// Async: the page's server runs in this process, so the shell must not block it.
-			const shell = spawn("bash", ["-c", screenshotCommand(`http://127.0.0.1:${port}/`, 390, 844, `${dir}/shot`)], { env });
-			// What the script said on its way out, so a failure names its reason (no browser port, no connection) and not just a code.
-			let said = "";
-			shell.stderr.on("data", (chunk) => (said = (said + chunk).slice(-2000)));
-			const code = await new Promise((resolve) => shell.on("exit", resolve));
-			expect({ code, said: code === 0 ? "" : said.trim() }).toEqual({ code: 0, said: "" });
+			// Default mode writes JPEG only for the model; keepPng writes both JPEG and lossless PNG for save_to.
+			const runCmd = async (cmd: string) => {
+				const shell = spawn("bash", ["-c", cmd], { env });
+				let said = "";
+				shell.stderr.on("data", (chunk) => (said = (said + chunk).slice(-2000)));
+				const code = await new Promise((resolve) => shell.on("exit", resolve));
+				expect({ code, said: code === 0 ? "" : said.trim() }).toEqual({ code: 0, said: "" });
+			};
+			await runCmd(screenshotCommand(`http://127.0.0.1:${port}/`, 390, 844, `${dir}/jpeg-only`));
+			expect(imageType(new Uint8Array(readFileSync(`${dir}/jpeg-only/shot.jpg`)))).toBe("image/jpeg");
+			expect(existsSync(`${dir}/jpeg-only/shot.png`)).toBe(false);
+
+			await runCmd(screenshotCommand(`http://127.0.0.1:${port}/`, 390, 844, `${dir}/shot`, false, true));
+			expect(imageType(new Uint8Array(readFileSync(`${dir}/shot/shot.jpg`)))).toBe("image/jpeg");
 			const png = new Uint8Array(readFileSync(`${dir}/shot/shot.png`));
+			expect(imageType(png)).toBe("image/png");
 			// PNG header: width and height at bytes 16-23.
 			const view = new DataView(png.buffer, png.byteOffset);
 			expect([view.getUint32(16), view.getUint32(20)]).toEqual([390, 844]);
@@ -550,7 +580,7 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 				writeFileSync(`${current}/chrome-headless-shell`, `#!/bin/sh\nexec '${browser}' --use-mock-keychain --password-store=basic "$@"\n`, { mode: 0o755 });
 				env = { ...process.env, HOME: `${dir}/home` };
 			}
-			const shell = spawn("bash", ["-c", screenshotCommand(`http://127.0.0.1:${port}/`, 800, 600, `${dir}/shot`, true)], { env });
+			const shell = spawn("bash", ["-c", screenshotCommand(`http://127.0.0.1:${port}/`, 800, 600, `${dir}/shot`, true, true)], { env });
 			let said = "";
 			let out = "";
 			shell.stderr.on("data", (chunk) => (said = (said + chunk).slice(-2000)));
@@ -560,6 +590,7 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 			expect(out).toBe("");
 			expect(JSON.parse(readFileSync(`${dir}/shot/parts.json`, "utf8"))).toEqual({ parts: 3, height: 3500, cut: false, pane: false });
 			const sizes = [1, 2, 3].map((n) => {
+				expect(imageType(new Uint8Array(readFileSync(`${dir}/shot/shot-${n}.jpg`)))).toBe("image/jpeg");
 				const png = new Uint8Array(readFileSync(`${dir}/shot/shot-${n}.png`));
 				const view = new DataView(png.buffer, png.byteOffset);
 				return [view.getUint32(16), view.getUint32(20)];
@@ -569,6 +600,7 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 			// The band below the first part: green, as it is once scrolled to.
 			expect(firstPixel(new Uint8Array(readFileSync(`${dir}/shot/shot-2.png`)))).toEqual([0, 255, 0]);
 			expect(existsSync(`${dir}/shot/shot.png`)).toBe(false);
+			expect(existsSync(`${dir}/shot/shot.jpg`)).toBe(false);
 		} finally {
 			server.close();
 			rmSync(dir, { recursive: true, force: true });
@@ -592,7 +624,7 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 				writeFileSync(`${current}/chrome-headless-shell`, `#!/bin/sh\nexec '${browser}' --use-mock-keychain --password-store=basic "$@"\n`, { mode: 0o755 });
 				env = { ...process.env, HOME: `${dir}/home` };
 			}
-			const shell = spawn("bash", ["-c", screenshotCommand(`http://127.0.0.1:${port}/`, width, height, `${dir}/shot`, true)], { env });
+			const shell = spawn("bash", ["-c", screenshotCommand(`http://127.0.0.1:${port}/`, width, height, `${dir}/shot`, true, true)], { env });
 			let said = "";
 			shell.stderr.on("data", (chunk) => (said = (said + chunk).slice(-2000)));
 			const code = await new Promise((resolve) => shell.on("exit", resolve));
