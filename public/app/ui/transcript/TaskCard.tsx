@@ -36,8 +36,8 @@ function Card({ task, busy }: { task: Task; busy: boolean }) {
 	const label = taskLabel(task, busy);
 	const met = task.checks.filter((check) => check.met).length;
 	const open = task.state !== "done";
-	// Nothing to push on while it waits for an approval or a helper (they bring their own message), or a run is going.
-	const stuck = !busy && (task.state === "blocked" || (task.state === "waiting" && task.waitingFor !== "approval" && task.waitingFor !== "helper") || (task.state === "working" && !task.note));
+	// At rest and unfinished: what it waits for may never send word (a denied approval), so it can always be pushed on.
+	const stuck = !busy && (task.state === "blocked" || task.state === "waiting" || task.state === "working");
 	const foldLabel = folded ? "Show the whole card" : "Fold to one line";
 	const act = (action: "stop" | "accept" | "continue" | "dismiss") => send({ type: "task_action", id: task.id, action, requestId: crypto.randomUUID() });
 	return (

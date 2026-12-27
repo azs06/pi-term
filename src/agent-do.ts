@@ -42,7 +42,7 @@ import { type ChatSource, usageExtension } from "./usage/extension.ts";
 import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, avatarOf, faceInput, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { type Handoff as AgentHandoff, HANDOFF_WAIT_MS, Handoffs, forgetInHandoffs, handoffSettled, handoffWords } from "./agents/handoffs.ts";
 import { type DeliveryOutcome, AGENT_NOTICE_KIND, AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
-import { type Contract, contractKey, Contracts, type Facts, freshAuto, isOpen, limits, resumeText } from "./contracts/contracts.ts";
+import { type Contract, contractKey, Contracts, type Facts, freshAuto, isOpen, resumeText, takeTurn } from "./contracts/contracts.ts";
 import { contractExtension, localEffect } from "./contracts/extension.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { ADVISOR_CAP_USD, ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens, fitsAdvisorCap } from "./advisor/extension.ts";
@@ -1969,11 +1969,12 @@ export class AgentDO extends DurableObject<Env> {
 				contracts: () => this.contracts,
 				refused: (conversationId) => this.contractRefused(conversationId),
 				fromUser: async (inputs) => {
+					const users: string[] = [];
 					for (const input of inputs) {
 						const status = await (await this.harness.submission(input as unknown as SubmissionId, context))?.status(context).catch(() => undefined);
-						if (status !== undefined && isUsersRequest(status.requestId)) return true;
+						if (status !== undefined && isUsersRequest(status.requestId)) users.push(input);
 					}
-					return false;
+					return users;
 				},
 				hold: (contract) => this.contractHold(contract),
 				spent: (conversationId, since) => this.usage.conversationSpent(conversationId, since),
@@ -1981,8 +1982,9 @@ export class AgentDO extends DurableObject<Env> {
 					const outward = outwardCall(call, (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool), undefined, undefined, undefined, (name) => this.plugins?.call(name));
 					return outward === undefined ? localEffect(call) : `${outward.what}: ${outward.detail.split("\n")[0]!.slice(0, 160)}`;
 				},
-				machine: (conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId ?? ctx.storage.kv.get<string>(lastMachineKey(conversationId)),
+				machine: (conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId ?? ctx.storage.kv.get<string>(lastMachineKey(conversationId)) ?? this.homeOf(conversationId),
 				untrusted: (conversationId) => this.untrusted(String(conversationId)),
+				markUntrusted: (conversationId) => this.readIn(String(conversationId), []),
 				blocked: (contract, line) => void this.contractNotice(contract, line).catch((error: unknown) => console.warn(`task contract notice: ${String(error)}`)),
 			});
 			// Main's memory: the main chat's, and readable by an agent's `ask_main` reader (docs/threads.md §18.4).
@@ -2725,6 +2727,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			await this.background.reattach();
 			await this.jobs.reattach();
+			await this.sendWakes().catch((error: unknown) => console.error(`task contracts: ${String(error)}`));
 			// Agents' pauses for a limit from a day gone by lift, and their runs that ended while no instance watched settle.
 			await this.agentCaps.sweep().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
 			await this.sweepHandoffs().catch((error: unknown) => console.error(`handoffs: ${String(error)}`));
@@ -8526,7 +8529,8 @@ export class AgentDO extends DurableObject<Env> {
 			return { waitingFor: "helper", note: "Waiting for an agent's answer." };
 		}
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(id));
-		if (pin !== undefined && pin.run === (await this.currentRun(id)) && !this.link(pin.runnerId)?.alive) {
+		// The cloud machine starts when a call needs it, so nothing is gained by waiting for it to connect.
+		if (pin !== undefined && pin.runnerId !== CLOUD_RUNNER && pin.run === (await this.currentRun(id)) && !this.link(pin.runnerId)?.alive) {
 			const name = this.machineName(pin.runnerId);
 			return { waitingFor: "machine", note: `${name.charAt(0).toUpperCase()}${name.slice(1)} is offline.`, runnerId: pin.runnerId };
 		}
@@ -8539,34 +8543,84 @@ export class AgentDO extends DurableObject<Env> {
 		await conversation?.submit({ type: "write", entry: { kind: AGENT_NOTICE_KIND, data: { text } }, requestId: `contract-notice:${contract.id}:${Date.now()}` }, context);
 	}
 
-	/** Start a run that carries a task on, in a chat that is between runs. */
-	private async resumeContract(contract: Contract, why: string, requestId: string): Promise<void> {
-		const conversation = await this.harness.conversation(contract.conversationId as unknown as ConversationId, context);
-		if (conversation === undefined) return void this.contracts.remove(contract.conversationId);
-		// What it read before may be other people's words: the run this starts asks for everything outward too.
-		if (contract.untrusted === true) this.ctx.storage.kv.put(scoutToldInputKey(requestId), contract.conversationId);
-		await conversation.submit({ type: "input", content: resumeText(contract, why), requestId }, context);
-		await this.submitted(conversation.id);
+	/** Chats whose task a run is being started for: one at a time. */
+	private readonly wakingTasks = new Set<number>();
+
+	/**
+	 * Start a run that carries a chat's task on, if the chat is between runs. `change` is given the record as it is then
+	 * and says what it becomes, and why the run (none: only the record changes; undefined: nothing to do). Saved with its
+	 * request and submitted in one commit, so no Stop or run comes between the check and the start; a restart in between
+	 * sends the same request (`sendWakes`). False when nothing was done because a run is going.
+	 */
+	private async wakeContract(chat: number, change: (contract: Contract) => { contract: Contract; why?: string; line?: string } | undefined, requestId: (contract: Contract) => string): Promise<boolean> {
+		if (this.wakingTasks.has(chat)) return false;
+		this.wakingTasks.add(chat);
+		try {
+			const id = chat as unknown as ConversationId;
+			const conversation = await this.harness.conversation(id, context);
+			if (conversation === undefined) {
+				this.contracts.remove(chat);
+				return true;
+			}
+			const done = await conversation.commit(async (tx) => {
+				if ((await tx.doc(LiveDoc, id)).run !== undefined) return undefined;
+				const current = this.contracts.get(chat);
+				const next = current && change(current);
+				if (current === undefined || next === undefined) return {};
+				if (next.why === undefined) {
+					this.contracts.put({ ...next.contract, updatedAt: Date.now() });
+					return { line: next.line, contract: next.contract };
+				}
+				const wake = { requestId: requestId(current), content: resumeText(next.contract, next.why) };
+				this.contracts.put({ ...next.contract, wake, updatedAt: Date.now() });
+				// What it read before may be other people's words: the run this starts asks for everything outward too.
+				if (next.contract.untrusted === true) this.ctx.storage.kv.put(scoutToldInputKey(wake.requestId), chat);
+				await conversation.admit(tx, { type: "input", ...wake });
+				return { sent: true };
+			}, context);
+			if (done === undefined) return false;
+			if (done.sent) {
+				this.contracts.update(chat, ({ wake: _sent, ...contract }) => contract);
+				await this.submitted(id);
+			}
+			if (done.line !== undefined) await this.contractNotice(done.contract, done.line);
+			return true;
+		} finally {
+			this.wakingTasks.delete(chat);
+		}
 	}
 
-	/** A machine connected: tasks that were waiting for it go on, within the same limits as any automatic turn. */
-	private async resumeContracts(runnerId: string): Promise<void> {
-		for (const found of this.contracts.list()) {
-			if (found.state !== "waiting" || found.waitingFor !== "machine" || (found.runnerId !== undefined && found.runnerId !== runnerId)) continue;
-			const { auto, conversationId } = found;
-			const spent = auto.since === undefined ? 0 : this.usage.conversationSpent(conversationId, auto.since);
-			if (auto.count >= limits.continuations || spent >= limits.spendUsd) {
-				const note = "PiTerm stopped carrying it on: it reached the limit of its automatic turns.";
-				const blocked = this.contracts.update(conversationId, ({ waitingFor: _waiting, runnerId: _runner, ...contract }) => ({ ...contract, state: "blocked", note }));
-				if (blocked !== undefined) await this.contractNotice(blocked, `Task "${blocked.goal}" is blocked: it reached the limit of its automatic turns. Reply to carry on.`);
-				continue;
-			}
-			const { waitingFor: _waiting, waitInputs: _inputs, runnerId: _runner, note: _note, ...rest } = found;
-			const next: Contract = { ...rest, state: "working", auto: { ...auto, count: auto.count + 1, since: auto.since ?? Date.now(), progressed: false } };
-			// Submitted first, under an id a second hello repeats: nothing is lost if PiTerm stops between the two.
-			await this.resumeContract(next, `${this.machineName(runnerId)} is connected again.`, `contract:${found.id}:machine:${found.updatedAt}`);
-			this.contracts.update(conversationId, (current) => (current.id === found.id && current.state === "waiting" ? next : current));
+	/** At startup: a run that was being started for a task is asked for again; one that did start is not repeated. */
+	private async sendWakes(): Promise<void> {
+		for (const { conversationId, wake } of this.contracts.list()) {
+			if (wake === undefined) continue;
+			const conversation = await this.harness.conversation(conversationId as unknown as ConversationId, context);
+			await conversation?.submit({ type: "input", ...wake }, context);
+			this.contracts.update(conversationId, ({ wake: _sent, ...contract }) => contract);
+			if (conversation !== undefined) await this.submitted(conversation.id);
 		}
+	}
+
+	/** A task waiting for a machine that is connected goes on, within the same limits as any automatic turn. */
+	private async wakeForMachine(chat: number): Promise<void> {
+		const awaited = (contract: Contract | undefined) => contract?.state === "waiting" && contract.waitingFor === "machine" && contract.runnerId !== undefined && this.link(contract.runnerId)?.alive === true;
+		if (!awaited(this.contracts.get(chat))) return;
+		await this.wakeContract(
+			chat,
+			(contract) => {
+				if (!awaited(contract)) return undefined;
+				const spent = contract.auto.since === undefined ? 0 : this.usage.conversationSpent(chat, contract.auto.since);
+				const turn = takeTurn(contract, spent, Date.now());
+				if ("blocked" in turn) return { contract: turn.blocked, line: turn.line };
+				const { waitingFor: _waiting, waitInputs: _inputs, runnerId, note: _note, ...rest } = turn.contract;
+				return { contract: { ...rest, state: "working" }, why: `${this.machineName(runnerId!)} is connected again.` };
+			},
+			(contract) => `contract:${contract.id}:machine:${contract.updatedAt}`,
+		);
+	}
+
+	private async resumeContracts(runnerId: string): Promise<void> {
+		for (const contract of this.contracts.list()) if (contract.runnerId === runnerId) await this.wakeForMachine(contract.conversationId);
 	}
 
 	/** The card's buttons. */
@@ -8574,12 +8628,11 @@ export class AgentDO extends DurableObject<Env> {
 		const chat = conversationId as unknown as number;
 		const contract = this.contracts.get(chat);
 		if (contract === undefined || contract.id !== id) throw new Error("That task is gone.");
-		const busy = async () => (await this.harness.snapshot(LiveDoc, conversationId, context))?.run !== undefined;
 		if (action === "stop") {
 			if (!isOpen(contract)) return;
-			// Stopped first: nothing carries the run on while it is aborted.
+			// Stopped first: nothing carries the run on while it is aborted (nothing to abort between runs).
 			this.contracts.stop(chat);
-			if (await busy()) await (await this.harness.conversation(conversationId, context))?.abort(context);
+			await (await this.harness.conversation(conversationId, context))?.abort(context);
 			return;
 		}
 		if (action === "accept") return void this.contracts.accept(chat);
@@ -8587,12 +8640,21 @@ export class AgentDO extends DurableObject<Env> {
 			if (contract.state === "done") this.contracts.remove(chat);
 			return;
 		}
-		if (!isOpen(contract) || contract.state === "review") return;
-		const { waitingFor: _waiting, waitInputs: _inputs, runnerId: _runner, note: _note, ...rest } = contract;
-		const next: Contract = { ...rest, state: "working", auto: freshAuto };
+		const go = (current: Contract): Contract | undefined => {
+			if (current.id !== id || !isOpen(current) || current.state === "review") return undefined;
+			const { waitingFor: _waiting, waitInputs: _inputs, runnerId: _runner, note: _note, ...rest } = current;
+			return { ...rest, state: "working", auto: freshAuto };
+		};
+		const started = await this.wakeContract(
+			chat,
+			(current) => {
+				const next = go(current);
+				return next && { contract: next, why: "The user pressed Continue on the task's card." };
+			},
+			() => `contract:${id}:${requestId}`,
+		);
 		// With a run going, its end carries the task on; a second input would do the work twice.
-		if (!(await busy())) await this.resumeContract(next, "The user pressed Continue on the task's card.", `contract:${contract.id}:${requestId}`);
-		this.contracts.update(chat, (current) => (current.id === id && isOpen(current) ? next : current));
+		if (!started) this.contracts.update(chat, (current) => go(current) ?? current);
 	}
 
 	/**
@@ -12649,6 +12711,8 @@ export class AgentDO extends DurableObject<Env> {
 				void this.scoutToldAnswered(event.inputs).catch((error: unknown) => console.warn(`scout-told inputs: ${String(error)}`));
 				void this.untrustedRunEnded(conversationId).catch((error: unknown) => console.warn(`untrusted run: ${String(error)}`));
 				void this.saveAfterRun().catch((error: unknown) => console.warn(`~/cloud not saved after a run: ${String(error)}`));
+				// Its machine may have come back while the run was still going, before it said it waits for it.
+				void this.wakeForMachine(conversationId as unknown as number).catch((error: unknown) => console.warn(`task contracts: ${String(error)}`));
 				if (main) void this.projectRunEnded().catch((error: unknown) => console.warn(`project files not copied back after a run: ${String(error)}`));
 				const answer = this.lastAnswer.get(conversationId) ?? "";
 				this.lastAnswer.delete(conversationId);

@@ -1,6 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { type Conversation, type ConversationId, defineExtension, defineTool, type EntryId, type EntryRecord, section } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
+import { TASK_CHECK_PREFIX } from "./contracts/contracts.ts";
 import type { Memory } from "./memory/memory.ts";
 
 /**
@@ -121,7 +122,8 @@ async function latestUserEntry(conversation: Conversation, context: Context): Pr
 	let cursor: Parameters<Conversation["entries"]>[2];
 	do {
 		const page = await conversation.entries({}, 100, cursor, context);
-		const found = page.items.find((entry) => entry.kind === "pi.user");
+		// Not PiTerm's own words carrying a task on (src/contracts/).
+		const found = page.items.find((entry) => entry.kind === "pi.user" && !JSON.stringify(entry.model?.[0]?.content ?? "").includes(TASK_CHECK_PREFIX));
 		if (found !== undefined) return found.id as unknown as number;
 		cursor = page.next;
 	} while (cursor !== undefined);

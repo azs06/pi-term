@@ -174,8 +174,82 @@ describe("a task contract", () => {
 		await idle(stub);
 		expect(faux.getPendingResponseCount()).toBe(1);
 		expect(await carried(stub)).toHaveLength(1);
+		expect((await contract(stub))?.auto.count).toBe(1);
 		runner.socket.close();
 		again.socket.close();
+	});
+
+	it("goes on when the machine was back before the turn that waits for it ended", async () => {
+		const stub = agent("contract-machine-early");
+		const runner = await fakeRunner(stub);
+		faux.setResponses([start(), call({ action: "update", state: "waiting", waiting_for: "machine" }), say("It seemed asleep."), work(), done(), say("Published."), say("not asked for")]);
+		await send(stub);
+		await until(async () => (await contract(stub))?.state === "done");
+		await idle(stub);
+		expect(faux.getPendingResponseCount()).toBe(1);
+		runner.socket.close();
+	});
+
+	it("gets no fresh turns by being cancelled and started again", async () => {
+		const stub = agent("contract-restart");
+		const again = () => [call({ action: "cancel" }), start(), say("Starting over.")];
+		faux.setResponses([start(), say("On it."), ...again(), ...again(), ...again(), say("not asked for")]);
+		await send(stub);
+		// Two turns that changed nothing block it, however often it is made anew.
+		expect(await contract(stub)).toMatchObject({ state: "blocked" });
+		expect(await carried(stub)).toHaveLength(2);
+	});
+
+	it("is pushed on from its card when at rest", async () => {
+		const stub = agent("contract-continue");
+		faux.setResponses([start(), say("a"), say("b"), say("c")]);
+		await send(stub);
+		const id = (await contract(stub))!.id;
+		faux.setResponses([work(), done(), say("Published."), say("not asked for")]);
+		await inside(stub, (instance) => instance.contractAction(instance.root.id, id, "continue", "r1"));
+		await idle(stub);
+		expect(await contract(stub)).toMatchObject({ state: "done" });
+		expect((await contract(stub))?.wake).toBeUndefined();
+		expect(faux.getPendingResponseCount()).toBe(1);
+	});
+
+	it("stays stopped against anything but the user's own words", async () => {
+		const stub = agent("contract-stopped");
+		faux.setResponses([start(), call({ action: "update", state: "waiting" }), say("Shall I?")]);
+		await send(stub);
+		await inside(stub, async (instance) => instance.contracts.stop(instance.root.id));
+		// A run that is not the user's (a report coming in) tries to take it up again.
+		faux.setResponses([start(), say("Stopped, then.")]);
+		await inside(stub, async (instance) => {
+			await (await instance.root.submit({ type: "input", content: "[Background helper finished.]", requestId: "background-report:h1" }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
+		});
+		await idle(stub);
+		expect((await results(stub)).at(-1)).toContain("The user stopped the task");
+		expect(await contract(stub)).toMatchObject({ state: "stopped" });
+		faux.setResponses([start(), call({ action: "update", state: "waiting" }), say("On it.")]);
+		await send(stub, "do publish it after all");
+		expect(await contract(stub)).toMatchObject({ state: "waiting" });
+	});
+
+	it("marks a later run untrusted when it shows a record written after reading other people's words", async () => {
+		const stub = agent("contract-untrusted");
+		faux.setResponses([start(), call({ action: "update", state: "waiting" }), say("Shall I?")]);
+		await send(stub);
+		let chat: any;
+		await inside(stub, async (instance) => {
+			chat = instance;
+			instance.contracts.update(instance.root.id, (c: Contract) => ({ ...c, untrusted: true }));
+		});
+		let marked = false;
+		faux.setResponses([
+			async () => {
+				marked = await chat.untrusted(String(chat.root.id));
+				return call({ action: "update", state: "waiting" });
+			},
+			say("Still waiting."),
+		]);
+		await send(stub, "thanks");
+		expect(marked).toBe(true);
 	});
 
 	it("shows as a card, which Stop takes down for good", async () => {

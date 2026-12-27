@@ -48,8 +48,8 @@ export type ContractDeps = {
 	readonly contracts: () => Contracts;
 	/** The user's lasting chats only (the main chat, threads, coding sessions): why a contract can't be kept elsewhere. */
 	readonly refused: (conversationId: ConversationId) => string | undefined;
-	/** Whether one of these inputs is the user's own message. */
-	readonly fromUser: (inputs: readonly string[], context: Context) => Promise<boolean>;
+	/** Which of these inputs are the user's own messages. */
+	readonly fromUser: (inputs: readonly string[], context: Context) => Promise<readonly string[]>;
 	/** What the chat waits on that its record doesn't say: an approval, a helper, a machine away. */
 	readonly hold: (contract: Contract) => Promise<Facts["hold"]>;
 	/** Dollars the chat's model calls cost since `since` (list price for a subscription's). */
@@ -59,6 +59,8 @@ export type ContractDeps = {
 	/** The machine the chat's tools last ran on. */
 	readonly machine: (conversationId: ConversationId) => string | undefined;
 	readonly untrusted: (conversationId: ConversationId) => Promise<boolean>;
+	/** A record written after reading other people's words is shown to the model: this run holds them too. */
+	readonly markUntrusted: (conversationId: ConversationId) => Promise<void>;
 	/** PiTerm gave up carrying a task on: tell the user, in its chat. */
 	readonly blocked: (contract: Contract, line: string) => void;
 };
@@ -129,6 +131,9 @@ export function contractExtension(deps: ContractDeps) {
 			const contracts = deps.contracts();
 			const inputs = await runInputs(api, api.conversationId, context);
 			const untrusted = await deps.untrusted(api.conversationId);
+			const users = await deps.fromUser(inputs, context);
+			const seen = contracts.get(conversationId);
+			if (seen?.untrusted === true && isOpen(seen)) await deps.markUntrusted(api.conversationId);
 			// Read after the awaits above: nothing comes between reading it and writing it.
 			const before = contracts.get(conversationId);
 			const now = contracts.now();
@@ -145,6 +150,10 @@ export function contractExtension(deps: ContractDeps) {
 				const goal = args.goal?.trim();
 				if (!goal || added.length === 0) return out("start needs a goal and at least one check.", true);
 				if (added.length > MAX_CHECKS) return out(`At most ${MAX_CHECKS} checks.`, true);
+				// Stopped means stopped: only a message of the user's that came after it starts a task again.
+				if (before?.state === "stopped" && !users.some((input) => !(before.waitInputs ?? []).includes(input))) {
+					return out(`The user stopped the task "${before.goal}". Don't take it up again unless they ask.`, true);
+				}
 				const open = before !== undefined && isOpen(before) ? before : undefined;
 				const contract = contracts.put({
 					id: `t${crypto.randomUUID().slice(0, 8)}`,
@@ -153,7 +162,7 @@ export function contractExtension(deps: ContractDeps) {
 					checks: added,
 					state: "working",
 					// Outward actions of the task it replaces stay done, and its automatic turns stay spent.
-					made: open?.made ?? [],
+					made: open?.made ?? (before?.state === "cancelled" ? before.made : []),
 					seen: [],
 					auto: before?.auto ?? freshAuto,
 					inputs: [...new Set([...(before?.inputs ?? []), ...inputs])],
@@ -163,10 +172,12 @@ export function contractExtension(deps: ContractDeps) {
 				});
 				return out(`${open ? `Replaced the task "${open.goal}". ` : ""}Task contract started; the user sees it as a card.\n${recordText(contract)}`);
 			}
-			if (before === undefined || before.state === "stopped") return out(before === undefined ? "This chat has no task contract." : "The user stopped that task. Don't take it up again unless they ask; then use start.", true);
+			if (before === undefined || before.state === "cancelled") return out("This chat has no task contract.", true);
+			if (before.state === "stopped") return out("The user stopped that task. Don't take it up again unless they ask; then use start.", true);
 			if (args.action === "show") return out(recordText(before));
 			if (args.action === "cancel") {
-				contracts.remove(conversationId);
+				const { wake: _wake, ...kept } = before;
+				contracts.put({ ...kept, state: "cancelled", updatedAt: now, endedAt: now });
 				return out(`Cancelled the task "${before.goal}".`);
 			}
 			if (before.state === "done") return out("That task is done. Use start for a new one.", true);
@@ -195,7 +206,7 @@ export function contractExtension(deps: ContractDeps) {
 				}
 				const theirs = unmet(next, "user");
 				// Their acceptance counts only when they have written since it went to them for review.
-				const accepted = args.user_accepted === true && before.state === "review" && (await deps.fromUser(inputs.filter((input) => !(before.waitInputs ?? []).includes(input)), context));
+				const accepted = args.user_accepted === true && before.state === "review" && users.some((input) => !(before.waitInputs ?? []).includes(input));
 				if (theirs.length === 0 || accepted) {
 					const all = next.checks.map((check) => (check.by === "user" ? { ...check, met: true as const, evidence: "Accepted by the user" } : check));
 					contracts.put({ ...next, checks: all, state: "done", endedAt: now });
@@ -231,7 +242,7 @@ export function contractExtension(deps: ContractDeps) {
 					const found = contracts.get(conversationId);
 					if (found === undefined) return undefined;
 					const inputs = await runInputs(api, api.conversationId, context);
-					const fromUser = await deps.fromUser(inputs.filter((input) => !found.inputs.includes(input)), context);
+					const fromUser = (await deps.fromUser(inputs.filter((input) => !found.inputs.includes(input)), context)).length > 0;
 					const contract = contracts.update(conversationId, (current) => newInputs(current, inputs, fromUser)) ?? found;
 					// The reminder rides behind a message that has just come in, and is never stored: the rest of the run has
 					// the tool's results, and what PiTerm itself says carries the record.
@@ -240,7 +251,12 @@ export function contractExtension(deps: ContractDeps) {
 					// `includes`: Main's memory view goes in front of a run's first message.
 					if (last?.role !== "user" || textOf(last).includes(TASK_CHECK_PREFIX)) return undefined;
 					const text = reminderText(contract, api.now());
-					return text === undefined ? undefined : { messages: [...request.messages, { role: "user" as const, content: text, timestamp: api.now() }] };
+					if (text === undefined) return undefined;
+					if (contract.untrusted === true) await deps.markUntrusted(api.conversationId);
+					// Inside their message, not after it: some providers refuse two of the user's in a row.
+					const content = typeof last.content === "string" ? [{ type: "text" as const, text: last.content }] : last.content;
+					const added = { ...last, content: [...content, { type: "text" as const, text }] };
+					return { messages: request.messages.map((message) => (message === last ? added : message)) };
 				},
 				async onYield(_answer, api, context) {
 					const conversationId = api.conversationId as unknown as number;
@@ -250,6 +266,7 @@ export function contractExtension(deps: ContractDeps) {
 					const inputs = await runInputs(api, api.conversationId, context);
 					const queued = ((await api.snapshot(InboxDoc, api.conversationId, context))?.items ?? []).some((item) => item.mode !== "write");
 					const hold = await deps.hold(found);
+					const untrusted = await deps.untrusted(api.conversationId);
 					// Read again after those awaits: a Stop pressed meanwhile stands.
 					const contract = contracts.get(conversationId);
 					if (contract === undefined || contract.id !== found.id) return undefined;
@@ -261,7 +278,7 @@ export function contractExtension(deps: ContractDeps) {
 						inputs,
 						now: api.now(),
 					});
-					if (decision.contract !== contract) contracts.put({ ...decision.contract, updatedAt: api.now() });
+					if (decision.contract !== contract) contracts.put({ ...decision.contract, ...(untrusted && { untrusted: true as const }), updatedAt: api.now() });
 					if (decision.blocked !== undefined) deps.blocked(decision.contract, decision.blocked);
 					return decision.continue === undefined ? undefined : { kind: "continue" as const, continue: decision.continue };
 				},
@@ -310,6 +327,6 @@ export function localEffect(call: Pick<ToolCall, "name" | "arguments">): string 
 	if (call.name === "github_pr") return `Opened a pull request: ${said(args.repo)} ${said(args.head)}`;
 	if (call.name === "remind" && args.action === "set") return `Set a reminder: ${said(args.text)}`;
 	if (call.name === "agents" && args.action === "message") return `Messaged an agent: ${said(args.text)}`;
-	if (call.name === "coding_session" && (args.action === "start" || args.action === "send")) return `coding_session ${args.action}: ${said(args.task ?? args.text ?? args.message)}`;
+	if (call.name === "coding_session" && (args.action === "start" || args.action === "continue")) return `coding_session ${args.action}: ${said(args.task ?? args.message)}`;
 	return undefined;
 }

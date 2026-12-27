@@ -15,7 +15,8 @@ The agent's `task_contract` tool starts, updates, finishes, shows and cancels it
 | blocked | can't go on (the agent says so, or PiTerm gave up) | no |
 | review | its own checks are met; what only a person can judge is the user's | no |
 | done | all checks met | no; the card stays 3 hours, or until dismissed |
-| stopped | the user stopped it | never; the agent is told for an hour |
+| stopped | the user stopped it | never; the agent is told for an hour, and can't start a task again without a new message of yours |
+| cancelled | the agent dropped it, as you asked | no card; what it spent still counts until your next message |
 
 **Checks.** Each is the agent's or the user's (`by: "user"`: looks, tone, taste). The agent marks one of its own met only with evidence, and only once some tool call has succeeded under the contract. It can't mark the user's: with those open, `done` moves the task to *review*, where the user presses **Looks good** or says so in the chat (`done` with `user_accepted`, taken only after a new message of theirs). PiTerm does not re-run checks itself: the evidence is what the agent says a tool result showed, and the card shows it so you can judge.
 
@@ -28,7 +29,7 @@ When a turn ends with an answer and the contract is working, PiTerm adds a messa
 - a background helper, or an agent Main messaged, has yet to answer;
 - the machine the run used is offline. The task waits for it, and goes on by itself when that machine connects again.
 
-An approval, a helper's report, your reply or the machine coming back each start a run, which ends a *waiting* state. A new message of yours comes first: the agent is reminded of the open task behind it (the reminder is not stored) and updates, replaces or cancels the contract if your message says so. A question about something else is answered, and then the task is carried on.
+Approving a parked action, a helper's report, your reply or the machine coming back each start a run, which ends a *waiting* state. Not everything does: a denied or expired approval, or a decision on one of Main's proposals, starts nothing. The card of a task at rest always has **Continue**. (The cloud machine is not waited for: it starts when a tool call needs it.) A new message of yours comes first: the agent is reminded of the open task behind it (the reminder is not stored) and updates, replaces or cancels the contract if your message says so. A question about something else is answered, and then the task is carried on.
 
 **Limits** (`src/contracts/contracts.ts` `limits`), counted from your last message:
 
@@ -36,9 +37,11 @@ An approval, a helper's report, your reply or the machine coming back each start
 - **2** in a row that change nothing (no new tool call, no check newly met) block the task;
 - **$2** of the chat's model calls since the first automatic turn (list price for a model used through a subscription; helpers' and advisors' own calls are not counted, but have their own caps). It is checked between turns, so one long turn can pass it.
 
-At a limit the task is blocked, a line in the chat says why, and your next message (or **Continue** on the card) gives it fresh turns.
+Neither cancelling a task and starting another nor the machine reconnecting gets round them: the counts stay until your next message. At a limit the task is blocked, a line in the chat says why, and your next message (or **Continue** on the card) gives it fresh turns.
 
 **Not twice.** While a contract is open, outward calls that succeed (pushes, posts, publishes, emails, connector writes, pull requests) are noted on it, and every message that carries the task on lists them as done, never to be repeated. One cut off by a restart is noted as "may have happened, check first". The approval cards stay as they are.
+
+**Other people's words.** A record written by a run that had read an integration or connector keeps that mark: a run that is shown it, or that PiTerm starts for it, is held to the same approvals as the run that wrote it.
 
 **Stop.** The card's Stop ends the task and the run. So does the composer's Stop while the task is working or waiting.
 

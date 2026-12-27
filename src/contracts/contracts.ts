@@ -6,7 +6,8 @@
  * and the harness hooks.
  */
 
-export type ContractState = "working" | "waiting" | "blocked" | "review" | "done" | "stopped";
+/** `cancelled` (by the model) and `stopped` (by the user) are kept, unseen, for what they spent and did. */
+export type ContractState = "working" | "waiting" | "blocked" | "review" | "done" | "stopped" | "cancelled";
 export type WaitingFor = "approval" | "user" | "helper" | "machine";
 export type Check = { readonly text: string; readonly by: "agent" | "user"; readonly met?: true; readonly evidence?: string };
 
@@ -41,12 +42,14 @@ export type Contract = {
 	readonly auto: Auto;
 	/** The inputs of runs it has been through: one not among them is new (the user wrote, or a wait is over). */
 	readonly inputs: readonly string[];
-	/** While waiting: the inputs its run had when it began to wait. */
+	/** While waiting or under review, the inputs its run had when that began; once stopped, those seen by then. */
 	readonly waitInputs?: readonly string[];
 	/** While waiting for a machine: which one. */
 	readonly runnerId?: string;
 	/** Written by a run that had read other people's words: a run PiTerm starts for it asks for everything outward. */
 	readonly untrusted?: true;
+	/** A run PiTerm is starting for it, saved before it is sent: a restart sends it again, under the same id. */
+	readonly wake?: { readonly requestId: string; readonly content: string };
 	/** The last continuation decided, by generation task, so a hook run again after a restart answers the same. */
 	readonly yielded?: { readonly taskId: string; readonly content: string };
 	readonly createdAt: number;
@@ -124,7 +127,7 @@ export class Contracts {
 	/** The card pinned in a chat: none for a stopped task, nor one done a while ago. */
 	card(conversationId: number): ContractCard | undefined {
 		const contract = this.get(conversationId);
-		if (contract === undefined || contract.state === "stopped") return undefined;
+		if (contract === undefined || contract.state === "stopped" || contract.state === "cancelled") return undefined;
 		if (contract.state === "done" && this.now() - (contract.endedAt ?? contract.updatedAt) > KEEP_DONE_MS) return undefined;
 		const { id, goal, checks, state, waitingFor, note, progress, next, files, updatedAt, auto } = contract;
 		return { id, goal, checks, state, waitingFor, note, progress, next, files, updatedAt, turns: auto.count, maxTurns: limits.continuations };
@@ -132,7 +135,7 @@ export class Contracts {
 
 	/** The user's Stop, on the card or the composer: the task is over, for good. */
 	stop(conversationId: number): Contract | undefined {
-		return this.update(conversationId, (contract) => (isOpen(contract) ? { ...contract, state: "stopped", endedAt: this.now() } : contract));
+		return this.update(conversationId, ({ wake: _wake, ...contract }) => (isOpen(contract) ? { ...contract, state: "stopped", waitInputs: contract.inputs, endedAt: this.now() } : contract));
 	}
 
 	/** The user's "Looks good": the checks only they could judge are met. */
@@ -153,7 +156,7 @@ export class Contracts {
 export const freshAuto: Auto = { count: 0, idle: 0, progressed: false };
 
 /** Still to be finished: the model is reminded of it, and the user can stop it. */
-export const isOpen = (contract: Contract) => contract.state !== "done" && contract.state !== "stopped";
+export const isOpen = (contract: Contract) => contract.state !== "done" && contract.state !== "stopped" && contract.state !== "cancelled";
 
 export const unmet = (contract: Contract, by: Check["by"]) => contract.checks.flatMap((check, i) => (check.by === by && check.met !== true ? [i + 1] : []));
 
@@ -185,6 +188,8 @@ export function newInputs(contract: Contract, inputs: readonly string[], fromUse
 		...(waitOver ? { state: "working" as const } : contract.state === "working" ? {} : { note, waitingFor, waitInputs, runnerId }),
 		inputs: [...contract.inputs, ...fresh].slice(-MAX_INPUTS),
 		...(fresh.length > 0 && fromUser && { auto: freshAuto }),
+		// A cancelled task's outward actions bind only the turn it was cancelled in.
+		...(fresh.length > 0 && fromUser && contract.state === "cancelled" && { made: [] }),
 	};
 }
 
@@ -210,16 +215,11 @@ export type Decision = {
 	readonly blocked?: string;
 };
 
-/** A turn of the chat ended with an answer: carry the task on, or let it rest. */
-export function decide(contract: Contract, facts: Facts): Decision {
-	if (contract.yielded?.taskId === facts.taskId) return { contract, continue: contract.yielded.content };
-	if (contract.state !== "working" || facts.queued) return { contract };
-	const { hold } = facts;
-	if (hold !== undefined) {
-		// An approval or a helper brings its own input when it clears; the record keeps "working" and says what it waits on.
-		if (hold.waitingFor !== "machine") return { contract: { ...contract, note: hold.note } };
-		return { contract: { ...contract, state: "waiting", waitingFor: "machine", note: hold.note, waitInputs: facts.inputs, ...(hold.runnerId !== undefined && { runnerId: hold.runnerId }) } };
-	}
+/**
+ * One more turn PiTerm starts or adds on its own, counted against the limits; or why it may not. Every one goes through
+ * here, so nothing carries a task past them.
+ */
+export function takeTurn(contract: Contract, spentUsd: number, now: number): { readonly contract: Contract } | { readonly blocked: Contract; readonly line: string } {
 	const { auto } = contract;
 	const idle = auto.count === 0 || auto.progressed ? 0 : auto.idle + 1;
 	const stop =
@@ -227,16 +227,32 @@ export function decide(contract: Contract, facts: Facts): Decision {
 			? `the last ${limits.idle} automatic turns changed nothing`
 			: auto.count >= limits.continuations
 				? `it reached the limit of ${limits.continuations} automatic turns`
-				: auto.count > 0 && facts.spentUsd >= limits.spendUsd
-					? `its automatic turns cost $${facts.spentUsd.toFixed(2)} (limit $${limits.spendUsd.toFixed(2)})`
+				: auto.count > 0 && spentUsd >= limits.spendUsd
+					? `its automatic turns cost $${spentUsd.toFixed(2)} (limit $${limits.spendUsd.toFixed(2)})`
 					: undefined;
-	if (stop !== undefined) {
-		const note = `PiTerm stopped carrying it on: ${stop}.`;
-		return { contract: { ...contract, state: "blocked", note, auto: { ...auto, idle } }, blocked: `Task "${contract.goal}" is blocked: ${stop}. Reply to carry on, or stop it on its card.` };
+	if (stop === undefined) return { contract: { ...contract, auto: { count: auto.count + 1, idle, since: auto.since ?? now, progressed: false } } };
+	const { waitingFor: _waiting, waitInputs: _inputs, runnerId: _runner, ...rest } = contract;
+	return {
+		blocked: { ...rest, state: "blocked", note: `PiTerm stopped carrying it on: ${stop}.`, auto: { ...auto, idle } },
+		line: `Task "${contract.goal}" is blocked: ${stop}. Reply to carry on, or stop it on its card.`,
+	};
+}
+
+/** A turn of the chat ended with an answer: carry the task on, or let it rest. */
+export function decide(contract: Contract, facts: Facts): Decision {
+	if (contract.state !== "working" || facts.queued) return { contract };
+	if (contract.yielded?.taskId === facts.taskId) return { contract, continue: contract.yielded.content };
+	const { hold } = facts;
+	if (hold !== undefined) {
+		// An approval or a helper most often brings its own input when it clears; the record keeps "working" and says what
+		// it waits on (the card's Continue is there if nothing comes).
+		if (hold.waitingFor !== "machine") return { contract: { ...contract, note: hold.note } };
+		return { contract: { ...contract, state: "waiting", waitingFor: "machine", note: hold.note, waitInputs: facts.inputs, ...(hold.runnerId !== undefined && { runnerId: hold.runnerId }) } };
 	}
-	const next: Contract = { ...contract, auto: { count: auto.count + 1, idle, since: auto.since ?? facts.now, progressed: false } };
-	const content = continuationText(next);
-	return { contract: { ...next, yielded: { taskId: facts.taskId, content } }, continue: content };
+	const turn = takeTurn(contract, facts.spentUsd, facts.now);
+	if ("blocked" in turn) return { contract: turn.blocked, blocked: turn.line };
+	const content = continuationText(turn.contract);
+	return { contract: { ...turn.contract, yielded: { taskId: facts.taskId, content } }, continue: content };
 }
 
 export function recordText(contract: Contract): string {
@@ -275,7 +291,7 @@ export function reminderText(contract: Contract, now: number): string | undefine
 		if (now - (contract.endedAt ?? contract.updatedAt) > TELL_STOPPED_MS) return undefined;
 		return `${head} The user stopped your task "${contract.goal}". Don't take it up again unless they ask.`;
 	}
-	if (contract.state === "done") return undefined;
+	if (contract.state === "done" || contract.state === "cancelled") return undefined;
 	const how =
 		contract.state === "review"
 			? 'It waits for the user\'s review. If they accept it, call task_contract action "done" with user_accepted true; if they want changes, set state "working" and carry on.'
