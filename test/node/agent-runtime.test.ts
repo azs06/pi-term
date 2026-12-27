@@ -1,7 +1,9 @@
 import { once } from "node:events";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vitest";
-import type { Provider } from "@earendil-works/pi-ai";
+import { digest } from "../../src/runtime/digest.ts";
+import { toolBatch } from "../../src/runtime/protocol.ts";
+import type { AssistantMessage, Provider } from "@earendil-works/pi-ai";
 import { claudeProvider } from "../../src/claude-models.ts";
 import { RuntimeRounds } from "../../scripts/runtime-rounds.ts";
 import { runtimeServer } from "../../scripts/agent-runtime.ts";
@@ -267,7 +269,23 @@ const receipt = (id: string, denied = false) => ({
 	content: [{ type: "text" as const, text: denied ? "Denied by user." : "OK" }],
 });
 const step = (turn: number, head = 0) => ({ turn, first: 4, head, cutoff: 5 + 4 * turn });
+function resume(turn: number, message: AssistantMessage, ...errors: boolean[]) {
+	const assistant = 2 + turn * 4;
+	return { ...step(turn), receipt: {
+		assistant, generation: assistant, proposal: digest(toolBatch(message)),
+		results: errors.map((error, i) => ({ task: assistant + i + 1, entry: assistant + i + 1, error })),
+	} };
+}
 const options = { sessionId: "multi-step" };
+
+it.each(["task", "entry"] as const)("rejects reuse of a committed %s within a batch on a fresh replica", async (key) => {
+	const proposal = batch(["a", "b"]);
+	const round = resume(1, proposal, false, false);
+	round.receipt.results[1][key] = round.receipt.results[0][key];
+	const messages = [...request.messages, proposal, receipt("a"), receipt("b")];
+	await expect(new RuntimeRounds().advance(round, "fresh", messages, new AbortController().signal,
+		async () => fauxAssistantMessage("Unexpected."))).rejects.toThrow("Invalid tool outcome");
+});
 
 it("yields two batches and waits for a matching receipt for each call, including denied tools", async () => {
 	const { fake, model, runtime, close } = await fixture();
@@ -276,7 +294,7 @@ it("yields two batches and waits for a matching receipt for each call, including
 		const first = await remoteGeneration({ ...runtime, round: step(0) }, model, request, options).result();
 		expect(first.stopReason).toBe("toolUse");
 		const start = [...request.messages, first];
-		const next = { ...runtime, round: step(1) };
+		const next = { ...runtime, round: resume(1, first, false, true) };
 		for (const tail of [[], [receipt("a")], [receipt("a"), receipt("a")], [receipt("b"), receipt("a")],
 			[receipt("a"), { ...receipt("b"), details: { reason: "missing_result" } }]]) {
 			expect((await remoteGeneration(next, model, { messages: [...start, ...tail] }, options).result()).stopReason).toBe("error");
@@ -287,7 +305,7 @@ it("yields two batches and waits for a matching receipt for each call, including
 		const messages = [...start, receipt("a"), receipt("b", true), { role: "user" as const, content: "and then stop", timestamp: 4 }];
 		const second = await remoteGeneration(next, model, { messages }, options).result();
 		expect(second.stopReason).toBe("toolUse");
-		const done = await remoteGeneration({ ...runtime, round: step(2) }, model, { messages: [...messages, second, receipt("c")] }, options).result();
+		const done = await remoteGeneration({ ...runtime, round: resume(2, second, false) }, model, { messages: [...messages, second, receipt("c")] }, options).result();
 		expect(done.stopReason).toBe("stop");
 		expect(fake.state.callCount).toBe(3);
 	} finally {
@@ -307,9 +325,22 @@ it("resumes on a fresh runtime server from committed results and rejects an inco
 	const { runtime, model, fake, close } = await fixture();
 	try {
 		fake.setResponses([fauxAssistantMessage("Recovered.")]);
-		const next = { ...runtime, round: step(1) };
+		const next = { ...runtime, round: resume(1, first, false) };
 		expect((await remoteGeneration(next, model, request, options).result()).stopReason).toBe("error");
 		const messages = [...request.messages, first, receipt("x")];
+		const changed = batch(["x"]);
+		const call = changed.content[0];
+		if (call.type !== "toolCall") throw new Error("Expected a tool");
+		call.arguments = { action: "delete" };
+		for (const input of [
+			{ round: step(1), messages },
+			{ round: next.round, messages: [...request.messages, changed, receipt("x")] },
+			{ round: resume(1, first, true), messages },
+			{ round: { ...next.round, cutoff: next.round.receipt.assistant }, messages },
+		]) {
+			expect((await remoteGeneration({ ...runtime, round: input.round }, model, { messages: input.messages }, options).result()).stopReason).toBe("error");
+		}
+		expect(fake.state.callCount).toBe(0);
 		expect((await remoteGeneration(next, model, { messages }, options).result()).stopReason).toBe("stop");
 		expect(fake.state.callCount).toBe(1);
 	} finally {
@@ -362,7 +393,7 @@ it("isolates sessions and fences a disconnected provider that finishes after its
 	late.resolve(batch(["late"]));
 	await expect(old).rejects.toThrow();
 	const messages = [...request.messages, replacement.message, receipt("b")];
-	const next = await loop.advance(step(1), "A", messages, current.signal, async () => fauxAssistantMessage("Finished."));
+	const next = await loop.advance(resume(1, replacement.message, false), "A", messages, current.signal, async () => fauxAssistantMessage("Finished."));
 	expect(next.type).toBe("final");
 	expect(dispatched).toBe(2);
 });

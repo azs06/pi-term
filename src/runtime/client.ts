@@ -7,7 +7,7 @@ import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, type Attempt, type Round, too
 export type AgentRuntime = { origin: string; token: string; fetch?: typeof fetch };
 
 type Lease = { current: () => boolean; close: () => void };
-type Dispatch = AgentRuntime & { round?: Round; persist?: (attempt: Attempt, signal: AbortSignal) => Promise<Lease> };
+type Dispatch = AgentRuntime & { round?: Round | (() => Promise<Round>); persist?: (attempt: Attempt, signal: AbortSignal) => Promise<Lease> };
 type Summary = (template: string) => { chars: number; chunks: () => AsyncIterable<string> };
 async function* records({ messages }: Context, options: SimpleStreamOptions, mode: "reply" | "summary", summary?: Summary, round?: Round) {
 	if (!messages.length || messages.length > MAX_MESSAGES) throw new Error("Invalid runtime message count");
@@ -81,10 +81,12 @@ export function remoteGeneration(runtime: Dispatch, model: Model<Api>, request: 
 			if (url.protocol !== "https:" || url.origin !== runtime.origin || runtime.token.length < 32) throw new Error("Invalid runtime configuration");
 			if (runtime.persist) lease = await runtime.persist(attempt, signal);
 			check();
+			const round = typeof runtime.round === "function" ? await runtime.round() : runtime.round;
+			check();
 			const init = {
 				method: "POST", redirect: "manual" as const, duplex: "half",
 				headers: { [ATTEMPT_HEADER]: attempt.id, [EXPIRES_HEADER]: String(attempt.expires), authorization: `Bearer ${runtime.token}`, "content-type": MEDIA },
-				body: upload(records(request, options, mode, summary, runtime.round), signal), signal,
+				body: upload(records(request, options, mode, summary, round), signal), signal,
 			};
 			const response = await (runtime.fetch ?? fetch)(url.origin + (mode === "summary" ? SUMMARY_PATH : PATH), init);
 			if (response.status !== 200 || response.headers.get("content-type") !== MEDIA || !response.body) {

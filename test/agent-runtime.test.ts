@@ -11,7 +11,7 @@ import { ATTEMPT_HEADER, type Round, frame, frames, MAX_REQUEST, MEDIA, MODEL, P
 
 it.each(["evict", "abort"])("keeps Main’s tools and empty-reply retry across a runtime restart (%s)", async (restart) => {
 	const local = fauxProvider({ provider: "anthropic", models: [{ id: MODEL }] });
-	const loop = new RuntimeRounds();
+	let loop = new RuntimeRounds();
 	const requests: unknown[][] = [];
 	const responses = [
 		fauxAssistantMessage("First reply."),
@@ -30,6 +30,7 @@ it.each(["evict", "abort"])("keeps Main’s tools and empty-reply retry across a
 					const lines = [];
 					for await (const line of frames(init!.body as ReadableStream<Uint8Array>, MAX_REQUEST)) lines.push(line);
 					requests.push(lines);
+					if (requests.length === 3) loop = new RuntimeRounds();
 					const message = { ...responses.shift()!, provider: "anthropic", model: MODEL, api: models.getModel("anthropic", MODEL)!.api };
 					const header = lines[0] as { round?: Round; options: { sessionId: string } };
 					const decision = await loop.advance(header.round, header.options.sessionId, lines.slice(1) as Message[], init!.signal!, async () => message);
@@ -55,11 +56,17 @@ it.each(["evict", "abort"])("keeps Main’s tools and empty-reply retry across a
 	expect(requests).toHaveLength(4);
 	expect(requests[1][0]).toMatchObject({ round: { turn: 0 } });
 	expect(requests[2][0]).toMatchObject({ round: { turn: 1 } });
-	const rounds = requests.map((lines) => (lines[0] as { round: { first: number; cutoff: number } }).round);
+	const rounds = requests.map((lines) => (lines[0] as { round: Round }).round);
 	expect(rounds[0].first).not.toBe(rounds[1].first);
 	expect(rounds[2].first).toBe(rounds[1].first);
 	expect(rounds[2].cutoff).toBeGreaterThan(rounds[1].cutoff);
 	expect(rounds[3].first).toBe(rounds[1].first);
+	expect(rounds[1].receipt).toBeUndefined();
+	expect(rounds[2].receipt).toEqual({
+		assistant: expect.any(Number), generation: expect.any(Number), proposal: expect.stringMatching(/^[a-f0-9]{64}$/),
+		results: [{ task: expect.any(Number), entry: expect.any(Number), error: false }],
+	});
+	expect(rounds[3].receipt).toEqual(rounds[2].receipt);
 	expect(JSON.stringify(requests[1])).toContain("First reply.");
 	expect(requests[2].at(-1)).toMatchObject({ role: "toolResult", toolName: "remind", isError: false });
 	expect(requests[3].at(-1)).toMatchObject({ role: "user", content: expect.stringContaining("Your last reply was empty") });

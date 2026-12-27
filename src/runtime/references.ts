@@ -1,9 +1,10 @@
 import type { Message } from "@earendil-works/pi-ai";
-import type { EntryId } from "@earendil-works/pi-durable";
+import type { EntryId, TaskId } from "@earendil-works/pi-durable";
 
 /** Identity is local to a task invocation. Neither JSON in a message nor a runtime request can mint a reference. */
 export type Reference = {
 	entry: EntryId;
+	origin?: { task: TaskId; kind: string };
 	index: number;
 	load: () => Promise<Message>;
 	summaryChars?: number;

@@ -2,7 +2,8 @@ import { BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/
 import type { Message } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
-import { ROOT_CONVERSATION_ID as main, type EntryId, type EntryRecord, type Storage } from "@earendil-works/pi-durable";
+import { committedRound } from "../src/runtime/receipts.ts";
+import { AssistantEntry, ToolResultEntry, ToolTask, type TaskId, ROOT_CONVERSATION_ID as main, type EntryId, type EntryRecord, type Storage } from "@earendil-works/pi-durable";
 import { deriveContext } from "../node_modules/@earendil-works/pi-durable/dist/harness/context.js";
 import { serializeConversation } from "../node_modules/@earendil-works/pi-durable/dist/harness/compaction.js";
 import { expect, it } from "vitest";
@@ -108,4 +109,37 @@ it("does not read referenced content after cancellation", async () => {
 	const imageMessage = view.messages.find((m) => sourceOf(m)?.entry === id(3))!;
 	await expect(resolveMessage(imageMessage)).rejects.toThrow();
 	expect(loads).toEqual([]);
+});
+
+it("requires the original tool tasks and their terminal entry links, even after rebuilding the transcript", async () => {
+	const { storage, rows, loads } = fixture();
+	const assistant = fauxAssistantMessage([fauxToolCall("read", { arg: image.data }, { id: "a" }),
+		fauxToolCall("read", {}, { id: "b" })], { stopReason: "toolUse" });
+	for (const n of [6, 7, 8]) {
+		rows.set(id(n), { ...rows.get(id(n))!, byTaskId: (10 + n) as TaskId,
+			kind: n === 6 ? AssistantEntry.kind : ToolResultEntry.kind,
+			model: [n === 6 ? assistant : result(n === 7 ? "b" : "a")] });
+	}
+	const round = { first: 5, turn: 1, cutoff: 9, head: 4 };
+	async function read(change?: object) {
+		const view = await mainTranscript(storage, context, id(9));
+		const tasks = { task: async (task: number) => ({
+			id: task, owner: 16, conversationId: main, kind: ToolTask.definition.name,
+			input: { kind: "model", assistant: 6, callId: task === 17 ? "b" : "a" },
+			state: { status: "terminal", outcome: { status: "completed", result: { kind: "model", entryId: task - 10 } } },
+			...(task === 17 ? change : {}),
+		}) } as unknown as Storage;
+		return committedRound(tasks, context, round, view.messages);
+	}
+	const step = await read();
+	expect(step.receipt?.results).toEqual([{ task: 18, entry: 8, error: false }, { task: 17, entry: 7, error: false }]);
+	expect(loads).toEqual([6]);
+	expect(JSON.stringify(step)).not.toContain("secret");
+	for (const change of [
+		{ owner: 15 }, { state: { status: "waiting" } }, { input: { kind: "nested" } },
+		{ input: { kind: "model", assistant: 6, callId: "a" } },
+		{ state: { status: "terminal", outcome: { status: "completed", result: { kind: "model", entryId: 8 } } } },
+	]) await expect(read(change)).rejects.toThrow(/tool task/);
+	rows.set(id(9), { ...rows.get(id(9))!, edits: [{ action: "replace", target: id(7), messages: [result("b")] }] });
+	await expect(read()).rejects.toThrow("Uncommitted tool result");
 });
