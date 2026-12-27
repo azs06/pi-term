@@ -5,9 +5,12 @@ import type { Provider } from "@earendil-works/pi-ai";
 import { claudeProvider } from "../../src/claude-models.ts";
 import { runtimeServer } from "../../scripts/agent-runtime.ts";
 import { remoteGeneration } from "../../src/runtime/client.ts";
-import { frame, frames, MAX_FRAME, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../../src/runtime/protocol.ts";
+import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, frame, frames, MAX_FRAME, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../../src/runtime/protocol.ts";
 
 const token = "runtime-test".repeat(4);
+function headers(id = crypto.randomUUID(), expires = Date.now() + LEASE_MS) {
+	return { Authorization: "Bearer " + token, "content-type": MEDIA, [ATTEMPT_HEADER]: id, [EXPIRES_HEADER]: String(expires) };
+}
 const origin = "https://runtime.invalid";
 const request = { messages: [{ role: "user" as const, content: "How is it going? 🌱", timestamp: 1 }] };
 
@@ -52,7 +55,7 @@ it("rejects a bad token and a truncated upload before generation", async () => {
 	const { fake, model, runtime, url, close } = await fixture();
 	try {
 		expect((await remoteGeneration({ ...runtime, token: token + "X" }, model, request, {}).result()).stopReason).toBe("error");
-		const result = await fetch(url, { method: "POST", headers: { Authorization: "Bearer " + token, "content-type": MEDIA }, body: frame({ count: 2, options: {} }) });
+		const result = await fetch(url, { method: "POST", headers: headers(), body: frame({ count: 2, options: {} }) });
 		expect(result.status).toBe(400);
 		expect(fake.state.callCount).toBe(0);
 	} finally {
@@ -64,9 +67,9 @@ it("does not treat a dropped stream as a completed tool call or resend it", asyn
 	const model = fauxProvider({ provider: "anthropic", models: [{ id: MODEL }] }).provider.getModels()[0];
 	const message = { ...fauxAssistantMessage([fauxToolCall("remind", {})]), provider: model.provider, api: model.api, model: MODEL };
 	let calls = 0;
-	const runtime = { origin, token, fetch: (async () => {
+	const runtime = { origin, token, fetch: (async (_url, init) => {
 		calls++;
-		return new Response(frame({ type: "partial", message }), { headers: { "content-type": MEDIA } });
+		return new Response(frame({ attempt: new Headers(init?.headers).get(ATTEMPT_HEADER), type: "partial", message }), { headers: { "content-type": MEDIA } });
 	}) as typeof fetch };
 	expect(await remoteGeneration(runtime, model, request, {}).result()).toMatchObject({ stopReason: "error", content: [] });
 	const controller = new AbortController();
@@ -185,7 +188,7 @@ it("never summarizes an incomplete transcript", async () => {
 	const { url, fake, close } = await fixture(undefined, SUMMARY_PATH);
 	try {
 		const header = { system: { role: "system", content: "summarize", timestamp: 1 }, chars: 100, timestamp: 1, options: {} };
-		const response = await fetch(url, { method: "POST", headers: { Authorization: "Bearer " + token, "content-type": MEDIA }, body: frame(header) });
+		const response = await fetch(url, { method: "POST", headers: headers(), body: frame(header) });
 		expect(response.status).toBe(400);
 		expect(fake.state.callCount).toBe(0);
 	} finally {
@@ -219,10 +222,40 @@ it("rejects truncated, substituted and surplus block chunks before provider disp
 		const record = { blocks: { role: "user", content: [{ type: "image", data: 3, mimeType: "image/png" }] }, plain: false };
 		for (const tail of [[], ["aa"], [request.messages[0]], ["aaa", "more"]]) {
 			const body = [{ count: 1, options: {} }, record, ...tail].map((row) => JSON.stringify(row) + "\n").join("");
-			expect((await fetch(url, { method: "POST", headers: { Authorization: "Bearer " + token, "content-type": MEDIA }, body })).status).toBe(400);
+			expect((await fetch(url, { method: "POST", headers: headers(), body })).status).toBe(400);
 		}
 		expect(fake.state.callCount).toBe(0);
 	} finally {
 		close();
 	}
+});
+
+it("refuses an expired or replayed attempt without starting another provider call", async () => {
+	const { fake, url, close } = await fixture();
+	try {
+		fake.setResponses([fauxAssistantMessage("once")]);
+		const body = [{ count: 1, options: {} }, request.messages[0]].map((row) => JSON.stringify(row) + "\n").join("");
+		const id = crypto.randomUUID();
+		const post = (expires?: number) => fetch(url, { method: "POST", headers: headers(id, expires), body });
+		expect((await post(Date.now() - 1)).status).toBe(400);
+		const first = await post();
+		expect(first.status).toBe(200);
+		expect((await first.text()).trim().split("\n").every((line) => JSON.parse(line).attempt === id)).toBe(true);
+		expect((await post()).status).toBe(409);
+		expect(fake.state.callCount).toBe(1);
+	} finally {
+		close();
+	}
+});
+
+it.each(["partial", "final"])("drops a stale %s even when it proposes a tool call", async (type) => {
+	const fake = fauxProvider({ provider: "anthropic", models: [{ id: MODEL }] });
+	const model = fake.provider.getModels()[0]!;
+	const message = { ...fauxAssistantMessage([fauxToolCall("remind", {})], { stopReason: "toolUse" }), api: model.api, provider: model.provider, model: MODEL };
+	const stream = remoteGeneration({ token, origin, fetch: (async () =>
+		new Response(frame({ attempt: crypto.randomUUID(), type, message }), { headers: { "content-type": MEDIA } })) as typeof fetch }, model, request, {});
+	const progress = [];
+	for await (const event of stream) progress.push(event);
+	expect(progress).toEqual([]);
+	expect(await stream.result()).toMatchObject({ stopReason: "error", content: [] });
 });

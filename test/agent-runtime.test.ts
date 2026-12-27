@@ -5,7 +5,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { frame, frames, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_PATH } from "../src/runtime/protocol.ts";
+import { ATTEMPT_HEADER, frame, frames, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_PATH } from "../src/runtime/protocol.ts";
 
 it.each(["evict", "abort"])("keeps Main’s tools and empty-reply retry across a runtime restart (%s)", async (restart) => {
 	const local = fauxProvider({ provider: "anthropic", models: [{ id: MODEL }] });
@@ -28,7 +28,7 @@ it.each(["evict", "abort"])("keeps Main’s tools and empty-reply retry across a
 					for await (const line of frames(init!.body as ReadableStream<Uint8Array>, MAX_REQUEST)) lines.push(line);
 					requests.push(lines);
 					const message = { ...responses.shift()!, provider: "anthropic", model: MODEL, api: models.getModel("anthropic", MODEL)!.api };
-					return new Response(frame({ type: "final", message }), { headers: { "Content-Type": MEDIA } });
+					return new Response(frame({ attempt: new Headers(init?.headers).get(ATTEMPT_HEADER), type: "final", message }), { headers: { "Content-Type": MEDIA } });
 				},
 			},
 		};
@@ -87,7 +87,7 @@ it.each([false, true])("routes Main compaction through the runtime and lets pi-d
 					if (path === PATH && summaryInput.length) resumed = lines;
 					const answer = path === SUMMARY_PATH ? summary : calls.shift() ?? fauxAssistantMessage("Done.");
 					const message = { ...answer, provider: "anthropic", model: MODEL, api: models.getModel("anthropic", MODEL)!.api };
-					return new Response(frame({ type: "final", message }), { headers: { "Content-Type": MEDIA } });
+					return new Response(frame({ attempt: new Headers(init?.headers).get(ATTEMPT_HEADER), type: "final", message }), { headers: { "Content-Type": MEDIA } });
 				},
 			},
 		};
@@ -155,4 +155,42 @@ it("keeps a thread's requests and compaction local even with the same Sonnet mod
 	expect(prompts[2]).toContain("context summarization assistant");
 	expect(prompts[3]).toContain("Summary.");
 	expect(remoteCalls).toBe(0);
+});
+
+it("retires a crashed Main request and gives the harness retry a fresh durable lease", async () => {
+	const local = fauxProvider({ provider: "anthropic", models: [{ id: MODEL }] });
+	const ids: string[] = [];
+	const fresh = () => env.AGENT.get(env.AGENT.idFromName("runtime-crash-in-flight"));
+	const leases = () => runInDurableObject(fresh(), (_, state) =>
+		[...state.storage.kv.list({ prefix: "runtime-lease:" })].map(([, value]) => value));
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(local.provider);
+		return {
+			models, model: { provider: "anthropic", modelId: MODEL }, memory: { settleMs: 0 }, fallbacks: [],
+			runtime: {
+				origin: "https://runtime.invalid", token: "t".repeat(32),
+				fetch: async (_url, init) => {
+					const attempt = new Headers(init?.headers).get(ATTEMPT_HEADER)!;
+					ids.push(attempt);
+					if (ids.length === 1) return new Promise<Response>(() => {});
+					const message = { ...fauxAssistantMessage("Recovered."), provider: "anthropic", model: MODEL, api: models.getModel("anthropic", MODEL)!.api };
+					return new Response(frame({ attempt, type: "final", message }), { headers: { "Content-Type": MEDIA } });
+				},
+			},
+		};
+	});
+	const response = await fresh().fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text: "private question" }) });
+	const { submissionId } = await response.json<{ submissionId: string }>();
+	await expect.poll(() => ids.length, { interval: 20 }).toBe(1);
+	const pending = await leases();
+	expect(pending).toMatchObject([{ phase: "request", id: ids[0], attempt: 1, cutoff: expect.any(Number), task: expect.any(Number) }]);
+	expect(JSON.stringify(pending)).not.toContain("private question");
+	await expect(runInDurableObject(fresh(), (_, state) => state.abort("crash during generation"))).rejects.toThrow();
+	const status = await (await fresh().fetch(`https://agent/wait?submission=${submissionId}`)).json();
+	expect(status).toMatchObject({ status: "done" });
+	expect(ids).toHaveLength(2);
+	expect(ids[1]).not.toBe(ids[0]);
+	expect(await leases()).toEqual([]);
+	expect(local.state.callCount).toBe(0);
 });

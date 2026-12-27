@@ -70,6 +70,7 @@ import { ToolLedger } from "./usage/tools.ts";
 import { toolFailuresExtension } from "./tool-failures/guard.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
 import type { AgentRuntime } from "./runtime/client.ts";
+import { retireRuntimeLeases } from "./runtime/leases.ts";
 import { runtimeRegistry } from "./runtime/registry.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
@@ -1555,6 +1556,7 @@ export class AgentDO extends DurableObject<Env> {
 		// Runner heartbeats are answered by the runtime without waking a hibernated object.
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
 		void ctx.blockConcurrencyWhile(async () => {
+			retireRuntimeLeases(ctx.storage.kv);
 			this.applyPendingForgets();
 			this.applyPendingPurges();
 			this.migrateCloudTasks();
@@ -2341,7 +2343,7 @@ export class AgentDO extends DurableObject<Env> {
 				storage,
 				{
 					models: harnessModels,
-					registry: runtime ? runtimeRegistry(registry, storage, runtime, recordSummary) : registry,
+					registry: runtime ? runtimeRegistry(registry, storage, ctx.storage, runtime, recordSummary) : registry,
 					onReport: (report) => {
 						const detail = report.error instanceof Error ? (report.error.stack ?? report.error.message) : String(report.error);
 						const task = "task" in report && report.task ? ` task=${report.task.id} (${report.task.kind}, c=${report.task.conversationId})` : "";
