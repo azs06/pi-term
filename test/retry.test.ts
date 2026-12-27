@@ -169,4 +169,65 @@ describe("retry", () => {
 		await idle(stub);
 		expect(size).toBe("tiny");
 	});
+
+	it("isn't there for a run the user stopped", async () => {
+		const stub = stubOf("retry-stopped");
+		await inside(stub, async (instance) => {
+			// Not waited for inside the answer it stops.
+			faux.setResponses([async () => (void instance.root.abort(BACKGROUND_CONTEXT), await new Promise((resolve) => setTimeout(resolve, 100)), fauxAssistantMessage("Late."))] as never);
+			await instance.root.submit({ type: "input", content: "do it", requestId: "u1" }, BACKGROUND_CONTEXT);
+		});
+		await idle(stub);
+		expect(await inside(stub, async (instance) => ((await instance.harness.snapshot(LiveDoc, instance.root.id, BACKGROUND_CONTEXT)) as any).runFailure?.reason)).toBe("aborted");
+		expect(await retry(stub)).toBe("There is no failed reply to retry.");
+	});
+
+	it("doesn't retry another run that failed while it was being checked", async () => {
+		const stub = stubOf("retry-moved-on");
+		faux.setResponses([failed(), failed(), fauxAssistantMessage("Never.")]);
+		await say(stub);
+		const refused = await inside(stub, async (instance) => {
+			const real = instance.harness.submission.bind(instance.harness);
+			let once = true;
+			instance.harness.submission = async (...args: unknown[]) => {
+				const found = await real(...args);
+				if (once) {
+					once = false;
+					await instance.root.submit({ type: "input", content: "from an agent", requestId: "agent-msg:99" }, BACKGROUND_CONTEXT);
+					await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+				}
+				return found;
+			};
+			try {
+				return await instance.clients.onRetry(instance.root).then(() => undefined, (error: Error) => error.message);
+			} finally {
+				instance.harness.submission = real;
+			}
+		});
+		await idle(stub);
+		expect(refused).toBe("This chat has moved on. Send a message to continue.");
+		expect(await kinds(stub)).toEqual(["user", "error", "user", "error"]);
+	});
+
+	it("answers every chat whose tag the failed run had taken", async () => {
+		const stub = stubOf("retry-two-tags");
+		const refs = await inside(stub, async (instance) => {
+			const tag = async (content: string, ref: string, whenBusy?: string) => {
+				const submission = await instance.root.submit({ type: "input", content, requestId: `mention:${ref}`, ...(whenBusy && { whenBusy }) }, BACKGROUND_CONTEXT);
+				instance.ctx.storage.kv.put(`mention-input:${submission.id}`, { ref, at: Date.now() });
+			};
+			faux.setResponses([async () => (await tag("two", "r2:main", "steer"), list()), failed(), failed(), fauxAssistantMessage("Done.")] as never);
+			await tag("one", "r1:main");
+			await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+			const seen: string[][] = [];
+			for (let i = 0; i < 2; i++) {
+				await instance.clients.onRetry(instance.root);
+				const live = (await instance.harness.snapshot(LiveDoc, instance.root.id, BACKGROUND_CONTEXT)) as any;
+				seen.push(instance.mentionInputs((live.run ?? live.runFailure).inputs));
+				await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+			}
+			return seen;
+		});
+		expect(refs).toEqual([["r1:main", "r2:main"], ["r1:main", "r2:main"]]);
+	});
 });

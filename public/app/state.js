@@ -536,8 +536,8 @@ export function transcript(state) {
 			// An agent the user tagged here answered in its own chat (src/agents/mentions.ts): its words, shown as its.
 			const sent = { name: String(entry.data.name ?? "Agent"), id: String(entry.data.agentId ?? ""), text: entry.data.text };
 			const at = typeof entry.data.at === "number" ? entry.data.at : typeof message?.timestamp === "number" ? message.timestamp : undefined;
-			if (main) items.push({ kind: "report", id: entry.id, ...reportOf(sent, { answers: true }), ...(at !== undefined && { at }) });
-			else items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text, answers: true, ...(at !== undefined && { at }) });
+			if (main) items.push({ kind: "report", id: entry.id, ...reportOf(sent, { answers: true }), starts: false, ...(at !== undefined && { at }) });
+			else items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text, answers: true, starts: false, ...(at !== undefined && { at }) });
 		}
 		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false, answering, state);
 		else if (entry.kind === "pi.tool-result" && message) {
@@ -1859,8 +1859,8 @@ const HIDDEN_FAILURES = new Set(["aborted", "reset", "stale"]);
 /** Inputs PiTerm writes itself, shown as the user's rows (late answers to cards, Main's tasks, helpers' reports, events): not the user's message. */
 const NOT_THE_USERS = /^\((The user (approved|denied|answered|asked in the app to move)|Passed on (by Main )?from the user's chat)|^\[(Background helper |Event ")/;
 const RUN_INPUTS = new Set(["user", "agent-message", "report", "brief"]);
-/** Whether a run can start at a row (a divider in the middle of one, a model changed or context summarized, doesn't). */
-const startsRun = (item) => RUN_INPUTS.has(item.kind) || item.starts === true;
+/** Whether a run can start at a row (a tagged agent's answer, or a divider for a model changed or context summarized, doesn't). */
+const startsRun = (item) => item.starts ?? RUN_INPUTS.has(item.kind);
 
 /**
  * What the provider's words mean, the first that fits: a title, and what the user can do. The words themselves stay in
@@ -1870,7 +1870,7 @@ const startsRun = (item) => RUN_INPUTS.has(item.kind) || item.starts === true;
 const FAILURES = [
 	[/compaction failed/i, "Couldn't shorten this chat", "The chat has to be summarized before it can go on, and that failed. Retry, or start a new chat."],
 	// Before the next two, whose words a rate limit's can hold ("Too many tokens, please wait", "check your billing details").
-	[/rate.?limit|too many requests|usage limit|throttl|please wait before|retry in \d|\b429\b(?!.*insufficient_quota)/i, "The model's usage limit is reached", "Wait a little and retry, or pick another model."],
+	[/rate.?limit|too many requests|usage limit|throttl|please wait before|retry in \d|\b429\b(?![\s\S]*insufficient_quota)/i, "The model's usage limit is reached", "Wait a little and retry, or pick another model."],
 	[/(prompt|input) (is )?too long|context.{0,20}(length|window|limit|size)|too many tokens|token (count|limit).{0,30}exceed|exceeded model token limit|maximum (context|prompt length)/i, "This chat is too long for the model", "Pick a model with a larger context, or start a new chat."],
 	[/request_too_large|payload too large|\b413\b/i, "The message is too large for the model", "Send fewer or smaller images or files."],
 	[/credit balance|insufficient.{0,12}(credit|balance|quota|funds)|billing|payment required|\b402\b/i, "The provider account is out of credit", "Add credit with the provider, or pick another model."],
@@ -1907,7 +1907,8 @@ export function explainFailure(reason, detail) {
 	// Several models tried (src/runner/relay-provider.ts): the one asked for failed first, and is what the user can act
 	// on. It is the first "also tried", the words before that being the last fallback's.
 	const [last = "", tried] = text.split(" (also tried: ");
-	const each = tried === undefined ? last.replace(/^No model could answer: /, "").split("; ") : [...tried.split("; "), last];
+	const none = /^No model could answer: ([\s\S]*)/.exec(text)?.[1];
+	const each = tried !== undefined ? [...tried.split("; "), last] : none !== undefined ? none.split("; ") : [text];
 	const known = each.map((words) => FAILURES.find(([pattern]) => pattern.test(words))).find(Boolean);
 	return known ? { title: known[1], hint: known[2], text } : { title: "Couldn't reply", hint: "Retry, or send a message to continue.", text };
 }

@@ -292,6 +292,29 @@ describe("pt_tool_images core guarantees", () => {
 });
 
 describe("pt_tool_images end-to-end in AgentDO", () => {
+	it("keeps a failed run's screenshots for its retry, which sees them, and prunes them after it", { timeout: 60_000 }, async () => {
+		const stub = agent("tool-images-retry");
+		shotFactory = () => fakeBase64("shot-r", 10_000);
+		const see = (reply: ReturnType<typeof fauxAssistantMessage>) => (ctx: { messages: Message[] }) => (prompts.push(JSON.parse(JSON.stringify(ctx))), reply);
+		faux.setResponses([
+			see(fauxAssistantMessage([fauxToolCall("browser", { action: "open", url: "https://example.com/" })], { stopReason: "toolUse" })),
+			see(fauxAssistantMessage([fauxToolCall("browser", { action: "screenshot" })], { stopReason: "toolUse" })),
+			see(fauxAssistantMessage([], { stopReason: "error", errorMessage: "invalid_request_error: no" })),
+			see(fauxAssistantMessage("Seen.")),
+		]);
+		const blobs = () => inside(stub, (_instance, state) => state.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${TOOL_IMAGES_TABLE} WHERE conversation_id = 1`).one().n);
+		await ask(stub, 1, "Look at it");
+		await inside(stub, (instance) => instance.pruneToolImages(instance.root.id));
+		expect(await blobs()).toBe(1);
+		await inside(stub, async (instance) => {
+			await instance.clients.onRetry(instance.root);
+			await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+		});
+		expect(imagesIn(prompts.at(-1)!.messages)).toHaveLength(1);
+		await inside(stub, (instance) => instance.pruneToolImages(instance.root.id));
+		expect(await blobs()).toBe(0);
+	});
+
 	it("handles 50 large screenshots in one run with tiny transcript rows, bounded request images, and idle pruning", { timeout: 60_000 }, async () => {
 		const stub = agent("tool-images-50-shots");
 		let shotNum = 0;

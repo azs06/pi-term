@@ -121,6 +121,12 @@ export const MAIN_CONTEXT_MAX_BYTES = 2 * 1024 * 1024;
 export const MAIN_CONTEXT_KEEP_ENTRIES = 20;
 export const MAIN_CONTEXT_KEEP_BYTES = 512 * 1024;
 
+/**
+ * Failed runs kept whole and in place, with their images, for the app's Retry (src/agent-do.ts `retryRun`). Not one that
+ * kept being cut off (`interrupted`, `restart_limit`): it may be what ran the object out of memory, so it is trimmed.
+ */
+export const KEPT_FOR_RETRY: ReadonlySet<string> = new Set(["model_error", "no_model", "turn_limit", "faulted", "orphaned"]);
+
 export type MainContextLimits = {
 	readonly maxEntries?: number;
 	readonly maxBytes?: number;
@@ -135,7 +141,8 @@ export type MainContextLimits = {
 
 /**
  * Advance Main chat's `pi-durable` head marker when its active range grows past `maxEntries` or `maxBytes`, keeping
- * only a small recent slice (or the active run's entries from `live.run.first` onward when `allowBusy` is set at boot).
+ * only a small recent slice (or the active run's entries from `live.run.first` onward when `allowBusy` is set at boot,
+ * or a failed run's that can be retried: `KEPT_FOR_RETRY`).
  */
 export async function trimMainContext(
 	root: Conversation,
@@ -159,6 +166,9 @@ export async function trimMainContext(
 			if (!allowBusy || activeRunFirst === undefined) return false;
 			if (minEntryId !== undefined && minEntryId >= activeRunFirst) return false;
 		}
+		const retryFirst = live.run === undefined && live.runFailure !== undefined && KEPT_FOR_RETRY.has(live.runFailure.reason) ? live.runFailure.first : undefined;
+		// At the run already, or at a summary of its older part.
+		if (retryFirst !== undefined && minEntryId !== undefined && minEntryId >= retryFirst) return false;
 		const scanned: { id: EntryId; kind: string; size: number }[] = [];
 		let totalBytes = 0;
 		let overLimit = false;
@@ -183,6 +193,8 @@ export async function trimMainContext(
 		let target: EntryId | "self";
 		if (live.run !== undefined) {
 			target = activeRunFirst!;
+		} else if (retryFirst !== undefined) {
+			target = retryFirst;
 		} else {
 			let keptBytes = 0;
 			let keepUser: EntryId | undefined;

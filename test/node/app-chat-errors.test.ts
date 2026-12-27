@@ -25,6 +25,7 @@ describe("explainFailure", () => {
 		["exceeded model token limit: 262144", "This chat is too long for the model"],
 		["429 You exceeded your current quota, please check your plan and billing details. Please retry in 36s", "The model's usage limit is reached"],
 		['429 {"code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing details"}', "The provider account is out of credit"],
+		['429 {\n  "error": {\n    "code": "insufficient_quota"\n  }\n}', "The provider account is out of credit"],
 		["Too many tokens, please wait before trying again", "The model's usage limit is reached"],
 		["Provider is not configured: deepseek (also tried: openai/x: no connected runner relays it (the Mac may be asleep))", "The computer this model runs through is offline"],
 		["No model could answer: anthropic/x: 529 Overloaded; deepseek/y: 401 unauthorized", "The model is overloaded"],
@@ -70,6 +71,14 @@ describe("the failure a chat ended on", () => {
 		expect(errors(state([errored(3, "x")], { runFailure: failure }))[0].retry).toBeUndefined();
 		expect(errors(state([user(1), reset, errored(3, "x")], { runFailure: failure }))[0].retry).toBeUndefined();
 		expect(errors(state([user(1, "(The user asked in the app to move this chat to cloud. Call use_machine)"), errored(3, "x")], { runFailure: failure }))[0].retry).toBeUndefined();
+	});
+
+	it.each([1, 7])("keeps Retry and the cut-off hint past a tagged agent's answer (chat %i)", (conversationId) => {
+		const answer = { id: 2, kind: "pt.mention-answer", conversationId, data: { ref: "r:a1", agentId: "a1", name: "Scout", text: "Here.", at: 1 } };
+		const at = (entries: any[], extra = {}) => errors({ ...state(entries.map((entry) => ({ ...entry, conversationId })), extra), focusId: conversationId });
+		expect(at([user(1), answer, errored(3, "x")], { runFailure: failure })[0].retry).toBe(true);
+		const cut = { ...reply(2), model: [{ ...reply(2).model[0], stopReason: "length" }] };
+		expect(at([user(1), cut, { ...answer, id: 3 }])[0].latest).toBe(true);
 	});
 
 	it("says what to do after a reply cut off at the output limit, until the user goes on", () => {
