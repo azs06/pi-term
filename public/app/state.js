@@ -1917,7 +1917,7 @@ export function totalCost(usage) {
 /**
  * What the footer shows: this chat's spend so far, by model and on memory's summaries, and how big the last request's
  * context was (its input plus cached tokens), which is what the next turn starts from, against the size it is compacted
- * at (`compactsAt`: src/conversations/compaction.ts). The main chat never is, so its is against the model's window.
+ * at on the model that answered (`compactsAt`: src/conversations/compaction.ts).
  */
 export function meter(state) {
 	const models = Object.entries(state.usage?.models ?? {})
@@ -1944,7 +1944,7 @@ export function meter(state) {
 		lastCost: u?.cost?.total,
 		lastModel,
 		contextWindow: choice?.contextWindow,
-		compactsAt: main ? undefined : choice?.compactsAt,
+		compactsAt: choice?.compactsAt,
 	};
 }
 
