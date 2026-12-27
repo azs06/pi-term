@@ -267,7 +267,7 @@ These are added to `AGENT_PATHS` and the `startsWith` check.
 
 ## 6. Compaction
 
-Threads, temporary chats, coding sessions, agents' chats and helpers do not get OptChat. Their context grows until it reaches a limit; then the older part of it is summarized and the chat goes on from the summary.
+Threads, temporary chats, coding sessions, agents' chats and helpers do not get OptChat (the main chat, which does, is below). Their context grows until it reaches a limit; then the older part of it is summarized and the chat goes on from the summary.
 
 **The limit** (`src/conversations/compaction.ts`): 400,000 tokens (`MAX_CONTEXT_TOKENS`), or 70% of the model's window when that is less. Claude's models hold 1M tokens, so 400k is theirs; a 272k window compacts at about 190k. The model picker's choices carry it (`compactsAt`), and the composer's context ring fills up to it.
 
@@ -275,7 +275,9 @@ Threads, temporary chats, coding sessions, agents' chats and helpers do not get 
 
 **What:** everything but the newest 20,000 tokens (a quarter of the window, when that is less) is replaced by a summary in a fixed form (goal, constraints, progress, decisions, next steps, critical context), written by the chat's own model. In what it summarizes, each tool result is cut to its first 2,000 characters. The summary is one entry of the transcript, in its place: only the model's context starts from it. The app draws it as a line, "Older context summarized", and the messages above it can still be read, searched and reacted to.
 
-**Per conversation:** the conversation's agent turns it on (`AUTO_COMPACT`, in `agentSpec` and `helperAgent`), and the harness holds each model's limit (`compactionByModel`, as `modelOverrides`). The harness's own setting stays off, so the main chat never compacts: each of its runs starts from its memory view, while its raw transcript, which pi-durable would measure, only grows (§0). Within one run its context still grows word for word, with no limit of its own (its largest request by 2026-12-24 was 182k tokens). Nor do jobs, whose runs each start from nothing. Chats and agents made before this get it at the next start (`reapplyChats`, `reapplyAgents`).
+**Per conversation:** the conversation's agent turns it on (`AUTO_COMPACT`, in `agentSpec` and `helperAgent`), and the harness holds each model's limit (`compactionByModel`, as `modelOverrides`). The harness's own setting stays off, so nothing compacts without saying so: jobs don't, as their runs each start from nothing. Chats and agents made before this get it at the next start (`reapplyChats`, `reapplyAgents`).
+
+**The main chat** compacts too, at the limit of the model chosen for it, but only the work of a long run (src/memory/extension.ts). Each of its runs starts from its memory view, which stands for everything before, so at a run's first request there is nothing to summarize: pi-durable still counts the run before, and the `memory` extension declines (`beforeCompact`). Within a run, the older tool rounds become the summary, and each request after it is: the system prompt and tools, the view with the user's request word for word, the summary, then the newest part of the run. Memory logs what was said, never a summary. A "forget" blanks the summaries written after what it erases, since they say it in other words. This limit is in tokens: a run with many large screenshots can still use too much of the Durable Object's memory well below it.
 
 **No background compaction** (`backgroundTokens: 0`): its summary would land as a queued write, which goes stale, paid for twice, once the run passes the limit meanwhile; and one that fails would be tried again before every request.
 

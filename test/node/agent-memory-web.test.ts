@@ -279,14 +279,14 @@ describe("the composer's meter", () => {
 		expect(meter(state)).toMatchObject({ context: 500, contextWindow: 2000, lastModel: "local/fallback" });
 	});
 
-	it("measures a chat against where its model compacts it, but not the main chat, which never is", () => {
+	it("measures every chat, the main one too, against where its model compacts it", () => {
 		const state = {
 			...emptyState(),
 			entries: [{ kind: "pi.assistant", model: [{ provider: "anthropic", model: "claude-sonnet-5-6", usage: { input: 1000, cacheRead: 199_000 } }] }],
 			choices: [{ value: "anthropic/claude-sonnet-5-6", label: "Claude Sonnet 5.6", viaMac: false, contextWindow: 1_000_000, compactsAt: 400_000 }],
 		};
 		expect(meter({ ...state, focusId: 9 })).toMatchObject({ context: 200_000, contextWindow: 1_000_000, compactsAt: 400_000 });
-		expect(meter({ ...state, focusId: MAIN_CONVERSATION })).toMatchObject({ context: 200_000, contextWindow: 1_000_000, compactsAt: undefined });
+		expect(meter({ ...state, focusId: MAIN_CONVERSATION })).toMatchObject({ context: 200_000, contextWindow: 1_000_000, compactsAt: 400_000 });
 	});
 
 	it("adds memory's spend to the main chat's only, not an agent's or a thread's", () => {
