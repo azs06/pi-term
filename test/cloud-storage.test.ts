@@ -90,6 +90,7 @@ async function connectCloud(
 		onMeasure?: () => void;
 		onSave?: () => Promise<void> | void;
 		sessions?: () => string[];
+		checkouts?: () => string[];
 	} = {},
 ) {
 	const token = options.token ?? (await mintReservedToken(stub, "cloud"));
@@ -102,6 +103,16 @@ async function connectCloud(
 			seen.push(cmd);
 			const stream = (text: string) => send({ type: "output", id: c.id, text });
 
+			if (cmd.includes("printf 'PI_CHECKOUT\\t")) {
+				stream((options.checkouts?.() ?? []).map((name) => `PI_CHECKOUT\t${name}\n`).join(""));
+				send({ type: "result", id: c.id, ok: true, value: { exitCode: 0 } });
+				return;
+			}
+			if (cmd.includes("remove_checkout()")) {
+				for (const [, name] of cmd.matchAll(/^remove_checkout '(.*)'$/gm)) stream(name!.includes("unsaved") ? `PI_CHECKOUT_KEPT\tcommits\t${name}\n` : `PI_CHECKOUT_REMOVED\t${name}\n`);
+				send({ type: "result", id: c.id, ok: true, value: { exitCode: 0 } });
+				return;
+			}
 			if (cmd.includes("PI_CLOUD")) {
 				options.onMeasure?.();
 				stream(`${cleaned ? MEASURE_AFTER : MEASURE_BEFORE}\n${(options.sessions?.() ?? []).map((name) => `PI_SESSION\t2\t1\t${name}\n`).join("")}`);
@@ -312,6 +323,92 @@ describe("cloud storage routes, tool, busy guards, and forced save", () => {
 		expect(cleans()).toHaveLength(1);
 		expect(cleans()[0]!.match(/^clean_session '.*'$/gm)).toEqual(["901-pi-old", "903-pi-deleted", "905-pi-purged"].map((name) => `clean_session 'azs06/pi-term/${name}'`));
 		expect(cleans()[0]).not.toContain("clean_cache");
+		runner.socket.close();
+	});
+
+	it("removes finished sessions' checkouts before a stop's or a clean's save, and only those", async () => {
+		const stub = agent("storage-finished");
+		const names = ["921-pi-merged", "922-pi-open", "923-pi-closed", "924-pi-deleted", "925-pi-unsaved", "926-pi-running", "927-pi-reopened", "main-1"].map((name) => `azs06/pi-term/${name}`);
+		const { runner, seen } = await connectCloud(stub, { sessions: () => names, checkouts: () => names });
+		const removals = () => seen.filter((cmd) => cmd.includes("remove_checkout()")).map((cmd) => [...cmd.matchAll(/^remove_checkout '.*\/(\d+)-.*'$/gm)].map((found) => Number(found[1])));
+		await inside(stub, (instance, state) => {
+			const add = (id: number, branch: string, ended?: "merged" | "closed", deleted = false) => {
+				state.storage.sql.exec("INSERT INTO pt_conversations (id, kind, created_at, updated_at, deleted_at) VALUES (?, 'session', ?, ?, ?)", id, id, id, deleted ? id : null);
+				instance.sessions.add({ conversationId: id, projectId: "p", repo: "azs06/pi-term", branch, base: "main", pr: id });
+				if (ended) instance.sessions.setPrState("azs06/pi-term", id, ended);
+			};
+			add(921, "pi/merged", "merged");
+			add(922, "pi/open");
+			add(923, "pi/closed", "closed");
+			add(924, "pi/deleted", undefined, true);
+			add(925, "pi/unsaved", "merged");
+			add(926, "pi/running", "merged");
+			add(927, "pi/reopened", "merged");
+			instance.sessions.setPrState("azs06/pi-term", 927, undefined);
+			const currentRun = instance.currentRun.bind(instance);
+			instance.currentRun = async (id: number) => (id === 926 ? 1 : currentRun(id));
+			instance.checkouts.set("921:cloud", {});
+			instance.checkouts.set("922:cloud", {});
+		});
+		expect((await call(stub, "/sandbox/storage")).body.finishedSessions.map((each: any) => Number(each.name.split("/")[2].split("-")[0]))).toEqual([921, 923, 924, 925, 926]);
+
+		// A run's end is no time for it, nor is a stop while something else is at work there.
+		await inside(stub, (instance) => instance.saveCloud("run-end"));
+		await inside(stub, async (instance) => {
+			instance.earlyStarts.add(999);
+			await instance.saveCloud("stop");
+			instance.earlyStarts.delete(999);
+		});
+		expect(removals()).toEqual([]);
+
+		await inside(stub, (instance) => instance.saveCloud("stop"));
+		expect(removals()).toEqual([[921, 923, 924, 925]]);
+		expect(seen.findLastIndex((cmd) => cmd.includes("remove_checkout()"))).toBeLessThan(seen.findLastIndex((cmd) => cmd.includes("-czf cloud/.pi-term-workspace.tgz")));
+		// Asked again, it is prepared anew.
+		expect(await inside(stub, (instance) => [...instance.checkouts.keys()])).toEqual(["922:cloud"]);
+		const view = (await call(stub, "/sandbox/storage")).body.finishedSessions;
+		expect(view.find((each: any) => each.name.includes("925"))).toEqual({ name: "azs06/pi-term/925-pi-unsaved", kept: "commits" });
+		expect(view.find((each: any) => each.name.includes("926"))).toEqual({ name: "azs06/pi-term/926-pi-running" });
+
+		expect((await call(stub, "/sandbox/storage/clean", "POST", { scope: "all" })).body.cleaned).toMatchObject({ saved: true });
+		expect(removals()).toHaveLength(2);
+		runner.socket.close();
+	});
+
+	it("never deletes a checkout under a run that begins meanwhile, nor one whose pull request is reopened", async () => {
+		const stub = agent("storage-finished-races");
+		const names = ["931-pi-starts", "932-pi-reopened"].map((name) => `azs06/pi-term/${name}`);
+		const { runner, seen } = await connectCloud(stub, { checkouts: () => names });
+		await inside(stub, async (instance, state) => {
+			for (const [id, branch] of [[931, "pi/starts"], [932, "pi/reopened"]] as const) {
+				state.storage.sql.exec("INSERT INTO pt_conversations (id, kind, created_at, updated_at) VALUES (?, 'session', ?, ?)", id, id, id);
+				instance.sessions.add({ conversationId: id, projectId: "p", repo: "azs06/pi-term", branch, base: "main", pr: id });
+				instance.sessions.setPrState("azs06/pi-term", id, "merged");
+			}
+			const link = instance.link("cloud");
+			const dir = "/Users/test/cloud/sessions/azs06/pi-term/931-pi-starts";
+			instance.checkouts.set("931:cloud", { link, dir, direct: false, result: Promise.resolve({ ok: true, dir }) });
+			const prepared: number[] = [];
+			instance.prepareCheckout = async (id: number) => {
+				prepared.push(seen.filter((cmd) => cmd.includes("remove_checkout()")).length);
+				return { ok: true, dir: `anew ${id}` };
+			};
+			let checkout: Promise<unknown> | undefined;
+			const currentRun = instance.currentRun.bind(instance);
+			instance.currentRun = async (id: number) => {
+				// 931's run asks for its checkout, and 932's pull request is reopened, while the runs are looked up.
+				if (id === 931) checkout ??= instance.sessionCheckout(931, "cloud");
+				if (id === 932) instance.sessions.setPrState("azs06/pi-term", 932, undefined);
+				return id === 931 || id === 932 ? undefined : currentRun(id);
+			};
+			await instance.saveCloud("stop");
+			expect(await checkout).toEqual({ ok: true, dir: "anew 931" });
+			expect(prepared).toEqual([1]);
+		});
+		const removal = seen.find((cmd) => cmd.includes("remove_checkout()"))!;
+		expect(removal.match(/^remove_checkout '.*'$/gm)).toEqual([`remove_checkout '${names[0]}'`]);
+		// What a delete cut off half way left is not packed.
+		expect(seen.find((cmd) => cmd.includes("-czf cloud/.pi-term-workspace.tgz"))).toContain("--anchored --exclude=cloud/projects --exclude='cloud/.pi-term-removing.*' --no-anchored");
 		runner.socket.close();
 	});
 

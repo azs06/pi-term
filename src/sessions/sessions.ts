@@ -153,6 +153,20 @@ export class Sessions {
 	}
 
 	/**
+	 * Of these cloud checkouts, those of finished sessions, with whose each is: its pull request was merged or closed,
+	 * or the session was deleted. Any other folder is never among them.
+	 */
+	finishedCheckouts(folders: readonly string[]): { readonly folder: string; readonly conversationId: number }[] {
+		return folders.flatMap((folder) => {
+			const id = this.sql<{ conversation_id: number }>("SELECT conversation_id FROM pt_session_checkouts WHERE digest = ?", checkoutDigest(folder)).toArray()[0]?.conversation_id;
+			if (id === undefined) return [];
+			const conversation = this.sql<{ deleted_at: number | null }>("SELECT deleted_at FROM pt_conversations WHERE id = ?", id).toArray()[0];
+			const deleted = conversation === undefined || conversation.deleted_at !== null;
+			return deleted || this.get(id)?.ended !== undefined ? [{ folder, conversationId: id }] : [];
+		});
+	}
+
+	/**
 	 * A session's branch named anew: only for one started with nothing to name it from, at its first message, before any
 	 * run of it (so before its checkout, its prompt and anything pushed carry the old name).
 	 */
