@@ -3,6 +3,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, type EntryRecord, GenerationTask, type HookApi, hook, type ToolDiagnostic, type ToolExecutionResult, type ToolHookCall, ToolTask } from "@earendil-works/pi-durable";
 import { continueEmptyReply, guardEmptyReply } from "../empty-reply.ts";
 import { simpleCommands } from "../approvals/shell.ts";
+import { TASK_CHECK_PREFIX } from "../contracts/contracts.ts";
 import type { ToolLedger } from "../usage/tools.ts";
 import { type FailureKind, failureKind, failureText, outputText, type ResultLike } from "./kinds.ts";
 
@@ -176,7 +177,7 @@ async function roundsBefore(callId: string, api: HookApi, context: Context): Pro
 					if (reached) rounds.push(calls.flatMap((call) => (results.has(call.id) ? [{ name: call.name, args: call.arguments, result: results.get(call.id)! }] : [])));
 					else reached = calls.some((call) => call.id === callId);
 					results = new Map();
-				} else if (message.role === "user" && reached) return rounds;
+				} else if (message.role === "user" && reached && !carriesTaskOn(message.content)) return rounds;
 			}
 		}
 		if (read.next === undefined) break;
@@ -184,6 +185,9 @@ async function roundsBefore(callId: string, api: HookApi, context: Context): Pro
 	}
 	return rounds;
 }
+
+/** PiTerm carrying a task on (src/contracts/) is the same turn going on: its failures still count as repeats. */
+const carriesTaskOn = (content: string | readonly { type: string; text?: string }[]) => (typeof content === "string" ? content : (content[0]?.text ?? "")).startsWith(TASK_CHECK_PREFIX);
 
 /**
  * Counts every call and failure for the Usage page, and adds the line above to a failure that repeats. Every chat with
