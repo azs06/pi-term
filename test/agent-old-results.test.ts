@@ -7,7 +7,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { OLD_RESULT_KEEP_CHARS, OLD_RESULT_MAX_CHARS, runStart, shortenOldResults, shortenResult } from "../src/agents/old-results.ts";
-import { omittedImageNote, TOOL_IMAGES_DETAILS_KEY } from "../src/tool-images.ts";
+import { storedImagePlaceholder, TOOL_IMAGES_DETAILS_KEY } from "../src/tool-images.ts";
 
 const user = (text: string, timestamp = 1): UserMessage => ({ role: "user", content: text, timestamp });
 const system = (): Message => ({ role: "system", content: "", sections: { a: "b" }, timestamp: 1 });
@@ -84,8 +84,8 @@ describe("shortenResult", () => {
 			toolName: "screenshot",
 			content: [
 				{ type: "text", text: "Screenshot of http://localhost/ at 1280×800:" },
-				{ type: "text", text: omittedImageNote("image/jpeg", 400_000) },
-				{ type: "text", text: omittedImageNote("image/jpeg", 400_000) },
+				{ type: "text", text: storedImagePlaceholder("image/jpeg", 400_000) },
+				{ type: "text", text: storedImagePlaceholder("image/jpeg", 400_000) },
 			],
 			details: {
 				kept: "/tmp/shot.png",
@@ -102,7 +102,7 @@ describe("shortenResult", () => {
 		expect(short.details).toEqual({ kept: "/tmp/shot.png" });
 		// When ptToolImages was the only details key, details is removed cleanly.
 		const onlyRefs = result("b", "", {
-			content: [{ type: "text", text: omittedImageNote("image/jpeg", 100_000) }],
+			content: [{ type: "text", text: storedImagePlaceholder("image/jpeg", 100_000) }],
 			details: { [TOOL_IMAGES_DETAILS_KEY]: [{ block: 0, id: "img-3", mimeType: "image/jpeg", chars: 100_000 }] },
 		});
 		const shortOnly = shortenResult(onlyRefs);

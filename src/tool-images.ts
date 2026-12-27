@@ -14,11 +14,13 @@ import { type Conversation, LiveDoc, type ToolExecutionResult } from "@earendil-
  *
  * `beforeRequest` then hydrates a deterministic subset of tool results from `request.messages` alone (no in-memory
  * state, so retries and restarts send the exact same bytes and the provider prompt cache holds):
- * - The newest image-bearing tool round is always hydrated whole (e.g. an 8-part `full_page` capture is never cut).
- * - Older tool results are hydrated newest-to-oldest within `MAX_REQUEST_IMAGE_CHARS`, dropping whole results rather
- *   than some of their parts.
- * - Lookups are always scoped by `(id, conversation_id)`, and a missing blob falls back to the placeholder text without
- *   failing the request.
+ * - Walks image-bearing results oldest-to-newest with a hard ceiling of `MAX_REQUEST_IMAGE_CHARS` (even across
+ *   parallel calls in the same round), always keeping at least the single newest image-bearing result whole (so an
+ *   8-part `full_page` capture is never cut).
+ * - When the running total exceeds the budget, drops older whole results in a batch until at most half the budget is
+ *   left (moving the hydrated prefix rarely so the provider's prompt cache holds across steps).
+ * - Lookups are always scoped by `(id, conversation_id)`, and a missing blob falls back to an omitted-image note
+ *   without failing the request.
  * - Rows are only pruned while the conversation is idle (`live.run === undefined`), or when forgotten / purged.
  */
 
@@ -43,9 +45,14 @@ const sizeOf = (chars: number) => `${((chars * 0.75) / (1024 * 1024)).toFixed(1)
 export const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** Deterministic placeholder text kept in `output[block]` when an image is omitted or its blob is gone. */
+/** Neutral placeholder stored in `output[block]` (shown in tool cards and Main's memory log). */
+export function storedImagePlaceholder(mimeType: string, chars: number): string {
+	return `[image: ${mimeType}, ${sizeOf(chars)}]`;
+}
+
+/** Deterministic request-only note replacing an image omitted by budget or whose blob is missing. */
 export function omittedImageNote(mimeType: string, chars: number): string {
-	return `(An earlier image (${mimeType}, ${sizeOf(chars)}) was omitted here to stay within the request budget.)`;
+	return `[image: ${mimeType}, ${sizeOf(chars)} — not shown here; take it again if you need it]`;
 }
 
 /** Validated `ptToolImages` refs from a tool result's `details` (never from message text). */
@@ -238,7 +245,7 @@ export function offloadToolImages(store: ToolImageStore, conversationId: number,
 	}
 	const nextOutput = output.map((block, index) => {
 		const ref = byBlock.get(index);
-		return ref === undefined ? block : { type: "text" as const, text: omittedImageNote(ref.mimeType, ref.chars) };
+		return ref === undefined ? block : { type: "text" as const, text: storedImagePlaceholder(ref.mimeType, ref.chars) };
 	});
 	const details = {
 		...(isPlainObject(result.details) ? result.details : {}),
@@ -251,18 +258,39 @@ export function offloadToolImages(store: ToolImageStore, conversationId: number,
 		...result,
 		output: nextOutput,
 		details,
-		...(structuredImage ? { structuredOutput: omittedImageNote(String(structured.mimeType), (structured.data as string).length) } : {}),
+		...(structuredImage ? { structuredOutput: storedImagePlaceholder(String(structured.mimeType), (structured.data as string).length) } : {}),
 	};
 }
 
 /**
- * Pure, stateless planner deciding which `toolResult` message indices to hydrate from `messages` alone.
+ * Core stateless batch-eviction window shared by `planToolImageHydration` and active-mode idle pruning so the keep set
+ * in prune always matches what the next request hydrates.
  *
- * - Always includes every image-bearing `toolResult` in the newest image-bearing tool round whole (never cuts an
- *   8-part `full_page` capture or splits a parallel tool round).
- * - Walks older image-bearing `toolResult` messages newest-to-oldest, including whole results while total base64 chars
- *   stay within `maxChars`, and stops at the first result that doesn't fit (keeps a clean contiguous suffix and drops
- *   whole results, never individual parts).
+ * Walks `candidates` oldest-to-newest:
+ * - Whenever `windowChars > budget`, advances `start` until `windowChars <= floor(budget / 2)` (or only the newest
+ *   single result remains), so the hydrated prefix shifts in batches instead of breaking the prompt cache every turn.
+ * - Enforces the hard ceiling across the entire request (including parallel tool calls in the newest round), while
+ *   always keeping at least the single newest image-bearing result whole (never cutting an 8-part `full_page` result).
+ */
+function selectHydratedWindow<T extends { readonly chars: number }>(candidates: readonly T[], budget: number): readonly T[] {
+	if (candidates.length === 0) return [];
+	const halfBudget = Math.floor(budget / 2);
+	let start = 0;
+	let windowChars = 0;
+	for (let k = 0; k < candidates.length; k++) {
+		windowChars += candidates[k]!.chars;
+		if (windowChars > budget) {
+			while (start < k && windowChars > halfBudget) {
+				windowChars -= candidates[start]!.chars;
+				start++;
+			}
+		}
+	}
+	return candidates.slice(start);
+}
+
+/**
+ * Pure, stateless planner deciding which `toolResult` message indices to hydrate from `messages` alone.
  */
 export function planToolImageHydration(messages: readonly Message[], maxChars = MAX_REQUEST_IMAGE_CHARS): Set<number> {
 	const candidates: { readonly index: number; readonly chars: number }[] = [];
@@ -278,35 +306,14 @@ export function planToolImageHydration(messages: readonly Message[], maxChars = 
 			candidates.push({ index: i, chars: refs.reduce((sum, ref) => sum + ref.chars, 0) });
 		}
 	}
-	if (candidates.length === 0) return new Set();
-
-	const lastIdx = candidates[candidates.length - 1]!.index;
-	let roundStart = lastIdx;
-	while (roundStart > 0 && messages[roundStart - 1]!.role === "toolResult") roundStart--;
-	let roundEnd = lastIdx;
-	while (roundEnd + 1 < messages.length && messages[roundEnd + 1]!.role === "toolResult") roundEnd++;
-
-	const chosen = new Set<number>();
-	let usedChars = inlineToolChars;
-	for (const candidate of candidates) {
-		if (candidate.index >= roundStart && candidate.index <= roundEnd) {
-			chosen.add(candidate.index);
-			usedChars += candidate.chars;
-		}
-	}
-	for (let c = candidates.length - 1; c >= 0; c--) {
-		const candidate = candidates[c]!;
-		if (candidate.index >= roundStart) continue;
-		if (usedChars + candidate.chars > maxChars) break;
-		chosen.add(candidate.index);
-		usedChars += candidate.chars;
-	}
-	return chosen;
+	const budget = Math.max(0, maxChars - inlineToolChars);
+	return new Set(selectHydratedWindow(candidates, budget).map((candidate) => candidate.index));
 }
 
 /**
- * Hydrate selected `toolResult` messages in `messages` from `store` (scoped to `conversationId`).
- * Missing blobs remain as their placeholder text blocks and never fail the request.
+ * Hydrate selected `toolResult` messages in `messages` from `store` (scoped to `conversationId`), and annotate any
+ * budget-omitted or missing-blob slots with `omittedImageNote` (request-only, never stored in the transcript).
+ * Missing blobs never fail the request.
  */
 export function hydrateToolImages(
 	store: ToolImageStore,
@@ -315,20 +322,31 @@ export function hydrateToolImages(
 	maxChars = MAX_REQUEST_IMAGE_CHARS,
 ): Message[] | undefined {
 	const chosen = planToolImageHydration(messages, maxChars);
-	if (chosen.size === 0) return undefined;
 	let changed = false;
 	const next = messages.map((message, index) => {
-		if (!chosen.has(index) || message.role !== "toolResult") return message;
+		if (message.role !== "toolResult") return message;
 		const refs = toolImageRefs(message.details);
 		if (refs.length === 0) return message;
 		const content = [...message.content];
 		let messageChanged = false;
+		const hydrate = chosen.has(index);
 		for (const ref of refs) {
-			if (ref.block < 0 || ref.block >= content.length || content[ref.block]!.type !== "text") continue;
-			const blob = store.get(conversationId, ref.id);
-			if (blob === undefined) continue;
-			content[ref.block] = { type: "image", data: blob.data, mimeType: blob.mimeType };
-			messageChanged = true;
+			if (ref.block < 0 || ref.block >= content.length) continue;
+			const block = content[ref.block]!;
+			if (block.type !== "text") continue;
+			if (hydrate) {
+				const blob = store.get(conversationId, ref.id);
+				if (blob !== undefined) {
+					content[ref.block] = { type: "image", data: blob.data, mimeType: blob.mimeType };
+					messageChanged = true;
+					continue;
+				}
+			}
+			const note = omittedImageNote(ref.mimeType, ref.chars);
+			if (block.text !== note) {
+				content[ref.block] = { type: "text", text: note };
+				messageChanged = true;
+			}
 		}
 		if (!messageChanged) return message;
 		changed = true;
@@ -343,8 +361,8 @@ export function hydrateToolImages(
  * - `mode: "all"` (Main chat, dedicated agents, helpers, jobs): no future run reuses previous runs' tool images, so
  *   every blob for the conversation can be deleted once idle.
  * - `mode: "active"` (threads, temp chats, coding sessions, project chats): follow-up turns still see previous turns
- *   after the latest head marker, so keep only refs reachable in active entries (newest image-bearing round + up to
- *   `maxChars`) and delete everything older or behind a compaction/reset head marker.
+ *   after the latest head marker, so run the exact same `selectHydratedWindow` over active entries and delete everything
+ *   outside the kept set or behind a compaction/reset head marker.
  */
 export async function pruneConversationToolImages(
 	conversation: Conversation,
@@ -361,48 +379,35 @@ export async function pruneConversationToolImages(
 		if (mode === "all") return store.deleteConversation(convId);
 
 		const head = await tx.latestHeadMarker(conversation.id);
-		const keepIds = new Set<string>();
-		let usedChars = 0;
-		let foundNewestRound = false;
-		let inNewestRound = false;
+		const candidates: { readonly refs: readonly ToolImageRef[]; readonly chars: number }[] = [];
+		let inlineToolChars = 0;
 		let cursor: Parameters<typeof tx.scanEntries>[2];
-		let done = false;
 		do {
 			const page = await tx.scanEntries(
-				{ conversationId: conversation.id, ...(head?.head === undefined ? {} : { minEntryId: head.head }), order: "descending" },
+				{ conversationId: conversation.id, ...(head?.head === undefined ? {} : { minEntryId: head.head }), order: "ascending" },
 				32,
 				cursor,
 			);
 			for (const entry of page.items) {
 				if (entry.model === undefined) continue;
-				for (const message of [...entry.model].toReversed()) {
-					if (message.role !== "toolResult") {
-						if (inNewestRound) inNewestRound = false;
-						continue;
+				for (const message of entry.model) {
+					if (message.role !== "toolResult") continue;
+					for (const block of message.content) {
+						if (block.type === "image") inlineToolChars += block.data.length;
 					}
 					const refs = toolImageRefs(message.details);
-					if (refs.length === 0) continue;
-					const chars = refs.reduce((sum, ref) => sum + ref.chars, 0);
-					if (!foundNewestRound) {
-						foundNewestRound = true;
-						inNewestRound = true;
+					if (refs.length > 0) {
+						candidates.push({ refs, chars: refs.reduce((sum, ref) => sum + ref.chars, 0) });
 					}
-					if (inNewestRound) {
-						for (const ref of refs) keepIds.add(ref.id);
-						usedChars += chars;
-						continue;
-					}
-					if (usedChars + chars > maxChars) {
-						done = true;
-						break;
-					}
-					for (const ref of refs) keepIds.add(ref.id);
-					usedChars += chars;
 				}
-				if (done) break;
 			}
 			cursor = page.next;
-		} while (!done && cursor !== undefined);
+		} while (cursor !== undefined);
+		const budget = Math.max(0, maxChars - inlineToolChars);
+		const keepIds = new Set<string>();
+		for (const kept of selectHydratedWindow(candidates, budget)) {
+			for (const ref of kept.refs) keepIds.add(ref.id);
+		}
 		return store.deleteExcept(convId, keepIds);
 	}, context);
 }

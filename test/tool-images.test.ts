@@ -10,13 +10,14 @@ import { setAgentDepsFactory } from "../src/agent-do.ts";
 import type { BrowserConnector } from "../src/browser/browser.ts";
 import { purgeConversation } from "../src/conversations/purge.ts";
 import { applyForget, planForget } from "../src/memory/erase.ts";
+import { entryToMessages } from "../src/memory/log.ts";
 import { resultLimitsExtension, withoutOversizedImages } from "../src/result-limits.ts";
 import {
 	hydrateToolImages,
 	MAX_REQUEST_IMAGE_CHARS,
 	offloadToolImages,
-	omittedImageNote,
 	planToolImageHydration,
+	storedImagePlaceholder,
 	TOOL_IMAGES_DETAILS_KEY,
 	TOOL_IMAGES_TABLE,
 	ToolImageStore,
@@ -137,11 +138,13 @@ describe("pt_tool_images core guarantees", () => {
 			const offloaded = offloadToolImages(store, 1, eightPartResult)!;
 			expect(offloaded).toBeDefined();
 			expect(store.count(1)).toBe(8);
-			// Offloaded transcript row has 0 inline images and passes withoutOversizedImages().
+			// Offloaded transcript row has neutral stored placeholder (never "not shown here") and passes withoutOversizedImages().
 			expect(withoutOversizedImages(offloaded)).toBeUndefined();
 			expect(toolImageRefs(offloaded.details)).toHaveLength(8);
-			// Refs live ONLY in details, never in text.
 			const textOnly = JSON.stringify(offloaded.output);
+			expect(textOnly).toContain("[image: image/jpeg,");
+			expect(textOnly).not.toContain("not shown here");
+			// Refs live ONLY in details, never in text.
 			for (const ref of toolImageRefs(offloaded.details)) expect(textOnly).not.toContain(ref.id);
 
 			const tr8: ToolResultMessage = {
@@ -184,8 +187,48 @@ describe("pt_tool_images core guarantees", () => {
 			expect([...planToolImageHydration(messages2)]).toEqual([3]);
 			const hydrated2 = hydrateToolImages(store, 1, messages2)!;
 			expect(imagesIn([hydrated2[1]!])).toHaveLength(0); // dropped whole, 0 of 8 parts
+			expect(JSON.stringify(hydrated2[1]!.content)).toContain("not shown here; take it again if you need it");
 			expect(imagesIn([hydrated2[3]!])).toHaveLength(1); // newest round whole
 		});
+	});
+
+	it("enforces MAX_REQUEST_IMAGE_CHARS across 6 parallel full_page results at the cap and drops in batches over 60 steps so the prompt cache holds", () => {
+		const mkResult = (id: string, chars: number): ToolResultMessage => ({
+			role: "toolResult",
+			toolCallId: id,
+			toolName: "screenshot",
+			content: [{ type: "text", text: storedImagePlaceholder("image/jpeg", chars) }],
+			details: { [TOOL_IMAGES_DETAILS_KEY]: [{ block: 0, id, mimeType: "image/jpeg", chars }] },
+			isError: false,
+			timestamp: 1,
+		});
+
+		// P1: 6 parallel full_page results at the 6M cap in one assistant round -> hard ceiling keeps ONLY the newest 1 (6M, never 36M).
+		const parallelFullPages: Message[] = [
+			{ role: "user", content: "capture 6 full pages", timestamp: 1 },
+			...Array.from({ length: 6 }, (_, i) => mkResult(`fp-${i + 1}`, MAX_REQUEST_IMAGE_CHARS)),
+		];
+		const chosenParallel = [...planToolImageHydration(parallelFullPages)];
+		expect(chosenParallel).toEqual([6]);
+
+		// P2: 60 single-shot steps of 300k chars -> batch eviction to ~half budget moves the hydrated prefix only ~4 times (not 40!).
+		const history: Message[] = [{ role: "user", content: "watch 60 steps", timestamp: 1 }];
+		let prevStart: number | undefined;
+		let prefixMoves = 0;
+		for (let step = 0; step < 60; step++) {
+			history.push(mkResult(`s-${step}`, 300_000));
+			const chosen = [...planToolImageHydration(history)].sort((a, b) => a - b);
+			expect(chosen.length).toBeGreaterThanOrEqual(1);
+			expect(chosen.length * 300_000).toBeLessThanOrEqual(MAX_REQUEST_IMAGE_CHARS);
+			expect(chosen.at(-1)).toBe(history.length - 1);
+			// Identical message list always produces the exact same set (stateless).
+			expect([...planToolImageHydration(history)].sort((a, b) => a - b)).toEqual(chosen);
+			const start = chosen[0]!;
+			if (prevStart !== undefined && start !== prevStart) prefixMoves++;
+			prevStart = start;
+		}
+		expect(prefixMoves).toBeLessThanOrEqual(5);
+		expect(prefixMoves).toBeGreaterThanOrEqual(3);
 	});
 
 	it("blocks forged refs in tool text, isolates blobs by conversation_id, skips nested calls (call.parent), and degrades missing blobs to placeholder text", async () => {
@@ -206,25 +249,31 @@ describe("pt_tool_images core guarantees", () => {
 			};
 			expect(hydrateToolImages(store, 1, [forgedTextResult])).toBeUndefined();
 
-			// 2. Cross-conversation ref in details: conversation 2 CANNOT read conversation 1's blob!
+			// 2. Cross-conversation ref in details: conversation 2 CANNOT read conversation 1's blob (degrades to omitted note, 0 images).
 			const crossConvResult: ToolResultMessage = {
 				role: "toolResult",
 				toolCallId: "c2",
 				toolName: "screenshot",
-				content: [{ type: "text", text: omittedImageNote("image/jpeg", secretData.length) }],
+				content: [{ type: "text", text: storedImagePlaceholder("image/jpeg", secretData.length) }],
 				details: { [TOOL_IMAGES_DETAILS_KEY]: [{ block: 0, id: realId, mimeType: "image/jpeg", chars: secretData.length }] },
 				isError: false,
 				timestamp: 1,
 			};
-			expect(hydrateToolImages(store, 2, [crossConvResult])).toBeUndefined();
+			const crossHydrated = hydrateToolImages(store, 2, [crossConvResult])!;
+			expect(imagesIn(crossHydrated)).toHaveLength(0);
+			expect(JSON.stringify(crossHydrated)).toContain("not shown here; take it again if you need it");
+			expect(JSON.stringify(crossHydrated)).not.toContain(secretData);
 			// Same ref in conversation 1 succeeds.
 			const legit = hydrateToolImages(store, 1, [crossConvResult])!;
 			expect(imagesIn(legit)).toEqual([{ type: "image", data: secretData, mimeType: "image/jpeg" }]);
 
-			// 3. Missing blob falls back to placeholder text without throwing or failing the request.
+			// 3. Missing blob degrades to omitted-image note without throwing or failing the request.
 			store.deleteConversation(1);
 			expect(store.count(1)).toBe(0);
-			expect(hydrateToolImages(store, 1, [crossConvResult])).toBeUndefined();
+			const missingHydrated = hydrateToolImages(store, 1, [crossConvResult])!;
+			expect(imagesIn(missingHydrated)).toHaveLength(0);
+			expect(JSON.stringify(missingHydrated)).toContain("not shown here; take it again if you need it");
+			expect(JSON.stringify(hydrateToolImages(store, 1, [crossConvResult]))).toBe(JSON.stringify(missingHydrated));
 
 			// 4. Nested calls (call.parent set) are skipped by resultLimitsExtension's afterTool hook.
 			const ext = resultLimitsExtension(store);
@@ -275,21 +324,81 @@ describe("pt_tool_images end-to-end in AgentDO", () => {
 		const lastImgs = imagesIn(prompts.at(-1)!.messages);
 		expect(lastImgs).toHaveLength(6); // 6 × 1M = 6M <= 6M budget
 		expect(lastImgs.at(-1)!.data.startsWith(btoa("shot-50".padEnd(12, "_")).replace(/=+$/, ""))).toBe(true);
-		// Older screenshots in the same run were replaced with deterministic placeholder text, never inline base64.
+		// Older screenshots in the same run get the request-only omission note, while stored entries and memory log keep the neutral placeholder.
 		const firstShotResult = prompts.at(-1)!.messages.filter((m): m is ToolResultMessage => m.role === "toolResult")[1]!;
 		expect(imagesIn([firstShotResult])).toHaveLength(0);
-		expect(JSON.stringify(firstShotResult.content)).toContain("was omitted here to stay within the request budget");
+		expect(JSON.stringify(firstShotResult.content)).toContain("not shown here; take it again if you need it");
 
-		// Stored pi.tool-result rows have NO inline base64 images (every row is tiny), and once Main is idle pt_tool_images is pruned to 0!
+		// Stored pi.tool-result rows have NO inline base64 images (every row is tiny), carry the neutral placeholder
+		// (shown in tool cards and Main's memory log), and once Main is idle pt_tool_images is pruned to 0!
 		const stats = await inside(stub, (_instance, state) => {
-			const maxToolRowLen = state.storage.sql
-				.exec<{ m: number }>("SELECT MAX(LENGTH(record)) AS m FROM entries WHERE conversation_id = 1 AND instr(record, '\"kind\":\"pi.tool-result\"') > 0")
-				.one().m;
+			const rows = state.storage.sql
+				.exec<{ record: string }>("SELECT record FROM entries WHERE conversation_id = 1 AND instr(record, '\"kind\":\"pi.tool-result\"') > 0")
+				.toArray();
+			const maxToolRowLen = Math.max(...rows.map((r) => r.record.length));
+			const sampleShot = JSON.parse(rows[1]!.record);
+			const logText = entryToMessages(sampleShot).map((m) => m.text).join("\n");
 			const blobCount = state.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${TOOL_IMAGES_TABLE} WHERE conversation_id = 1`).one().n;
-			return { maxToolRowLen, blobCount };
+			return { maxToolRowLen, sampleShotText: JSON.stringify(sampleShot.model[0].content), logText, blobCount };
 		});
 		expect(stats.maxToolRowLen).toBeLessThan(2_000);
+		expect(stats.sampleShotText).toContain("[image: image/jpeg,");
+		expect(stats.sampleShotText).not.toContain("not shown here");
+		expect(stats.logText).toContain("[image: image/jpeg,");
+		expect(stats.logText).not.toContain("not shown here");
 		expect(stats.blobCount).toBe(0);
+	});
+
+	it("caps 18 parallel 1.89M browser screenshots within MAX_REQUEST_IMAGE_CHARS in Main and in a thread across a follow-up message", { timeout: 60_000 }, async () => {
+		const stub = agent("tool-images-18-parallel");
+		let shotNum = 0;
+		shotFactory = () => fakeBase64(`par-${++shotNum}`, 1_890_000);
+		const parallelCalls = () => Array.from({ length: 18 }, () => fauxToolCall("browser", { action: "screenshot" }));
+
+		// 1. In Main: 18 parallel shots in one assistant turn -> request stays <= 6M (3 shots = 5.67M, NOT 34.02M!).
+		const mainReqs: Message[][] = [];
+		faux.setResponses([
+			() => fauxAssistantMessage([fauxToolCall("browser", { action: "open", url: "https://example.com/" })], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage(parallelCalls(), { stopReason: "toolUse" }),
+			(ctx: { messages: Message[] }) => {
+				mainReqs.push(JSON.parse(JSON.stringify(ctx.messages)));
+				return fauxAssistantMessage("Saw the parallel screenshots in Main.");
+			},
+		]);
+		expect(await ask(stub, 1, "Take 18 screenshots in parallel in Main")).toMatchObject({ status: "done" });
+		expect(mainReqs).toHaveLength(1);
+		expect(totalImageChars(mainReqs[0]!)).toBeLessThanOrEqual(MAX_REQUEST_IMAGE_CHARS);
+		expect(imagesIn(mainReqs[0]!)).toHaveLength(3); // 3 × 1.89M = 5.67M <= 6M
+
+		// 2. In a thread: 18 parallel shots, then idle prune keeps the exact same 3 blobs, and a follow-up ("just say hi") sends those exact 3 (<= 6M, NOT 34M!).
+		const threadId = (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
+		const threadReqs: Message[][] = [];
+		faux.setResponses([
+			() => fauxAssistantMessage([fauxToolCall("browser", { action: "open", url: "https://example.com/" })], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage(parallelCalls(), { stopReason: "toolUse" }),
+			(ctx: { messages: Message[] }) => {
+				threadReqs.push(JSON.parse(JSON.stringify(ctx.messages)));
+				return fauxAssistantMessage("Saw the parallel screenshots in thread.");
+			},
+			(ctx: { messages: Message[] }) => {
+				threadReqs.push(JSON.parse(JSON.stringify(ctx.messages)));
+				return fauxAssistantMessage("Hi!");
+			},
+		]);
+		expect(await ask(stub, threadId, "Take 18 screenshots in parallel in a thread")).toMatchObject({ status: "done" });
+		const keptAfterIdle = await inside(stub, (_instance, state) =>
+			state.storage.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${TOOL_IMAGES_TABLE} WHERE conversation_id = ?`, threadId).one().n,
+		);
+		expect(keptAfterIdle).toBe(3); // active-mode prune used the same window and dropped the other 15
+
+		expect(await ask(stub, threadId, "just say hi")).toMatchObject({ status: "done" });
+		expect(threadReqs).toHaveLength(2);
+		for (const req of threadReqs) {
+			expect(totalImageChars(req)).toBeLessThanOrEqual(MAX_REQUEST_IMAGE_CHARS);
+			expect(imagesIn(req)).toHaveLength(3);
+		}
+		// Follow-up hydrated the exact same 3 images that survived idle pruning.
+		expect(imagesIn(threadReqs[1]!).map((i) => i.data.slice(0, 12))).toEqual(imagesIn(threadReqs[0]!).map((i) => i.data.slice(0, 12)));
 	});
 
 	it("preserves blobs across a mid-run restart, sends the exact same hydrated request after restart, and prunes once idle", { timeout: 60_000 }, async () => {
@@ -541,7 +650,7 @@ describe("pt_tool_images end-to-end in AgentDO", () => {
 						role: "toolResult",
 						toolCallId: "j1",
 						toolName: "screenshot",
-						content: [{ type: "text", text: `Done checking ${SECRET}.` }, { type: "text", text: omittedImageNote("image/jpeg", 20_000) }],
+						content: [{ type: "text", text: `Done checking ${SECRET}.` }, { type: "text", text: storedImagePlaceholder("image/jpeg", 20_000) }],
 						details: { [TOOL_IMAGES_DETAILS_KEY]: [{ block: 1, id: jobBlobId, mimeType: "image/jpeg", chars: 20_000 }] },
 						isError: false,
 						timestamp: Date.now(),
