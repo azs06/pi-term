@@ -63,7 +63,10 @@ export function remoteGeneration(runtime: AgentRuntime, model: Model<Api>, reque
 	const out = createAssistantMessageEventStream();
 	void (async () => {
 		let partial: AssistantMessage | undefined;
-		const timeout = AbortSignal.timeout(10 * 60_000);
+		// A live timeout keeps workerd from evicting the object after the response completes.
+		const deadline = new AbortController();
+		const timeout = deadline.signal;
+		const timer = setTimeout(() => deadline.abort(), 10 * 60_000);
 		const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 		try {
 			const url = new URL(runtime.origin);
@@ -93,6 +96,8 @@ export function remoteGeneration(runtime: AgentRuntime, model: Model<Api>, reque
 			}
 		} catch {
 			// A broken connection is ambiguous. Never start a second provider request or leak remote error bodies.
+		} finally {
+			clearTimeout(timer);
 		}
 		const aborted = options.signal?.aborted;
 		out.end({

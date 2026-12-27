@@ -1,4 +1,4 @@
-import { runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { frame, frames, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_PATH } from "../src/runtime/protocol.ts";
 
-it("keeps Main's tools and empty-reply retry in the harness across remote generations", async () => {
+it.each(["evict", "abort"])("keeps Main’s tools and empty-reply retry across a runtime restart (%s)", async (restart) => {
 	const local = fauxProvider({ provider: "anthropic", models: [{ id: MODEL }] });
 	const requests: unknown[][] = [];
 	const responses = [
@@ -33,7 +33,7 @@ it("keeps Main's tools and empty-reply retry in the harness across remote genera
 			},
 		};
 	});
-	const fresh = () => env.AGENT.get(env.AGENT.idFromName("runtime-main"));
+	const fresh = () => env.AGENT.get(env.AGENT.idFromName("runtime-main-" + restart));
 	for (const text of ["Hello", "What is pending?"]) {
 		const stub = fresh();
 		const sent = await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text }) });
@@ -41,7 +41,10 @@ it("keeps Main's tools and empty-reply retry in the harness across remote genera
 		const done = await stub.fetch(`https://agent/wait?submission=${submissionId}`);
 		const status = await done.json();
 		expect(status).toMatchObject({ status: "done" });
-		if (text === "Hello") await expect(runInDurableObject(stub, (_, state) => state.abort("restart Main between runs"))).rejects.toThrow();
+		if (text === "Hello") {
+			if (restart === "evict") await evictDurableObject(stub);
+			else await expect(runInDurableObject(stub, (_, state) => state.abort("restart Main between runs"))).rejects.toThrow();
+		}
 	}
 	expect(local.state.callCount).toBe(0);
 	expect(requests).toHaveLength(4);
