@@ -5,9 +5,10 @@ import type { CompactionPolicy, CompactionSettings } from "@earendil-works/pi-du
  * too, since one run of a coding session can add hundreds of thousands of tokens: over the limit, the run waits while
  * the older part of its context is summarized, then goes on from the summary.
  *
- * A conversation's agent turns it on (`AUTO_COMPACT`): every chat's but Main's, and every helper's. The harness's own
- * setting stays off, so nothing is compacted for want of saying so: each of Main's runs starts from its memory view,
- * while its transcript, which pi-durable measures, only grows. A job's runs need none, as each starts from nothing.
+ * A conversation's agent turns it on (`AUTO_COMPACT`): every chat's, and every helper's. The harness's own setting stays
+ * off, so nothing is compacted for want of saying so. Main's compacts only the work of a long run: each run starts from
+ * its memory view, which stands for what came before (src/memory/extension.ts). A job's runs need none, as each starts
+ * from nothing.
  */
 export const AUTO_COMPACT: CompactionSettings = { enabled: true };
 

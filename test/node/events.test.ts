@@ -329,5 +329,32 @@ it("carries runFailure in snapshots, emits task_failed for restart_limit/interru
 	rows = transcript(withAssistantError);
 	expect(rows.filter((r: { kind: string }) => r.kind === "error")).toHaveLength(1);
 	expect(rows.find((r: { kind: string }) => r.kind === "error")).toMatchObject({ kind: "error", text: "The model request failed." });
+
+	// An earlier retried provider error in the same turn must not hide a subsequent restart_limit/interrupted crash.
+	const afterRetriedError = reduce(emptyState(), {
+		type: "snapshot",
+		conversationId: 1,
+		snapshot: {
+			entries: [
+				user(1),
+				{ id: 2, conversationId: 1, kind: "pi.assistant", model: [{ role: "assistant", content: [], usage: {}, stopReason: "error", errorMessage: "Overloaded", timestamp: 0 }] },
+				assistant(3, "Let me check."),
+			],
+			runFailure: failure,
+			tools: [],
+			compactions: [],
+			inbox: [],
+			agent: {},
+			usage: {},
+		},
+		truncated: 0,
+	});
+	rows = transcript(afterRetriedError);
+	expect(rows.map((r: { kind: string; text?: string }) => (r.kind === "error" ? `error:${r.text}` : r.kind))).toEqual([
+		"user",
+		"error:Overloaded",
+		"assistant",
+		"error:The turn was interrupted before the model finished replying. Send a message to continue.",
+	]);
 	await reconnected.stream.stop();
 });

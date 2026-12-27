@@ -1,3 +1,4 @@
+import { CompactionEntry } from "@earendil-works/pi-durable";
 import { parseMessage } from "../agents/messages.ts";
 import { AGENT_REPORT_KIND } from "../agents/reports.ts";
 import { REACTION_KIND } from "../reactions.ts";
@@ -437,6 +438,31 @@ function forgetInAgents(storage: DurableObjectStorage, agents: ReadonlySet<numbe
 }
 
 /**
+ * Blank the compaction summaries (docs/threads.md §6) written after a forgotten entry of the same conversation: a
+ * summary says it in other words, which the search for its text would miss. One may cover a later part only, but it can
+ * have been written from an earlier summary, and nothing needs it: Main's next run starts from its memory view.
+ */
+function forgetSummaries(storage: DurableObjectStorage, forgotten: readonly number[], spared: (conversationId: number) => boolean): number {
+	const oldest = new Map<number, number>();
+	for (const id of forgotten) {
+		const row = storage.sql.exec<{ conversation_id: number }>("SELECT conversation_id FROM entries WHERE id = ?", id).toArray()[0];
+		if (row !== undefined) oldest.set(row.conversation_id, Math.min(id, oldest.get(row.conversation_id) ?? id));
+	}
+	let rows = 0;
+	for (const [conversation, first] of oldest) {
+		if (spared(conversation)) continue;
+		const found = storage.sql.exec<{ id: number; record: string }>("SELECT id, record FROM entries WHERE conversation_id = ? AND id > ? AND instr(record, ?) > 0", conversation, first, `"${CompactionEntry.kind}"`).toArray();
+		for (const row of found) {
+			const record = JSON.parse(row.record) as Record<string, unknown>;
+			if (record.kind !== CompactionEntry.kind) continue;
+			storage.sql.exec("UPDATE entries SET record = ? WHERE id = ?", JSON.stringify(redactEntry(record)), row.id);
+			rows++;
+		}
+	}
+	return rows;
+}
+
+/**
  * Carry out a plan, in one transaction: rewrite the entries (all their content forgotten), erase the strings from every
  * other JSON copy outside the user's threads, blank the log messages, drop the summaries over them (and any that quote the strings) so the
  * compactor rebuilds them, open the view over what was dropped, and forget the views shown to past runs. Returns how
@@ -453,6 +479,7 @@ export function applyForget(storage: DurableObjectStorage, store: MemoryStore, p
 			storage.sql.exec("UPDATE entries SET record = ? WHERE id = ?", JSON.stringify(redactEntry(record)), id);
 			rows++;
 		}
+		rows += forgetSummaries(storage, [...plan.entries, ...plan.repeating], (id) => threads.has(id) || agents.has(id));
 		for (const { table, column } of COPIES) {
 			const changed = new Map<number, string>();
 			for (const text of plan.strings) {
