@@ -1,6 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { Message } from "@earendil-works/pi-ai";
-import { defineExtension, type EntryRecord, type HookApi, hook, type ToolDiagnostic, type ToolExecutionResult, type ToolHookCall, ToolTask } from "@earendil-works/pi-durable";
+import { type ConversationId, defineExtension, type EntryRecord, GenerationTask, type HookApi, hook, type ToolDiagnostic, type ToolExecutionResult, type ToolHookCall, ToolTask } from "@earendil-works/pi-durable";
+import { continueEmptyReply, guardEmptyReply } from "../empty-reply.ts";
 import { simpleCommands } from "../approvals/shell.ts";
 import type { ToolLedger } from "../usage/tools.ts";
 import { type FailureKind, failureKind, failureText, outputText, type ResultLike } from "./kinds.ts";
@@ -188,10 +189,14 @@ async function roundsBefore(callId: string, api: HookApi, context: Context): Pro
  * Counts every call and failure for the Usage page, and adds the line above to a failure that repeats. Every chat with
  * tools has it, last of those that touch a result, so it reads what the others wrote.
  */
-export function toolFailuresExtension(ledger: () => ToolLedger | undefined) {
+export function toolFailuresExtension(ledger: () => ToolLedger | undefined, isChat: (id: ConversationId) => boolean) {
 	return defineExtension({
 		name: "tool-failures",
 		hooks: [
+			hook(GenerationTask, {
+				beforeRequest: continueEmptyReply,
+				afterResponse: (message, api, context) => guardEmptyReply(message, api, context, isChat),
+			}),
 			hook(ToolTask, {
 				async afterTool(call: ToolHookCall, result: ToolExecutionResult, api, context) {
 					const kind = failureKind(result as ResultLike);

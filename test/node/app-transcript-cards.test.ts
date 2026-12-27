@@ -182,3 +182,13 @@ it("extracts CI and merged status pills from GitHub cards using event or legacy 
 		{ kind: "github", id: 2, title: "PR #7 merged", event: "merged" },
 	]);
 });
+
+it("keeps a partial answer and explains why it stopped", () => {
+	const opened = reduce(emptyState(), { type: "opened", conversationId: 2, kind: "session", title: "Work" });
+	const message = { role: "assistant", content: [{ type: "text", text: "Halfway through" }], stopReason: "length" };
+	const state = reduce(opened, { type: "snapshot", conversationId: 2, snapshot: { entries: [{ id: 1, kind: "pi.assistant", model: [message] }] } });
+	expect(transcript(state)).toMatchObject([
+		{ kind: "assistant", text: "Halfway through" },
+		{ kind: "error", text: expect.stringContaining("output limit") },
+	]);
+});

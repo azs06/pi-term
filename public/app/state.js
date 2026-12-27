@@ -1774,6 +1774,7 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 			if (block.id) toolItems.set(block.id, item);
 		}
 	});
+	if (!live && message.stopReason === "length") items.push({ kind: "error", id: `${id}:limit`, text: "The model reached its output limit. Send a message to continue." });
 	if (message.stopReason === "error" && message.errorMessage) items.push({ kind: "error", id: `${id}:error`, text: message.errorMessage });
 }
 

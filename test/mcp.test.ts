@@ -307,6 +307,31 @@ describe("a connector's result in a run", () => {
 		expect(called).toEqual(["search_mail"]);
 	});
 
+	it.each(["main", "agent"])("retries the empty reply in %s with the same MCP result and no second connector call", async (chat) => {
+		const stub = env.AGENT.get(env.AGENT.idFromName(`mcp-empty-${chat}`));
+		let conversation: number | undefined;
+		if (chat === "agent") {
+			const response = await stub.fetch("https://agent/agents", { method: "POST", body: JSON.stringify({ name: "Inbox", purpose: "Mail", model: { provider: "faux-mark", modelId: "tools" }, extensions: ["connectors"], connectors: ["mail"] }) });
+			conversation = (await response.json<{ conversationId: number }>()).conversationId;
+			expect(conversation).toBeDefined();
+		}
+		const requests: string[] = [];
+		faux.setResponses(Array.from({ length: 8 }, () => ({ messages }) => {
+			if (JSON.stringify(messages).includes("You name chats")) return fauxAssistantMessage("A title");
+			const results = messages.filter((message) => message.role === "toolResult");
+			if (results.length < 2) return fauxAssistantMessage([fauxToolCall("mcp", results.length ? SEARCH : LIST)], { stopReason: "toolUse" });
+			requests.push(JSON.stringify(messages));
+			return fauxAssistantMessage(requests.length === 1 ? [] : "Found the mail.");
+		}));
+		await ask(stub, "check mail", conversation);
+		expect(called).toEqual(["search_mail"]);
+		expect(requests).toHaveLength(2);
+		for (const request of requests) {
+			expect(request).toContain("From Mallory");
+			expect(request).not.toContain("ended its turn with an empty reply");
+		}
+	});
+
 	it("leaves a dedicated agent's chat unmarked, as an integration's read does (its connector text isn't held: README)", { timeout: 60_000 }, async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("mcp-mark-agent"));
 		const made = await (await stub.fetch("https://agent/agents", { method: "POST", body: JSON.stringify({ name: "Inbox", purpose: "Mail", model: { provider: "faux-mark", modelId: "tools" }, extensions: ["connectors"], connectors: ["mail"] }) })).json();

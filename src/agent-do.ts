@@ -1800,7 +1800,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Also how the relay knows a request's chat: it names every conversation's provider session (`relaySessions`).
 			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.chatSource(conversationId), (sessionId, conversationId) => void this.relaySessions.set(sessionId, conversationId));
 			// Every chat's with tools, after all that touch a result.
-			const toolFailures = toolFailuresExtension(() => this.toolCalls);
+			const toolFailures = toolFailuresExtension(() => this.toolCalls, (id) => id === ROOT_CONVERSATION_ID || this.conversations.has(id));
 			// A helper's or a job's integrations read only (decision 9): with one among its extensions, its tools are listed,
 			// those that change something left out. Without one, it has all its extensions' tools.
 			const readsOnly = (agent: AgentChange): AgentChange => {
