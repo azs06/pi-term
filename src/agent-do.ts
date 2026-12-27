@@ -41,7 +41,9 @@ import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
 import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, avatarOf, faceInput, isScout, nextAgentColor, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { type Handoff as AgentHandoff, HANDOFF_WAIT_MS, Handoffs, forgetInHandoffs, handoffSettled, handoffWords } from "./agents/handoffs.ts";
-import { type DeliveryOutcome, AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
+import { type DeliveryOutcome, AGENT_NOTICE_KIND, AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
+import { type Contract, contractKey, Contracts, type Facts, freshAuto, isOpen, limits, resumeText } from "./contracts/contracts.ts";
+import { contractExtension, localEffect } from "./contracts/extension.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { ADVISOR_CAP_USD, ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens, fitsAdvisorCap } from "./advisor/extension.ts";
 import { REVIEWER_INSTRUCTIONS } from "./review/brief.ts";
@@ -74,7 +76,7 @@ import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { mistralWithV5 } from "./mistral-models.ts";
 import { opencodeGoClientProvider } from "./opencode-go-models.ts";
-import { type ChatMachine, CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus, type SandboxResult, type TaggedMessage } from "./clients.ts";
+import { type ChatMachine, CLIENT_TAG, ClientHub, type ContractAction, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus, type SandboxResult, type TaggedMessage } from "./clients.ts";
 import type { CloudUsage } from "./cloud/awake.ts";
 import { CLOUD_RUNNER, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cloud/box.ts";
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
@@ -1351,6 +1353,7 @@ export class AgentDO extends DurableObject<Env> {
 	/** The projects the user added (src/projects/); the open one is the main chat's. */
 	private readonly projects: Projects;
 	private readonly sessions: Sessions;
+	private readonly contracts: Contracts;
 	/** Which chats are about a project (src/projects/chats.ts), and the Asks being taken now, by requestId. */
 	private readonly projectChats: ProjectChats;
 	private readonly asking = new Map<string, Promise<number>>();
@@ -1493,6 +1496,7 @@ export class AgentDO extends DurableObject<Env> {
 			handedTo: (id) => this.projectChats.handedTo(id),
 		});
 		this.sessions = new Sessions(ctx.storage);
+		this.contracts = new Contracts(ctx.storage.kv, () => this.clients.broadcastContract());
 		this.projectChats = new ProjectChats(ctx.storage);
 		this.activity = new Activity(ctx.storage);
 		this.scripts = new ScriptJournal(ctx.storage);
@@ -1526,6 +1530,14 @@ export class AgentDO extends DurableObject<Env> {
 			return device?.name ?? device?.autoLabel;
 		};
 		this.clients.onRetry = (conversation) => this.retryRun(conversation);
+		this.clients.contract = (conversationId) => this.contracts.card(conversationId as unknown as number);
+		this.clients.onContractAction = (conversationId, id, action, requestId) => this.contractAction(conversationId, id, action, requestId);
+		// The composer's Stop ends the task the run is on for good, not just the run (before it, so nothing carries it on).
+		// One already at rest (blocked, under review) isn't what is being stopped: its card has its own Stop.
+		this.clients.onAbort = (conversationId) => {
+			const state = this.contracts.get(conversationId as unknown as number)?.state;
+			if (state === "working" || state === "waiting") this.contracts.stop(conversationId as unknown as number);
+		};
 		this.clients.onSubmitted = async (conversationId) => {
 			// A chat that only started a session is listed again once the user goes on in it.
 			if (this.projectChats.wrote(Number(conversationId))) this.conversations.changed();
@@ -1951,6 +1963,28 @@ export class AgentDO extends DurableObject<Env> {
 							stopFor: (reviewer) => this.agentCaps.helperStop(reviewer),
 						});
 			const remindTools = remindersExtension(() => this.reminders, timeZone, Date.now, chatOf);
+			// Task contracts (src/contracts/): a multi-step request's record, carried on until it is done. The user's lasting
+			// chats only.
+			const contractTools = contractExtension({
+				contracts: () => this.contracts,
+				refused: (conversationId) => this.contractRefused(conversationId),
+				fromUser: async (inputs) => {
+					for (const input of inputs) {
+						const status = await (await this.harness.submission(input as unknown as SubmissionId, context))?.status(context).catch(() => undefined);
+						if (status !== undefined && isUsersRequest(status.requestId)) return true;
+					}
+					return false;
+				},
+				hold: (contract) => this.contractHold(contract),
+				spent: (conversationId, since) => this.usage.conversationSpent(conversationId, since),
+				made: (call) => {
+					const outward = outwardCall(call, (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool), undefined, undefined, undefined, (name) => this.plugins?.call(name));
+					return outward === undefined ? localEffect(call) : `${outward.what}: ${outward.detail.split("\n")[0]!.slice(0, 160)}`;
+				},
+				machine: (conversationId) => ctx.storage.kv.get<Pin>(pinKey(conversationId))?.runnerId ?? ctx.storage.kv.get<string>(lastMachineKey(conversationId)),
+				untrusted: (conversationId) => this.untrusted(String(conversationId)),
+				blocked: (contract, line) => void this.contractNotice(contract, line).catch((error: unknown) => console.warn(`task contract notice: ${String(error)}`)),
+			});
 			// Main's memory: the main chat's, and readable by an agent's `ask_main` reader (docs/threads.md §18.4).
 			const memoryTools = memoryExtension({
 				memory: () => this.memory,
@@ -2129,6 +2163,7 @@ export class AgentDO extends DurableObject<Env> {
 				}),
 				remindTools,
 				...(tickerTools === undefined ? [] : [tickerTools]),
+				contractTools,
 			];
 			// Codemode last: it declares the read-only tools the others brought. With approvals off, a call that would need
 			// one is still refused in a script, and so is a connector tool that isn't read-only by its server's word.
@@ -2239,6 +2274,8 @@ export class AgentDO extends DurableObject<Env> {
 				...(reviewTools === undefined ? [] : [{ extension: reviewTools }]),
 				{ extension: remindTools },
 				...(tickerTools === undefined ? [] : [{ extension: tickerTools }]),
+				// Threads and coding sessions; not a temporary chat (below), nor an agent (not in AGENT_EXTENSIONS).
+				{ extension: contractTools },
 			];
 			const attachmentReads = env.FILES === undefined ? undefined : attachmentReadsExtension(env.FILES, (conversationId) => this.projectChats.kindOf(Number(conversationId)) === "folder");
 			if (attachmentReads !== undefined) registry.install(attachmentReads);
@@ -2275,8 +2312,10 @@ export class AgentDO extends DurableObject<Env> {
 				// scout's that reach the machine or private data (`SCOUT_REFUSES`), should one made before it was refused them
 				// still name some.
 				const chosen = spec.extensions === undefined ? undefined : new Set(scout ? spec.extensions.filter((name) => !SCOUT_REFUSES.includes(name)) : spec.extensions);
-				const picked = chatSet.filter((each) =>
-					chosen === undefined ? each.plugin !== true && (each.optIn !== true || (each.sessions === true && spec.session === true)) : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with),
+				const picked = chatSet.filter(
+					(each) =>
+						!(spec.temp === true && each.extension === contractTools) &&
+						(chosen === undefined ? each.plugin !== true && (each.optIn !== true || (each.sessions === true && spec.session === true)) : each.with === undefined ? chosen.has(each.extension.name) && (each.plugin !== true || this.plugins!.added(each.extension.name)) : each.with === "" || chosen.has(each.with)),
 				);
 				// An allowlist covers the chosen extensions' tools; what comes with them, or is every chat's, stays whole.
 				const allow = spec.tools === undefined || spec.tools === null ? undefined : new Set(spec.tools);
@@ -6309,6 +6348,7 @@ export class AgentDO extends DurableObject<Env> {
 				void this.readyCloud().catch((error: unknown) => console.error(`cloud machine not readied: ${String(error)}`));
 			}
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
+			void this.resumeContracts(runnerId).catch((error: unknown) => console.error(`task contracts: ${String(error)}`));
 			if (runnerId !== CLOUD_RUNNER) {
 				await this.jobs.runnerConnected(runnerId).catch((error: unknown) => console.error(`scheduled jobs: ${String(error)}`));
 				// Work held for a relayed model: any machine of the user's may relay it now.
@@ -7942,6 +7982,7 @@ export class AgentDO extends DurableObject<Env> {
 		// What it set goes with it (docs/threads.md §16.3); its background helpers' conversations hold its words, and are purged too.
 		this.reminders.cancelFor(id);
 		this.tickers.stopFor(id);
+		this.contracts.remove(id);
 		// Its record of what it put online; the apps and files themselves stay (the Artifacts page has them).
 		forgetPublished(this.ctx.storage.kv, id);
 		this.previews.delete(id);
@@ -8104,6 +8145,7 @@ export class AgentDO extends DurableObject<Env> {
 					askMainDeadlineKey(id),
 					...this.everyRunner().map((runnerId) => gitRunKey(id, runnerId)),
 					agentPushKey(id),
+					contractKey(id),
 					`job-conversation:${id}`,
 					unreadMarkKey(id),
 					// A chat's cloud task, where its tools last ran and are to go, and the notices its next tool result would have had.
@@ -8458,6 +8500,99 @@ export class AgentDO extends DurableObject<Env> {
 		await asked.submit({ type: "input", content, requestId: `approval:${approval.id}` }, context);
 		// A thread's watcher stopped when its last run ended; this run needs one for its push and index.
 		await this.submitted(asked.id);
+	}
+
+	/** Why this chat can't keep a task contract, or undefined for the user's lasting chats (docs/task-contracts.md). */
+	private contractRefused(conversationId: ConversationId): string | undefined {
+		if (conversationId === ROOT_CONVERSATION_ID) return undefined;
+		const kind = this.conversations.row(Number(conversationId))?.kind;
+		if (kind === "thread" || kind === "session") return undefined;
+		return "Task contracts are only for the main chat, threads and coding sessions. Do the work without one.";
+	}
+
+	/** What a task waits on that its record doesn't say: while it does, its turn is left ended. */
+	private async contractHold(contract: Contract): Promise<Facts["hold"]> {
+		const id = contract.conversationId as unknown as ConversationId;
+		const main = id === ROOT_CONVERSATION_ID;
+		const asked =
+			this.approvals.pending().some((approval) => approval.conversationId === String(id)) ||
+			// Main's proposals wait on the user too: those made since this task began.
+			(main && [...this.jobs.proposals(), ...this.drafts.list()].some((proposal) => proposal.at >= contract.createdAt));
+		if (asked) return { waitingFor: "approval", note: "Waiting for your approval." };
+		if (this.background.unreported().some((run) => (run.deliverTo ?? (ROOT_CONVERSATION_ID as unknown as number)) === contract.conversationId)) {
+			return { waitingFor: "helper", note: "Waiting for a background helper." };
+		}
+		if (main && this.handoffs.list().some((handoff) => handoff.from.id === "main" && handoff.createdAt >= contract.createdAt && !handoffSettled(handoff.status))) {
+			return { waitingFor: "helper", note: "Waiting for an agent's answer." };
+		}
+		const pin = this.ctx.storage.kv.get<Pin>(pinKey(id));
+		if (pin !== undefined && pin.run === (await this.currentRun(id)) && !this.link(pin.runnerId)?.alive) {
+			const name = this.machineName(pin.runnerId);
+			return { waitingFor: "machine", note: `${name.charAt(0).toUpperCase()}${name.slice(1)} is offline.`, runnerId: pin.runnerId };
+		}
+		return undefined;
+	}
+
+	/** A line PiTerm writes into the chat about its task. */
+	private async contractNotice(contract: Contract, text: string): Promise<void> {
+		const conversation = await this.harness.conversation(contract.conversationId as unknown as ConversationId, context);
+		await conversation?.submit({ type: "write", entry: { kind: AGENT_NOTICE_KIND, data: { text } }, requestId: `contract-notice:${contract.id}:${Date.now()}` }, context);
+	}
+
+	/** Start a run that carries a task on, in a chat that is between runs. */
+	private async resumeContract(contract: Contract, why: string, requestId: string): Promise<void> {
+		const conversation = await this.harness.conversation(contract.conversationId as unknown as ConversationId, context);
+		if (conversation === undefined) return void this.contracts.remove(contract.conversationId);
+		// What it read before may be other people's words: the run this starts asks for everything outward too.
+		if (contract.untrusted === true) this.ctx.storage.kv.put(scoutToldInputKey(requestId), contract.conversationId);
+		await conversation.submit({ type: "input", content: resumeText(contract, why), requestId }, context);
+		await this.submitted(conversation.id);
+	}
+
+	/** A machine connected: tasks that were waiting for it go on, within the same limits as any automatic turn. */
+	private async resumeContracts(runnerId: string): Promise<void> {
+		for (const found of this.contracts.list()) {
+			if (found.state !== "waiting" || found.waitingFor !== "machine" || (found.runnerId !== undefined && found.runnerId !== runnerId)) continue;
+			const { auto, conversationId } = found;
+			const spent = auto.since === undefined ? 0 : this.usage.conversationSpent(conversationId, auto.since);
+			if (auto.count >= limits.continuations || spent >= limits.spendUsd) {
+				const note = "PiTerm stopped carrying it on: it reached the limit of its automatic turns.";
+				const blocked = this.contracts.update(conversationId, ({ waitingFor: _waiting, runnerId: _runner, ...contract }) => ({ ...contract, state: "blocked", note }));
+				if (blocked !== undefined) await this.contractNotice(blocked, `Task "${blocked.goal}" is blocked: it reached the limit of its automatic turns. Reply to carry on.`);
+				continue;
+			}
+			const { waitingFor: _waiting, waitInputs: _inputs, runnerId: _runner, note: _note, ...rest } = found;
+			const next: Contract = { ...rest, state: "working", auto: { ...auto, count: auto.count + 1, since: auto.since ?? Date.now(), progressed: false } };
+			// Submitted first, under an id a second hello repeats: nothing is lost if PiTerm stops between the two.
+			await this.resumeContract(next, `${this.machineName(runnerId)} is connected again.`, `contract:${found.id}:machine:${found.updatedAt}`);
+			this.contracts.update(conversationId, (current) => (current.id === found.id && current.state === "waiting" ? next : current));
+		}
+	}
+
+	/** The card's buttons. */
+	private async contractAction(conversationId: ConversationId, id: string, action: ContractAction, requestId: string): Promise<void> {
+		const chat = conversationId as unknown as number;
+		const contract = this.contracts.get(chat);
+		if (contract === undefined || contract.id !== id) throw new Error("That task is gone.");
+		const busy = async () => (await this.harness.snapshot(LiveDoc, conversationId, context))?.run !== undefined;
+		if (action === "stop") {
+			if (!isOpen(contract)) return;
+			// Stopped first: nothing carries the run on while it is aborted.
+			this.contracts.stop(chat);
+			if (await busy()) await (await this.harness.conversation(conversationId, context))?.abort(context);
+			return;
+		}
+		if (action === "accept") return void this.contracts.accept(chat);
+		if (action === "dismiss") {
+			if (contract.state === "done") this.contracts.remove(chat);
+			return;
+		}
+		if (!isOpen(contract) || contract.state === "review") return;
+		const { waitingFor: _waiting, waitInputs: _inputs, runnerId: _runner, note: _note, ...rest } = contract;
+		const next: Contract = { ...rest, state: "working", auto: freshAuto };
+		// With a run going, its end carries the task on; a second input would do the work twice.
+		if (!(await busy())) await this.resumeContract(next, "The user pressed Continue on the task's card.", `contract:${contract.id}:${requestId}`);
+		this.contracts.update(chat, (current) => (current.id === id && isOpen(current) ? next : current));
 	}
 
 	/**
@@ -9032,6 +9167,7 @@ export class AgentDO extends DurableObject<Env> {
 				// The words a message or report to an agent carries while it waits to run, too (src/agents/caps.ts).
 				const erase = (text: string) => plan.strings.reduce((out, each) => out.split(each).join(FORGOTTEN), text);
 				forgetInWork(kv, erase);
+				this.contracts.erase(erase);
 				forgetInHandoffs(kv, erase);
 				// The versions of agents' notes kept after a replacement, and tidies waiting for an answer (src/agents/notes.ts).
 				forgetInNotes(kv, erase);
