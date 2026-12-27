@@ -189,6 +189,6 @@ it("keeps a partial answer and explains why it stopped", () => {
 	const state = reduce(opened, { type: "snapshot", conversationId: 2, snapshot: { entries: [{ id: 1, kind: "pi.assistant", model: [message] }] } });
 	expect(transcript(state)).toMatchObject([
 		{ kind: "assistant", text: "Halfway through" },
-		{ kind: "error", text: expect.stringContaining("output limit") },
+		{ kind: "error", title: "The reply was cut off", hint: expect.stringContaining("output limit") },
 	]);
 });

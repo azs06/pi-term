@@ -25,7 +25,8 @@ export const MENTION_PREFIX = "mention:";
  * names its inputs by submission id, so the refs it answered are found by them.
  */
 export const MENTION_INPUT_PREFIX = "mention-input:";
-export type MentionInput = { readonly ref: string; readonly at: number };
+/** `more`: a retry's, of a run that answered several tags. */
+export type MentionInput = { readonly ref: string; readonly more?: readonly string[]; readonly at: number };
 export const MENTION_ANSWER_KIND = "pt.mention-answer";
 /** How long a tag's record is kept: an answer after that (a run held for days) isn't routed back. */
 export const MENTION_KEEP_MS = 7 * 24 * 60 * 60_000;

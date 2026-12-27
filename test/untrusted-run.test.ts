@@ -332,3 +332,124 @@ describe("the check in a marked run", () => {
 		expect((await check("open-look", { name: "browser", arguments: { action: "look" } }, true)).announced).toEqual([]);
 	});
 });
+
+describe("a retried Main run (the app's Retry)", () => {
+	const failed = () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "invalid_request_error: no" });
+	const say = (stub: DurableObjectStub, content: string, requestId: string) => inside(stub, (instance) => instance.root.submit({ type: "input", content, requestId }, BACKGROUND_CONTEXT));
+	const retry = (stub: DurableObjectStub) => inside(stub, (instance) => instance.clients.onRetry(instance.root));
+	/** Answers in order, keeping each request without its system messages, and whether its run was untrusted. */
+	async function watch(stub: DurableObjectStub, replies: AssistantMessage[]) {
+		const seen: { request: string; untrusted: boolean; imports: boolean }[] = [];
+		let live: any;
+		await inside(stub, (instance) => void (live = instance));
+		faux.setResponses(
+			replies.map((reply) => async (context: any) => {
+				const request = JSON.stringify((context.messages as Message[]).filter((m) => m.role !== "system"));
+				seen.push({ request, untrusted: await live.untrusted("1"), imports: (await live.untrustedRun(1)) !== undefined });
+				return reply;
+			}) as never,
+		);
+		return seen;
+	}
+
+	it("is sent the memory view and its own run, as the failed one was, never an earlier run's posts", { timeout: 60_000 }, async () => {
+		const stub = await withHn("retry-main-view");
+		plan({ "read HN": [[TOP]] }, { results: [], requests: [] });
+		await ask(stub, "read HN");
+		const seen = await watch(stub, [tools(LIST), failed(), failed(), fauxAssistantMessage("Done.")]);
+		await say(stub, "do it yourself", "u2");
+		await settle(stub);
+		await retry(stub);
+		await settle(stub);
+		await retry(stub);
+		await settle(stub);
+		expect(seen).toHaveLength(4);
+		for (const { request } of seen) expect(request).not.toContain(STORY);
+		// The same view, message and tool work each time.
+		expect(seen[2]!.request).toBe(seen[1]!.request);
+		expect(seen[3]!.request).toBe(seen[1]!.request);
+		expect(seen[1]!.request).toContain("do it yourself");
+		expect(seen[1]!.request).toContain("toolResult");
+	});
+
+	it("starts at the failed run also when a queued message joins the retry before it", { timeout: 60_000 }, async () => {
+		const stub = await withHn("retry-main-queued");
+		let live: any;
+		await inside(stub, (instance) => void (live = instance));
+		const requests: string[] = [];
+		const see = (reply: AssistantMessage, first?: () => Promise<unknown>) => async (context: any) => {
+			requests.push(JSON.stringify(context.messages.filter((m: Message) => m.role !== "system")));
+			await first?.();
+			return reply;
+		};
+		faux.setResponses([see(tools(LIST)), see(failed(), () => live.root.submit({ type: "input", content: "and this", requestId: "u2", whenBusy: "followUp" }, BACKGROUND_CONTEXT)), see(fauxAssistantMessage("Done."))] as never);
+		await say(stub, "start the work", "u1");
+		await settle(stub);
+		await retry(stub);
+		await settle(stub);
+		expect(requests).toHaveLength(3);
+		for (const words of ["start the work", "toolResult", "and this"]) expect(requests[2]).toContain(words);
+	});
+
+	it("goes on from its first message after a long run, whose failure would have trimmed it away", { timeout: 60_000 }, async () => {
+		const { KEPT_FOR_RETRY } = await import("../src/memory/extension.ts");
+		for (const kept of [true, false]) {
+			const stub = await withHn(`retry-main-long-${kept}`);
+			let live: any;
+			await inside(stub, (instance) => void (live = instance));
+			const requests: string[] = [];
+			const see = (reply: AssistantMessage, first?: () => Promise<unknown>) => async (context: any) => {
+				requests.push(JSON.stringify(context.messages.filter((m: Message) => m.role !== "system")));
+				await first?.();
+				return reply;
+			};
+			// Over trimMainContext's 100 entries, with a message sent near its end, where a trim would cut.
+			const steer = () => live.root.submit({ type: "input", content: "one more thing", requestId: "u2", whenBusy: "steer" }, BACKGROUND_CONTEXT);
+			faux.setResponses([...Array.from({ length: 55 }, (_, i) => see(tools(LIST), i === 50 ? steer : undefined)), see(failed()), see(fauxAssistantMessage("Done."))] as never);
+			// Not kept: as a run that was cut off again and again is.
+			if (!kept) (KEPT_FOR_RETRY as Set<string>).delete("model_error");
+			try {
+				await say(stub, "start the work", "u1");
+				await settle(stub);
+				await expect.poll(() => inside(stub, (instance) => instance.root.commit(async (tx: any) => (await tx.latestHeadMarker(instance.root.id))?.kind, BACKGROUND_CONTEXT)), { timeout: 5000 }).toBe("pt.memory-head");
+				const refused = await inside(stub, (instance) => instance.clients.onRetry(instance.root).then(() => undefined, (error: Error) => error.message));
+				await settle(stub);
+				if (kept) {
+					expect(refused).toBeUndefined();
+					expect(requests).toHaveLength(57);
+					expect(requests[56]).toBe(requests[55]);
+					for (const words of ["start the work", "one more thing"]) expect(requests[56]).toContain(words);
+				} else {
+					expect(refused).toBe("This reply can't be picked up again. Send a message to continue.");
+					expect(requests).toHaveLength(56);
+				}
+			} finally {
+				(KEPT_FOR_RETRY as Set<string>).add("model_error");
+			}
+		}
+	});
+
+	it("stays untrusted when PiTerm restarts as it is submitted, and the next message's run is clean", { timeout: 60_000 }, async () => {
+		const stub = await withHn("retry-restart");
+		const seen = await watch(stub, [tools(TOP), failed(), failed(), failed(), fauxAssistantMessage("Clean.")]);
+		await say(stub, "read it", "u1");
+		await settle(stub);
+		// What storage holds if the object stops once the submit commits: the mark by its requestId, not yet by its input.
+		await inside(stub, (instance, state) => {
+			state.storage.kv.put("scout-told-input:c1", 1);
+			state.storage.kv.put("untrusted-run:1", { ...state.storage.kv.get<object>("untrusted-run:1"), retry: "c1" });
+			return instance.root.submit({ type: "continue", requestId: "c1" }, BACKGROUND_CONTEXT);
+		});
+		await settle(stub);
+		await retry(stub);
+		await settle(stub);
+		await say(stub, "something else", "u2");
+		await settle(stub);
+		expect(seen.map(({ untrusted }) => untrusted)).toEqual([false, true, true, true, false]);
+		// Its hosts and the skills' check too, not only the approvals.
+		expect(seen.map(({ imports }) => imports)).toEqual([false, true, true, true, false]);
+		// The mark kept for a retry doesn't hold the user's next run (a skill's import reads it).
+		expect(seen.at(-1)!.imports).toBe(false);
+		expect(await marks(stub)).toEqual([]);
+	});
+});

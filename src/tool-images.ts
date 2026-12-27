@@ -1,3 +1,4 @@
+import { KEPT_FOR_RETRY } from "./memory/extension.ts";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Message, ToolResultMessage } from "@earendil-works/pi-ai";
@@ -363,11 +364,13 @@ export function hydrateToolImages(
  * - `mode: "active"` (threads, temp chats, coding sessions, project chats): follow-up turns still see previous turns
  *   after the latest head marker, so run the exact same `selectHydratedWindow` over active entries and delete everything
  *   outside the kept set or behind a compaction/reset head marker.
+ * - `mode: "retry"` (Main, dedicated agents): "all", but for a failed run the user can retry (`KEPT_FOR_RETRY`): what
+ *   its retry would be sent, picked from that run on as "active" does, so failure after failure keeps one budget's worth.
  */
 export async function pruneConversationToolImages(
 	conversation: Conversation,
 	store: ToolImageStore,
-	mode: "all" | "active",
+	mode: "all" | "active" | "retry",
 	context: Context,
 	maxChars = MAX_REQUEST_IMAGE_CHARS,
 ): Promise<number> {
@@ -376,15 +379,17 @@ export async function pruneConversationToolImages(
 	return await conversation.commit(async (tx) => {
 		const live = await tx.doc(LiveDoc, conversation.id);
 		if (live.run !== undefined) return 0;
-		if (mode === "all") return store.deleteConversation(convId);
+		const failure = mode === "retry" && live.runFailure !== undefined && KEPT_FOR_RETRY.has(live.runFailure.reason) ? live.runFailure : undefined;
+		if (mode === "all" || (mode === "retry" && failure?.first === undefined)) return store.deleteConversation(convId);
 
 		const head = await tx.latestHeadMarker(conversation.id);
+		const from = failure?.first !== undefined && (head === undefined || head.head < failure.first) ? failure.first : head?.head;
 		const candidates: { readonly refs: readonly ToolImageRef[]; readonly chars: number }[] = [];
 		let inlineToolChars = 0;
 		let cursor: Parameters<typeof tx.scanEntries>[2];
 		do {
 			const page = await tx.scanEntries(
-				{ conversationId: conversation.id, ...(head?.head === undefined ? {} : { minEntryId: head.head }), order: "ascending" },
+				{ conversationId: conversation.id, ...(from === undefined ? {} : { minEntryId: from }), order: "ascending" },
 				32,
 				cursor,
 			);

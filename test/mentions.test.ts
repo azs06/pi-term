@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { MENTION_ANSWER_KIND, parseMention } from "../src/agents/mentions.ts";
@@ -117,6 +117,29 @@ describe("tagging an agent", () => {
 		await settle(stub);
 		expect(userTexts(await entries(stub, writer.conversationId))).toHaveLength(1);
 		expect(answers(await entries(stub, undefined))).toHaveLength(1);
+	});
+
+	it("can be retried in the agent's chat when its run failed, and the retry's answer goes back too", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-retry"));
+		const writer = await make(stub, "Writer");
+		const thread = Number((await call(stub, "/conversations", "POST", { kind: "thread" })).body.id);
+		// Writer says something, then its model fails; Retry goes on from there.
+		const steps = [
+			fauxAssistantMessage([{ type: "text", text: "Let me look." }, fauxToolCall("no_such_tool", {})], { stopReason: "toolUse" }),
+			fauxAssistantMessage([], { stopReason: "error", errorMessage: "invalid_request_error: no" }),
+		];
+		faux.setResponses(Array.from({ length: 50 }, () => (context: any) => (whoOf(context) === "Writer" ? (steps.shift() ?? fauxAssistantMessage("The intro.")) : fauxAssistantMessage("OK."))));
+		expect(await tag(stub, thread, "@Writer draft it", [writer.id], "3f2a-uuid")).toEqual([]);
+		await settle(stub);
+		// As the app's Retry does (src/clients.ts): started, then its chat followed to the run's end.
+		await inside(stub, async (instance) => {
+			const chat = await instance.harness.conversation(writer.conversationId, BACKGROUND_CONTEXT);
+			await instance.clients.onRetry(chat);
+			await instance.clients.onSubmitted(chat.id);
+		});
+		await settle(stub);
+		expect(userTexts(await entries(stub, writer.conversationId))).toHaveLength(1);
+		expect(answers(await entries(stub, thread)).map((entry) => entry.data.text)).toEqual(["Let me look.", "The intro."]);
 	});
 
 	it("runs a paused agent, as the user's own message does", async () => {

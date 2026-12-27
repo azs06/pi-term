@@ -121,6 +121,12 @@ export const MAIN_CONTEXT_MAX_BYTES = 2 * 1024 * 1024;
 export const MAIN_CONTEXT_KEEP_ENTRIES = 20;
 export const MAIN_CONTEXT_KEEP_BYTES = 512 * 1024;
 
+/**
+ * Failed runs kept whole and in place, with their images, for the app's Retry (src/agent-do.ts `retryRun`). Not one that
+ * kept being cut off (`interrupted`, `restart_limit`): it may be what ran the object out of memory, so it is trimmed.
+ */
+export const KEPT_FOR_RETRY: ReadonlySet<string> = new Set(["model_error", "no_model", "turn_limit", "faulted", "orphaned"]);
+
 export type MainContextLimits = {
 	readonly maxEntries?: number;
 	readonly maxBytes?: number;
@@ -135,7 +141,8 @@ export type MainContextLimits = {
 
 /**
  * Advance Main chat's `pi-durable` head marker when its active range grows past `maxEntries` or `maxBytes`, keeping
- * only a small recent slice (or the active run's entries from `live.run.first` onward when `allowBusy` is set at boot).
+ * only a small recent slice (or the active run's entries from `live.run.first` onward when `allowBusy` is set at boot,
+ * or a failed run's that can be retried: `KEPT_FOR_RETRY`).
  */
 export async function trimMainContext(
 	root: Conversation,
@@ -159,6 +166,9 @@ export async function trimMainContext(
 			if (!allowBusy || activeRunFirst === undefined) return false;
 			if (minEntryId !== undefined && minEntryId >= activeRunFirst) return false;
 		}
+		const retryFirst = live.run === undefined && live.runFailure !== undefined && KEPT_FOR_RETRY.has(live.runFailure.reason) ? live.runFailure.first : undefined;
+		// At the run already, or at a summary of its older part.
+		if (retryFirst !== undefined && minEntryId !== undefined && minEntryId >= retryFirst) return false;
 		const scanned: { id: EntryId; kind: string; size: number }[] = [];
 		let totalBytes = 0;
 		let overLimit = false;
@@ -183,6 +193,8 @@ export async function trimMainContext(
 		let target: EntryId | "self";
 		if (live.run !== undefined) {
 			target = activeRunFirst!;
+		} else if (retryFirst !== undefined) {
+			target = retryFirst;
 		} else {
 			let keptBytes = 0;
 			let keepUser: EntryId | undefined;
@@ -262,13 +274,18 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 	const isRoot = (conversationId: ConversationId) => conversationId === root().id;
 	const reads = (conversationId: ConversationId) => isRoot(conversationId) || memoryReader(conversationId);
 
-	/** The root conversation's run underway, and the transcript entry it starts at (its first message). */
+	/**
+	 * The root conversation's run underway, and the transcript entry it starts at: its first message, or for a retry
+	 * (a `continue`, which has none; src/agent-do.ts `retryRun`) the failed run's, whose work it goes on with. Messages
+	 * left queued by the failed run join the retry before it, so any of its inputs may be the `continue`.
+	 */
 	async function runUnderway(api: Pick<HookApi, "snapshot" | "conversationId">, context: ChordContext) {
 		const live = await api.snapshot(LiveDoc, api.conversationId, context);
 		const run = live?.run?.inputs[0];
 		if (run === undefined) return {};
-		const submission = await harness().submission(run, context);
-		const record = submission ? await submission.status(context) : undefined;
+		const records = await Promise.all(live!.run!.inputs.map(async (input) => (await harness().submission(input, context))?.status(context)));
+		if (records.some((record) => record?.type === "continue")) return { run, firstEntry: live!.run!.first };
+		const record = records[0];
 		return { run, firstEntry: record && "entry" in record ? record.entry : undefined };
 	}
 
@@ -388,7 +405,7 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 					if (!isRoot(api.conversationId)) return undefined;
 					const { run, firstEntry } = await runUnderway(api, context);
 					if (run === undefined) return undefined;
-					// A run with no message of its own (a continue; Main has none today) has no work told apart from the run before.
+					// A run with no message of its own (a continue after a run older than `run.first`) has no work told apart from the run before.
 					if (firstEntry === undefined) return { kind: "decline" };
 					return compaction.entries.some((entry) => entry.kind === AssistantEntry.kind && entry.id > firstEntry) ? undefined : { kind: "decline" };
 				},

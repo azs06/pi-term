@@ -1393,15 +1393,6 @@
 	font: var(--type-label);
 	color: var(--color-text);
 }
-.error-fold > summary {
-	gap: var(--space-2);
-}
-.error-fold > summary > .error-head {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
 .error-text {
 	font: var(--type-code);
 	color: var(--color-text-muted);

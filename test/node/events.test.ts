@@ -297,7 +297,7 @@ it("carries runFailure in snapshots, emits task_failed for restart_limit/interru
 	expect(reconnected.stream.snapshot.runFailure).toEqual(failure);
 	let state = reduce(emptyState(), { type: "snapshot", conversationId: 1, snapshot: reconnected.stream.snapshot, truncated: 0 });
 	let rows = transcript(state);
-	expect(rows.at(-1)).toMatchObject({ kind: "error", text: "The turn was interrupted before the model finished replying. Send a message to continue." });
+	expect(rows.at(-1)).toMatchObject({ kind: "error", title: "The reply was interrupted", text: failure.detail, latest: true, retry: true });
 
 	// Starting the next run clears the failure row, and switching chats clears it too.
 	state = reduce(state, { type: "events", conversationId: 1, events: [{ type: "run_start", inputs: [12] }] });
@@ -328,7 +328,7 @@ it("carries runFailure in snapshots, emits task_failed for restart_limit/interru
 	});
 	rows = transcript(withAssistantError);
 	expect(rows.filter((r: { kind: string }) => r.kind === "error")).toHaveLength(1);
-	expect(rows.find((r: { kind: string }) => r.kind === "error")).toMatchObject({ kind: "error", text: "The model request failed." });
+	expect(rows.find((r: { kind: string }) => r.kind === "error")).toMatchObject({ kind: "error", title: "Couldn't reply", latest: true });
 
 	// An earlier retried provider error in the same turn must not hide a subsequent restart_limit/interrupted crash.
 	const afterRetriedError = reduce(emptyState(), {
@@ -354,7 +354,7 @@ it("carries runFailure in snapshots, emits task_failed for restart_limit/interru
 		"user",
 		"error:Overloaded",
 		"assistant",
-		"error:The turn was interrupted before the model finished replying. Send a message to continue.",
+		`error:${failure.detail}`,
 	]);
 
 	// An earlier retried error must not hide a later model_error that writes no assistant entry (such as "Compaction failed: ...").

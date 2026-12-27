@@ -13,6 +13,7 @@
  *   tools: Map<string, LiveTool>,
  *   busy: boolean,
  *   runFailure?: { taskId?: number, reason?: string, detail?: string } | null,
+ *   retrying?: { attempt: number, error: string } | null,
  *   inbox: { id: number, mode: string }[],
  *   agent: any,
  *   usage: any,
@@ -250,6 +251,7 @@ export function reduce(state, message) {
 		}
 		next.busy = s.run !== undefined;
 		next.runFailure = s.run === undefined && s.runFailure ? clone(s.runFailure) : null;
+		next.retrying = s.generation?.retry ? { attempt: s.generation.attempt, error: s.generation.retry.error } : null;
 		next.compacting = (s.compactions ?? []).map((compaction) => compaction.taskId);
 		next.inbox = [...(s.inbox ?? [])];
 		next.agent = s.agent ?? {};
@@ -363,10 +365,12 @@ export function reduce(state, message) {
 			case "run_start":
 				state.busy = true;
 				state.runFailure = null;
+				state.retrying = null;
 				break;
 			case "run_end":
 				state.busy = false;
 				state.live = null;
+				state.retrying = null;
 				break;
 			case "message_start":
 				if (event.message.role === "assistant") state.live = clone(event.message);
@@ -405,17 +409,22 @@ export function reduce(state, message) {
 				state.usage = event.usage;
 				break;
 			case "auto_retry_start":
-				notice(state, "info", `Retrying (attempt ${event.attempt}): ${event.errorMessage}`);
+				state.retrying = { attempt: event.attempt, error: event.errorMessage };
+				break;
+			case "auto_retry_end":
+				state.retrying = null;
 				break;
 			case "task_failed":
 				// A failed compaction ends the run that waited for it, which says so itself (`submission`).
-				if (event.kind !== "pi.compaction") notice(state, "error", `${event.kind} failed: ${event.message}`);
+				// A failed run is said in the chat, on its own row.
+				if (event.kind !== "pi.compaction" && event.kind !== "pi.generation") notice(state, "error", `${event.kind} failed: ${event.message}`);
 				if (event.kind === "pi.generation") state.runFailure = { taskId: event.taskId, reason: "faulted", detail: event.message };
 				break;
 			case "submission":
 				if (event.record?.status === "unanswered") {
-					notice(state, "error", event.record.detail ?? `Not answered (${event.record.reason})`);
-					if (event.record.type !== "write" && event.record.reason !== "stale") {
+					const inChat = event.record.type !== "write" && event.record.reason !== "stale";
+					if (!inChat || HIDDEN_FAILURES.has(event.record.reason)) notice(state, "error", event.record.detail ?? `Not answered (${event.record.reason})`);
+					if (inChat) {
 						state.runFailure = {
 							...(state.runFailure?.taskId !== undefined ? { taskId: state.runFailure.taskId } : {}),
 							reason: event.record.reason,
@@ -517,7 +526,7 @@ export function transcript(state) {
 			items.push({ kind: "brief", id: entry.id, title: `Notes update asked for ${matched.name}`, text: matched.body, ...(typeof message?.timestamp === "number" && { at: message.timestamp }) });
 		} else if (entry.kind === "pi.user" && userText(message).startsWith(TICK_INPUT_PREFIX)) {
 			// An agent's scheduled check (src/jobs/jobs.ts): pi-term's input, not the user's, so a divider with its time.
-			items.push({ kind: "divider", id: entry.id, text: tickDivider(userText(message)) });
+			items.push({ kind: "divider", id: entry.id, text: tickDivider(userText(message)), starts: true });
 		} else if (entry.kind === "pi.user") {
 			// The user's words, the tags under them as chips; one tagging this agent from another chat says where from.
 			const tagged = mentionFor(userText(message));
@@ -527,8 +536,8 @@ export function transcript(state) {
 			// An agent the user tagged here answered in its own chat (src/agents/mentions.ts): its words, shown as its.
 			const sent = { name: String(entry.data.name ?? "Agent"), id: String(entry.data.agentId ?? ""), text: entry.data.text };
 			const at = typeof entry.data.at === "number" ? entry.data.at : typeof message?.timestamp === "number" ? message.timestamp : undefined;
-			if (main) items.push({ kind: "report", id: entry.id, ...reportOf(sent, { answers: true }), ...(at !== undefined && { at }) });
-			else items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text, answers: true, ...(at !== undefined && { at }) });
+			if (main) items.push({ kind: "report", id: entry.id, ...reportOf(sent, { answers: true }), starts: false, ...(at !== undefined && { at }) });
+			else items.push({ kind: "agent-message", id: entry.id, name: sent.name, agentId: sent.id, text: sent.text, answers: true, starts: false, ...(at !== undefined && { at }) });
 		}
 		else if (entry.kind === "pi.assistant" && message) pushAssistant(items, toolItems, message, entry.id, false, answering, state);
 		else if (entry.kind === "pi.tool-result" && message) {
@@ -538,7 +547,7 @@ export function transcript(state) {
 			// by id before results named it is that id's.
 			if (item?.kind === "agent-ask" && typeof message.details?.agentId === "string") Object.assign(item, { agentId: message.details.agentId, name: String(message.details.agentName ?? "") });
 			else if (item?.kind === "agent-ask" && !message.isError && message.details === undefined && typeof item.args.agentId === "string") item.agentId = item.args.agentId;
-		} else if (entry.kind === "pi.reset") items.push({ kind: "divider", id: entry.id, text: "New context" });
+		} else if (entry.kind === "pi.reset") items.push({ kind: "divider", id: entry.id, text: "New context", starts: true });
 		else if (entry.kind === "pi.compaction") items.push({ kind: "divider", id: entry.id, text: "Older context summarized" });
 		else if (entry.kind === "pt.job-report") items.push({ kind: "job", id: entry.id, title: entry.data?.title ?? "Scheduled job", text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.ticker") items.push({ kind: "ticker", id: entry.id, title: entry.data?.title ?? "Ticker", text: entry.data?.text ?? "", at: entry.data?.at });
@@ -574,8 +583,11 @@ export function transcript(state) {
 		state.runFailure.reason !== "stale" &&
 		!(state.runFailure.reason === "model_error" && hasTrailingError(state))
 	) {
-		items.push({ kind: "error", id: `run-failure:${state.runFailure.taskId ?? state.runFailure.reason ?? "error"}`, text: runFailureText(state.runFailure) });
+		items.push({ kind: "error", id: `run-failure:${state.runFailure.taskId ?? state.runFailure.reason ?? "error"}`, ...explainFailure(state.runFailure.reason, state.runFailure.detail) });
 	}
+	markLatestError(state, items);
+	// The model failed and is asked again by itself: said where its reply will be, until it answers or gives up.
+	if (state.retrying && state.busy) items.push({ kind: "notice", id: "retrying", text: `${explainFailure("model_error", state.retrying.error).title}. Trying again (attempt ${state.retrying.attempt})…` });
 	// What the user just sent and the server hasn't placed yet (addSending): last, as it will be once placed.
 	for (const copy of state.sending ?? []) {
 		if (copy.conversationId !== (state.focusId ?? MAIN_CONVERSATION)) continue;
@@ -1797,8 +1809,8 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 			if (block.id) toolItems.set(block.id, item);
 		}
 	});
-	if (!live && message.stopReason === "length") items.push({ kind: "error", id: `${id}:limit`, text: "The model reached its output limit. Send a message to continue." });
-	if (message.stopReason === "error") items.push({ kind: "error", id: `${id}:error`, text: message.errorMessage || "The model request failed." });
+	if (!live && message.stopReason === "length") items.push({ kind: "error", id: `${id}:limit`, title: "The reply was cut off", hint: "The model reached its output limit. Send a message to continue.", text: "" });
+	if (message.stopReason === "error") items.push({ kind: "error", id: `${id}:error`, ...explainFailure("model_error", message.errorMessage) });
 }
 
 const RUN_ENTRY_KINDS = new Set(["pi.user", "pi.assistant", "pi.tool-result", "pi.reset", "pi.compaction"]);
@@ -1820,20 +1832,85 @@ function hasTrailingError(state) {
 	return false;
 }
 
-function runFailureText(failure) {
-	switch (failure?.reason) {
+/**
+ * The chat ended on a failed reply: its row says so as a card, with Retry when the user's own message started the run
+ * (src/agent-do.ts `retryRun` refuses any other) and the server still has the failure. Not while a message is on its way.
+ * @param {State} state
+ * @param {any[]} items
+ */
+function markLatestError(state, items) {
+	if (!state.busy && !state.live && !state.runFailure) {
+		// Cut off at the output limit: an answer all the same, so nothing to retry, but what to do is said.
+		const last = items.findLastIndex((item) => String(item.id).endsWith(":limit"));
+		if (last >= 0 && !items.slice(last).some(startsRun)) items[last] = { ...items[last], latest: true };
+		return;
+	}
+	if (state.busy || state.live || (state.sending ?? []).some((copy) => copy.conversationId === (state.focusId ?? MAIN_CONVERSATION))) return;
+	const at = items.findLastIndex((item) => item.kind === "error");
+	// Failed for a reason not shown (stopped by the user): the last error is an older run's.
+	if (at < 0 || HIDDEN_FAILURES.has(state.runFailure.reason)) return;
+	const input = items.slice(0, at).findLast(startsRun);
+	// A long run's message can be older than what is loaded: Retry then, and the server says if it can't be.
+	const retry = (input === undefined ? state.earlier === true : input.kind === "user") && !NOT_THE_USERS.test(input?.text ?? "") && state.runFailure.reason !== "nothing_to_answer";
+	items[at] = { ...items[at], latest: true, ...(retry && { retry: true }) };
+}
+
+const HIDDEN_FAILURES = new Set(["aborted", "reset", "stale"]);
+/** Inputs PiTerm writes itself, shown as the user's rows (late answers to cards, Main's tasks, helpers' reports, events): not the user's message. */
+const NOT_THE_USERS = /^\((The user (approved|denied|answered|asked in the app to move)|Passed on (by Main )?from the user's chat)|^\[(Background helper |Event ")/;
+const RUN_INPUTS = new Set(["user", "agent-message", "report", "brief"]);
+/** Whether a run can start at a row (a tagged agent's answer, or a divider for a model changed or context summarized, doesn't). */
+const startsRun = (item) => item.starts ?? RUN_INPUTS.has(item.kind);
+
+/**
+ * What the provider's words mean, the first that fits: a title, and what the user can do. The words themselves stay in
+ * the row's details.
+ * @type {[RegExp, string, string][]}
+ */
+const FAILURES = [
+	[/compaction failed/i, "Couldn't shorten this chat", "The chat has to be summarized before it can go on, and that failed. Retry, or start a new chat."],
+	// Before the next two, whose words a rate limit's can hold ("Too many tokens, please wait", "check your billing details").
+	[/rate.?limit|too many requests|usage limit|throttl|please wait before|retry in \d|\b429\b(?![\s\S]*insufficient_quota)/i, "The model's usage limit is reached", "Wait a little and retry, or pick another model."],
+	[/(prompt|input) (is )?too long|context.{0,20}(length|window|limit|size)|too many tokens|token (count|limit).{0,30}exceed|exceeded model token limit|maximum (context|prompt length)/i, "This chat is too long for the model", "Pick a model with a larger context, or start a new chat."],
+	[/request_too_large|payload too large|\b413\b/i, "The message is too large for the model", "Send fewer or smaller images or files."],
+	[/credit balance|insufficient.{0,12}(credit|balance|quota|funds)|billing|payment required|\b402\b/i, "The provider account is out of credit", "Add credit with the provider, or pick another model."],
+	[/quota/i, "The model's usage limit is reached", "Wait a little and retry, or pick another model."],
+	[/overloaded|at capacity|\b529\b|\b503\b|service unavailable/i, "The model is overloaded", "The provider is busy. Retry in a minute, or pick another model."],
+	[/no connected runner|asleep|waits for the mac/i, "The computer this model runs through is offline", "Wake it and retry, or pick a cloud model."],
+	[/authentication|unauthorized|invalid.{0,10}api.?key|permission_error|not configured|\b401\b|\b403\b/i, "The provider refused the connection", "Check its key or sign-in in Settings, or pick another model."],
+	[/empty reply|before writing an answer/i, "The model sent an empty reply", "Retry, or pick another model."],
+	[/timed? ?out|network|connection|econn|socket|fetch failed|terminated|stream ended/i, "The connection to the model dropped", "Retry to go on from where it stopped."],
+	[/internal server error|api_error|\b50[0-24]\b/i, "The provider had an error", "Retry in a minute, or pick another model."],
+];
+
+/**
+ * A failed run in words for its row: what happened, what to do, and the error as it came.
+ * @param {string | undefined} reason
+ * @param {string | undefined} detail
+ * @returns {{ title: string, hint: string, text: string }}
+ */
+export function explainFailure(reason, detail) {
+	const text = (detail ?? "").trim();
+	switch (reason) {
 		case "restart_limit":
 		case "interrupted":
-			return "The turn was interrupted before the model finished replying. Send a message to continue.";
+			return { title: "The reply was interrupted", hint: "PiTerm restarted before the model finished. Retry to go on from where it stopped.", text };
 		case "no_model":
-			return failure.detail || "No model is configured for this chat.";
+			return { title: "The model isn't available", hint: "Pick another model, then retry.", text };
 		case "turn_limit":
-			return "The turn reached its step limit before finishing.";
+			return { title: "The task reached its step limit", hint: "Retry to let it go on.", text };
 		case "nothing_to_answer":
-			return "There was nothing new to answer.";
+			return { title: "There was nothing new to answer", hint: "Send a message to continue.", text };
 		default:
-			return failure?.detail || "The turn stopped before the model could finish replying. Send a message to continue.";
+			break;
 	}
+	// Several models tried (src/runner/relay-provider.ts): the one asked for failed first, and is what the user can act
+	// on. It is the first "also tried", the words before that being the last fallback's.
+	const [last = "", tried] = text.split(" (also tried: ");
+	const none = /^No model could answer: ([\s\S]*)/.exec(text)?.[1];
+	const each = tried !== undefined ? [...tried.split("; "), last] : none !== undefined ? none.split("; ") : [text];
+	const known = each.map((words) => FAILURES.find(([pattern]) => pattern.test(words))).find(Boolean);
+	return known ? { title: known[1], hint: known[2], text } : { title: "Couldn't reply", hint: "Retry, or send a message to continue.", text };
 }
 
 /**

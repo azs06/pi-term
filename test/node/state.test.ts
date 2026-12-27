@@ -232,7 +232,7 @@ it("knows while a run waits for its context to be compacted, also when it opens 
 	expect(state.compacting).toEqual([9]);
 });
 
-it("says once that a compaction failed: the run that waited for it ends with its words", () => {
+it("says once that a compaction failed: the run that waited for it ends with its words, in the chat", () => {
 	const state = reduce(emptyState(), snapshot(1, "hi"));
 	reduce(state, {
 		type: "events",
@@ -242,7 +242,8 @@ it("says once that a compaction failed: the run that waited for it ends with its
 			{ type: "submission", record: { id: 3, status: "unanswered", reason: "model_error", detail: "Compaction failed: Summarization failed: overloaded" } },
 		],
 	});
-	expect(state.notices.map((n: { text: string }) => n.text)).toEqual(["Compaction failed: Summarization failed: overloaded"]);
+	expect(state.notices).toEqual([]);
+	expect(transcript(state).filter((row: { kind: string }) => row.kind === "error")).toMatchObject([{ title: "Couldn't shorten this chat", text: "Compaction failed: Summarization failed: overloaded" }]);
 });
 
 it("drops the history held when a snapshot no longer joins onto it, so no gap shows", async () => {

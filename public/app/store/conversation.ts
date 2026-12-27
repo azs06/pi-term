@@ -84,9 +84,11 @@ let ids: readonly string[] = [];
 /** Tests: check every row the fast path keeps against a full comparison. */
 let verifyFastPath = false;
 
-/** Whether a row takes anything from the live reply or a running tool: only those can change while nothing else did. */
+/** Whether a row takes anything from the live reply, a running tool or how the run ended: only those can change while nothing else did. */
 function moves(item: TranscriptItem, calls: Set<string>): boolean {
 	if (String(item.id).startsWith("live")) return true;
+	// A failed reply is the card the chat ended on or not, and a retry's line counts, by the run alone (state.js markLatestError).
+	if (item.kind === "error" || item.id === "retrying") return true;
 	if ("callId" in item && item.callId !== undefined && calls.has(item.callId)) return true;
 	return item.kind === "tools" && (item as ToolsItem).tools.some((tool) => moves(tool, calls));
 }
