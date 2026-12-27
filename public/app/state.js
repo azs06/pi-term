@@ -526,7 +526,7 @@ export function transcript(state) {
 			items.push({ kind: "brief", id: entry.id, title: `Notes update asked for ${matched.name}`, text: matched.body, ...(typeof message?.timestamp === "number" && { at: message.timestamp }) });
 		} else if (entry.kind === "pi.user" && userText(message).startsWith(TICK_INPUT_PREFIX)) {
 			// An agent's scheduled check (src/jobs/jobs.ts): pi-term's input, not the user's, so a divider with its time.
-			items.push({ kind: "divider", id: entry.id, text: tickDivider(userText(message)) });
+			items.push({ kind: "divider", id: entry.id, text: tickDivider(userText(message)), starts: true });
 		} else if (entry.kind === "pi.user") {
 			// The user's words, the tags under them as chips; one tagging this agent from another chat says where from.
 			const tagged = mentionFor(userText(message));
@@ -547,7 +547,7 @@ export function transcript(state) {
 			// by id before results named it is that id's.
 			if (item?.kind === "agent-ask" && typeof message.details?.agentId === "string") Object.assign(item, { agentId: message.details.agentId, name: String(message.details.agentName ?? "") });
 			else if (item?.kind === "agent-ask" && !message.isError && message.details === undefined && typeof item.args.agentId === "string") item.agentId = item.args.agentId;
-		} else if (entry.kind === "pi.reset") items.push({ kind: "divider", id: entry.id, text: "New context" });
+		} else if (entry.kind === "pi.reset") items.push({ kind: "divider", id: entry.id, text: "New context", starts: true });
 		else if (entry.kind === "pi.compaction") items.push({ kind: "divider", id: entry.id, text: "Older context summarized" });
 		else if (entry.kind === "pt.job-report") items.push({ kind: "job", id: entry.id, title: entry.data?.title ?? "Scheduled job", text: entry.data?.text ?? "", at: entry.data?.at });
 		else if (entry.kind === "pt.ticker") items.push({ kind: "ticker", id: entry.id, title: entry.data?.title ?? "Ticker", text: entry.data?.text ?? "", at: entry.data?.at });
@@ -1839,20 +1839,28 @@ function hasTrailingError(state) {
  * @param {any[]} items
  */
 function markLatestError(state, items) {
-	if (state.busy || state.live || !state.runFailure || (state.sending ?? []).some((copy) => copy.conversationId === (state.focusId ?? MAIN_CONVERSATION))) return;
+	if (!state.busy && !state.live && !state.runFailure) {
+		// Cut off at the output limit: an answer all the same, so nothing to retry, but what to do is said.
+		const last = items.findLastIndex((item) => String(item.id).endsWith(":limit"));
+		if (last >= 0 && !items.slice(last).some(startsRun)) items[last] = { ...items[last], latest: true };
+		return;
+	}
+	if (state.busy || state.live || (state.sending ?? []).some((copy) => copy.conversationId === (state.focusId ?? MAIN_CONVERSATION))) return;
 	const at = items.findLastIndex((item) => item.kind === "error");
 	// Failed for a reason not shown (stopped by the user): the last error is an older run's.
 	if (at < 0 || HIDDEN_FAILURES.has(state.runFailure.reason)) return;
-	const input = items.slice(0, at).findLast((item) => RUN_INPUTS.has(item.kind));
-	const retry = input?.kind === "user" && !LATE_ANSWER.test(input.text) && state.runFailure.reason !== "nothing_to_answer";
+	const input = items.slice(0, at).findLast(startsRun);
+	// A long run's message can be older than what is loaded: Retry then, and the server says if it can't be.
+	const retry = (input === undefined ? state.earlier === true : input.kind === "user") && !LATE_ANSWER.test(input?.text ?? "") && state.runFailure.reason !== "nothing_to_answer";
 	items[at] = { ...items[at], latest: true, ...(retry && { retry: true }) };
 }
 
 const HIDDEN_FAILURES = new Set(["aborted", "reset", "stale"]);
 /** PiTerm's own words to the agent after a card was answered late (src/agent-do.ts): not the user's message. */
-const LATE_ANSWER = /^\((The user (approved|denied|answered)|Passed on (by Main )?from the user's chat)/;
-/** The rows a run can start from, or that end what came before. */
-const RUN_INPUTS = new Set(["user", "agent-message", "report", "brief", "divider"]);
+const LATE_ANSWER = /^\((The user (approved|denied|answered|asked in the app to move)|Passed on (by Main )?from the user's chat)/;
+const RUN_INPUTS = new Set(["user", "agent-message", "report", "brief"]);
+/** Whether a run can start at a row (a divider in the middle of one, a model changed or context summarized, doesn't). */
+const startsRun = (item) => RUN_INPUTS.has(item.kind) || item.starts === true;
 
 /**
  * What the provider's words mean, the first that fits: a title, and what the user can do. The words themselves stay in
@@ -1861,10 +1869,12 @@ const RUN_INPUTS = new Set(["user", "agent-message", "report", "brief", "divider
  */
 const FAILURES = [
 	[/compaction failed/i, "Couldn't shorten this chat", "The chat has to be summarized before it can go on, and that failed. Retry, or start a new chat."],
-	[/prompt is too long|context.{0,20}(length|window)|too many tokens|maximum context/i, "This chat is too long for the model", "Pick a model with a larger context, or start a new chat."],
+	// Before the next two, whose words a rate limit's can hold ("Too many tokens, please wait", "check your billing details").
+	[/rate.?limit|too many requests|usage limit|throttl|please wait before|retry in \d|\b429\b(?!.*insufficient_quota)/i, "The model's usage limit is reached", "Wait a little and retry, or pick another model."],
+	[/(prompt|input) (is )?too long|context.{0,20}(length|window|limit|size)|too many tokens|token (count|limit).{0,30}exceed|exceeded model token limit|maximum (context|prompt length)/i, "This chat is too long for the model", "Pick a model with a larger context, or start a new chat."],
 	[/request_too_large|payload too large|\b413\b/i, "The message is too large for the model", "Send fewer or smaller images or files."],
 	[/credit balance|insufficient.{0,12}(credit|balance|quota|funds)|billing|payment required|\b402\b/i, "The provider account is out of credit", "Add credit with the provider, or pick another model."],
-	[/rate.?limit|too many requests|usage limit|quota|\b429\b/i, "The model's usage limit is reached", "Wait a little and retry, or pick another model."],
+	[/quota/i, "The model's usage limit is reached", "Wait a little and retry, or pick another model."],
 	[/overloaded|at capacity|\b529\b|\b503\b|service unavailable/i, "The model is overloaded", "The provider is busy. Retry in a minute, or pick another model."],
 	[/no connected runner|asleep|waits for the mac/i, "The computer this model runs through is offline", "Wake it and retry, or pick a cloud model."],
 	[/authentication|unauthorized|invalid.{0,10}api.?key|permission_error|not configured|\b401\b|\b403\b/i, "The provider refused the connection", "Check its key or sign-in in Settings, or pick another model."],
@@ -1894,7 +1904,9 @@ export function explainFailure(reason, detail) {
 		default:
 			break;
 	}
-	const known = FAILURES.find(([words]) => words.test(text));
+	// The first model's own failure, not those of the fallbacks tried after it.
+	const own = text.split(/ \(also tried: /)[0] ?? "";
+	const known = FAILURES.find(([words]) => words.test(own));
 	return known ? { title: known[1], hint: known[2], text } : { title: "Couldn't reply", hint: "Retry, or send a message to continue.", text };
 }
 

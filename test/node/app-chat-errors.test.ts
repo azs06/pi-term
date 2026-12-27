@@ -19,6 +19,14 @@ describe("explainFailure", () => {
 		["OpenAI is unavailable: no connected runner relays it (the Mac may be asleep)", "The computer this model runs through is offline"],
 		["fetch failed", "The connection to the model dropped"],
 		["something new", "Couldn't reply"],
+		["input length and `max_tokens` exceed context limit: 190000 + 32000 > 200000", "This chat is too long for the model"],
+		["The input token count (1200000) exceeds the maximum number of tokens allowed", "This chat is too long for the model"],
+		["This model's maximum prompt length is 131072", "This chat is too long for the model"],
+		["exceeded model token limit: 262144", "This chat is too long for the model"],
+		["429 You exceeded your current quota, please check your plan and billing details. Please retry in 36s", "The model's usage limit is reached"],
+		['429 {"code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing details"}', "The provider account is out of credit"],
+		["Too many tokens, please wait before trying again", "The model's usage limit is reached"],
+		["Provider is not configured: deepseek (also tried: openai/x: no connected runner relays it (the Mac may be asleep))", "The provider refused the connection"],
 	])("says what %s means, keeping its words", (detail, title) => {
 		expect(explainFailure("model_error", detail)).toMatchObject({ title, text: detail });
 	});
@@ -47,6 +55,26 @@ describe("the failure a chat ended on", () => {
 			const [item] = errors(state([user(1, text), errored(2, "x")], { runFailure: failure }));
 			expect([item.latest, item.retry]).toEqual([true, undefined]);
 		}
+	});
+
+	it("keeps Retry past a divider inside the run, and when the run's message isn't loaded; a new context ends it", () => {
+		const compaction = { id: 2, kind: "pi.compaction", conversationId: 1 };
+		const reset = { id: 2, kind: "pi.reset", conversationId: 1 };
+		const other = { ...reply(2), model: [{ ...reply(2).model[0], provider: "a", model: "x" }] };
+		const changed = { ...errored(3, "x"), model: [{ ...errored(3, "x").model[0], provider: "b", model: "y" }] };
+		expect(errors(state([user(1), compaction, errored(3, "x")], { runFailure: failure }))[0].retry).toBe(true);
+		expect(errors(state([user(1), other, changed], { runFailure: failure }))[0].retry).toBe(true);
+		expect(errors(state([errored(3, "x")], { runFailure: failure, earlier: true }))[0].retry).toBe(true);
+		expect(errors(state([errored(3, "x")], { runFailure: failure }))[0].retry).toBeUndefined();
+		expect(errors(state([user(1), reset, errored(3, "x")], { runFailure: failure }))[0].retry).toBeUndefined();
+		expect(errors(state([user(1, "(The user asked in the app to move this chat to cloud. Call use_machine)"), errored(3, "x")], { runFailure: failure }))[0].retry).toBeUndefined();
+	});
+
+	it("says what to do after a reply cut off at the output limit, until the user goes on", () => {
+		const cut = { ...reply(2), model: [{ ...reply(2).model[0], stopReason: "length" }] };
+		expect(errors(state([user(1), cut]))).toMatchObject([{ title: "The reply was cut off", latest: true }]);
+		expect(errors(state([user(1), cut]))[0].retry).toBeUndefined();
+		expect(errors(state([user(1), cut, user(3), reply(4)]))[0].latest).toBeUndefined();
 	});
 
 	it("is said in the chat, not as a toast too; other failures still are", () => {

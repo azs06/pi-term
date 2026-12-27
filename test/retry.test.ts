@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { LiveDoc } from "@earendil-works/pi-durable";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 
@@ -65,7 +66,7 @@ describe("retry", () => {
 		expect(await kinds(stub)).toEqual(["user", "error", "error", "assistant"]);
 	});
 
-	it.each(["agent-msg:1", "agent-tick:7:1", "agent-event:x:y", "approval:9", "session-task:coding_session:c1"])("refuses a run %s started", async (requestId) => {
+	it.each(["agent-msg:1", "agent-tick:7:1", "agent-event:x:y", "approval:9", "machine-move:user:1:cloud:5", "session-task:coding_session:c1"])("refuses a run %s started", async (requestId) => {
 		const stub = stubOf(`retry-refused-${requestId}`);
 		faux.setResponses([failed(), fauxAssistantMessage("Not asked for.")]);
 		await say(stub, requestId);
@@ -73,7 +74,7 @@ describe("retry", () => {
 		expect(await kinds(stub)).toEqual(["user", "error"]);
 	});
 
-	it.each(["telegram:5", "session-task:3f2a"])("takes a run %s started", async (requestId) => {
+	it.each(["telegram:5", "session-task:3f2a", "ask:3f2a", "mention:3f2a"])("takes a run %s started", async (requestId) => {
 		const stub = stubOf(`retry-taken-${requestId}`);
 		faux.setResponses([failed(), fauxAssistantMessage("Done.")]);
 		await say(stub, requestId);
@@ -107,5 +108,44 @@ describe("retry", () => {
 		// By a tool's time its hosts are known too.
 		expect([seen[2], seen[4]].map((at) => at?.[1])).toEqual([["blog.example"], ["blog.example"]]);
 		expect(await inside(stub, async (instance) => [...instance.ctx.storage.kv.list({ prefix: "scout-told-input:" })].length + [...instance.ctx.storage.kv.list({ prefix: "untrusted-run:" })].length)).toBe(0);
+	});
+
+	it("takes along the sandbox size and the tag the message came with", async () => {
+		const stub = stubOf("retry-tags");
+		faux.setResponses([failed(), failed(), fauxAssistantMessage("Done.")]);
+		const sizes: unknown[] = [];
+		await inside(stub, async (instance) => {
+			const submission = await instance.root.submit({ type: "input", content: "build it", requestId: "u1" }, BACKGROUND_CONTEXT);
+			instance.ctx.storage.kv.put(`sandbox-tag:${submission.id}`, { size: "large", at: Date.now() });
+			instance.ctx.storage.kv.put(`mention-input:${submission.id}`, { ref: "r1", at: Date.now() });
+		});
+		await idle(stub);
+		for (let i = 0; i < 2; i++) {
+			await inside(stub, async (instance) => {
+				await instance.clients.onRetry(instance.root);
+				const live = (await instance.harness.snapshot(LiveDoc, instance.root.id, BACKGROUND_CONTEXT)) as any;
+				const inputs = (live.run ?? live.runFailure).inputs;
+				sizes.push((await instance.runTag(instance.root.id))?.tag.size ?? instance.ctx.storage.kv.get(`sandbox-tag:${inputs[0]}`)?.size, instance.mentionInputs(inputs));
+			});
+			await idle(stub);
+		}
+		expect(sizes).toEqual(["large", ["r1"], "large", ["r1"]]);
+	});
+
+	it("answers Telegram when the message came from there, once", async () => {
+		const stub = stubOf("retry-telegram");
+		const sent: string[] = [];
+		faux.setResponses([failed(), failed(), fauxAssistantMessage("The answer.")]);
+		await inside(stub, async (instance) => {
+			instance.telegram = { chatId: "5", send: async (text: string) => void sent.push(text) };
+			await instance.telegramUpdate({ update_id: 5, message: { message_id: 1, date: 1, chat: { id: 5, type: "private" }, from: { id: 5 }, text: "hello" } });
+		});
+		await idle(stub);
+		for (let i = 0; i < 2; i++) {
+			expect(await retry(stub)).toBeUndefined();
+			await idle(stub);
+		}
+		await expect.poll(() => sent).toEqual(["The answer."]);
+		expect(await inside(stub, async (instance) => [...instance.ctx.storage.kv.list({ prefix: "telegram-reply:" })])).toEqual([]);
 	});
 });

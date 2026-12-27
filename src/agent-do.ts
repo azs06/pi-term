@@ -230,12 +230,14 @@ const scoutToldKey = (conversationId: number) => `scout-told:${conversationId}`;
  * the run ends. Gone at the run's end, or with its chat at the purge.
  */
 const untrustedRunKey = (conversationId: number) => `untrusted-run:${conversationId}`;
-type UntrustedRun = { readonly inputs?: readonly string[]; readonly hosts: readonly string[] };
+/** `retry`: the requestId of the retry going on from the marked run, kept before it is submitted (`retryRun`). */
+type UntrustedRun = { readonly inputs?: readonly string[]; readonly hosts: readonly string[]; readonly retry?: string };
 /**
- * Whether an input is the user's own message, or a coding session's task from the app, by its requestId: the app's are
+ * Whether an input is the user's own message (also one from a project's page, or tagging this agent from another chat),
+ * or a coding session's task from the app, by its requestId: the app's are
  * random ids. A task Main passed on (`session-task:coding_session:<id>`) isn't: it may be held as untrusted. What PiTerm submits itself (an agent's message, a check, an event, a late approval) is `<what>:<id>`.
  */
-const isUsersRequest = (requestId: string | undefined) => requestId === undefined || !requestId.includes(":") || /^(telegram|session-task):[^:]+$/.test(requestId);
+const isUsersRequest = (requestId: string | undefined) => requestId === undefined || !requestId.includes(":") || /^(telegram|session-task|ask|mention):[^:]+$/.test(requestId);
 /** Whether a mark is the run whose inputs these are: one of them is (a run with none marks only a run with none). */
 const sameRun = (mark: UntrustedRun, inputs: readonly string[]) => (mark.inputs === undefined || mark.inputs.length === 0 ? inputs.length === 0 : inputs.some((input) => mark.inputs!.includes(input)));
 /**
@@ -1692,7 +1694,7 @@ export class AgentDO extends DurableObject<Env> {
 				onDeleted: (slug) => this.agents.removeSkill(slug),
 				onAgentCreatedSkill: (conversationId, slug) => this.assignSkillToAgent(conversationId, slug),
 				approvalsEnabled: () => this.approvalsOn,
-				isUntrusted: (conversationId) => this.ctx.storage.kv.get<UntrustedRun>(untrustedRunKey(conversationId as unknown as number)) !== undefined,
+				isUntrusted: async (conversationId) => (await this.untrustedRun(conversationId)) !== undefined,
 				approveImport: (conversationId, taskId, what, detail, digest, context) => this.approveSkillImport(conversationId, taskId, what, detail, digest, context),
 				githubOptions: (url) => this.githubSkillOptions(url),
 			});
@@ -3966,22 +3968,39 @@ export class AgentDO extends DurableObject<Env> {
 		const failure = live?.runFailure;
 		if (live?.run !== undefined) throw new Error("This chat is already working.");
 		if (failure === undefined) throw new Error("There is no failed reply to retry.");
+		// Main's request is its memory view and the run from its first entry on: without one, a retry would send the whole chat.
+		if (id === ROOT_CONVERSATION_ID && failure.first === undefined) throw new Error("This reply can't be retried. Send a message to continue.");
+		const asked: string[] = [];
 		for (const input of failure.inputs) {
 			const requestId = (await (await this.harness.submission(input, context))?.status(context))?.requestId;
 			if (!isUsersRequest(requestId)) throw new Error("Only a reply to your own message can be retried. Send a message to continue.");
+			if (requestId !== undefined) asked.push(requestId);
 		}
 		const kv = this.ctx.storage.kv;
 		const key = untrustedRunKey(id as unknown as number);
 		const mark = kv.get<UntrustedRun>(key);
-		const untrusted = mark?.inputs !== undefined && sameRun(mark, failure.inputs.map(String));
+		const untrusted = mark?.inputs !== undefined && (sameRun(mark, failure.inputs.map(String)) || (mark.retry !== undefined && asked.includes(mark.retry)));
 		// Marked by its requestId before it can start, then by its input like the run it goes on from (its hosts too).
 		const requestId = crypto.randomUUID();
-		if (untrusted) kv.put(scoutToldInputKey(requestId), id as unknown as number);
+		if (untrusted) {
+			kv.put(scoutToldInputKey(requestId), id as unknown as number);
+			kv.put(key, { ...mark, retry: requestId } satisfies UntrustedRun);
+		}
+		// Asked from Telegram: the answer still goes back there.
+		const telegram = asked.map((from) => `${TELEGRAM_REPLY_PREFIX}${from}`).filter((from) => kv.get(from) !== undefined);
+		if (telegram.length > 0) kv.put(`${TELEGRAM_REPLY_PREFIX}${requestId}`, Date.now());
 		try {
 			const submission = await conversation.submit({ type: "continue", requestId }, context);
 			if (untrusted) kv.put(key, { ...mark, inputs: [...new Set([...(mark.inputs ?? []), String(submission.id)])] } satisfies UntrustedRun);
+			for (const from of telegram) kv.delete(from);
+			// What the user's message asked for beside its words goes with it: the sandbox's size, and the chat it tagged this agent from.
+			for (const prefix of [SANDBOX_TAG_PREFIX, MENTION_INPUT_PREFIX]) {
+				const last = failure.inputs.map((input) => kv.get<SandboxTag | MentionInput>(prefix + String(input))).findLast((record) => record !== undefined);
+				if (last !== undefined) kv.put(prefix + String(submission.id), last);
+			}
 		} catch (error) {
 			kv.delete(scoutToldInputKey(requestId));
+			kv.delete(`${TELEGRAM_REPLY_PREFIX}${requestId}`);
 			throw error instanceof ConversationBusy ? new Error("This chat is already working.") : error;
 		}
 	}
@@ -3996,8 +4015,15 @@ export class AgentDO extends DurableObject<Env> {
 		const mark = this.ctx.storage.kv.get<UntrustedRun>(key);
 		if (mark?.inputs === undefined) return;
 		const live = await this.harness.snapshot(LiveDoc, id, context);
-		if (live?.runFailure !== undefined && sameRun(mark, live.runFailure.inputs.map(String))) return;
-		if (!sameRun(mark, (live?.run?.inputs ?? []).map(String))) this.ctx.storage.kv.delete(key);
+		const failed = (live?.runFailure?.inputs ?? []).map(String);
+		const going = (live?.run?.inputs ?? []).map(String);
+		if (live?.runFailure !== undefined && sameRun(mark, failed)) return;
+		if (sameRun(mark, going)) return;
+		// Its retry, submitted as PiTerm restarted: the mark names it by its requestId alone.
+		for (const input of mark.retry === undefined ? [] : [...failed, ...going]) {
+			if ((await (await this.harness.submission(input as unknown as SubmissionId, context))?.status(context))?.requestId === mark.retry) return;
+		}
+		this.ctx.storage.kv.delete(key);
 	}
 
 	/** A run ended: the scout's words it answered (`scoutToldInputKey`) bind nothing after it. */
@@ -12184,7 +12210,8 @@ export class AgentDO extends DurableObject<Env> {
 		let claimed = false;
 		for (const input of inputs) {
 			const requestId = (await (await this.harness.submission(input as unknown as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
-			if (requestId === undefined || !requestId.startsWith("telegram:")) continue;
+			// By the message's own id, or its retry's (`retryRun`).
+			if (requestId === undefined) continue;
 			if (kv.get(`${TELEGRAM_REPLY_PREFIX}${requestId}`) !== undefined) {
 				kv.delete(`${TELEGRAM_REPLY_PREFIX}${requestId}`);
 				claimed = true;

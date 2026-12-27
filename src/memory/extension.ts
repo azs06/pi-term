@@ -262,13 +262,18 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 	const isRoot = (conversationId: ConversationId) => conversationId === root().id;
 	const reads = (conversationId: ConversationId) => isRoot(conversationId) || memoryReader(conversationId);
 
-	/** The root conversation's run underway, and the transcript entry it starts at (its first message). */
+	/**
+	 * The root conversation's run underway, and the transcript entry it starts at: its first message, or for a retry
+	 * (a `continue`, which has none; src/agent-do.ts `retryRun`) the failed run's, whose work it goes on with. Messages
+	 * left queued by the failed run join the retry before it, so any of its inputs may be the `continue`.
+	 */
 	async function runUnderway(api: Pick<HookApi, "snapshot" | "conversationId">, context: ChordContext) {
 		const live = await api.snapshot(LiveDoc, api.conversationId, context);
 		const run = live?.run?.inputs[0];
 		if (run === undefined) return {};
-		const submission = await harness().submission(run, context);
-		const record = submission ? await submission.status(context) : undefined;
+		const records = await Promise.all(live!.run!.inputs.map(async (input) => (await harness().submission(input, context))?.status(context)));
+		if (records.some((record) => record?.type === "continue")) return { run, firstEntry: live!.run!.first };
+		const record = records[0];
 		return { run, firstEntry: record && "entry" in record ? record.entry : undefined };
 	}
 
@@ -388,7 +393,7 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 					if (!isRoot(api.conversationId)) return undefined;
 					const { run, firstEntry } = await runUnderway(api, context);
 					if (run === undefined) return undefined;
-					// A run with no message of its own (a continue; Main has none today) has no work told apart from the run before.
+					// A run with no message of its own (a continue after a run older than `run.first`) has no work told apart from the run before.
 					if (firstEntry === undefined) return { kind: "decline" };
 					return compaction.entries.some((entry) => entry.kind === AssistantEntry.kind && entry.id > firstEntry) ? undefined : { kind: "decline" };
 				},

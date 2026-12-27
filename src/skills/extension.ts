@@ -57,7 +57,7 @@ export type SkillsExtensionDeps = {
 	/** Whether user approvals are enabled. `manage_skill` writes fail closed when false. */
 	readonly approvalsEnabled: () => boolean;
 	/** Whether the current run read untrusted external input (blocks blind external fetches in `import_github`). */
-	readonly isUntrusted?: (conversationId: ConversationId) => boolean;
+	readonly isUntrusted?: (conversationId: ConversationId) => boolean | Promise<boolean>;
 	/** Required approval gate for external GitHub imports, bound to the fetched package's `digest` (contentHash). */
 	readonly approveImport: (
 		conversationId: ConversationId,
@@ -270,7 +270,7 @@ export function buildSkillsExtension(deps: SkillsExtensionDeps) {
 
 				if (args.action === "import_github") {
 					if (!args.url || typeof args.url !== "string") return out("import_github requires url.", true);
-					if (deps.isUntrusted?.(api.conversationId)) {
+					if (await deps.isUntrusted?.(api.conversationId)) {
 						return out("This run read external content and cannot fetch external skill packages automatically. Ask the user to import it in Settings → Skills.", true);
 					}
 					const fetchOpts = deps.githubOptions ? await deps.githubOptions(args.url) : {};
