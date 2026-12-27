@@ -234,7 +234,17 @@ describe("cloud storage measure and clean (real shell)", () => {
 		const home = makeTemp("pi-cloud-disk-");
 		mkdirSync(join(home, "cloud"));
 		const disks: CloudDisk[] = [];
-		const changed = () => workspaceChanged(shellMachine(home), home, (disk) => disks.push(disk));
+		// The check looks at /tmp's git repositories too, where other tests on Linux keep theirs: it gets a root of its own.
+		const root = makeTemp("pi-cloud-root-");
+		const shell = shellMachine(home);
+		const machine: CloudStorageMachine = {
+			exec: (command, ...rest) => {
+				const own = String(command).replaceAll("cd / &&", `cd '${root}' &&`);
+				expect(own).not.toBe(command);
+				return shell.exec(own, ...rest);
+			},
+		};
+		const changed = () => workspaceChanged(machine, home, (disk) => disks.push(disk));
 		expect(await changed()).toBe(true); // never saved
 		writeFileSync(join(home, "cloud", ".pi-term-inventory"), "");
 		writeFileSync(join(home, "cloud", ".pi-term-saved"), "");
