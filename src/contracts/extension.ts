@@ -195,7 +195,7 @@ export function contractExtension(deps: ContractDeps) {
 			}
 			if (checks.length + added.length > MAX_CHECKS) return out(`At most ${MAX_CHECKS} checks.`, true);
 			checks.push(...added);
-			const { waitingFor, note, waitInputs, runnerId, endedAt, ...rest } = before;
+			const { waitingFor: _waiting, note: _note, waitInputs: _inputs, runnerId: _runner, endedAt: _ended, ...rest } = before;
 			const next: Contract = { ...rest, checks, auto: { ...before.auto, progressed }, inputs: [...new Set([...before.inputs, ...inputs])], ...fields, updatedAt: now };
 
 			if (args.action === "done") {
