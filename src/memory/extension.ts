@@ -17,6 +17,7 @@ import {
 	section,
 } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
+import { resolveMessage, sourceOf, withMemory } from "../runtime/references.ts";
 import { localTime } from "../jobs/schedule.ts";
 import { INSTRUCTIONS_FILE, WORKSPACE_FOLDER } from "../runner/protocol.ts";
 import type { LogKind } from "./log.ts";
@@ -60,8 +61,7 @@ export function mergeSystemMessages(messages: readonly SystemMessage[]): SystemM
 export function rewriteRequest(messages: readonly Message[], runStart: number, view: readonly string[]): Message[] {
 	const system = mergeSystemMessages(messages.slice(0, runStart).filter((m): m is SystemMessage => m.role === "system"));
 	const first = messages[runStart] as Extract<Message, { role: "user" }>;
-	const original = typeof first.content === "string" ? [{ type: "text" as const, text: first.content }] : first.content;
-	const withView: Message = { ...first, content: [...view.map((text) => ({ type: "text" as const, text })), ...original] };
+	const withView = withMemory(first, view);
 	return [...(system ? [system] : []), withView, ...messages.slice(runStart + 1)];
 }
 
@@ -339,12 +339,33 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 					if (!isRoot(api.conversationId)) return undefined;
 					const { run, firstEntry } = await runUnderway(api, context);
 					if (run === undefined || firstEntry === undefined) return undefined;
+					// Runtime plans have stable entry identities even for duplicate user text and image-only turns.
+					const planned = request.messages.some((message) => sourceOf(message));
+					if (planned) {
+						const start = request.messages.findIndex((message) => {
+							const source = sourceOf(message);
+							return message.role === "user" && source?.entry === firstEntry && source.index === 0;
+						});
+						if (start >= 0) {
+							const view = await memory().runView(run as unknown as number, firstEntry as unknown as number, context.abortSignal);
+							return { messages: rewriteRequest(request.messages, start, view) };
+						}
+						// A compaction can remove the run start. Its memory rewrite folds the leading summary
+						// and adjacent user messages into a single opening, so give it those blocks in full.
+						const messages = [...request.messages];
+						let i = messages.findIndex((message) => message.role !== "system");
+						while (messages[i]?.role === "user") {
+							messages[i] = await resolveMessage(messages[i]);
+							i++;
+						}
+						request = { ...request, messages };
+					}
 					// Read only the run's first entry rather than calling `root().context()` — scanning the full uncached
 					// context a second time while GenerationTask holds its own copy can exceed the DO's 128 MB memory limit.
 					const firstRecord = await api.entry(firstEntry, context);
 					const first = firstRecord?.model?.[0] as Stamped | undefined;
 					let runStart: number | undefined;
-					if (first !== undefined) {
+					if (first !== undefined && !planned) {
 						const matches = (request.messages as Stamped[]).flatMap((m, index) => (sameUserMessage(m, first) ? [index] : []));
 						if (matches.length === 1) {
 							runStart = matches[0];

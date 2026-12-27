@@ -11,7 +11,7 @@ Worker and AgentDO                         Trusted Node process
     SQLite, transcript, memory view
     active run and generation hooks
     approvals and tool execution
-    model request ── streamed messages ──▶ normalize transcript
+    entry references ── bounded chunks ─▶ assemble and normalize transcript
                                             build Anthropic payload
                                             call model, parse stream
     pi-durable    ◀── progress and result ──┘
@@ -20,7 +20,16 @@ Worker and AgentDO                         Trusted Node process
 
 The Worker has one writer for run state. The runtime is stateless across requests and has no tool dispatcher. It can propose a tool call exactly as a model can. Only a terminal reply returns to the harness for classification. The same usage, empty-answer retry, approval and tool hooks still run. The server uses the same Claude adapter, including the settled memory cache breakpoint.
 
-The Worker selects the runtime by provider, model and a provider session known to belong to Main. The same rule covers a Main run’s blocking Sonnet compaction when enabled. Unknown sessions, relayed providers, advisor calls, threads, side tasks and OptChat’s separate memory summarizer keep their current paths. A standalone system prompt or separate tool list bypasses the experiment. The current harness passes both in system messages. Payload callbacks cannot cross this boundary. Revisit routing before adding any Main `beforeProviderRequest` hook.
+The Worker selects direct Anthropic Sonnet 5.6 in Main by conversation and model at the generation or compaction task. The checkpoint fixes the model for a request even after restart. Relayed providers, advisor calls, threads, side tasks and OptChat’s separate memory summarizer keep their local model paths. The current harness passes tools and prompts in system messages. Unexpected separate prompts, tool lists or missing session IDs fail closed. Payload callbacks cannot cross this boundary. Revisit routing before adding a Main provider hook.
+
+## Reading Main's transcript
+
+The registry adapter scopes the change to preparation, generation, compaction selection and summarization. It preserves the task runtime identity used for crash accounting and provider sessions. The adapter relies on the locked pi-durable 1.7 phase definitions and internal context and compaction helpers. Check those contracts on upgrades, including how each hook consumes messages. Hooks that need message bodies must resolve them explicitly.
+
+1. Capture the head and inclusive tail, using the persisted cutoff for requests. Ask SQLite for one entry per page. The storage implementation also reads a lookahead row. Keep system messages, tool identities, usage and lengths for planning. Reuse pi-durable’s edit selection, tool ordering and estimates on this outline. Never persist the outline.
+2. Main's memory hook locates the first message by entry ID and attaches the memory view to its reference. Empty-reply continuation text stays request-only. References are keyed by object identity and rebuilt on each invocation. A replacement reads the replacing entry, never the omitted content.
+3. As the upload advances, read each selected message through Main's conversation-scoped storage API. Stream large fields to Node, where the full transcript is assembled. There is no callback endpoint, shared database credential or second durable copy. Missing rows and cancelled requests stop the upload.
+4. For compaction the Worker measures the selected serialized parts and streams them into the normal prompt template. The runtime joins the complete prompt. The same truncation, tool pairing, instructions and retry rules apply.
 
 ## Memory assessment
 
@@ -29,14 +38,15 @@ PR #455 advances a silent head in Main at boot and after runs. Its idle threshol
 Two remaining costs differ.
 
 - A memory rebuild previously collected the entire unread transcript before indexing. The branch reads four entries oldest-first and checkpoints the view and position before the next page. The memory view and summary tree still have their own costs.
-- The active turn, including tool outputs and images, is already materialized by pi-durable before a provider request. The experiment moves provider-side prompt conversion, request serialization and response parsing out of the isolate. The Worker still holds the active messages. This cannot prevent a crash that precedes the request. Keep long-run compaction and image storage work independent.
+- The Worker still reads and parses individual SQLite rows. Planning costs grow with entry count, system sections and memory view size. A compacted opening can need the original question and adjacent user blocks together. Selected rows are reread during upload, trading storage work for lower retention. The harness's idle context cache is disabled for all conversations when the runtime is configured so a previous local range cannot keep collecting remote commits. Other chats still use their local context readers.
+- No hard isolate memory guarantee follows from the wire limits. Tool execution, copying a single large entry, live responses and concurrent work can still consume memory. An upload over 32 MiB is rejected.
 
 ## Running locally
 
 Use the repository's Node 24 and locked dependencies. The following tests use a fake model and a captured Anthropic request, with no live credentials.
 
 ```sh
-npx vitest run test/agent-runtime.test.ts test/memory.test.ts test/empty-reply.test.ts
+npx vitest run test/runtime-{transcript,transport}.test.ts test/agent-runtime.test.ts test/memory.test.ts test/empty-reply.test.ts
 npx vitest run -c vitest.node.config.ts test/node/agent-runtime.test.ts
 ```
 
@@ -48,7 +58,7 @@ For a trusted test environment, provision an independent high-entropy bearer sec
 
 - One HTTP POST per attempt, to `/v1/main/sonnet`. UTF-8 newline-delimited JSON carries a count and options, then messages in order. A user or tool message with images or more than 65,536 text code units can have a block descriptor followed by string chunks. Numeric image data or text fields declare exact UTF-16 lengths. Node fills them in order, 65,536 code units per chunk except at each field’s end. References cannot name a file or URL. Upgrade the server first. Both sides cap uploads at 32 MiB, 4 MiB per line, 4096 messages. Generation starts only after a complete upload.
 - The harness calls `completeSimple` separately for compaction. For an eligible session, POST to `/v1/main/sonnet/summary`. Send the system message, user timestamp, declared text length and options, then JSON strings of 65,536 UTF-16 code units except for the last. Node verifies the length and reconstructs one user text block before calling the provider. Only the final reply crosses back. The harness retains summary validation, retry and checkpoint policy. AgentDO records usage once.
-- The summary path avoids an extra transcript-sized JSON encoding in the Worker. The harness still constructs the summary input string there. This change does not enable compaction or change its thresholds. Upgrade the server before enabling this client. An older server will reject the summary path.
+- The summary path avoids an extra transcript-sized JSON encoding in the Worker. The harness generates the prompt template with an empty conversation and the Worker streams the selected conversation into it. This change does not enable compaction or change its thresholds. Upgrade the server before enabling this client. An older server will reject the summary path.
 - Up to four simultaneous calls per process. The client and server each have a ten-minute timeout. Disconnects cancel the model request on the server when propagated by the transport.
 - Partial snapshots are sampled at most four times a second. After 16 MiB of progress, the server reserves the final frame and stops sending progress. Slow clients apply backpressure to the HTTP writer. The model SDK may still queue events in the Node process.
 - A broken stream keeps partial text as an error. The adapter never reissues an ambiguous request or executes a partial tool call. pi-durable retains its own retry and restart rules. A restart may still incur another provider charge. There is no cross-process exactly-once guarantee.
@@ -56,6 +66,6 @@ For a trusted test environment, provision an independent high-entropy bearer sec
 ## Before expanding the rollout
 
 1. Measure isolate peak memory, first-token latency, errors and token costs on the same long Main workloads with the switch off and on. Include a cold restart, repeated screenshots and disconnects through the actual TLS proxy. Loopback tests establish correctness only.
-2. To remove the active transcript from the isolate, change where pi-durable derives context. Give a generation a fixed transcript cutoff and a bounded reader for authorized entries and image references. Test redaction, revocation and restart before allowing the process to pull history. Never expose an unrestricted database or blob reader.
+2. Profile SQLite reads and CPU as the active range grows. A persisted projection would require invalidation on erasure, schema versioning and a rebuild path. Keep the runtime unable to request arbitrary rows or blobs.
 3. If moving the execution loop, persist a generation identity and lease in the DO before dispatch. Validate the lease and current run on every result. Fence late replies after stop, steer or restart. Keep approval records, tool invocation IDs, decisions and receipts in the DO, and reconcile uncertain outcomes before retrying external effects.
 4. Move another provider or conversation class only after comparing normal and failure behavior, including usage accounting, memory isolation and tool permissions. The hosting choice can follow measurements.

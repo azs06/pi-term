@@ -69,8 +69,8 @@ import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
 import { ToolLedger } from "./usage/tools.ts";
 import { toolFailuresExtension } from "./tool-failures/guard.ts";
 import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
-import { type AgentRuntime, remoteGeneration } from "./runtime/client.ts";
-import { MODEL as RUNTIME_MODEL } from "./runtime/protocol.ts";
+import type { AgentRuntime } from "./runtime/client.ts";
+import { runtimeRegistry } from "./runtime/registry.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { mistralWithV5 } from "./mistral-models.ts";
@@ -2311,12 +2311,8 @@ export class AgentDO extends DurableObject<Env> {
 				const at = mainChat.indexOf(connectors ?? webTools) + 1;
 				return [...mainChat.slice(0, at), ...plugins, ...mainChat.slice(at)];
 			};
-			// Only a known Main session opts in. The harness carries tools and prompts in system messages.
-			const offload = (mode: "reply" | "summary", [model, request, options]: Parameters<Models["streamSimple"]>) => {
-				if (!runtime || request.tools || request.systemPrompt || model.provider !== "anthropic" || model.id !== RUNTIME_MODEL ||
-					!options?.sessionId || this.relaySessions.get(options.sessionId) !== ROOT_CONVERSATION_ID) return undefined;
-				return remoteGeneration(runtime, model, request, options, mode);
-			};
+			const recordSummary = (reply: Answered, session?: string) =>
+				this.recordCompaction(reply, session).catch((error: unknown) => console.warn(`usage: compaction not recorded: ${String(error)}`));
 			// pi-durable's compaction calls the model itself (`completeSimple`, which nothing else of the harness calls), past
 			// the usage hook and the transcript: it is recorded here, so an agent's daily limit counts it too (§18.11).
 			// Advisor child conversations also have their output tokens capped per call (`advisorMaxTokens`) so any model
@@ -2325,15 +2321,13 @@ export class AgentDO extends DurableObject<Env> {
 				get: (target, key) => {
 					if (key === "completeSimple") {
 						return async (...args: Parameters<typeof target.completeSimple>) => {
-							const reply = await (offload("summary", args)?.result() ?? target.completeSimple(...args));
-							await this.recordCompaction(reply, args[2]?.sessionId).catch((error: unknown) => console.warn(`usage: compaction not recorded: ${String(error)}`));
+							const reply = await target.completeSimple(...args);
+							await recordSummary(reply, args[2]?.sessionId);
 							return reply;
 						};
 					}
 					if (key === "streamSimple") {
 						return (model: Parameters<typeof target.streamSimple>[0], ctx: Parameters<typeof target.streamSimple>[1], options?: Parameters<typeof target.streamSimple>[2]) => {
-							const remote = offload("reply", [model, ctx, options]);
-							if (remote) return remote;
 							const capped = this.capAdvisorStream(model, options);
 							return target.streamSimple(capped.model, ctx, capped.options);
 						};
@@ -2342,11 +2336,12 @@ export class AgentDO extends DurableObject<Env> {
 					return typeof value === "function" ? value.bind(target) : value;
 				},
 			});
+			const storage = await openDurableObjectStorage(ctx.storage);
 			this.harness = await Harness.open(
-				await openDurableObjectStorage(ctx.storage),
+				storage,
 				{
 					models: harnessModels,
-					registry,
+					registry: runtime ? runtimeRegistry(registry, storage, runtime, recordSummary) : registry,
 					onReport: (report) => {
 						const detail = report.error instanceof Error ? (report.error.stack ?? report.error.message) : String(report.error);
 						const task = "task" in report && report.task ? ` task=${report.task.id} (${report.task.kind}, c=${report.task.conversationId})` : "";
@@ -2356,7 +2351,8 @@ export class AgentDO extends DurableObject<Env> {
 					// The main chat's compacts within a long run only: each run starts from OptChat's view, not the transcript.
 					// Conversations that don't choose their own extensions (the main chat) get everything but a job run's. Main's
 					// list is read each turn: the integrations it holds join it while they are added and used by Main.
-					settings: { compaction: { enabled: false, modelOverrides: compactionByModel(models.getModels()) }, get extensions() { return mainExtensions(); } },
+					// A previous local run's retained range would otherwise keep growing with remote commits.
+					settings: { ...(runtime ? { contextRetentionMs: 0 } : {}), compaction: { enabled: false, modelOverrides: compactionByModel(models.getModels()) }, get extensions() { return mainExtensions(); } },
 					// The conversation's folder if it has one; otherwise a guess (for prompts read before any tool runs) until
 					// the machine is chosen, whose own starting folder then applies: the machines grant different folders.
 					env: ({ conversationId, cwd }) => {
