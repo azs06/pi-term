@@ -7,7 +7,7 @@ import type { Message, Provider, SimpleStreamOptions } from "@earendil-works/pi-
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { claudeProvider } from "../src/claude-models.ts";
 import { readBlocks } from "../src/runtime/blocks.ts";
-import { frame, frames, generationOptions, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../src/runtime/protocol.ts";
+import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, type Attempt, frame, frames, generationOptions, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../src/runtime/protocol.ts";
 
 async function readRequest(req: IncomingMessage) {
 	let count = 0;
@@ -55,14 +55,17 @@ export function runtimeServer(token: string, apiKey: string, provider: Provider 
 	const expected = Buffer.from("Bearer " + token);
 	const model = provider.getModels().find((item) => item.id === MODEL);
 	if (!model) throw new Error("Missing runtime model");
+	// Process-local replay protection. Retain only opaque IDs until expiry, never prompts or replies.
+	const seen = new Map<string, number>();
 	let active = 0;
-	async function run(req: IncomingMessage, res: ServerResponse) {
+	async function run(req: IncomingMessage, res: ServerResponse, attempt: Attempt) {
 		const cancel = new AbortController();
 		res.once("close", () => cancel.abort());
-		const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(10 * 60_000)]);
+		const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(Math.max(0, attempt.expires - Date.now()))]);
 		const summary = req.url === SUMMARY_PATH;
 		const { messages, options } = await (summary ? readSummary(req) : readRequest(req));
 		signal.throwIfAborted();
+		if (Date.now() >= attempt.expires) throw new Error("Runtime attempt expired during upload");
 		res.writeHead(200, { "Content-Type": MEDIA, "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
 		res.flushHeaders();
 		const stream = provider.streamSimple(model!, normalizeContext({ messages }), { ...options, signal, apiKey });
@@ -73,7 +76,7 @@ export function runtimeServer(token: string, apiKey: string, provider: Provider 
 			signal.throwIfAborted();
 			if (summary || !remaining || !("partial" in event) || !event.partial.content.length || Date.now() < next) continue;
 			next = Date.now() + 250;
-			const bytes = frame({ type: "partial", message: event.partial });
+			const bytes = frame({ attempt: attempt.id, type: "partial", message: event.partial });
 			if (bytes.length > remaining) {
 				remaining = 0;
 				continue;
@@ -83,7 +86,7 @@ export function runtimeServer(token: string, apiKey: string, provider: Provider 
 		}
 		const message = await stream.result();
 		signal.throwIfAborted();
-		res.end(frame({ type: "final", message }));
+		res.end(frame({ attempt: attempt.id, type: "final", message }));
 	}
 	const server = createServer((req, res) => {
 		const auth = Buffer.from(req.headers.authorization ?? "");
@@ -92,12 +95,26 @@ export function runtimeServer(token: string, apiKey: string, provider: Provider 
 			res.writeHead(403, { Connection: "close" }).end();
 			return;
 		}
-		if (active >= 4) {
+		const id = req.headers[ATTEMPT_HEADER];
+		const expires = Number(req.headers[EXPIRES_HEADER]);
+		const now = Date.now();
+		if (typeof id !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id) ||
+			!Number.isSafeInteger(expires) || expires <= now || expires > now + LEASE_MS + 5_000) {
+			res.writeHead(400, { Connection: "close" }).end();
+			return;
+		}
+		for (const [key, until] of seen) if (until <= now) seen.delete(key);
+		if (seen.has(id)) {
+			res.writeHead(409, { Connection: "close" }).end();
+			return;
+		}
+		if (active >= 4 || seen.size >= 4096) {
 			res.writeHead(503, { Connection: "close" }).end();
 			return;
 		}
+		seen.set(id, expires);
 		active++;
-		void run(req, res).catch(() => {
+		void run(req, res, { id, expires }).catch(() => {
 			if (res.headersSent) res.destroy();
 			else res.writeHead(400, { Connection: "close" }).end();
 		}).finally(() => { active--; });

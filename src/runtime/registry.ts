@@ -5,14 +5,15 @@ import {
 } from "@earendil-works/pi-durable";
 import { summarizedMessages } from "../../node_modules/@earendil-works/pi-durable/dist/harness/compaction.js";
 import { remoteGeneration, type AgentRuntime } from "./client.ts";
+import { persistAttempt } from "./leases.ts";
 import { MODEL } from "./protocol.ts";
 import { mainTranscript, summarySource } from "./transcript.ts";
 
-type Phase = PhaseHandler<unknown, { model?: ModelRef; firstKept?: EntryId }, unknown, unknown, object>;
+type Phase = PhaseHandler<unknown, { model?: ModelRef; firstKept?: EntryId; tail?: EntryId; cutoff?: EntryId; attempt?: number }, unknown, unknown, object>;
 
 /** Only decorate the four phases that read a model context. Their durable checkpoints, commits, hooks and
  * retry machinery are still the installed harness's. A stopped invocation cannot reuse another's references. */
-export function runtimeRegistry(registry: RegistryReader, storage: Storage, server: AgentRuntime,
+export function runtimeRegistry(registry: RegistryReader, storage: Storage, durable: DurableObjectStorage, server: AgentRuntime,
 	record: (reply: AssistantMessage, session?: string) => Promise<void>): RegistryReader {
 	function wrap(run: Phase, phase: string): Phase {
 		return async (task, runtime, context) => {
@@ -36,7 +37,10 @@ export function runtimeRegistry(registry: RegistryReader, storage: Storage, serv
 				if (target.provider !== model.provider || target.id !== MODEL || request.tools || request.systemPrompt ||
 					!options?.sessionId || (phase === "summarize" && !selected)) throw new Error("Unexpected runtime request");
 				const messages = selected;
-				return remoteGeneration(server, target, request, options, messages ? "summary" : "reply",
+				const cutoff = phase === "summarize" ? checkpoint.tail : checkpoint.cutoff;
+				if ((phase !== "request" && phase !== "summarize") || cutoff === undefined || !checkpoint.attempt) throw new Error("Missing runtime cutoff");
+				const persist = persistAttempt(durable, { task: Number(runtime.taskId), phase, attempt: checkpoint.attempt, cutoff: Number(cutoff) });
+				return remoteGeneration({ ...server, persist }, target, request, options, messages ? "summary" : "reply",
 					messages && ((template) => summarySource(template, messages)));
 			};
 			const models = new Proxy(runtime.models, {

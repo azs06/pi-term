@@ -1,7 +1,11 @@
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 
+export type Attempt = { id: string; expires: number };
+export const LEASE_MS = 10 * 60_000;
+export const ATTEMPT_HEADER = "x-pi-attempt";
+export const EXPIRES_HEADER = "x-pi-expires";
 export const MODEL = "claude-sonnet-5-6";
-export const PATH = "/v1/main/sonnet";
+export const PATH = "/v2/main/sonnet";
 export const SUMMARY_PATH = PATH + "/summary";
 export const SUMMARY_CHARS = 64 * 1024;
 export const MEDIA = "application/x-ndjson";

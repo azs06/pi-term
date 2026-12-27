@@ -2,10 +2,12 @@ import type { Api, AssistantMessage, Model, SimpleStreamOptions, Context } from 
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { resolveMessage } from "./references.ts";
 import { messageRecords } from "./blocks.ts";
-import { frame, frames, generationOptions, MAX_FRAME, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "./protocol.ts";
+import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, type Attempt, frame, frames, generationOptions, MAX_FRAME, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "./protocol.ts";
 
 export type AgentRuntime = { origin: string; token: string; fetch?: typeof fetch };
 
+type Lease = { current: () => boolean; close: () => void };
+type Dispatch = AgentRuntime & { persist?: (attempt: Attempt, signal: AbortSignal) => Promise<Lease> };
 type Summary = (template: string) => { chars: number; chunks: () => AsyncIterable<string> };
 async function* records({ messages }: Context, options: SimpleStreamOptions, mode: "reply" | "summary", summary?: Summary) {
 	if (!messages.length || messages.length > MAX_MESSAGES) throw new Error("Invalid runtime message count");
@@ -59,22 +61,29 @@ function assistant(value: unknown, model: Model<Api>): value is AssistantMessage
 }
 
 /** One generation attempt. Only pi-durable may retry or execute a returned tool call. */
-export function remoteGeneration(runtime: AgentRuntime, model: Model<Api>, request: Context, options: SimpleStreamOptions, mode: "reply" | "summary" = "reply", summary?: Summary) {
+export function remoteGeneration(runtime: Dispatch, model: Model<Api>, request: Context, options: SimpleStreamOptions, mode: "reply" | "summary" = "reply", summary?: Summary) {
 	const out = createAssistantMessageEventStream();
 	void (async () => {
 		let partial: AssistantMessage | undefined;
 		// A live timeout keeps workerd from evicting the object after the response completes.
+		const attempt = { id: crypto.randomUUID(), expires: Date.now() + LEASE_MS };
+		let lease: Lease | undefined;
 		const deadline = new AbortController();
 		const timeout = deadline.signal;
-		const timer = setTimeout(() => deadline.abort(), 10 * 60_000);
+		const timer = setTimeout(() => deadline.abort(), LEASE_MS);
 		const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+		const check = () => {
+			signal.throwIfAborted();
+			if (attempt.expires <= Date.now() || (lease && !lease.current())) throw new Error("Stale runtime attempt");
+		};
 		try {
 			const url = new URL(runtime.origin);
 			if (url.protocol !== "https:" || url.origin !== runtime.origin || runtime.token.length < 32) throw new Error("Invalid runtime configuration");
-			signal.throwIfAborted();
+			if (runtime.persist) lease = await runtime.persist(attempt, signal);
+			check();
 			const init = {
 				method: "POST", redirect: "manual" as const, duplex: "half",
-				headers: { authorization: `Bearer ${runtime.token}`, "content-type": MEDIA },
+				headers: { [ATTEMPT_HEADER]: attempt.id, [EXPIRES_HEADER]: String(attempt.expires), authorization: `Bearer ${runtime.token}`, "content-type": MEDIA },
 				body: upload(records(request, options, mode, summary), signal), signal,
 			};
 			const response = await (runtime.fetch ?? fetch)(url.origin + (mode === "summary" ? SUMMARY_PATH : PATH), init);
@@ -83,8 +92,8 @@ export function remoteGeneration(runtime: AgentRuntime, model: Model<Api>, reque
 				throw new Error("Runtime refused generation");
 			}
 			for await (const item of frames(response.body, MAX_PROGRESS + MAX_FRAME)) {
-				signal.throwIfAborted();
-				if (!item || typeof item !== "object" || !("message" in item) || !("type" in item) || !assistant(item.message, model)) break;
+				check();
+				if (!item || typeof item !== "object" || !("attempt" in item) || item.attempt !== attempt.id || !("message" in item) || !("type" in item) || !assistant(item.message, model)) break;
 				const message = item.message;
 				if (item.type === "final" && ["stop", "length", "toolUse", "error", "aborted"].includes(message.stopReason)) {
 					out.end(message);
@@ -98,6 +107,7 @@ export function remoteGeneration(runtime: AgentRuntime, model: Model<Api>, reque
 			// A broken connection is ambiguous. Never start a second provider request or leak remote error bodies.
 		} finally {
 			clearTimeout(timer);
+			lease?.close();
 		}
 		const aborted = options.signal?.aborted;
 		out.end({
