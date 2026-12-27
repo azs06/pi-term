@@ -41,6 +41,8 @@ Two remaining costs differ.
 - The Worker still reads and parses individual SQLite rows. Planning costs grow with entry count, system sections and memory view size. A compacted opening can need the original question and adjacent user blocks together. Selected rows are reread during upload, trading storage work for lower retention. The harness's idle context cache is disabled for all conversations when the runtime is configured so a previous local range cannot keep collecting remote commits. Other chats still use their local context readers.
 - No hard isolate memory guarantee follows from the wire limits. Tool execution, copying a single large entry, live responses and concurrent work can still consume memory. An upload over 32 MiB is rejected.
 
+See the [local request benchmark](agent-runtime-benchmark.md) for sampled Worker heap, SQLite reads, payload parity and latency across four workloads.
+
 ## Running locally
 
 Use the repository's Node 24 and locked dependencies. The following tests use a fake model and a captured Anthropic request, with no live credentials.
