@@ -2347,8 +2347,8 @@ export class AgentDO extends DurableObject<Env> {
 						const task = "task" in report && report.task ? ` task=${report.task.id} (${report.task.kind}, c=${report.task.conversationId})` : "";
 						console.error(`[harness:${report.kind}]${task} ${detail}`);
 					},
-					// OptChat's view replaces compaction in the main chat: each turn sends the view, not the transcript. Compaction
-					// is off but for the conversations whose agent turns it on, at the limit of their model (AUTO_COMPACT).
+					// Compaction is off but for the conversations whose agent turns it on, at the limit of their model (AUTO_COMPACT).
+					// The main chat's compacts within a long run only: each run starts from OptChat's view, not the transcript.
 					// Conversations that don't choose their own extensions (the main chat) get everything but a job run's. Main's
 					// list is read each turn: the integrations it holds join it while they are added and used by Main.
 					// A previous local run's retained range would otherwise keep growing with remote commits.
@@ -2433,7 +2433,9 @@ export class AgentDO extends DurableObject<Env> {
 				},
 				context,
 			);
-			this.root = await this.harness.root(context, { agent: { model } });
+			this.root = await this.harness.root(context, { agent: { model, compaction: AUTO_COMPACT } });
+			// One made before Main compacted its long runs (docs/threads.md §6).
+			if ((await this.harness.snapshot(AgentDoc, this.root.id, context))?.compaction?.enabled !== true) await this.root.configure({ compaction: AUTO_COMPACT }, context);
 			// One compactor session per agent (COMPACTOR_SESSION_ID).
 			const compactorSessionId = memoryOptions?.compactorSessionId === undefined ? undefined : `${memoryOptions.compactorSessionId}-${ctx.id.toString()}`;
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });

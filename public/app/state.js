@@ -566,7 +566,14 @@ export function transcript(state) {
 			items.push({ kind: "plugin", id: entry.id, title: `${entry.data?.source ?? "Integration"}: ${entry.data?.title ?? ""}`, text: entry.data?.text ?? "", url: entry.data?.url ?? "", at: entry.data?.at });
 	}
 	if (state.live) pushAssistant(items, toolItems, state.live, "live", true, answering, state);
-	if (!state.busy && state.runFailure && state.runFailure.reason !== "aborted" && state.runFailure.reason !== "reset" && state.runFailure.reason !== "stale" && !hasTrailingError(items)) {
+	if (
+		!state.busy &&
+		state.runFailure &&
+		state.runFailure.reason !== "aborted" &&
+		state.runFailure.reason !== "reset" &&
+		state.runFailure.reason !== "stale" &&
+		!(state.runFailure.reason === "model_error" && hasTrailingError(items))
+	) {
 		items.push({ kind: "error", id: `run-failure:${state.runFailure.taskId ?? state.runFailure.reason ?? "error"}`, text: runFailureText(state.runFailure) });
 	}
 	// What the user just sent and the server hasn't placed yet (addSending): last, as it will be once placed.
@@ -1910,7 +1917,7 @@ export function totalCost(usage) {
 /**
  * What the footer shows: this chat's spend so far, by model and on memory's summaries, and how big the last request's
  * context was (its input plus cached tokens), which is what the next turn starts from, against the size it is compacted
- * at (`compactsAt`: src/conversations/compaction.ts). The main chat never is, so its is against the model's window.
+ * at on the model that answered (`compactsAt`: src/conversations/compaction.ts).
  */
 export function meter(state) {
 	const models = Object.entries(state.usage?.models ?? {})
@@ -1937,7 +1944,7 @@ export function meter(state) {
 		lastCost: u?.cost?.total,
 		lastModel,
 		contextWindow: choice?.contextWindow,
-		compactsAt: main ? undefined : choice?.compactsAt,
+		compactsAt: choice?.compactsAt,
 	};
 }
 
