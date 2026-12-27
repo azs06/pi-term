@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { Message } from "@earendil-works/pi-ai";
 import { type ConversationId, defineExtension, type EntryRecord, GenerationTask, type HookApi, hook, type ToolDiagnostic, type ToolExecutionResult, type ToolHookCall, ToolTask } from "@earendil-works/pi-durable";
-import { guardEmptyReply } from "../empty-reply.ts";
+import { continueEmptyReply, guardEmptyReply } from "../empty-reply.ts";
 import { simpleCommands } from "../approvals/shell.ts";
 import type { ToolLedger } from "../usage/tools.ts";
 import { type FailureKind, failureKind, failureText, outputText, type ResultLike } from "./kinds.ts";
@@ -194,6 +194,7 @@ export function toolFailuresExtension(ledger: () => ToolLedger | undefined, isCh
 		name: "tool-failures",
 		hooks: [
 			hook(GenerationTask, {
+				beforeRequest: continueEmptyReply,
 				afterResponse: (message, api, context) => guardEmptyReply(message, api, context, isChat),
 			}),
 			hook(ToolTask, {

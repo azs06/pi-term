@@ -11,20 +11,24 @@ import type { HookApi } from "@earendil-works/pi-durable";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
+const continuation = "Your last reply was empty. Continue the task, or answer the user.";
+const requests: (readonly Message[])[] = [];
+const prompted = () => requests.map((messages) => JSON.stringify(messages).includes(continuation));
 let endOnly = false;
 beforeEach(() => {
 	endOnly = false;
+	requests.length = 0;
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
-		if (endOnly) {
-			const stream = models.streamSimple.bind(models);
-			models.streamSimple = (model, request, options) => {
-				const result = createAssistantMessageEventStream();
-				void stream(model, request, options).result().then((reply) => result.end(reply));
-				return result;
-			};
-		}
+		const stream = models.streamSimple.bind(models);
+		models.streamSimple = (model, request, options) => {
+			requests.push(request.messages);
+			if (!endOnly) return stream(model, request, options);
+			const result = createAssistantMessageEventStream();
+			void stream(model, request, options).result().then((reply) => result.end(reply));
+			return result;
+		};
 		return { models, model: { provider: "faux", modelId: "chat" }, jobModel: { provider: "faux", modelId: "chat" }, fallbacks: [] };
 	});
 });
@@ -38,6 +42,7 @@ async function ask(name: string) {
 	await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
 	const replies = await inside(stub, async (instance) => {
 		const page = await instance.root.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT);
+		expect(JSON.stringify(page.items)).not.toContain(continuation);
 		return (page.items as any[]).flatMap((entry) => entry.model ?? []).filter((message: any) => message.role === "assistant") as any[];
 	});
 	const said = replies.map((message) => ({ stop: message.stopReason as string, text: message.content.map((block: any) => block.text ?? "").join(""), error: message.errorMessage as string | undefined }));
@@ -55,6 +60,9 @@ describe("an empty reply after tool results", () => {
 		expect(said.map((each) => each.stop)).toEqual(["toolUse", "error", "stop"]);
 		expect(said[1]!.error).toContain("empty reply");
 		expect(said[2]!.text).toBe("Saved.");
+		expect(prompted()).toEqual([false, false, true]);
+		expect(requests[2]?.at(-1)).toMatchObject({ role: "user", content: continuation });
+		expect(requests[2]?.at(-2)?.role).toBe("toolResult");
 		expect(faux.getPendingResponseCount()).toBe(1);
 	});
 
@@ -64,6 +72,7 @@ describe("an empty reply after tool results", () => {
 		expect(settled.status).toBe("done");
 		expect(said.map((reply) => reply.stop)).toEqual(["toolUse", "error", "toolUse", "error", "stop"]);
 		expect(said.at(-1)?.text).toBe("All done.");
+		expect(prompted()).toEqual([false, false, true, false, true]);
 	});
 
 	it("counts thinking alone as empty", async () => {
@@ -81,6 +90,14 @@ describe("an empty reply after tool results", () => {
 		expect(faux.getPendingResponseCount()).toBe(1);
 	});
 
+	it("still owes an answer after working and then reacting", async () => {
+		faux.setResponses([list(), fauxAssistantMessage([fauxToolCall("react", { emoji: "👍" })], { stopReason: "toolUse" }), empty(), fauxAssistantMessage("No reminders.")]);
+		const { settled, said } = await ask("empty-after-work-react");
+		expect(settled.status).toBe("done");
+		expect(said.at(-1)?.text).toBe("No reminders.");
+		expect(prompted()).toEqual([false, false, false, true]);
+	});
+
 	it("is the answer after a reaction, which stands in for one", async () => {
 		faux.setResponses([fauxAssistantMessage([fauxToolCall("react", { emoji: "👍" })], { stopReason: "toolUse" }), empty(), fauxAssistantMessage("not asked for")]);
 		const { settled, said } = await ask("empty-reply-react");
@@ -96,6 +113,18 @@ it("retries a direct empty answer before any tools", async () => {
 	expect(settled.status).toBe("done");
 	expect(said.map((reply) => reply.stop)).toEqual(["error", "stop"]);
 	expect(said.at(-1)?.text).toBe("Hello.");
+	expect(requests[1]?.at(-1)).toMatchObject({ role: "user", content: continuation });
+	expect(JSON.stringify(requests[1]?.find((message) => message.role === "user"))).toContain("save it");
+	faux.setResponses([fauxAssistantMessage("Next.")]);
+	await ask("empty-first");
+	expect(prompted()).toEqual([false, true, false]);
+});
+
+it("leaves an ordinary provider retry unchanged", async () => {
+	faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "Provider returned an error: overloaded" }), fauxAssistantMessage("OK")]);
+	const { settled } = await ask("ordinary-error");
+	expect(settled.status).toBe("done");
+	expect(prompted()).toEqual([false, false]);
 });
 
 it("recovers a stream finished with end(message) alone without replaying the tool", async () => {
@@ -123,6 +152,7 @@ it("keeps the retry limit when the Durable Object restarts during backoff", asyn
 	const outcome = await (await fresh().fetch(`https://agent/wait?submission=${submissionId}`)).json<{ status: string }>();
 	expect(outcome.status).toBe("unanswered");
 	expect(faux.getPendingResponseCount()).toBe(1);
+	expect(requests[2]?.at(-1)).toMatchObject({ role: "user", content: continuation });
 	expect((await stops()).filter((stop: string) => stop === "toolResult")).toHaveLength(1);
 }, 20_000);
 
