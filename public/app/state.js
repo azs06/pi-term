@@ -572,7 +572,7 @@ export function transcript(state) {
 		state.runFailure.reason !== "aborted" &&
 		state.runFailure.reason !== "reset" &&
 		state.runFailure.reason !== "stale" &&
-		!(state.runFailure.reason === "model_error" && hasTrailingError(items))
+		!(state.runFailure.reason === "model_error" && hasTrailingError(state))
 	) {
 		items.push({ kind: "error", id: `run-failure:${state.runFailure.taskId ?? state.runFailure.reason ?? "error"}`, text: runFailureText(state.runFailure) });
 	}
@@ -1801,13 +1801,21 @@ function pushAssistant(items, toolItems, message, id, live, answering, state) {
 	if (message.stopReason === "error") items.push({ kind: "error", id: `${id}:error`, text: message.errorMessage || "The model request failed." });
 }
 
-const RUN_ITEM_KINDS = new Set(["user", "assistant", "thinking", "tool", "ask", "agent-ask", "session", "divider"]);
+const RUN_ENTRY_KINDS = new Set(["pi.user", "pi.assistant", "pi.tool-result", "pi.reset", "pi.compaction"]);
 
-function hasTrailingError(items) {
-	for (let i = items.length - 1; i >= 0; i--) {
-		const kind = items[i]?.kind;
-		if (kind === "error") return true;
-		if (RUN_ITEM_KINDS.has(kind)) return false;
+/**
+ * Whether the latest run-level entry in `state` is already an assistant error (skipping non-run entries like
+ * `pt.job-report` and `pt.mention-answer`). Checked by entry kind rather than rendered row kind because `pi.user`
+ * inputs can render as `agent-message`, `report` or `brief` (which start a run), whereas `pt.mention-answer` renders
+ * as `agent-message` or `report` without starting one.
+ * @param {State} state
+ */
+function hasTrailingError(state) {
+	if (state.live) return state.live.stopReason === "error";
+	for (let i = state.entries.length - 1; i >= 0; i--) {
+		const entry = state.entries[i];
+		if (!entry || !RUN_ENTRY_KINDS.has(entry.kind)) continue;
+		return entry.kind === "pi.assistant" && entry.model?.[0]?.stopReason === "error";
 	}
 	return false;
 }
