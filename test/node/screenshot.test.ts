@@ -8,6 +8,7 @@ import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import { RUNNER_BROWSER_DIR } from "../../src/runner/protocol.ts";
 import { marked } from "marked";
+import { MAX_RESULT_IMAGE_CHARS, withoutOversizedImages } from "../../src/result-limits.ts";
 import { FULL_PAGE_PART, FULL_PAGE_PARTS, MAX_SCREENSHOT_BYTES, fullPageOf, NOT_SET_UP_ON_MAC, SHOT_SCRIPT, PAGE_NOT_AS_EXPECTED, SVG_SIZE, imageType, isAllowedImagePath, isAllowedPageUrl, machineFilePath, notSetUpOnMac, savedPaths, screenshotCommand, screenshotExtension, svgImageCommand, svgNotShown } from "../../src/screenshot.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
@@ -52,8 +53,10 @@ describe("the screenshot tool", () => {
 		expect(blocked.output[0].text).toMatch(/^Screenshots can't be taken on this machine: .*Retrying won't help/);
 		expect(blocked.output[0].text).toContain("Could not take the screenshot (exit 5): the browser did not open its DevTools port in 35 s: Library not loaded (blocked by sandbox)");
 		expect(failed.output[0].text).not.toContain("can't be taken");
-		const huge = await run({ url: "http://localhost/" }, machine(0, "", new Uint8Array(MAX_SCREENSHOT_BYTES + 1)).env);
-		expect(huge.output[0].text).toContain("smaller viewport");
+		// One screenshot whose base64 exceeds MAX_RESULT_IMAGE_CHARS (~1.4 MB) fails with a viewport hint (even when under 5 MB).
+		const huge = await run({ url: "http://localhost/" }, machine(0, "", new Uint8Array(Math.floor((MAX_RESULT_IMAGE_CHARS * 3) / 4) + 3)).env);
+		expect(huge.isError).toBe(true);
+		expect(huge.output[0].text).toContain("over 1.4 MB; try a smaller viewport.");
 	});
 
 	it("opens local files only under the folders the machine allows", () => {
@@ -252,12 +255,22 @@ describe("the screenshot tool's whole page and kept file", () => {
 		expect((await run({ url: "http://localhost/", full_page: true }, shotMachine().env)).isError).toBe(true);
 		for (const bad of [{ parts: 0, height: 10 }, { parts: FULL_PAGE_PARTS + 1, height: 10 }, { parts: "3", height: 10 }, { parts: 2 }]) expect(fullPageOf(new TextEncoder().encode(JSON.stringify(bad)))).toBeUndefined();
 		expect(fullPageOf(new TextEncoder().encode("parts 3"))).toBeUndefined();
-		// Parts too big together to show: as many as fit, how many were left out, and those not read at all.
-		const big = shotMachine({ page: { parts: 3, height: 4000, cut: false, pane: false }, bytes: new Uint8Array(MAX_SCREENSHOT_BYTES / 2 + 1) });
+		// Parts too big together for MAX_RESULT_IMAGE_CHARS (even when well under 5 MB): keeps the first parts, says how
+		// many were left out, skips reading the rest, and survives withoutOversizedImages() with pictures intact.
+		const partBytes = 450_000; // 600,000 base64 chars each -> 3 fit (1,800,000 <= 1,900,000), 4th pushes over
+		const big = shotMachine({ page: { parts: 6, height: 9000, cut: false, pane: false }, bytes: new Uint8Array(partBytes) });
 		const shown = await run({ url: "http://localhost/", full_page: true }, big.env);
-		expect(shown.output.slice(1)).toHaveLength(1);
-		expect(shown.output[0].text).toContain("the last 2 are left out here, being over 5 MB together");
-		expect(big.read.filter((path) => path.endsWith(".jpg"))).toHaveLength(2);
+		expect(shown.output.slice(1)).toHaveLength(3);
+		expect(shown.output[0].text).toContain("the last 3 are left out here, being over 1.4 MB together");
+		expect(big.read.filter((path) => path.endsWith(".jpg"))).toHaveLength(4);
+		expect(withoutOversizedImages(shown)).toBeUndefined();
+		const delivered = withoutOversizedImages(shown) ?? shown;
+		expect(delivered.output.filter((b: { type: string }) => b.type === "image")).toHaveLength(3);
+		// First part alone over MAX_RESULT_IMAGE_CHARS: error says 1.4 MB and suggests a smaller width.
+		const tooWide = shotMachine({ page: { parts: 2, height: 3000, cut: false, pane: false }, bytes: new Uint8Array(Math.floor((MAX_RESULT_IMAGE_CHARS * 3) / 4) + 3) });
+		const wideResult = await run({ url: "http://localhost/", full_page: true }, tooWide.env);
+		expect(wideResult.isError).toBe(true);
+		expect(wideResult.output[0].text).toContain("first part alone is over 1.4 MB; try a smaller width.");
 		// The viewport alone: JPEG only when save_to isn't set, and no manifest asked for.
 		const plain = shotMachine();
 		const plainResult = await run({ url: "http://localhost:5173/" }, plain.env);
@@ -298,10 +311,14 @@ describe("the screenshot tool's whole page and kept file", () => {
 			["image/jpeg", Buffer.from(JPEG_BYTES).toString("base64")],
 		]);
 		expect(parts.output[0].text).toContain("Kept at /tmp/page-1.png, /tmp/page-2.png (replacing what was at /tmp/page-2.png): embed them in your reply to show the user (![part 1](/tmp/page-1.png) ![part 2](/tmp/page-2.png)).");
-		const big = shotMachine({ page: { parts: 3, height: 4000, cut: false, pane: false }, bytes: new Uint8Array(MAX_SCREENSHOT_BYTES / 2 + 1), pngBytes: PNG });
-		await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/big.png" }, big.env);
-		expect(big.written).toEqual(["/tmp/big-1.png", "/tmp/big-2.png", "/tmp/big-3.png"]);
-		expect(big.writtenBytes["/tmp/big-3.png"]).toEqual(PNG);
+		// save_to keeps every part as a real PNG even when later parts are left out of the model's output for exceeding MAX_RESULT_IMAGE_CHARS.
+		const big = shotMachine({ page: { parts: 4, height: 6000, cut: false, pane: false }, bytes: new Uint8Array(600_000), pngBytes: PNG });
+		const savedBig = await run({ url: "http://localhost/", full_page: true, save_to: "/tmp/big.png" }, big.env);
+		expect(big.written).toEqual(["/tmp/big-1.png", "/tmp/big-2.png", "/tmp/big-3.png", "/tmp/big-4.png"]);
+		expect(big.writtenBytes["/tmp/big-4.png"]).toEqual(PNG);
+		expect(savedBig.output.slice(1)).toHaveLength(2);
+		expect(savedBig.output[0].text).toContain("the last 2 are left out here, being over 1.4 MB together");
+		expect(withoutOversizedImages(savedBig)).toBeUndefined();
 	});
 
 	it("says exactly what was kept when keeping fails part way, and never names a file that wasn't", async () => {
@@ -680,6 +697,82 @@ describe.skipIf(browser === undefined)("a real screenshot", () => {
 	it("says when only a pane of the page scrolls, and not when the page does", async () => {
 		const shell = await wholePage(`<body style="margin:0;height:100vh;overflow:hidden"><div style="height:100vh;overflow:auto"><div style="height:4000px;background:#0000ff"></div></div>`, 800, 600);
 		expect(shell.page).toEqual({ parts: 1, height: 600, cut: false, pane: true });
+	}, 90_000);
+
+	it("keeps the first parts of a heavy full_page capture under MAX_RESULT_IMAGE_CHARS so withoutOversizedImages() keeps them, while save_to writes every part", async () => {
+		// 6 parts of 2×2-block pseudo-random noise (~350-500 KB JPEG per part): together over MAX_RESULT_IMAGE_CHARS
+		// (~1.4 MB) yet under 5 MB, so before this fix withoutOversizedImages() replaced every picture with a note.
+		const server = createServer((_request, response) => {
+			response.setHeader("content-type", "text/html; charset=utf-8");
+			response.end(`<!doctype html><body style="margin:0"><canvas id="c" width="1280" height="9000"></canvas><script>
+				const ctx = document.getElementById("c").getContext("2d");
+				const tile = ctx.createImageData(1280, 1500);
+				let s = 1;
+				for (let y = 0; y < 1500; y += 2) {
+					for (let x = 0; x < 1280; x += 2) {
+						s = (s * 1664525 + 1013904223) >>> 0;
+						const r = s & 255, g = (s >>> 8) & 255, b = (s >>> 16) & 255;
+						for (let dy = 0; dy < 2; dy++) {
+							for (let dx = 0; dx < 2; dx++) {
+								const i = ((y + dy) * 1280 + (x + dx)) * 4;
+								tile.data[i] = r; tile.data[i + 1] = g; tile.data[i + 2] = b; tile.data[i + 3] = 255;
+							}
+						}
+					}
+				}
+				for (let y = 0; y < 9000; y += 1500) ctx.putImageData(tile, 0, y);
+			</script></body>`);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const port = (server.address() as { port: number }).port;
+		const dir = mkdtempSync(`${tmpdir()}/pi-term-screenshot-limit-`);
+		try {
+			let procEnv = process.env;
+			if (process.platform === "darwin") {
+				const current = `${dir}/home/${RUNNER_BROWSER_DIR}/current`;
+				mkdirSync(current, { recursive: true });
+				writeFileSync(`${current}/chrome-headless-shell`, `#!/bin/sh\nexec '${browser}' --use-mock-keychain --password-store=basic "$@"\n`, { mode: 0o755 });
+				procEnv = { ...process.env, HOME: `${dir}/home` };
+			}
+			const saveTo = `/tmp/pi-term-limit-${crypto.randomUUID()}.png`;
+			const savedFiles: string[] = [];
+			const toolEnv = {
+				absolutePath: async (p: string) => ok(p),
+				exec: async (cmd: string, options: { onOutput?: (text: string) => void }) => {
+					const shell = spawn("bash", ["-c", cmd], { env: procEnv });
+					shell.stderr.on("data", (chunk) => options?.onOutput?.(String(chunk)));
+					const exitCode = await new Promise<number>((resolve) => shell.on("exit", (code) => resolve(code ?? 1)));
+					return ok({ exitCode });
+				},
+				readBinaryFile: async (p: string) => ok(new Uint8Array(readFileSync(p))),
+				fileInfo: async (p: string) => (existsSync(p) ? ok({ kind: "file" as const }) : { ok: false as const, error: { code: "not_found", message: "missing" } }),
+				writeFile: async (p: string, data: Uint8Array) => {
+					writeFileSync(p, data);
+					savedFiles.push(p);
+					return ok(undefined);
+				},
+			};
+			try {
+				const result = await run({ url: `http://127.0.0.1:${port}/`, width: 1280, height: 800, full_page: true, save_to: saveTo }, toolEnv);
+				expect(result.isError).toBeUndefined();
+				expect(result.output[0].text).toContain("being over 1.4 MB together");
+				expect(withoutOversizedImages(result)).toBeUndefined();
+				const delivered = withoutOversizedImages(result) ?? result;
+				const images = delivered.output.filter((block: { type: string }) => block.type === "image");
+				expect(images.length).toBeGreaterThanOrEqual(1);
+				expect(images.length).toBeLessThan(6);
+				const totalChars = images.reduce((sum: number, block: { data: string }) => sum + block.data.length, 0);
+				expect(totalChars).toBeLessThanOrEqual(MAX_RESULT_IMAGE_CHARS);
+				// Every part was still saved as a real lossless PNG on disk.
+				expect(savedFiles).toHaveLength(6);
+				for (const saved of savedFiles) expect(imageType(new Uint8Array(readFileSync(saved)))).toBe("image/png");
+			} finally {
+				for (const saved of savedFiles) rmSync(saved, { force: true });
+			}
+		} finally {
+			server.close();
+			rmSync(dir, { recursive: true, force: true });
+		}
 	}, 90_000);
 
 	it("draws an SVG the way the cloud machine does: fitted into the square, on white", () => {
