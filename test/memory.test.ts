@@ -465,3 +465,30 @@ it("skips trimming while a run is busy so queued follow-ups never lose their sys
 		expect((system.toolsAdded ?? []).length).toBeGreaterThan(0);
 	}
 });
+
+it("checkpoints a rebuild page before loading the next one and resumes without repeating messages", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-rebuild-pages"));
+	main.setResponses(Array.from({ length: 7 }, (_, i) => reply(`Answer ${i}`)));
+	for (let i = 0; i < 7; i++) expect((await ask(stub, `Question ${i}`)).status).toBe("done");
+	const read = async () => (await (await stub.fetch("https://agent/memory?view")).json()) as { view: string; messages: number };
+	const before = await read();
+	const inside = runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any) => Promise<number>) => Promise<number>;
+	const partial = await inside(stub, async (instance) => {
+		const original = instance.root.entries;
+		let pages = 0;
+		instance.root.entries = function (...args: unknown[]) {
+			if (++pages === 2) throw new Error("interrupted rebuild");
+			return original.apply(this, args);
+		};
+		try {
+			await instance.memory.rebuild();
+			return instance.memory.total as number;
+		} finally {
+			instance.root.entries = original;
+			await instance.memory.index();
+		}
+	});
+	expect(partial).toBeGreaterThan(0);
+	expect(partial).toBeLessThan(before.messages);
+	expect(await read()).toMatchObject({ messages: before.messages, view: before.view });
+});
