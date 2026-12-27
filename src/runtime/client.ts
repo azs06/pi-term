@@ -60,7 +60,7 @@ export function remoteGeneration(runtime: AgentRuntime, model: Model<Api>, reque
 			if (url.protocol !== "https:" || url.origin !== runtime.origin || runtime.token.length < 32) throw new Error("Invalid runtime configuration");
 			signal.throwIfAborted();
 			const init = {
-				method: "POST", redirect: "error" as const, duplex: "half",
+				method: "POST", redirect: "manual" as const, duplex: "half",
 				headers: { authorization: `Bearer ${runtime.token}`, "content-type": MEDIA },
 				body: upload(records(request, options, mode)), signal,
 			};

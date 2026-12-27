@@ -22,7 +22,7 @@ async function fixture(provider?: Provider, path = PATH) {
 	const url = "http://127.0.0.1:" + address.port + path;
 	const runtime = { origin, token, fetch: (async (input, init) => {
 		expect(input).toBe(origin + path);
-		expect(init?.redirect).toBe("error");
+		expect(init?.redirect).toBe("manual");
 		return fetch(url, init);
 	}) as typeof fetch };
 	return { runtime, fake, model, url, close: () => { server.close(); server.closeAllConnections(); } };
