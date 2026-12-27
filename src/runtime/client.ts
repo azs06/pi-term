@@ -1,38 +1,47 @@
 import type { Api, AssistantMessage, Model, SimpleStreamOptions, Context } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import { resolveMessage } from "./references.ts";
 import { messageRecords } from "./blocks.ts";
 import { frame, frames, generationOptions, MAX_FRAME, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "./protocol.ts";
 
 export type AgentRuntime = { origin: string; token: string; fetch?: typeof fetch };
 
-/** pi-durable builds a single text block containing the whole serialized conversation for compaction.
- * Slice before JSON encoding. Even the temporary encoded string must not scale with the whole summary input. */
-function* records({ messages }: Context, options: SimpleStreamOptions, mode: "reply" | "summary") {
+type Summary = (template: string) => { chars: number; chunks: () => AsyncIterable<string> };
+async function* records({ messages }: Context, options: SimpleStreamOptions, mode: "reply" | "summary", summary?: Summary) {
 	if (!messages.length || messages.length > MAX_MESSAGES) throw new Error("Invalid runtime message count");
 	if (mode === "summary") {
 		const [system, user] = messages;
 		if (messages.length !== 2 || system.role !== "system" || user.role !== "user" || !Array.isArray(user.content) ||
 			user.content.length !== 1 || user.content[0].type !== "text") throw new Error("Unexpected compaction input");
 		const text = user.content[0].text;
+		if (summary) {
+			const source = summary(text);
+			yield { options: generationOptions(options), system, timestamp: user.timestamp, chars: source.chars };
+			yield* source.chunks();
+			return;
+		}
 		yield { options: generationOptions(options), system, timestamp: user.timestamp, chars: text.length };
 		for (let i = 0; i < text.length; i += SUMMARY_CHARS) yield text.slice(i, i + SUMMARY_CHARS);
 		return;
 	}
 	yield { count: messages.length, options: generationOptions(options) };
-	for (const message of messages) yield* messageRecords(message);
+	for (const message of messages) yield* messageRecords(await resolveMessage(message));
 }
 
-function upload(records: Generator<unknown>) {
+function upload(records: AsyncGenerator<unknown>, signal: AbortSignal) {
 	let left = MAX_REQUEST;
 	return new ReadableStream<Uint8Array>({
-		pull(controller) {
-			const next = records.next();
+		async pull(controller) {
+			signal.throwIfAborted();
+			const next = await records.next();
+			signal.throwIfAborted();
 			if (next.done) return controller.close();
 			const bytes = frame(next.value);
 			left -= bytes.length;
 			if (left < 0) throw new Error("Runtime request too large");
 			controller.enqueue(bytes);
 		},
+		async cancel() { await records.return(undefined); },
 	});
 }
 
@@ -50,7 +59,7 @@ function assistant(value: unknown, model: Model<Api>): value is AssistantMessage
 }
 
 /** One generation attempt. Only pi-durable may retry or execute a returned tool call. */
-export function remoteGeneration(runtime: AgentRuntime, model: Model<Api>, request: Context, options: SimpleStreamOptions, mode: "reply" | "summary" = "reply") {
+export function remoteGeneration(runtime: AgentRuntime, model: Model<Api>, request: Context, options: SimpleStreamOptions, mode: "reply" | "summary" = "reply", summary?: Summary) {
 	const out = createAssistantMessageEventStream();
 	void (async () => {
 		let partial: AssistantMessage | undefined;
@@ -63,7 +72,7 @@ export function remoteGeneration(runtime: AgentRuntime, model: Model<Api>, reque
 			const init = {
 				method: "POST", redirect: "manual" as const, duplex: "half",
 				headers: { authorization: `Bearer ${runtime.token}`, "content-type": MEDIA },
-				body: upload(records(request, options, mode)), signal,
+				body: upload(records(request, options, mode, summary), signal), signal,
 			};
 			const response = await (runtime.fetch ?? fetch)(url.origin + (mode === "summary" ? SUMMARY_PATH : PATH), init);
 			if (response.status !== 200 || response.headers.get("content-type") !== MEDIA || !response.body) {

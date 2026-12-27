@@ -33,20 +33,22 @@ it("keeps Main's tools and empty-reply retry in the harness across remote genera
 			},
 		};
 	});
-	const stub = env.AGENT.get(env.AGENT.idFromName("runtime-main"));
+	const fresh = () => env.AGENT.get(env.AGENT.idFromName("runtime-main"));
 	for (const text of ["Hello", "What is pending?"]) {
+		const stub = fresh();
 		const sent = await stub.fetch("https://agent/submit", { method: "POST", body: JSON.stringify({ text }) });
 		const { submissionId } = await sent.json<{ submissionId: string }>();
 		const done = await stub.fetch(`https://agent/wait?submission=${submissionId}`);
 		const status = await done.json();
 		expect(status).toMatchObject({ status: "done" });
+		if (text === "Hello") await expect(runInDurableObject(stub, (_, state) => state.abort("restart Main between runs"))).rejects.toThrow();
 	}
 	expect(local.state.callCount).toBe(0);
 	expect(requests).toHaveLength(4);
 	expect(JSON.stringify(requests[1])).toContain("First reply.");
 	expect(requests[2].at(-1)).toMatchObject({ role: "toolResult", toolName: "remind", isError: false });
 	expect(requests[3].at(-1)).toMatchObject({ role: "user", content: expect.stringContaining("Your last reply was empty") });
-	const history = await (await stub.fetch("https://agent/context")).text();
+	const history = await (await fresh().fetch("https://agent/context")).text();
 	expect(history).toContain("Nothing pending.");
 	expect(history).not.toContain("Your last reply was empty");
 });
@@ -62,6 +64,7 @@ it.each([false, true])("routes Main compaction through the runtime and lets pi-d
 	const summary = fauxAssistantMessage("Summary of step one.");
 	summary.usage = { ...summary.usage, input: 1234, totalTokens: 1234 };
 	let summaryInput: unknown[] = [];
+	let resumed: unknown[] = [];
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(local.provider);
@@ -78,6 +81,7 @@ it.each([false, true])("routes Main compaction through the runtime and lets pi-d
 						summaryInput = lines;
 						if (fail) return new Response(null, { status: 503 });
 					}
+					if (path === PATH && summaryInput.length) resumed = lines;
 					const answer = path === SUMMARY_PATH ? summary : calls.shift() ?? fauxAssistantMessage("Done.");
 					const message = { ...answer, provider: "anthropic", model: MODEL, api: models.getModel("anthropic", MODEL)!.api };
 					return new Response(frame({ type: "final", message }), { headers: { "Content-Type": MEDIA } });
@@ -103,7 +107,11 @@ it.each([false, true])("routes Main compaction through the runtime and lets pi-d
 	const recorded = await inside(stub, (_, state) => state.storage.sql.exec("SELECT conversation_id FROM usage_calls WHERE input = 1234").toArray());
 	expect(recorded).toEqual(fail ? [] : [{ conversation_id: 1 }]);
 	if (fail) expect(outcome).toMatchObject({ status: "unanswered", detail: expect.stringContaining("Compaction failed") });
-	else expect(outcome).toMatchObject({ status: "done" });
+	else {
+		expect(outcome).toMatchObject({ status: "done" });
+		expect(JSON.stringify(resumed)).toContain("Summary of step one.");
+		expect(JSON.stringify(resumed)).toContain("step 2");
+	}
 });
 
 it("keeps a thread's requests and compaction local even with the same Sonnet model as Main", async () => {
