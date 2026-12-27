@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import type { Message as ModelMessage, SystemMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { beforeEach, expect, inject, it } from "vitest";
+import { beforeEach, expect, inject, it, vi } from "vitest";
 import { cloudTaskTiming, cloudTiming, runnerTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { approvalTiming } from "../src/approvals/approvals.ts";
@@ -2144,24 +2144,82 @@ it("an agent's size that fails to start is its run's one start", async () => {
 	expect(cpus()).toEqual([2, 4]);
 });
 
-/** A message from the app, with the frame's `mentions`: its submission, and what the sender was told went wrong. */
+/** A message from the app, with the frame's `mentions`: its submission, and the feedback sent to this socket. */
 async function say(stub: DurableObjectStub, conversationId: number, said: string, mentions: { agents?: string[]; sandbox?: string }, requestId = crypto.randomUUID(), steer = false) {
 	const socket = (await stub.fetch("https://agent/client", { headers: { upgrade: "websocket" } })).webSocket!;
 	socket.accept();
 	const errors: string[] = [];
-	const acked = new Promise<number>((resolve) =>
+	const notices: string[] = [];
+	const acked = new Promise<number>((resolve, reject) =>
 		socket.addEventListener("message", (event) => {
 			const message = JSON.parse(event.data as string) as { type: string; requestId?: string; submissionId?: number; message?: string };
+			if (message.type === "error" && message.requestId === requestId) return reject(new Error(message.message));
+			if (message.type === "notice") notices.push(message.message ?? "");
 			if (message.type === "error") errors.push(message.message ?? "");
 			if (message.type === "ack" && message.requestId === requestId) resolve(message.submissionId!);
 		}),
 	);
 	socket.send(JSON.stringify({ type: "submit", text: said, conversationId, requestId, mentions, ...(steer && { steer }) }));
-	const submission = await acked;
-	socket.close();
-	return { submission, errors };
+	try {
+		return { submission: await acked, errors, notices };
+	} finally {
+		socket.close();
+	}
 }
 
+/** Simulate an exception after admission and track the chats whose post-submit work ran. */
+async function failTag(stub: DurableObjectStub, failed: number) {
+	await run(stub, (instance) => {
+		const tag = instance.tagSandbox.bind(instance);
+		instance.tagSandbox = async (id: number, ...args: unknown[]) => {
+			if (id === failed) throw new Error("test tag failure");
+			return tag(id, ...args);
+		};
+		const submitted = instance.submitted.bind(instance);
+		instance.submittedChats = [];
+		instance.submitted = (id: number) => {
+			instance.submittedChats.push(id);
+			return submitted(id);
+		};
+	});
+}
+
+it("acknowledges an accepted message when applying its sandbox size throws", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tag-throws"));
+	const chat = await newChat(stub, "thread");
+	faux.setResponses(Array.from({ length: 5 }, () => () => fauxAssistantMessage("ok")));
+	await failTag(stub, chat);
+	const logged = vi.spyOn(console, "error");
+	const result = await say(stub, chat, "@sandbox-large hello", { sandbox: "large" }).catch((error: Error) => ({ refused: error.message }));
+	// The sender is told that it failed; the log says why.
+	const lines = logged.mock.calls.map((call) => String(call[0]));
+	logged.mockRestore();
+	expect(lines).toContainEqual(expect.stringMatching(new RegExp(`^sandbox size large not applied to chat ${chat}: .*test tag failure`)));
+	const stored = await run(stub, async (instance) => {
+		await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+		const conversation = await instance.harness.conversation(chat, BACKGROUND_CONTEXT);
+		const page = await conversation.entries({}, 100, undefined, BACKGROUND_CONTEXT);
+		return { inputs: page.items.filter((entry: { kind: string }) => entry.kind === "pi.user").length, submitted: instance.submittedChats };
+	});
+	expect({ ...stored, ...result }).toMatchObject({ inputs: 1, submitted: [chat], submission: expect.any(Number), errors: [expect.stringContaining("couldn't apply the sandbox size")] });
+});
+
+it.each([true, false])("a failed size does not interrupt delivery to tagged agents (own chat: %s)", async (own) => {
+	const stub = env.AGENT.get(env.AGENT.idFromName(`cloud-tag-throws-agent-${own}`));
+	await runner(stub, MAC);
+	const builder = await newAgent(stub);
+	const id = await run(stub, (instance) => instance.conversations.agentOf(builder) as string);
+	const origin = own ? builder : await newChat(stub, "thread");
+	faux.setResponses(Array.from({ length: 12 }, () => () => fauxAssistantMessage("ok")));
+	await failTag(stub, builder);
+	const { errors, submission, notices } = await say(stub, origin, "@Builder @Main @sandbox-large hi", { agents: [id, "main"], sandbox: "large" });
+	expect((await wait(stub, submission)).status).toBe("done");
+	const submitted = await run(stub, (instance) => instance.submittedChats as number[]);
+	expect(submitted).toContain(builder);
+	expect(submitted).toContain(1);
+	expect(errors).toEqual([expect.stringContaining("couldn't apply the sandbox size")]);
+	expect(notices).toEqual([expect.stringContaining("Main")]);
+});
 
 it("@sandbox-tiny starts the machine at that size for its message alone, over the agent's own size and its pick", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tag"));
@@ -2191,13 +2249,20 @@ it("@sandbox-large moves a chat on the awake Mac to the cloud machine, where it 
 	const results = script([bash("make")]);
 	const said = say(stub, chat, "@sandbox-large build it", { sandbox: "large" }, "same");
 	await cloudStarted(stub);
-	const { submission, errors } = await said;
+	const { submission, errors, notices } = await said;
 	expect((await wait(stub, submission)).status).toBe("done");
 	expect(errors).toEqual([]);
+	expect(notices).toEqual(["This chat moved to the cloud machine and stays there until you move it back."]);
 	expect(mac.calls).toEqual([]);
 	expect(text(results[0])).toContain("Ran on the cloud machine.");
 	expect(cpus()).toEqual([4]);
 	expect(await kvGet(stub, `machine-pref:${chat}`)).toMatchObject({ machine: "cloud" });
+	const replay = await say(stub, chat, "@sandbox-large build it", { sandbox: "large" }, "same");
+	expect(replay).toEqual({ submission, errors: [], notices: [] });
+	faux.setResponses([fauxAssistantMessage("ok")]);
+	const again = await say(stub, chat, "@sandbox-standard again", { sandbox: "standard" });
+	expect(again.notices).toEqual([]);
+	expect((await wait(stub, again.submission)).status).toBe("done");
 });
 
 it("a size tagged beside an agent is for the agent's chat, not the one it was typed in", async () => {
@@ -2207,9 +2272,12 @@ it("a size tagged beside an agent is for the agent's chat, not the one it was ty
 	const id = await run(stub, (instance) => instance.conversations.agentOf(builder) as string);
 	faux.setResponses(Array.from({ length: 6 }, () => () => fauxAssistantMessage("ok")));
 	const chat = await newChat(stub, "thread");
-	const { submission, errors } = await say(stub, chat, "@Builder @sandbox-large build it", { agents: [id], sandbox: "large" });
+	const { submission, errors, notices } = await say(stub, chat, "@Builder @sandbox-large build it", { agents: [id], sandbox: "large" }, "agent-move");
 	expect((await wait(stub, submission)).status).toBe("done");
 	expect(errors).toEqual([]);
+	expect(notices).toEqual(["Builder's chat moved to the cloud machine and stays there until you move it back."]);
+	const replay = await say(stub, chat, "@Builder @sandbox-large build it", { agents: [id], sandbox: "large" }, "agent-move");
+	expect(replay).toEqual({ submission, errors: [], notices: [] });
 	expect(await kvGet(stub, `machine-pref:${builder}`)).toMatchObject({ kind: "pin", machine: "cloud" });
 	expect(await kvGet(stub, `machine-pref:${chat}`)).toBeUndefined();
 	expect(await kvGet(stub, `sandbox-tag:${submission}`)).toBeUndefined();
@@ -2219,7 +2287,8 @@ it("says why a tagged size did nothing, and keeps the message", async () => {
 	const stub = env.AGENT.get(env.AGENT.idFromName("cloud-tag-refused"));
 	await mark(stub, 1000, "no capacity");
 	faux.setResponses([() => fauxAssistantMessage("ok")]);
-	const { submission, errors } = await say(stub, 1, "@sandbox-large hi", { sandbox: "large" });
+	const { submission, errors, notices } = await say(stub, 1, "@sandbox-large hi", { sandbox: "large" });
+	expect(notices).toEqual([]);
 	expect(errors).toEqual(["The sandbox failed to start (no capacity), so it isn't used until you approve another start. Ask for one in the chat."]);
 	expect((await wait(stub, submission)).status).toBe("done");
 	// Not a size: ignored, as an unknown agent is.
@@ -2416,7 +2485,8 @@ it("@sandbox-large steered into a run on the computer leaves it there, and tells
 	const mac = await runner(stub, MAC);
 	const chat = await newChat(stub, "thread");
 	const work = steered(stub, chat, "large");
-	const { submission, errors } = await work.steer();
+	const { submission, errors, notices } = await work.steer();
+	expect(notices).toEqual([expect.stringContaining("until you move it back")]);
 	expect((await wait(stub, await work.running)).status).toBe("done");
 	expect((await wait(stub, submission)).status).toBe("done");
 	expect(errors).toEqual([expect.stringContaining("stays there, so it doesn't use the sandbox")]);

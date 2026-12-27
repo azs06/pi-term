@@ -73,7 +73,7 @@ import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { mistralWithV5 } from "./mistral-models.ts";
 import { opencodeGoClientProvider } from "./opencode-go-models.ts";
-import { type ChatMachine, CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus } from "./clients.ts";
+import { type ChatMachine, CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus, type SandboxResult, type TaggedMessage } from "./clients.ts";
 import type { CloudUsage } from "./cloud/awake.ts";
 import { CLOUD_RUNNER, CLOUD_TOOLS, type CloudFlush, type KeptNotes } from "./cloud/box.ts";
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
@@ -4516,7 +4516,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * message's requestId and the agent's id), so a resend submits nothing new and its answer finds where it goes back.
 	 * Resolves with what couldn't be done, for the sender.
 	 */
-	private async handMentions(mention: { readonly origin: ConversationId; readonly agentIds: readonly string[]; readonly text: string; readonly ref: string; readonly photos: boolean; readonly submission: unknown; readonly sandbox?: SizeId; readonly steer?: boolean }): Promise<string[]> {
+	private async handMentions(mention: TaggedMessage): Promise<string[]> {
 		const kv = this.ctx.storage.kv;
 		const now = Date.now();
 		for (const prefix of [MENTION_PREFIX, MENTION_INPUT_PREFIX]) for (const [key, record] of Array.from(kv.list<{ at?: number }>({ prefix }))) if (!((record?.at ?? 0) > now - MENTION_KEEP_MS)) kv.delete(key);
@@ -4528,12 +4528,8 @@ export class AgentDO extends DurableObject<Env> {
 		const refused: string[] = [];
 		for (const agentId of [...new Set(mention.agentIds)].slice(0, MAX_MENTIONED_AGENTS)) {
 			// A size tagged beside agents is for their work, not the chat's it was typed in.
-			const sized = async (chat: ConversationId, submission: unknown, name?: string) => {
-				const why = mention.sandbox === undefined ? undefined : await this.tagSandbox(chat, submission, mention.sandbox, name === undefined && mention.steer === true);
-				if (why !== undefined) refused.push(name === undefined ? why : `${name}: ${why}`);
-			};
 			if (agentId === own) {
-				await sized(mention.origin, mention.submission);
+				await mention.sizeChat?.(mention.origin, mention.submission);
 				continue;
 			}
 			const agent = agentId === MAIN_MENTION ? { id: MAIN_MENTION, name: "Main", conversationId: ROOT_CONVERSATION_ID as unknown as number } : this.agents.live(agentId);
@@ -4551,7 +4547,7 @@ export class AgentDO extends DurableObject<Env> {
 				const submission = await into.submit({ type: "input", content: `${mentionHeader(from, ref, mention.photos)}\n\n${mention.text}`, requestId, whenBusy: "followUp" }, context);
 				// A run's end names its inputs by submission: the ref it answered is found by it (`answerMentions`).
 				kv.put(`${MENTION_INPUT_PREFIX}${String(submission.id)}`, { ref, at: now } satisfies MentionInput);
-				await sized(into.id, submission.id, agent.name);
+				await mention.sizeChat?.(into.id, submission.id, agent.name);
 				await this.submitted(into.id);
 			} catch (error) {
 				kv.delete(requestId);
@@ -8499,28 +8495,28 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * A message the user sent with "@sandbox-tiny" (or standard, large): the run it is part of has the cloud machine at that
 	 * size (pickedSize), and a chat that would use one of the user's machines moves to the cloud machine, as from its
-	 * machine sheet. Resolves with why not, for the sender; the message stands either way. `steer`: it joins the run under
+	 * machine sheet. Reports the move and any size refusal to the sender. `steer`: it joins the run under
 	 * way, which keeps the machine it already uses (the agent hears so at its next call: tellLateTag).
 	 */
-	private async tagSandbox(conversationId: ConversationId, submission: unknown, size: SizeId, steer = false): Promise<string | undefined> {
+	private async tagSandbox(conversationId: ConversationId, submission: unknown, size: SizeId, steer = false): Promise<SandboxResult | undefined> {
 		const kv = this.ctx.storage.kv;
 		const key = SANDBOX_TAG_PREFIX + String(submission);
 		// The same message sent again (a reconnect): the chat may have been moved since.
 		if (kv.get(key) !== undefined) return undefined;
 		for (const [old, tag] of [...kv.list<SandboxTag>({ prefix: SANDBOX_TAG_PREFIX })]) if (!(tag.at > Date.now() - MENTION_KEEP_MS)) kv.delete(old);
-		if (this.cloud === undefined) return "There is no sandbox here, so the size you tagged did nothing.";
+		if (this.cloud === undefined) return { error: "There is no sandbox here, so the size you tagged did nothing." };
 		kv.put(key, { size, at: Date.now() } satisfies SandboxTag);
 		const view = this.chatMachine(conversationId);
-		if (view === undefined || view.locked === "tools") return "This chat has no files and shell tools, so it uses no sandbox.";
+		if (view === undefined || view.locked === "tools") return { error: "This chat has no files and shell tools, so it uses no sandbox." };
 		const mark = this.cloudUnavailable();
-		if (mark !== undefined) return `The sandbox failed to start (${mark.reason}), so it isn't used until you approve another start. Ask for one in the chat.`;
+		if (mark !== undefined) return { error: `The sandbox failed to start (${mark.reason}), so it isn't used until you approve another start. Ask for one in the chat.` };
 		const pin = kv.get<Pin>(pinKey(conversationId));
 		const stays = steer && pin !== undefined && pin.runnerId !== CLOUD_RUNNER && pin.rechoose !== true && pin.run === (await this.currentRun(conversationId));
 		const late = stays ? `This run already works on ${this.machineShown(pin.runnerId)} and stays there, so it doesn't use the sandbox. The chat's next run does: tag the size again in that message to have it at ${size}.` : undefined;
-		if (view.machine === CLOUD_RUNNER) return late;
-		if (view.session === true) return `This session's checkout is on ${this.machineShown(view.machine)}, so it stays there. To use the sandbox, move the session to the cloud machine first.`;
+		if (view.machine === CLOUD_RUNNER) return { error: late };
+		if (view.session === true) return { error: `This session's checkout is on ${this.machineShown(view.machine)}, so it stays there. To use the sandbox, move the session to the cloud machine first.` };
 		const { status, body } = await this.moveChat(conversationId, "cloud", true);
-		return status >= 400 ? String(body.error) : late;
+		return status >= 400 ? { error: String(body.error) } : { moved: body.moved === CLOUD_RUNNER, error: late };
 	}
 
 	/** The last "@sandbox-…" among the messages of this chat's own run, if one has it. */
