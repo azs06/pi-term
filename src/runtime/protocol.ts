@@ -25,7 +25,7 @@ export const LEASE_MS = 10 * 60_000;
 export const ATTEMPT_HEADER = "x-pi-attempt";
 export const EXPIRES_HEADER = "x-pi-expires";
 export const MODEL = "claude-sonnet-5-6";
-export const PATH = "/v4/main/sonnet";
+export const PATH = "/v5/main/sonnet";
 export const SUMMARY_PATH = PATH + "/summary";
 export const SUMMARY_CHARS = 64 * 1024;
 export const MEDIA = "application/x-ndjson";
@@ -72,3 +72,12 @@ export async function* frames(source: AsyncIterable<Uint8Array>, budget: number)
 	}
 	if (size) throw new Error("Incomplete runtime frame");
 }
+
+export const SCHEDULE_PATH = PATH + "/schedule";
+export type Boundary = {
+	generation: number;
+	assistant: number;
+	calls: string[];
+	settled: { task: number; entry: number }[];
+};
+export type Instruction = { type: "dispatch"; call: string } | { type: "finish" };

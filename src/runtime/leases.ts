@@ -1,7 +1,7 @@
 import type { Attempt } from "./protocol.ts";
 
 const PREFIX = "runtime-lease:";
-type Owner = { task: number; phase: "request" | "summarize"; cutoff: number; attempt: number };
+type Owner = { task: number; phase: "request" | "summarize" | "schedule"; cutoff: number; attempt: number };
 type Stored = Attempt & Owner;
 
 /** A new object cannot own its predecessor's HTTP streams. pi-durable owns retry and recovery. */

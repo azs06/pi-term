@@ -5,6 +5,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { summarizedMessages } from "../../node_modules/@earendil-works/pi-durable/dist/harness/compaction.js";
 import { remoteGeneration, type AgentRuntime } from "./client.ts";
+import { scheduledTools } from "./schedule.ts";
 import { committedRound } from "./receipts.ts";
 import { persistAttempt } from "./leases.ts";
 import { MODEL, type Round } from "./protocol.ts";
@@ -84,6 +85,7 @@ export function runtimeRegistry(registry: RegistryReader, storage: Storage, dura
 			if (typeof phases[name] !== "function") throw new Error("Unsupported pi-durable runtime phase");
 			phases[name] = wrap(phases[name] as Phase, name);
 		}
+		if (task === GenerationTask) phases.tools = scheduledTools(server, durable) as Phase;
 		return { definition: { ...task.definition, phases } };
 	}
 	const generation = decorate(GenerationTask, ["prepare", "request"]);
