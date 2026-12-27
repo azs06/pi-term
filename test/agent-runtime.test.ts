@@ -111,6 +111,7 @@ it.each([false, true])("routes Main compaction through the runtime and lets pi-d
 		expect(outcome).toMatchObject({ status: "done" });
 		expect(JSON.stringify(resumed)).toContain("Summary of step one.");
 		expect(JSON.stringify(resumed)).toContain("step 2");
+		expect(JSON.stringify(resumed)).toContain("Check my list");
 	}
 });
 
