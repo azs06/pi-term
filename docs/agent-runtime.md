@@ -14,11 +14,11 @@ Worker and AgentDO                         Trusted Node process
     entry references ── bounded chunks ─▶ assemble and normalize transcript
                                             build Anthropic payload
                                             call model, parse stream
-    pi-durable    ◀── progress and result ──┘
+    pi-durable    ◀── tools or final ───────┘
     commit result, decide next action
 ```
 
-The Worker has one writer for run state. The runtime keeps a short-lived set of attempt IDs for duplicate detection. It has no durable conversation state or tool dispatcher. It can propose a tool call exactly as a model can. Only a terminal reply returns to the harness for classification. The same usage, empty-answer retry, approval and tool hooks still run. The server uses the same Claude adapter, including the settled memory cache breakpoint.
+The Worker has one writer for run state. The runtime keeps a short-lived set of attempt IDs for duplicate detection. It has no durable conversation state or tool dispatcher. Node decides whether to yield a tool batch or a final result. The harness checks that decision and commits the outcome. The same usage, empty-answer retry, approval and tool hooks still run. The server uses the same Claude adapter, including the settled memory cache breakpoint.
 
 The Worker selects direct Anthropic Sonnet 5.6 in Main by conversation and model at the generation or compaction task. The checkpoint fixes the model for a request even after restart. Relayed providers, advisor calls, threads, side tasks and OptChat’s separate memory summarizer keep their local model paths. The current harness passes tools and prompts in system messages. Unexpected separate prompts, tool lists or missing session IDs fail closed. Payload callbacks cannot cross this boundary. Revisit routing before adding a Main provider hook.
 
@@ -54,20 +54,30 @@ For a trusted test environment, provision an independent high-entropy bearer sec
 
 **Trust boundary.** The endpoint receives real conversation content, tool results, images and system instructions. Use dedicated infrastructure that the user controls. Keep it isolated from sandboxes where generated code runs. Never place the token or provider secret in those sandboxes. The client rejects redirects. The server authenticates before reading messages, fixes the provider and model locally, and only accepts selected generation options.
 
+## Tool rounds
+
+Each request advances the run by one model step. Node sends a `tools` frame only for a complete tool-use response with distinct, nonempty call IDs. An ordinary `final` frame cannot dispatch tools. Invalid batches fail visibly. AgentDO still checks the tools offered at the cutoff, asks for approvals, records decisions, executes calls and commits their results. The HTTP request ends before approvals or execution.
+
+The harness creates a new task after each batch. The Worker verifies the current task against the live run and sends its first entry ID, turn count, current head marker and transcript cutoff. Each attempt has a separate lease. The harness applies steering, stops and turn limits before scheduling the next request. Node receives the fresh authorized transcript on every step.
+
+Node checks that the preceding batch has one result per call in order. Tool errors and denials count as results. A synthetic missing result blocks continuation. A changed head can remove an entire batch during compaction or handoff. For a run with no first entry yet, the first request uses single-step classification.
+
+A warm process additionally checks a fingerprint of the pending proposal under a hash of the provider session and first entry. At most 4,096 pending fingerprints are retained for up to ten minutes, without retaining arguments, results or prompts. A process restart or a different replica relies on the committed history alone. Neither path authorizes retrying a side effect. A new attempt for a disconnected run can replace the aborted request without waiting for the old provider to finish.
+
 ## Generation leases and recovery
 
 A Main model attempt belongs to one durable generation or compaction task. Before dispatch, AgentDO stores the task, phase, attempt number, transcript cutoff, fresh UUID and expiry under `runtime-lease:<task>` and waits for storage to sync. The record contains no prompt, tool arguments or credentials. Only the UUID and expiry cross the boundary in `x-pi-attempt` and `x-pi-expires` (Unix milliseconds). The bearer token still authenticates requests.
 
-Every partial and final frame carries the UUID in `attempt`. The Worker checks the signal, deadline, durable owner and frame ID before forwarding it. Cancellation revokes ownership immediately. Cleanup uses the ID to avoid deleting a successor. Once the result enters the harness, its existing abort and commit checks guard the transition into a tool round. Steering retains the harness’s normal queue semantics.
+Every partial, tools and final frame carries the UUID in `attempt`. The Worker checks the signal, deadline, durable owner and frame ID before forwarding it. Cancellation revokes ownership immediately. Cleanup uses the ID to avoid deleting a successor. Once the result enters the harness, its existing abort and commit checks guard the transition into a tool round. Steering retains the harness’s normal queue semantics.
 
 On startup AgentDO retires abandoned leases before resuming any tasks. The old HTTP stream cannot be reattached. The harness handles a crashed generation as an interrupted attempt and applies its existing retry policy. A new dispatch, including a repeated summary, gets a fresh ID. A provider may still bill a request whose response was lost. There is no automatic replay of tools by the runtime.
 
-Each Node process rejects duplicate IDs until expiry, with room for 4,096 unexpired IDs. This guard does not survive server restart or coordinate replicas. Keep proxy retries off. Disable offloading during the v1 to v2 upgrade and upgrade both sides before enabling it. A version mismatch fails closed.
+Each Node process rejects duplicate IDs until expiry, with room for 4,096 unexpired IDs. This guard does not survive server restart or coordinate replicas. Keep proxy retries off. Disable offloading during the v2 to v3 upgrade and upgrade both sides before enabling it. A version mismatch fails closed.
 
 ## Protocol and failure behavior
 
-- One HTTP POST per attempt, to `/v2/main/sonnet`. UTF-8 newline-delimited JSON carries a count and options, then messages in order. A user or tool message with images or more than 65,536 text code units can have a block descriptor followed by string chunks. Numeric image data or text fields declare exact UTF-16 lengths. Node fills them in order, 65,536 code units per chunk except at each field’s end. References cannot name a file or URL. Upgrade the server first. Both sides cap uploads at 32 MiB, 4 MiB per line, 4096 messages. Generation starts only after a complete upload.
-- The harness calls `completeSimple` separately for compaction. For an eligible session, POST to `/v2/main/sonnet/summary`. Send the system message, user timestamp, declared text length and options, then JSON strings of 65,536 UTF-16 code units except for the last. Node verifies the length and reconstructs one user text block before calling the provider. Only the final reply crosses back. The harness retains summary validation, retry and checkpoint policy. AgentDO records usage once.
+- One HTTP POST per attempt, to `/v3/main/sonnet`. UTF-8 newline-delimited JSON carries a count and options, then messages in order. A user or tool message with images or more than 65,536 text code units can have a block descriptor followed by string chunks. Numeric image data or text fields declare exact UTF-16 lengths. Node fills them in order, 65,536 code units per chunk except at each field’s end. References cannot name a file or URL. Upgrade the server first. Both sides cap uploads at 32 MiB, 4 MiB per line, 4096 messages. Generation starts only after a complete upload.
+- The harness calls `completeSimple` separately for compaction. For an eligible session, POST to `/v3/main/sonnet/summary`. Send the system message, user timestamp, declared text length and options, then JSON strings of 65,536 UTF-16 code units except for the last. Node verifies the length and reconstructs one user text block before calling the provider. Only the final reply crosses back. The harness retains summary validation, retry and checkpoint policy. AgentDO records usage once.
 - The summary path avoids an extra transcript-sized JSON encoding in the Worker. The harness generates the prompt template with an empty conversation and the Worker streams the selected conversation into it. This change does not enable compaction or change its thresholds. Upgrade the server before enabling this client. An older server will reject the summary path.
 - Up to four simultaneous calls per process. The Worker sets a ten-minute lease. The server uses the remaining time and checks expiry again after upload. Disconnects cancel the model request on the server when propagated by the transport.
 - Partial snapshots are sampled at most four times a second. After 16 MiB of progress, the server reserves the final frame and stops sending progress. Slow clients apply backpressure to the HTTP writer. The model SDK may still queue events in the Node process.
@@ -77,5 +87,5 @@ Each Node process rejects duplicate IDs until expiry, with room for 4,096 unexpi
 
 1. Measure isolate peak memory, first-token latency, errors and token costs on the same long Main workloads with the switch off and on. Include a cold restart, repeated screenshots and disconnects through the actual TLS proxy. Loopback tests establish correctness only.
 2. Profile SQLite reads and CPU as the active range grows. A persisted projection would require invalidation on erasure, schema versioning and a rebuild path. Keep the runtime unable to request arbitrary rows or blobs.
-3. Before moving the execution loop, extend attempt ownership to multi-step runs. Keep approval records, tool invocation IDs, decisions and receipts in the DO. Reconcile uncertain external effects before retrying them and fence late results across changes of run or steering decisions.
+3. The harness still schedules each step and owns the durable loop. Before moving scheduling, bind resumptions to durable tool receipts across replicas and reconcile uncertain external effects. Keep approvals, decisions and tool invocation IDs in the DO.
 4. Move another provider or conversation class only after comparing normal and failure behavior, including usage accounting, memory isolation and tool permissions. The hosting choice can follow measurements.
