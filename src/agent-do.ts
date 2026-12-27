@@ -90,7 +90,6 @@ import { ATTACHED_LINE, attachmentsExtension, pruneAttachments } from "./attachm
 import { branchChanges, branchDiff, type ChangeScope, repoStatuses } from "./git-status.ts";
 import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
-import { emptyReplyGuard } from "./empty-reply.ts";
 import { type EmailSender, emailExtension } from "./email/extension.ts";
 import { OWNER_EMAIL_KEY, ownerAddress } from "./email/recipients.ts";
 import { USER_EMAIL_HEADER } from "./auth.ts";
@@ -1801,7 +1800,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Also how the relay knows a request's chat: it names every conversation's provider session (`relaySessions`).
 			const usageTap = usageExtension(() => this.usage, () => this.root.id, viaMac, (conversationId) => this.chatSource(conversationId), (sessionId, conversationId) => void this.relaySessions.set(sessionId, conversationId));
 			// Every chat's with tools, after all that touch a result.
-			const toolFailures = toolFailuresExtension(() => this.toolCalls);
+			const toolFailures = toolFailuresExtension(() => this.toolCalls, (id) => id === ROOT_CONVERSATION_ID || this.conversations.has(id));
 			// A helper's or a job's integrations read only (decision 9): with one among its extensions, its tools are listed,
 			// those that change something left out. Without one, it has all its extensions' tools.
 			const readsOnly = (agent: AgentChange): AgentChange => {
@@ -2312,7 +2311,6 @@ export class AgentDO extends DurableObject<Env> {
 			// the usage hook and the transcript: it is recorded here, so an agent's daily limit counts it too (§18.11).
 			// Advisor child conversations also have their output tokens capped per call (`advisorMaxTokens`) so any model
 			// selected in Settings stays within `ADVISOR_CAP_USD` without capping regular chats using the same model.
-			const guarded = emptyReplyGuard();
 			const harnessModels = new Proxy(models, {
 				get: (target, key) => {
 					if (key === "completeSimple") {
@@ -2325,8 +2323,7 @@ export class AgentDO extends DurableObject<Env> {
 					if (key === "streamSimple") {
 						return (model: Parameters<typeof target.streamSimple>[0], ctx: Parameters<typeof target.streamSimple>[1], options?: Parameters<typeof target.streamSimple>[2]) => {
 							const capped = this.capAdvisorStream(model, options);
-							// Saying nothing after tool results would end the task as if it were done.
-							return guarded(target.streamSimple(capped.model, ctx, capped.options), ctx.messages, options?.sessionId);
+							return target.streamSimple(capped.model, ctx, capped.options);
 						};
 					}
 					const value = Reflect.get(target, key, target);
