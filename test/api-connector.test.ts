@@ -281,3 +281,13 @@ describe("an API in the agent", () => {
 		expect(await inside(stub, (_instance, state) => [...state.storage.kv.list({ prefix: "approval-grant" })].length)).toBe(0);
 	});
 });
+
+it("marks ambiguous HTTP write responses, keeping reads and rejected writes distinct", async () => {
+	for (const status of [200, 403, 408, 503]) {
+		const { fetcher } = web(() => new Response("answer", { status }));
+		const api = new ApiClient(shop, async () => undefined, fetcher);
+		expect((await api.callTool("get", { path: "/items" })).effectUnconfirmed).toBeUndefined();
+		const write = await api.callTool("send", { method: "POST", path: "/items", body: { n: 1 } });
+		expect(write.effectUnconfirmed).toBe(status === 408 || status === 503 ? true : undefined);
+	}
+});

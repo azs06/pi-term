@@ -1,4 +1,5 @@
-import { MAX_MESSAGES, type Boundary, type Instruction } from "../src/runtime/protocol.ts";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { MAX_MESSAGES, toolBatch, type Constraints, type Plan, type Boundary, type Instruction } from "../src/runtime/protocol.ts";
 
 /** A stateless decision from a durable checkpoint. Reissuing the request cannot execute a tool. */
 export function schedule({ generation, assistant, calls, settled }: Boundary): Instruction {
@@ -20,6 +21,18 @@ export class RuntimeScheduler {
 
 	constructor(capacity = 4) {
 		this.capacity = capacity;
+	}
+
+	/** Return the initial dispatch and the backoff base together with the reply. Never
+	 * hold a model slot during a retry sleep. Extra load slows retries by at most 2x. */
+	plan(message: AssistantMessage, constraints: Constraints): Plan {
+		const { serial, retryBaseMs } = constraints;
+		if (!Array.isArray(serial) || !serial.every((name) => typeof name === "string") ||
+			!Number.isSafeInteger(retryBaseMs) || retryBaseMs < 0) throw new Error("Invalid scheduling constraints");
+		const ordered = new Set(serial);
+		const busy = this.queue.size > 0;
+		const sequential = busy || toolBatch(message)?.some((call) => ordered.has(call.name));
+		return { execution: sequential ? "sequential" : "parallel", retryBaseMs: retryBaseMs * (busy ? 2 : 1) };
 	}
 
 	async run(signal: AbortSignal, work: () => Promise<void>) {

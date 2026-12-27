@@ -25,7 +25,7 @@ export const LEASE_MS = 10 * 60_000;
 export const ATTEMPT_HEADER = "x-pi-attempt";
 export const EXPIRES_HEADER = "x-pi-expires";
 export const MODEL = "claude-sonnet-5-6";
-export const PATH = "/v5/main/sonnet";
+export const PATH = "/v6/main/sonnet";
 export const SUMMARY_PATH = PATH + "/summary";
 export const SUMMARY_CHARS = 64 * 1024;
 export const MEDIA = "application/x-ndjson";
@@ -81,3 +81,7 @@ export type Boundary = {
 	settled: { task: number; entry: number }[];
 };
 export type Instruction = { type: "dispatch"; call: string } | { type: "finish" };
+
+/** Host constraints on a single proposal. Retry eligibility and the cap remain local. */
+export type Constraints = { serial: string[]; retryBaseMs: number };
+export type Plan = { execution: "sequential" | "parallel"; retryBaseMs: number };

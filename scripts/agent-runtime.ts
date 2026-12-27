@@ -9,20 +9,22 @@ import { RuntimeScheduler, schedule } from "./runtime-scheduler.ts";
 import { RuntimeRounds } from "./runtime-rounds.ts";
 import { claudeProvider } from "../src/claude-models.ts";
 import { readBlocks } from "../src/runtime/blocks.ts";
-import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, type Attempt, type Boundary, SCHEDULE_PATH, type Round, frame, frames, generationOptions, MAX_FRAME, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../src/runtime/protocol.ts";
+import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, type Attempt, type Constraints, type Boundary, SCHEDULE_PATH, type Round, frame, frames, generationOptions, MAX_FRAME, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "../src/runtime/protocol.ts";
 
 async function readRequest(req: IncomingMessage) {
 	let count = 0;
 	let round: Round | undefined;
+	let constraints: Constraints | undefined;
 	let options: SimpleStreamOptions | undefined;
 	const messages: Message[] = [];
 	const input = frames(req, MAX_REQUEST);
 	for await (const line of input) {
 		if (!line || typeof line !== "object") throw new Error("Invalid frame");
 		if (!options) {
-			const header = line as { count: number; round?: Round; options: SimpleStreamOptions };
+			const header = line as { count: number; constraints?: Constraints; round?: Round; options: SimpleStreamOptions };
 			count = header.count;
 			round = header.round;
+			constraints = header.constraints;
 			if (!Number.isInteger(count) || count < 1 || count > MAX_MESSAGES || !header.options) throw new Error("Invalid header");
 			options = generationOptions(header.options);
 		} else {
@@ -32,7 +34,7 @@ async function readRequest(req: IncomingMessage) {
 		}
 	}
 	if (!options || count !== messages.length) throw new Error("Incomplete request");
-	return { messages, options, round };
+	return { messages, options, round, constraints };
 }
 
 /** Reassemble one exact user message, including surrogate pairs split between chunks. */
@@ -114,7 +116,8 @@ export function runtimeServer(token: string, apiKey: string, provider: Provider 
 		const decision = "round" in input
 			? await rounds.advance(input.round, options.sessionId, messages, signal, generate)
 			: { type: "final", message: await generate() };
-		res.end(frame({ attempt: attempt.id, ...decision }));
+		res.end(frame({ attempt: attempt.id, ...decision,
+			plan: "constraints" in input && input.constraints ? scheduler.plan(decision.message, input.constraints) : undefined }));
 	}
 	const server = createServer((req, res) => {
 		const auth = Buffer.from(req.headers.authorization ?? "");

@@ -18,7 +18,7 @@ export async function committedRound(storage: Pick<Storage, "task">, context: Co
 		return round;
 	}
 	const source = sourceOf(last);
-	if (source?.origin?.kind !== AssistantEntry.kind || source.index !== 0 || source.entry <= round.first ||
+	if (source?.origin?.kind !== AssistantEntry.kind || source.index !== 0 || source.entry < round.first ||
 		source.entry >= round.cutoff) throw new Error("Uncommitted proposal");
 	// The outline deliberately omits arguments. Hash the original calls, never the placeholders.
 	const assistant = await source.load();

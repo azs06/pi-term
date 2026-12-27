@@ -120,7 +120,7 @@ it("requires the original tool tasks and their terminal entry links, even after 
 			kind: n === 6 ? AssistantEntry.kind : ToolResultEntry.kind,
 			model: [n === 6 ? assistant : result(n === 7 ? "b" : "a")] });
 	}
-	const round = { first: 5, turn: 1, cutoff: 9, head: 4 };
+	const round = { first: 6, turn: 1, cutoff: 9, head: 4 }; // Continue without new input starts at the assistant.
 	async function read(change?: object) {
 		const view = await mainTranscript(storage, context, id(9));
 		const tasks = { task: async (task: number) => ({

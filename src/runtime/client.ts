@@ -2,14 +2,14 @@ import type { Api, AssistantMessage, Model, SimpleStreamOptions, Context } from 
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { resolveMessage } from "./references.ts";
 import { messageRecords } from "./blocks.ts";
-import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, type Attempt, type Round, toolBatch, frame, frames, generationOptions, MAX_FRAME, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "./protocol.ts";
+import { ATTEMPT_HEADER, EXPIRES_HEADER, LEASE_MS, type Attempt, type Constraints, type Plan, type Round, toolBatch, frame, frames, generationOptions, MAX_FRAME, MAX_MESSAGES, MAX_PROGRESS, MAX_REQUEST, MEDIA, MODEL, PATH, SUMMARY_CHARS, SUMMARY_PATH } from "./protocol.ts";
 
 export type AgentRuntime = { origin: string; token: string; fetch?: typeof fetch };
 
 type Lease = { current: () => boolean; close: () => void };
-type Dispatch = AgentRuntime & { round?: Round | (() => Promise<Round>); persist?: (attempt: Attempt, signal: AbortSignal) => Promise<Lease> };
+type Dispatch = AgentRuntime & { constraints?: Constraints; apply?: (plan: Plan) => void; round?: Round | (() => Promise<Round>); persist?: (attempt: Attempt, signal: AbortSignal) => Promise<Lease> };
 type Summary = (template: string) => { chars: number; chunks: () => AsyncIterable<string> };
-async function* records({ messages }: Context, options: SimpleStreamOptions, mode: "reply" | "summary", summary?: Summary, round?: Round) {
+async function* records({ messages }: Context, options: SimpleStreamOptions, mode: "reply" | "summary", summary?: Summary, round?: Round, constraints?: Constraints) {
 	if (!messages.length || messages.length > MAX_MESSAGES) throw new Error("Invalid runtime message count");
 	if (mode === "summary") {
 		const [system, user] = messages;
@@ -26,7 +26,7 @@ async function* records({ messages }: Context, options: SimpleStreamOptions, mod
 		for (let i = 0; i < text.length; i += SUMMARY_CHARS) yield text.slice(i, i + SUMMARY_CHARS);
 		return;
 	}
-	yield { round, count: messages.length, options: generationOptions(options) };
+	yield { round, constraints, count: messages.length, options: generationOptions(options) };
 	for (const message of messages) yield* messageRecords(await resolveMessage(message));
 }
 
@@ -86,7 +86,7 @@ export function remoteGeneration(runtime: Dispatch, model: Model<Api>, request: 
 			const init = {
 				method: "POST", redirect: "manual" as const, duplex: "half",
 				headers: { [ATTEMPT_HEADER]: attempt.id, [EXPIRES_HEADER]: String(attempt.expires), authorization: `Bearer ${runtime.token}`, "content-type": MEDIA },
-				body: upload(records(request, options, mode, summary, round), signal), signal,
+				body: upload(records(request, options, mode, summary, round, runtime.constraints), signal), signal,
 			};
 			const response = await (runtime.fetch ?? fetch)(url.origin + (mode === "summary" ? SUMMARY_PATH : PATH), init);
 			if (response.status !== 200 || response.headers.get("content-type") !== MEDIA || !response.body) {
@@ -97,6 +97,14 @@ export function remoteGeneration(runtime: Dispatch, model: Model<Api>, request: 
 				check();
 				if (!item || typeof item !== "object" || !("attempt" in item) || item.attempt !== attempt.id || !("message" in item) || !("type" in item) || !assistant(item.message, model)) break;
 				const message = item.message;
+				if (runtime.constraints && (item.type === "tools" || item.type === "final")) {
+					const plan = "plan" in item ? item.plan as Plan : undefined;
+					const { serial, retryBaseMs } = runtime.constraints;
+					if (!plan || !["sequential", "parallel"].includes(plan.execution) ||
+						(plan.execution === "parallel" && toolBatch(message)?.some((call) => serial.includes(call.name))) ||
+						!Number.isSafeInteger(plan.retryBaseMs) || plan.retryBaseMs < retryBaseMs || plan.retryBaseMs > 2 * retryBaseMs) break;
+					runtime.apply?.(plan);
+				}
 				if (item.type === "tools" && mode === "reply" && toolBatch(message)) {
 					out.end(message);
 					return;
