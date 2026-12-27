@@ -101,7 +101,7 @@ export function SandboxSection({ open }: { open: boolean }) {
 					Size
 				</h2>
 				<p className="sheet-note">
-					What each start gets. For one message, type @sandbox-tiny or @sandbox-large in it; for one agent, set its size on its page. Without either, an agent can pick another for a light or heavy task. You pay only while it is on: it stops 5 minutes after its last use, and after its longest run whatever happens.
+					Choose a size for one message with @sandbox-tiny, @sandbox-standard or @sandbox-large. This moves the chat to the cloud machine until you move it back. If you tag agents, only their chats move. You can set an agent's size on its page. Otherwise it can pick a size for the task. You pay only while the machine is on. It stops after 5 minutes of inactivity or at its time limit.
 					{resizing !== undefined && ` ${resizing}`}
 				</p>
 				<ul id="sandbox-sizes" className="connectors-list settings-card">

@@ -137,6 +137,14 @@ it("picks a provider, and asks before removing the one in use", async () => {
 	expect(calls.at(-1)).toMatchObject({ path: "/sandbox/providers/fly", method: "DELETE" });
 });
 
+it("explains that a one-message size tag moves the chat until moved back", async () => {
+	await draw(sandbox());
+	const note = host.querySelector("#setting-sandbox-size .sheet-note")!.textContent;
+	expect(note).toContain("one message with @sandbox-tiny, @sandbox-standard or @sandbox-large");
+	expect(note).toContain("moves the chat to the cloud machine until you move it back");
+	expect(note).toContain("If you tag agents, only their chats move");
+});
+
 it("shows what each size costs, an hour and at most, and picks one", async () => {
 	await draw(sandbox());
 	const row = (id: string) => host.querySelector(`[data-size="${id}"]`)!.textContent;

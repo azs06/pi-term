@@ -40,6 +40,19 @@ import type { SignIn } from "./runner/protocol.ts";
  * and hears the draft of the chat it shows, on attach and whenever another socket writes it (src/drafts.ts).
  */
 
+export type SandboxResult = { readonly moved?: boolean; readonly error?: string };
+
+export type TaggedMessage = {
+	readonly origin: ConversationId;
+	readonly agentIds: readonly string[];
+	readonly text: string;
+	readonly ref: string;
+	readonly photos: boolean;
+	readonly submission: unknown;
+	/** Apply the sender's size tag after each chat accepts its copy. Feedback goes only to the sender. */
+	readonly sizeChat?: (chat: ConversationId, submission: unknown, name?: string) => Promise<void>;
+};
+
 export type ClientToServer =
 	/**
 	 * `mentions.agents`: the agents tagged with "@" (src/agents/mentions.ts), by id; each gets the message in its own chat
@@ -1004,15 +1017,14 @@ export class ClientHub {
 				// A size tagged alone is this chat's; beside agents, theirs (onMentions). Before anything starts a machine for the message.
 				const { agents: tagged, over } = mentionedAgents(message.mentions);
 				const asked = message.mentions?.sandbox;
-				const sandbox = isSizeId(asked) ? asked : undefined;
-				const unsized = sandbox === undefined || tagged.length > 0 ? undefined : await this.onSandbox(into.id, submission.id, sandbox, message.steer === true);
-				if (unsized !== undefined) send(socket, { type: "error", message: unsized });
+				const sizeChat = isSizeId(asked) ? this.sandboxTag(socket, asked, message.steer === true) : undefined;
+				if (tagged.length === 0 && sizeChat) await sizeChat(into.id, submission.id);
 				await this.onSubmitted(into.id);
 				// The agents tagged get it in their own chats; one that can't is said, while the message stands where it was sent.
 				if (over > 0) send(socket, { type: "error", message: `A message hands on to ${MAX_MENTIONED_AGENTS} tagged agents at most: the first ${MAX_MENTIONED_AGENTS} got it, ${over} more didn't.` });
 				if (tagged.length > 0) {
 					const ref = requestId ?? String(submission.id);
-					const refused = await this.onMentions({ origin: into.id, agentIds: tagged, text: message.text, ref, photos: photos.length > 0, submission: submission.id, ...(sandbox && { sandbox }), ...(message.steer === true && { steer: true }) }).catch((error: unknown) => [`The tagged agents didn't get it: ${error instanceof Error ? error.message : String(error)}`]);
+					const refused = await this.onMentions({ origin: into.id, agentIds: tagged, text: message.text, ref, photos: photos.length > 0, submission: submission.id, sizeChat }).catch((error: unknown) => [`The tagged agents didn't get it: ${error instanceof Error ? error.message : String(error)}`]);
 					for (const why of refused) send(socket, { type: "error", message: why });
 				}
 				// Proposals (a forget, a scheduled job) come from the main chat's tools, so only its messages confirm them.
@@ -1086,9 +1098,26 @@ export class ClientHub {
 	 * Set by the AgentDO: a message the user sent tagged these agents (src/agents/mentions.ts), once admitted where it was
 	 * sent. Resolves with what couldn't be done, for the sender.
 	 */
-	onMentions: (mention: { readonly origin: ConversationId; readonly agentIds: readonly string[]; readonly text: string; readonly ref: string; readonly photos: boolean; readonly submission: unknown; readonly sandbox?: SizeId; readonly steer?: boolean }) => Promise<string[]> = async () => [];
-	/** Set by the AgentDO: a message tagged a size of the cloud machine for its work; resolves with why it did nothing. */
-	onSandbox: (conversationId: ConversationId, submission: unknown, size: SizeId, steer: boolean) => Promise<string | undefined> = async () => undefined;
+	onMentions: (mention: TaggedMessage) => Promise<string[]> = async () => [];
+	/** Set by the AgentDO. A steer can move future runs while the current one stays on the computer. */
+	onSandbox: (conversationId: ConversationId, submission: unknown, size: SizeId, steer: boolean) => Promise<SandboxResult | undefined> = async () => undefined;
+
+	/** A tag failure after acceptance must neither restore the draft (an error with requestId) nor stop later tags. */
+	private sandboxTag(socket: WebSocket, size: SizeId, steer: boolean) {
+		return async (chat: ConversationId, id: unknown, name?: string) => {
+			let result: SandboxResult | undefined;
+			try {
+				result = await this.onSandbox(chat, id, size, name === undefined && steer);
+			} catch {
+				result = { error: "Message sent, but PiTerm couldn't apply the sandbox size." };
+			}
+			if (result?.error) send(socket, { type: "error", message: name === undefined ? result.error : `${name}: ${result.error}` });
+			if (result?.moved) {
+				const subject = name === undefined ? "This chat" : `${name}'s chat`;
+				send(socket, { type: "notice", message: `${subject} moved to the cloud machine and stays there until you move it back.` });
+			}
+		};
+	}
 
 	/** Set by the AgentDO: sees each message the user sent to the main chat, once admitted (a forget confirmation). */
 	afterSubmit: (text: string, requestId?: string) => Promise<unknown> | undefined = () => undefined;
