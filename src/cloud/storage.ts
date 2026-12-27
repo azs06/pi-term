@@ -155,6 +155,7 @@ export function buildMeasureScript(home: string): string {
 		`    printf 'PI_NM_NOPKG\\n'`,
 		`    continue`,
 		`  fi`,
+		`  [ "$verdict" = "ok" ] || continue`,
 		`  kib="$(du -skP -- "$d" 2>/dev/null | awk 'NR==1 {print $1+0}')"`,
 		`  printf 'PI_NM\\t%s\\t%s\\n' "\${kib:-0}" "$d"`,
 		`done`,
@@ -165,7 +166,8 @@ export function buildMeasureScript(home: string): string {
 		`  sdir="$1"`,
 		`  safe_found_dir "$sdir" || return 0`,
 		`  total_kib="$(dir_kib "$sdir")"`,
-		`  nm_kib="$(find "$sdir" \\( -name '.git' -o -name '.pi-term-*' \\) -prune -o -type d -name node_modules -prune -exec sh -c ${quote(checkNm)} _ "$cloud_real" {} + 2>/dev/null | awk -F'\\t' '$1=="PI_NM" {s+=$2} END {print s+0}')"`,
+		`  s_out="$(find "$sdir" \\( -name '.git' -o -name '.pi-term-*' \\) -prune -o -type d -name node_modules -prune -exec sh -c ${quote(checkNm)} _ "$cloud_real" {} +)" || return $?`,
+		`  nm_kib="$(printf '%s\\n' "$s_out" | awk -F'\\t' '$1=="PI_NM" {s+=$2} END {print s+0}')"`,
 		`  rel="\${sdir#./sessions/}"`,
 		`  printf 'PI_SESSION\\t%s\\t%s\\t%s\\n' "\${total_kib:-0}" "\${nm_kib:-0}" "$rel"`,
 		`}`,
@@ -183,28 +185,28 @@ export function buildMeasureScript(home: string): string {
 		`printf 'PI_CACHE\\tnpm\\t%s\\n' "\${npm_kib:-0}"`,
 		`printf 'PI_CACHE\\tuv\\t%s\\n' "\${uv_kib:-0}"`,
 		`printf 'PI_CACHE\\tgo\\t%s\\n' "$(( \${go_mod_kib:-0} + \${go_build_kib:-0} ))"`,
-		`find . ${FIND_PRUNE} -o -type d -name node_modules -prune -exec sh -c ${quote(checkNm)} _ "$cloud_real" {} + 2>/dev/null`,
+		`find . ${FIND_PRUNE} -o -type d -name node_modules -prune -exec sh -c ${quote(checkNm)} _ "$cloud_real" {} + || exit $?`,
 		emitSession,
 		`if safe_rel_dir "sessions"; then`,
 		`  for d1 in ./sessions/* ./sessions/.[!.]* ./sessions/..?*; do`,
 		`    [ -e "$d1" ] && [ ! -L "$d1" ] && [ -d "$d1" ] || continue`,
-		`    if [ -e "$d1/.git" ]; then emit_session "$d1"; continue; fi`,
+		`    if [ -e "$d1/.git" ]; then emit_session "$d1" || exit $?; continue; fi`,
 		`    has2=0`,
 		`    for d2 in "$d1"/* "$d1"/.[!.]* "$d1"/..?*; do`,
 		`      [ -e "$d2" ] && [ ! -L "$d2" ] && [ -d "$d2" ] || continue`,
 		`      case "$(basename -- "$d2")" in node_modules) continue ;; esac`,
 		`      has2=1`,
-		`      if [ -e "$d2/.git" ]; then emit_session "$d2"; continue; fi`,
+		`      if [ -e "$d2/.git" ]; then emit_session "$d2" || exit $?; continue; fi`,
 		`      has3=0`,
 		`      for d3 in "$d2"/* "$d2"/.[!.]* "$d2"/..?*; do`,
 		`        [ -e "$d3" ] && [ ! -L "$d3" ] && [ -d "$d3" ] || continue`,
 		`        case "$(basename -- "$d3")" in node_modules) continue ;; esac`,
 		`        has3=1`,
-		`        emit_session "$d3"`,
+		`        emit_session "$d3" || exit $?`,
 		`      done`,
-		`      [ "$has3" -eq 0 ] && emit_session "$d2"`,
+		`      if [ "$has3" -eq 0 ]; then emit_session "$d2" || exit $?; fi`,
 		`    done`,
-		`    [ "$has2" -eq 0 ] && emit_session "$d1"`,
+		`    if [ "$has2" -eq 0 ]; then emit_session "$d1" || exit $?; fi`,
 		`  done`,
 		`fi`,
 	].join("\n");
@@ -228,8 +230,9 @@ export function buildCleanScript(home: string): string {
 		`    printf 'PI_CLEAN_NM_NOPKG\\n'`,
 		`    continue`,
 		`  fi`,
+		`  [ "$verdict" = "ok" ] || continue`,
 		`  if ! rm -rf -- "$d" 2>/dev/null; then`,
-		`    find "$d" ! -type l -exec chmod u+w -- {} + 2>/dev/null || true`,
+		`    chmod -R u+w -- "$d" 2>/dev/null || true`,
 		`    rm -rf -- "$d" 2>/dev/null || continue`,
 		`  fi`,
 		`  printf 'PI_CLEAN_NM_REMOVED\\n'`,
@@ -262,13 +265,13 @@ export function buildCleanScript(home: string): string {
 		`    esac`,
 		`  done`,
 		`fi`,
-		`find . ${FIND_PRUNE} -o -type d -name node_modules -prune -exec sh -c ${quote(removeNm)} _ "$cloud_real" {} + 2>/dev/null`,
+		`find . ${FIND_PRUNE} -o -type d -name node_modules -prune -exec sh -c ${quote(removeNm)} _ "$cloud_real" {} + || exit $?`,
 		`clean_cache() {`,
 		`  kind="$1"; rel="$2"`,
 		`  safe_rel_dir "$rel" || return 0`,
 		`  target="$cloud_real/$rel"`,
 		`  if ! rm -rf -- "$target" 2>/dev/null; then`,
-		`    find "$target" ! -type l -exec chmod u+w -- {} + 2>/dev/null || true`,
+		`    chmod -R u+w -- "$target" 2>/dev/null || true`,
 		`    rm -rf -- "$target" 2>/dev/null || return 0`,
 		`  fi`,
 		`  printf 'PI_CLEAN_CACHE\\t%s\\n' "$kind"`,
@@ -346,12 +349,24 @@ export function parseMeasureOutput(output: string, measuredAt = Date.now()): Clo
 	};
 }
 
+/** Extract a compact non-protocol stderr/stdout tail for error reporting. */
+function errorTail(output: string): string {
+	const lines = output
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0 && !line.startsWith("PI_"));
+	return lines.slice(-3).join(" | ").replace(/\s+/g, " ").trim().slice(0, 220);
+}
+
 /** Measure disk, ~/cloud, removable node_modules, package caches, and coding sessions on `machine`. */
 export async function measureCloudStorage(machine: CloudStorageMachine, home: string, now = Date.now()): Promise<{ ok: true; report: CloudStorageReport } | { ok: false; error: string }> {
 	let out = "";
 	const result = await machine.exec(buildMeasureScript(home), { timeout: MEASURE_TIMEOUT_S, onOutput: (text) => (out += text) }, context);
 	if (!result.ok) return { ok: false, error: result.error.message };
-	if (result.value.exitCode !== 0) return { ok: false, error: `measuring ~/cloud exited with ${result.value.exitCode}` };
+	if (result.value.exitCode !== 0) {
+		const tail = errorTail(out);
+		return { ok: false, error: `measuring ~/cloud exited with ${result.value.exitCode}${tail ? `: ${tail}` : ""}` };
+	}
 	const report = parseMeasureOutput(out, now);
 	if (report === undefined) return { ok: false, error: "could not read disk usage from ~/cloud" };
 	return { ok: true, report };
@@ -398,7 +413,8 @@ export async function cleanCloudStorage(
 		return { ok: false, busy: true, error: `a background process is still running in ~/cloud: ${who}`, before: before.report };
 	}
 	if (cleaned.value.exitCode !== 0) {
-		return { ok: false, error: `cleaning ~/cloud exited with ${cleaned.value.exitCode}`, before: before.report };
+		const tail = errorTail(out);
+		return { ok: false, error: `cleaning ~/cloud exited with ${cleaned.value.exitCode}${tail ? `: ${tail}` : ""}`, before: before.report };
 	}
 
 	const after = await measureCloudStorage(machine, home, now());

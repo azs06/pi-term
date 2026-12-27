@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanCloudStorage, type CloudStorageMachine, measureCloudStorage } from "../../src/cloud/storage.ts";
+import { buildCleanScript, buildMeasureScript, cleanCloudStorage, type CloudStorageMachine, measureCloudStorage } from "../../src/cloud/storage.ts";
 import { formatTarFailure } from "../../src/cloud/workspace.ts";
 
 const tempDirs: string[] = [];
@@ -313,6 +313,66 @@ describe("cloud storage measure and clean (real shell)", () => {
 		} finally {
 			bg.kill("SIGKILL");
 		}
+	});
+
+	it("never puts {} inside nested sh -c scripts under find -exec ... + (GNU find compatibility)", () => {
+		for (const script of [buildMeasureScript("/Users/test"), buildCleanScript("/Users/test")]) {
+			const matches = [...script.matchAll(/-exec sh -c ([\s\S]*?) _ "\$cloud_real" \{\} \+/g)];
+			expect(matches.length).toBeGreaterThan(0);
+			for (const match of matches) {
+				expect(match[1]).not.toContain("{}");
+			}
+		}
+	});
+
+	it("surfaces find/script failure stderr instead of reading as success", async () => {
+		const failing: CloudStorageMachine = {
+			exec: async (_command, options, ctx) => {
+				options?.onOutput?.("find: Only one instance of {} is supported with -exec ... +\n", ctx, { stream: "stderr" });
+				return { ok: true as const, value: { exitCode: 1 } };
+			},
+		};
+		const m = await measureCloudStorage(failing, "/Users/test");
+		expect(m.ok).toBe(false);
+		if (!m.ok) expect(m.error).toContain("Only one instance of {}");
+
+		let calls = 0;
+		const cleanFails: CloudStorageMachine = {
+			exec: async (_command, options, ctx) => {
+				calls++;
+				if (calls === 1) {
+					options?.onOutput?.("PI_DISK\t100\t50\t50\nPI_CLOUD\t10\n", ctx, { stream: "stdout" });
+					return { ok: true as const, value: { exitCode: 0 } };
+				}
+				options?.onOutput?.("find: permission denied\n", ctx, { stream: "stderr" });
+				return { ok: true as const, value: { exitCode: 1 } };
+			},
+		};
+		const c = await cleanCloudStorage(cleanFails, "/Users/test");
+		expect(c.ok).toBe(false);
+		expect(c.error).toContain("permission denied");
+	});
+
+	it("handles a read-only subfolder inside node_modules without harming symlink targets outside ~/cloud", async () => {
+		const home = makeTemp("pi-cloud-ro-nm-");
+		const outside = makeTemp("pi-cloud-ro-nm-out-");
+		const repo = join(home, "cloud", "ro-repo");
+		mkdirSync(repo, { recursive: true });
+		writeFileSync(join(repo, "package.json"), '{"name":"ro"}\n');
+		const roSub = join(repo, "node_modules", "ro-pkg");
+		writeSized(join(roSub, "index.js"), 8192);
+		const outsideFile = join(outside, "target.txt");
+		writeSized(outsideFile, 4096);
+		chmodSync(outsideFile, 0o444);
+		symlinkSync(outsideFile, join(repo, "node_modules", "ext-link"));
+		chmodSync(join(roSub, "index.js"), 0o444);
+		chmodSync(roSub, 0o555);
+
+		const cleaned = await cleanCloudStorage(shellMachine(home), home);
+		expect(cleaned.ok).toBe(true);
+		expect(cleaned.removedNodeModules).toBe(1);
+		expect(existsSync(join(repo, "node_modules"))).toBe(false);
+		expect(existsSync(outsideFile)).toBe(true);
 	});
 
 	it("formats tar failures with exit code, free disk space, and stderr tail", () => {
