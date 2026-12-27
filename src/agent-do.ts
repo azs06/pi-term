@@ -101,7 +101,7 @@ import { CLAUDE_SESSION_ID, claudeCodeExtension, type MachineAccess } from "./cl
 import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, providerImageModel, workersAiMakers } from "./images/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
-import { memoryExtension } from "./memory/extension.ts";
+import { memoryExtension, trimMainContext } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
 import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, RECOVERED_NOTES, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, SKILLS_DIR, type SkillsSyncFrame, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
@@ -2335,6 +2335,11 @@ export class AgentDO extends DurableObject<Env> {
 				{
 					models: harnessModels,
 					registry,
+					onReport: (report) => {
+						const detail = report.error instanceof Error ? (report.error.stack ?? report.error.message) : String(report.error);
+						const task = "task" in report && report.task ? ` task=${report.task.id} (${report.task.kind}, c=${report.task.conversationId})` : "";
+						console.error(`[harness:${report.kind}]${task} ${detail}`);
+					},
 					// OptChat's view replaces compaction in the main chat: each turn sends the view, not the transcript. Compaction
 					// is off but for the conversations whose agent turns it on, at the limit of their model (AUTO_COMPACT).
 					// Conversations that don't choose their own extensions (the main chat) get everything but a job run's. Main's
@@ -2623,6 +2628,9 @@ export class AgentDO extends DurableObject<Env> {
 			await this.threads.restore();
 			const t5 = mark();
 			await this.memory.startFreshIfNew();
+			// Before `harness.resume()`, no `GenerationTask.prepare` can be in flight, so even an interrupted run's
+			// pre-run history can be trimmed safely (`allowBusy: true`).
+			await this.trimMainContext({ allowBusy: true }).catch((error: unknown) => console.error(`main context trim: ${String(error)}`));
 			const t6 = mark();
 			this.clients.reattach();
 			// Temporary chats no client came back to (the instance before stopped with them open): the grace period starts now.
@@ -11838,6 +11846,10 @@ export class AgentDO extends DurableObject<Env> {
 		return inspection.tasks.length > 0 || inspection.submissions.length > 0;
 	}
 
+	private trimMainContext(options?: { allowBusy?: boolean }): Promise<boolean> {
+		return trimMainContext(this.root, context, options);
+	}
+
 	/**
 	 * Index the transcript into the memory log as entries land, so the compactor works during a run (a turn with many
 	 * tool calls would otherwise leave the next turn waiting on a long sequential backlog).
@@ -11850,9 +11862,16 @@ export class AgentDO extends DurableObject<Env> {
 			void this.notifyFrom(this.root.id, events).catch((error) => console.error(`push: ${String(error)}`));
 			// entry_appended: entries written without a run, such as a scheduled job's report; snapshot: stream overflow recovery.
 			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end" || e.type === "entry_appended" || e.type === "snapshot")) return;
-			if (events.some((e) => e.type === "run_end" || e.type === "snapshot")) void this.reconcileUsage();
+			const ended = events.some((e) => e.type === "run_end" || e.type === "snapshot");
+			if (ended) void this.reconcileUsage();
 			await this.memory.index();
+			if (ended) await this.trimMainContext().catch((error: unknown) => console.error(`main context trim: ${String(error)}`));
 			if (this.memory.needsKeepAlive) await this.keepAlive();
+		});
+		void stream.closed.then((end) => {
+			if (end.kind !== "listener_error") return;
+			console.error(`memory watcher stopped (${end.kind}), restarting`);
+			void this.watchForMemory().catch((error: unknown) => console.error(`memory watcher restart: ${String(error)}`));
 		});
 	}
 
