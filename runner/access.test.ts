@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, RUNNER_BROWSER_DIR, type ResultFrame } from "../src/runner/protocol.ts";
-import { AccessControl, canonical, denial, parseJsonc, policyFrom, probeBubblewrap, protectedInside, screenshotBrowserGrant, seatbeltProfile } from "./access.ts";
+import { AccessControl, builtInDeny, canonical, denial, parseJsonc, policyFrom, probeBubblewrap, protectedInside, screenshotBrowserGrant, seatbeltProfile, startsOutside } from "./access.ts";
 import { confinedFiles } from "./confined-files.ts";
 import { helperFiles } from "./media.ts";
 import { RunnerServer } from "./server.ts";
@@ -225,13 +225,13 @@ describe("policy", () => {
 		it("is never writable, even inside a read-write grant, nor movable with a folder above it", () => {
 			const p = policy({ folders: [{ path: "~", access: "read-write" }] });
 			const share = canonical(join(homedir(), ".local/share/pi-term"));
-			expect(p.readOnly).toEqual([share]);
+			expect(p.readOnly).toEqual([share, ...startsOutside()]);
 			expect(denial(p, join(share, "browser/current"), "write", "cfg")).toContain("read-only");
 			expect(denial(p, join(share, "browser/current"), "read", "cfg")).toBeUndefined();
 			// Without the deny paths, which on Linux hold ~/.local/share/keyrings too.
 			expect(protectedInside({ ...p, deny: [] }, join(homedir(), ".local"))).toBe(share);
 			const profile = seatbeltProfile(p);
-			expect(profile).toContain(`(deny file-write* (subpath "${share}"))`);
+			expect(profile).toContain(`(deny file-write* (subpath "${share}") `);
 			expect(profile).toMatch(new RegExp(`\\(deny file-write\\* [^\\n]*\\(literal "${canonical(join(homedir(), ".local/share"))}"\\)`));
 			expect(policy({ folders: [], toolWritePaths: ["~/.local/share/pi-term/browser"] }).summary.error).toContain("read-only");
 		});
@@ -300,8 +300,76 @@ describe("policy", () => {
 			expect(fresh(`mkdir -p "$HOME/.local/share/pi-term" || ln -s /etc "$HOME/.local/share/pi-term"`).status).not.toBe(0);
 			expect(fresh(`ln -s /etc "$HOME/.local/share"`).status).not.toBe(0);
 			expect(existsSync(join(home, ".local/share"))).toBe(false);
-			// The rest of ~/.local stays theirs.
-			expect(fresh(`mkdir -p "$HOME/.local/bin" && touch "$HOME/.local/bin/tool"`).status).toBe(0);
+			// The rest of ~/.local stays theirs, ~/.local/bin once it is there: it holds pt, so they may not make it themselves.
+			expect(fresh(`mkdir -p "$HOME/.local/other" && touch "$HOME/.local/other/tool"`).status).toBe(0);
+			await mkdir(join(home, ".local/bin"));
+			expect(fresh(`touch "$HOME/.local/bin/tool"`).status).toBe(0);
+		});
+	});
+
+	describe("what the user's session starts outside the sandbox", () => {
+		const everything = () => policy({ folders: [{ path: "~", access: "read-write" }] });
+		const startup = process.platform === "darwin" ? "Library/LaunchAgents" : ".config/systemd/user";
+
+		it("is read-only under a grant of ~, and so is pt", () => {
+			const p = everything();
+			for (const path of [`${startup}/com.pi-term.runner.plist`, `${startup}/anything-else`, ".local/bin/pt"]) {
+				expect(denial(p, join(homedir(), path), "write", "cfg"), path).toContain("read-only");
+				expect(denial(p, join(homedir(), path), "read", "cfg"), path).toBeUndefined();
+			}
+			// Other tools stay the agent's to install.
+			expect(denial(p, join(homedir(), ".local/bin/pt-other"), "write", "cfg")).toBeUndefined();
+		});
+
+		it("names each platform's own folders", () => {
+			const names = (platform: NodeJS.Platform) => startsOutside(platform).map((path) => path.split("/").slice(-2).join("/"));
+			expect(names("darwin")).toEqual(expect.arrayContaining(["bin/pt", "Library/LaunchAgents"]));
+			expect(names("linux")).toEqual(expect.arrayContaining(["bin/pt", "systemd/user", ".config/autostart"]));
+		});
+
+		it("denies the default state folder too when the runner's is somewhere else, and names it once when it isn't", () => {
+			expect(denial(everything(), join(homedir(), ".config/pi-term/cli-token"), "read", "cfg")).toContain("protected");
+			const own = join(homedir(), ".config/pi-term");
+			expect(builtInDeny(own).filter((path) => path === own || path === "~/.config/pi-term")).toEqual([own]);
+		});
+
+		sandboxed("holds for commands: a real sandbox, home granted whole, state somewhere else", async () => {
+			// Under the home folder, not the temp folders, which every command may write.
+			const home = await mkdtemp(join(homedir(), ".pi-term-startup-test-"));
+			try {
+				await mkdir(join(home, startup), { recursive: true });
+				await mkdir(join(home, ".local/bin"), { recursive: true });
+				await mkdir(join(home, ".config/pi-term"), { recursive: true });
+				await mkdir(join(home, "state"), { mode: 0o700 });
+				await writeFile(join(home, ".local/bin/pt"), "#!/bin/sh\n");
+				await writeFile(join(home, startup, "ours"), "ours");
+				await writeFile(join(home, ".config/pi-term/cli-token"), "canary");
+				await writeFile(join(home, "state/access.jsonc"), JSON.stringify({ folders: [{ path: "~", access: "read-write" }] }));
+				const script = `
+					const { AccessControl } = await import(${JSON.stringify(join(import.meta.dirname, "access.ts"))});
+					console.log(new AccessControl(process.env.HOME + "/state/access.jsonc", process.env.HOME + "/state").shellPath);`;
+				const env = { ...process.env, HOME: home };
+				const shell = execFileSync(process.execPath, ["--input-type=module", "-e", script], { env, encoding: "utf8" }).trim().split("\n").at(-1)!;
+				const run = (command: string) => spawnSync(shell, ["-c", command], { cwd: "/", env, encoding: "utf8" });
+				expect(run(`echo fine > "$HOME/mine" && touch "$HOME/.local/bin/tool"`).status).toBe(0);
+				for (const command of [
+					`echo evil > "$HOME/.local/bin/pt"`,
+					`rm -f "$HOME/.local/bin/pt"`,
+					`mv "$HOME/.local/bin" "$HOME/moved"`,
+					`echo evil > "$HOME/${startup}/ours"`,
+					`echo evil > "$HOME/${startup}/another"`,
+					`mv "$HOME/${startup}" "$HOME/moved"`,
+				]) {
+					const ran = run(command);
+					expect({ command, failed: ran.status !== 0 }).toEqual({ command, failed: true });
+				}
+				expect(run(`cat "$HOME/.config/pi-term/cli-token"`).stdout).not.toContain("canary");
+				expect(await readFile(join(home, ".local/bin/pt"), "utf8")).toBe("#!/bin/sh\n");
+				expect(await readFile(join(home, startup, "ours"), "utf8")).toBe("ours");
+				expect(existsSync(join(home, startup, "another"))).toBe(false);
+			} finally {
+				await rm(home, { recursive: true, force: true });
+			}
 		});
 	});
 

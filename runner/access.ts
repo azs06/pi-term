@@ -19,6 +19,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
+import { CODE_READS, CODE_ROOT } from "./root.ts";
 import { detectPlatform, type HostPlatform, hostFacts, letterFolders, onWindowsDrive, windowsDriveOf, windowsDrives, type WslInfo } from "./platform.ts";
 import {
 	type BundledTool,
@@ -33,9 +34,6 @@ import {
 	toolsChoice,
 } from "./sandbox-tools.ts";
 import { vsockFilter } from "./seccomp.ts";
-
-/** This checkout (or the image's copy): the file helper runs from it, so its sandbox may read it. */
-const RUNNER_ROOT = resolve(import.meta.dirname, "..");
 
 /**
  * Which folders the agent may touch on this machine, from a config file the cloud cannot change. Everything not
@@ -75,8 +73,9 @@ export type AccessPolicy = {
 	readonly deny: readonly string[];
 	/**
 	 * Never written, even inside a read-write grant, and never moved with a folder above it: the runner's own data (the
-	 * screenshot browser), which the runner trusts when it opens it to commands. Each is canonical up to its parent, but
-	 * not followed itself, so the rule names the entry even if it is a symlink.
+	 * screenshot browser), which the runner trusts when it opens it to commands, and what the user's session starts
+	 * outside the sandbox (`startsOutside`). Each is canonical up to its parent, but not followed itself, so the rule
+	 * names the entry even if it is a symlink.
 	 */
 	readonly readOnly: readonly string[];
 	/** Read-only paths shell commands need (toolchains, git config), canonical. Not open to the file methods. */
@@ -106,6 +105,8 @@ export type AccessPolicy = {
 const home = homedir();
 
 const KEYCHAINS = "~/Library/Keychains";
+
+const DEFAULT_STATE = "~/.config/pi-term";
 
 /** Credential stores only Linux desktops have. */
 const LINUX_DENY = ["~/.local/share/keyrings", "~/.password-store", "~/.config/.wrangler", "~/.Xauthority"];
@@ -173,6 +174,8 @@ export function reaches(root: string, path: string, drives: readonly string[]): 
 export function builtInDeny(stateDir: string, platform: NodeJS.Platform = process.platform): string[] {
 	return [
 		stateDir,
+		// Where the user's own `pt` keeps its sign-in, also when this runner's state is somewhere else (PI_TERM_HOME).
+		...(stateDir === expandHome(DEFAULT_STATE) ? [] : [DEFAULT_STATE]),
 		"~/.pi",
 		"~/.ssh",
 		"~/.gnupg",
@@ -210,7 +213,24 @@ const DEFAULT_TOOL_PATHS = [
  */
 function runnerData(): string {
 	const data = join(home, dirname(RUNNER_BROWSER_DIR));
-	return join(canonical(dirname(data)), basename(data));
+	return unfollowed(data);
+}
+
+/** `path`, canonical up to its parent and not followed itself. */
+const unfollowed = (path: string) => join(canonical(dirname(path)), basename(path));
+
+/** The `pt` command (docs/pt-cli/phase-1.md), which the user runs outside the sandbox. */
+const PT_LAUNCHER = "~/.local/bin/pt";
+
+/**
+ * What the user's session starts by itself, outside the sandbox: launchd agents, systemd user units and desktop autostart
+ * entries, the runner's own service among them. A command that could write there would run unconfined at the next login,
+ * so a grant as broad as `~` leaves them read-only, and `pt` with them. A folder that is a symlink is named at both ends.
+ * Shell startup files are not here: they are the user's to have edited, and a grant of `~` includes them.
+ */
+export function startsOutside(platform: NodeJS.Platform = process.platform): string[] {
+	const folders = platform === "darwin" ? ["~/Library/LaunchAgents"] : ["~/.config/systemd/user", "~/.local/share/systemd/user", "~/.config/autostart"];
+	return [...new Set([PT_LAUNCHER, ...folders].map(expandHome).flatMap((path) => [unfollowed(path), canonical(path)]))];
 }
 
 /**
@@ -310,7 +330,7 @@ function denyAll(error: string, stateDir: string, host: HostPlatform): AccessPol
 	return {
 		grants: [],
 		deny: [...builtInDeny(stateDir), ...(host.os === "wsl" ? wslDeny(host.wsl?.roots ?? ["/mnt"]) : [])].map((path) => canonical(expandHome(path))),
-		readOnly: [runnerData()],
+		readOnly: [runnerData(), ...startsOutside()],
 		toolPaths: [],
 		toolWritePaths: [],
 		shellEnv: {},
@@ -374,7 +394,7 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		const runtime = process.platform === "linux" && config.shell !== "container" ? linuxRuntimeDeny() : [];
 		const wslRules = host.os === "wsl" ? wslDeny(host.wsl?.roots ?? ["/mnt"]) : [];
 		const deny = [...builtInDeny(stateDir), ...runtime, ...wslRules, ...strings(config.deny, "deny")].map(absolute);
-		const readOnly = [runnerData()];
+		const readOnly = [runnerData(), ...startsOutside()];
 		const browser = screenshotBrowserGrant(home, stateDir);
 		const toolPaths = [...[...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths")].map(absolute), ...(browser !== undefined ? [browser] : [])];
 		const toolWritePaths = strings(config.toolWritePaths, "toolWritePaths").map((path) => {
@@ -382,7 +402,7 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			const inside = deny.find((denied) => within(real, denied));
 			if (inside !== undefined) throw new Error(`"toolWritePaths": ${path} is protected (${inside}); commands may not write there`);
 			const kept = readOnly.find((root) => within(real, root));
-			if (kept !== undefined) throw new Error(`"toolWritePaths": ${path} is the runner's own and read-only (${kept}); commands may not write there`);
+			if (kept !== undefined) throw new Error(`"toolWritePaths": ${path} is read-only (${kept}); commands may not write there`);
 			return real;
 		});
 		if (config.keychain !== undefined && typeof config.keychain !== "boolean") throw new Error(`"keychain" must be true or false`);
@@ -492,7 +512,7 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 	const maxLen = Math.max(...grants.map((grant) => grant.path.length));
 	const specific = grants.filter((grant) => grant.path.length === maxLen);
 	if (mode === "write" && !specific.some((grant) => grant.write)) return `${shown} is read-only for the agent (granted "read" in ${file})`;
-	if (mode === "write" && policy.readOnly.some((root) => within(real, root))) return `${shown} is read-only for the agent (the runner's own files)`;
+	if (mode === "write" && policy.readOnly.some((root) => within(real, root))) return `${shown} is read-only for the agent (the runner's own files, or programs the user's session starts outside its sandbox)`;
 	return undefined;
 }
 
@@ -865,8 +885,9 @@ const DENY_FILES = new Set([".netrc", ".npmrc", ".git-credentials", ".Xauthority
  * exists can be masked and a credential created later (`gh auth login`) would be readable until the policy reloads;
  * and any inside a read-write grant or tool path, which commands could otherwise create (with its parent, then move
  * away). Not under root's folders or the temp dirs. Masked, a placeholder stays empty to commands while the user's own
- * tools fill it. Names with an extension, and the known credential files, are files. Also the runner's read-only
- * folders inside a read-write grant or tool path, so commands cannot create them and fill them first.
+ * tools fill it. Names with an extension, and the known credential files, are files. Also the read-only folders inside a
+ * read-write grant or tool path, so commands cannot create them and fill them first. Not a missing `pt`: a folder in
+ * its place would stop its install, which replaces whatever is there and trusts none of it.
  */
 export function denyPlaceholders(
 	policy: AccessPolicy,
@@ -889,7 +910,7 @@ export function denyPlaceholders(
 			return { path, file: DENY_FILES.has(name) || name.slice(1).includes(".") };
 		});
 	const kept = [...new Set(policy.readOnly)]
-		.filter((path) => creatable(path) && kind(path) === "missing" && !denied.some((other) => other.path === path))
+		.filter((path) => creatable(path) && kind(path) === "missing" && basename(path) !== basename(PT_LAUNCHER) && !denied.some((other) => other.path === path))
 		.map((path) => ({ path, file: false }));
 	const nested = [...new Set(nestedReadOnlyGrants(policy))]
 		.filter(
@@ -1598,7 +1619,7 @@ export const WSL1_UNSUPPORTED =
  * On WSL, the folders that are on a Windows drive (the runner's code, a granted folder): slow through the drive's file
  * server, and with permissions WSL makes up, so the sandbox's read-only mounts are the only thing keeping commands out.
  */
-export function windowsDriveWarnings(policy: AccessPolicy, repo = RUNNER_ROOT): string[] {
+export function windowsDriveWarnings(policy: AccessPolicy, repo = CODE_ROOT): string[] {
 	const wsl = policy.wsl;
 	if (wsl === undefined) return [];
 	const warnings: string[] = [];
@@ -1858,7 +1879,7 @@ export class AccessControl {
 		writeFileSync(temp, seatbeltProfile(policy), { mode: 0o600 });
 		renameSync(temp, this.profilePath);
 		// node itself, and the runner code and packages the helper loads.
-		const runtime = [dirname(dirname(process.execPath)), ...["runner", "src", "node_modules", "package.json"].map((part) => join(RUNNER_ROOT, part))];
+		const runtime = [dirname(dirname(process.execPath)), ...CODE_READS];
 		const extraReads = [...new Set([...runtime, ...runtime.map(canonical)])];
 		const helperPolicy = { ...policy, toolWritePaths: [], keychain: undefined };
 		writeFileSync(temp, seatbeltProfile(helperPolicy, extraReads), { mode: 0o600 });

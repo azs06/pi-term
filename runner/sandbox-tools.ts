@@ -3,6 +3,7 @@ import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openS
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { onWindowsDrive, type WslInfo } from "./platform.ts";
+import { SANDBOX_TOOLS_MANIFEST } from "./root.ts";
 
 /**
  * pi-term's own static bwrap and pasta for Linux and WSL machines that have neither, or whose copies cannot make a
@@ -70,7 +71,7 @@ let loaded: SandboxToolsManifest | undefined;
 
 /** runner/sandbox-tools.json, read once. */
 export function sandboxToolsManifest(): SandboxToolsManifest {
-	loaded ??= readManifest(readFileSync(join(import.meta.dirname, "sandbox-tools.json"), "utf8"));
+	loaded ??= readManifest(readFileSync(SANDBOX_TOOLS_MANIFEST, "utf8"));
 	return loaded;
 }
 

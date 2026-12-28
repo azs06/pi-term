@@ -1,18 +1,18 @@
 /**
  * Safely adds, updates, or removes folder grants in `~/.config/pi-term/access.jsonc` (used by `runner/install.sh
  * --grant` / `--grant-read`, by the runner when the authenticated user manages folders from the web UI, or directly via
- * `node runner/grant.ts <access.jsonc> <read|read-write> <path> ...`).
+ * `node runner/grant-cli.ts <access.jsonc> <read|read-write> <path> ...`).
  *
  * Preserves user comments in JSONC, skips writes on no-op, guards against protected paths and the runner's own checkout
  * (automatically keeping the runner's checkout read-only under most-specific-grant-wins when a parent working folder is
  * granted read-write), validates the resulting policy with `policyFrom`, and writes atomically (mode 0600) before
  * creating new directories.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import { canonical, type FolderAccess, parseJsonc, policyFrom, within } from "./access.ts";
+import { CHECKOUT } from "./root.ts";
 
 export type GrantSpec = { readonly path: string; readonly access: FolderAccess; readonly note?: string };
 export type GrantResult = { readonly added: GrantSpec[]; readonly updated: GrantSpec[]; readonly warnings: string[] };
@@ -279,8 +279,6 @@ function patchFoldersJsonc(
 	return result;
 }
 
-const DEFAULT_RUNNER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-
 function writeValidatedConfig(accessFile: string, stateDir: string, existingText: string | undefined, doc: AccessFile, rawUpdates: ReadonlyMap<string, FolderAccess>, added: readonly GrantSpec[], removals: ReadonlySet<string>, warnings: string[]): void {
 	let nextText: string;
 	if (existingText !== undefined) {
@@ -328,7 +326,7 @@ export function applyGrants(
 	grants: readonly GrantSpec[],
 	stateDir = dirname(accessFile),
 	home = homedir(),
-	runnerDir = DEFAULT_RUNNER_DIR,
+	runnerDir: string | undefined = CHECKOUT,
 	options?: ApplyGrantOptions,
 ): GrantResult {
 	if (grants.length === 0) return { added: [], updated: [], warnings: [] };
@@ -452,7 +450,7 @@ export function removeGrant(
 	rawPath: string,
 	stateDir = dirname(accessFile),
 	home = homedir(),
-	runnerDir = DEFAULT_RUNNER_DIR,
+	runnerDir: string | undefined = CHECKOUT,
 ): RemoveGrantResult {
 	const path = normalizeGrantPath(rawPath);
 	const target = canonical(expandWithHome(path, home));
@@ -489,40 +487,4 @@ export function removeGrant(
 	doc.folders = remaining;
 	writeValidatedConfig(accessFile, stateDir, existingText, doc, new Map(), [], new Set(matches.map((m) => m.path)), warnings);
 	return { removed: matches[0]!.path, warnings };
-}
-
-function isMain(): boolean {
-	try {
-		return process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
-	} catch {
-		return false;
-	}
-}
-
-if (isMain()) {
-	const [accessFile, ...rest] = process.argv.slice(2);
-	if (!accessFile || rest.length === 0 || rest.length % 2 !== 0) {
-		console.error("usage: node runner/grant.ts <access.jsonc> <read|read-write> <path> [...]");
-		process.exit(2);
-	}
-	const grants: GrantSpec[] = [];
-	for (let i = 0; i < rest.length; i += 2) {
-		const access = rest[i];
-		const path = rest[i + 1]!;
-		if (access !== "read" && access !== "read-write") {
-			console.error(`invalid access mode "${access}" (expected "read" or "read-write")`);
-			process.exit(2);
-		}
-		grants.push({ path, access });
-	}
-	try {
-		const { added, updated, warnings } = applyGrants(accessFile, grants);
-		for (const warning of warnings) console.error(warning);
-		for (const g of added) console.log(`granted ${g.path} (${g.access}) in ${accessFile}`);
-		for (const g of updated) console.log(`updated ${g.path} to ${g.access} in ${accessFile}`);
-		if (added.length === 0 && updated.length === 0) console.log(`already granted in ${accessFile}`);
-	} catch (error) {
-		console.error(error instanceof Error ? error.message : String(error));
-		process.exit(2);
-	}
 }

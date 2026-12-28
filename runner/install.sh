@@ -269,7 +269,7 @@ ASK
 	esac
 fi
 if [ "${#GRANTS[@]}" -gt 0 ]; then
-	"$NODE" "$REPO/runner/grant.ts" "$ACCESS" "${GRANTS[@]}" || exit 2
+	"$NODE" "$REPO/runner/grant-cli.ts" "$ACCESS" "${GRANTS[@]}" || exit 2
 fi
 # The screenshot browser. It lives outside every folder the agent may be granted, and the runner's sandbox lets commands
 # read it but not write it (runner/access.ts); the screenshot tool looks for it at $BROWSER_DIR/current

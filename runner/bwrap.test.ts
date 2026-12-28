@@ -38,7 +38,7 @@ import {
 	wslDriveStamp,
 } from "./access.ts";
 import { type HostPlatform, windowsDrives } from "./platform.ts";
-import { sandboxReport } from "./sandbox-probe.ts";
+import { sandboxReport } from "./sandbox-report.ts";
 import { vsockFilter } from "./seccomp.ts";
 
 // The folders these tests make stand in for root's (`findProgram`) and the runner's own, which no one else may write:
@@ -382,6 +382,14 @@ describe("the runner's read-only folders", () => {
 		expect(denyPlaceholders(policy({ grants: [{ path: HOME, write: false }], readOnly: [data] }), [], HOME, kind)).toEqual([]);
 		const m = mounts(bwrapArgs(policy({ grants: [{ path: HOME, write: true }], readOnly: [data] }), { tmp: "/t", kind }));
 		expect(m.some((entry) => entry[2] === data)).toBe(false);
+	});
+
+	it("binds a file one over itself, and leaves no folder in place of a missing pt", () => {
+		const pt = `${HOME}/.local/bin/pt`;
+		const p = policy({ grants: [{ path: HOME, write: true }], readOnly: [pt] });
+		const there: Record<string, PathKind> = { ...local, [`${HOME}/.local/bin`]: "dir", [pt]: "file" };
+		expect(mounts(bwrapArgs(p, { tmp: "/t", kind: (path) => there[path] ?? "missing" }))).toContainEqual(["--ro-bind", pt, pt]);
+		expect(denyPlaceholders(p, [], HOME, kind)).toEqual([]);
 	});
 });
 
