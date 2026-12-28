@@ -85,6 +85,8 @@ Today a runner always says `0.1.0`, and nothing in the Worker compares it.
   fallback cards, relay, `claude_code`, workspace and skills sync, file browsing and captures. Only the machine list says
   **Needs update**. So a chat falls back exactly as if the machine were asleep, which a test must show for the primary.
   Closing the socket instead would make today's runners reconnect every 30 s.
+- The cloud machine is the exception: below it, it is cut off and its start fails at once with the reason. Left connected, it
+  would be billed for nothing, and a chat would wait out the whole start.
 - New runners also learn close code 4004, "update required": log it and retry every 15 minutes.
 - **Rule:** the Worker deploys on every merge and machines do not, so a Worker must work with the previous release.
   `MIN_PROTOCOL` rises only one release after the change that needs it.

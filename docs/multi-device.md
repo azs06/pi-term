@@ -331,6 +331,27 @@ What joining the machines line (PR1–PR5), the Linux line (PR6, PR7) and the de
   `pi-term-sandbox` .deb from a copy only root can write, checked first (Debian's bubblewrap and passt, plus narrow
   AppArmor profiles; pasta hands commands to bubblewrap's profile by a safe `Px` exec).
 
+## Versions
+
+The Worker deploys on every merge and machines do not (docs/pt-cli/phase-1.md, section 3). `src/runner/versions.ts` holds
+what the Worker still works with; tests change it.
+
+- **The hello** carries the runner's version and `protocol` (`PROTOCOL` in `src/runner/protocol.ts`). No number, or none
+  that makes sense, is 0. Hellos stored before there were numbers load as they are.
+- **`versions.minProtocol`** is 0 now, so every machine in use works. A machine below it stays connected but has no
+  `link()` in the AgentDO, the one way to use a machine: routing, fallback cards, relay, claude_code, files, captures, jobs,
+  checks and screenshots all see it as asleep. Of what it sends, only its hello is read, and its own requests (skills,
+  media, git) are refused. `connection()` is the connection itself, for listing the machine and for its credential.
+- **It shows as Needs update** in Settings, the machine sheet, the Machines list, `pt machines` and `pt status` (`needsUpdate`, still
+  `state: "asleep"` for clients that don't know it). The agent's prompt and errors say so instead of "asleep".
+- **The cloud machine** below it is cut off (4003, which ends its runner) and its start fails at once with the reason, as
+  one whose ~/cloud won't restore. Nothing can be asked of it, a save included. So `minProtocol` must never rise before the
+  deployed image is new enough.
+- **Close code 4004**, update required: a runner logs it once and tries again every 15 minutes. The Worker doesn't send it
+  to runners yet. A `pt` older than `versions.minPt` gets it with the words to print, and exits 1.
+- **The newest release** is `cli/release.json`, committed after publishing one; `{ "version": null }` until then. A machine on an
+  older one is listed with it (`newVersion`), never one on a dev version (`0.0.0-dev…`), nor the cloud machine.
+
 ## Risks
 
 - **Trust widens with pairing.** Every token gets GitHub, workspace, Artifacts and USER.md power, and minting `cloud`
@@ -355,5 +376,5 @@ What joining the machines line (PR1–PR5), the Linux line (PR6, PR7) and the de
   often look asleep.
 - **Push presence.** A dead or hibernated socket counted as viewing before PR8; presence now uses visibility and heartbeat
   freshness (90 s).
-- **Version skew.** The Worker deploys on merge; runners update by hand and `hello.version` is never checked. Protocol
-  changes stay additive until a minimum-version check exists.
+- **Version skew.** The Worker deploys on merge; runners update by hand. Protocol changes stay additive where they can, and
+  `versions.minProtocol` rises only one release after the change that needs it (Versions, above).

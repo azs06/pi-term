@@ -151,7 +151,7 @@ it("rebuilds the same transcript from live events as from a late joiner's snapsh
 	expect(items[1].result).toContain("from-mac");
 	expect(items[2].text).toContain("The Mac said hi.");
 	expect(fromSnapshot.runners).toEqual([
-		{ runnerId: "mac", hostname: "test-mac", online: true, models: [], primary: true, state: "online", restricted: false, canHostSessions: false, lastSeenAt: expect.any(Number) },
+		{ runnerId: "mac", hostname: "test-mac", online: true, models: [], primary: true, state: "online", restricted: false, canHostSessions: false, version: "test", lastSeenAt: expect.any(Number) },
 	]);
 });
 

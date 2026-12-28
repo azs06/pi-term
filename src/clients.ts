@@ -10,7 +10,8 @@ import { isSizeId, type SizeId } from "./cloud/providers.ts";
 import { cleanDraft, type DraftContent, type DraftRecord, Drafts, isEmptyDraft } from "./drafts.ts";
 import { type Photo, validPhotos } from "./photos.ts";
 import { cleanLabel, deviceId, type DeviceKind, deviceKind, labelFromUserAgent } from "./push/devices.ts";
-import type { RunnerOs } from "./runner/protocol.ts";
+import { type RunnerOs, UPDATE_REQUIRED } from "./runner/protocol.ts";
+import { olderThan, versions } from "./runner/versions.ts";
 import { userReaction } from "./reactions.ts";
 import type { SignIn } from "./runner/protocol.ts";
 
@@ -134,6 +135,12 @@ export type RunnerStatus = {
 	readonly folders?: readonly { readonly path: string; readonly access: "read" | "read-write"; readonly note?: string }[];
 	/** Whether the machine can host coding-session checkouts (Personal and grants a read-write folder outside ~/workspace). */
 	readonly canHostSessions?: boolean;
+	/** Its runner's version, as it last said hello. */
+	readonly version?: string;
+	/** The newest release, when the machine runs an older one. */
+	readonly newVersion?: string;
+	/** Its runner is too old for this Worker (src/runner/versions.ts): it counts as offline, connected or not, until it is updated. */
+	readonly needsUpdate?: true;
 };
 
 export type ModelChoice = {
@@ -591,8 +598,14 @@ export class ClientHub {
 
 	accept(request: Request): Response {
 		const [client, server] = Object.values(new WebSocketPair());
-		// The chat to show first (`?c=<id>`), so a client opening a thread isn't sent the main chat's snapshot before it.
 		const params = new URL(request.url).searchParams;
+		// A `pt` too old for this Worker is told so and shown nothing. One that doesn't say its version predates this.
+		if (params.get("kind") === "pt" && olderThan(params.get("version") ?? undefined, versions.minPt)) {
+			server.accept();
+			server.close(UPDATE_REQUIRED, "this pt is too old for your PiTerm; run: pt update");
+			return new Response(null, { status: 101, webSocket: client });
+		}
+		// The chat to show first (`?c=<id>`), so a client opening a thread isn't sent the main chat's snapshot before it.
 		const asked = Number(params.get("c") ?? "");
 		const focus = Number.isSafeInteger(asked) && asked > 0 && asked !== (ROOT_CONVERSATION_ID as unknown as number) ? asked : undefined;
 		const watches: ClientAttachment = { ...(focus === undefined ? {} : { focus: focus as ConversationId }), ...(params.get("parts") === "1" ? { parts: true as const } : {}), ...(params.get("drafts") === "1" ? { drafts: true as const } : {}) };
