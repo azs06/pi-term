@@ -135,7 +135,7 @@ describe("Settings → Sandbox → Storage", () => {
 		expect(host.querySelector("#setting-cloud-storage")).toBeNull();
 	});
 
-	it("when asleep, shows last save, last failure, last known figures with date, and asks before waking", async () => {
+	it("when asleep, shows last save, last failure, last known breakdown, and an info notice without a duplicate wake button", async () => {
 		await draw(
 			storage({
 				awake: false,
@@ -148,19 +148,11 @@ describe("Settings → Sandbox → Storage", () => {
 		const text = host.textContent!;
 		expect(text).toContain("Saved copy: 2.7 GB packed");
 		expect(text).toContain("No space left on device");
-		expect(text).toContain("Showing last known figures from");
-		expect(text).toContain("Waking it bills while it runs.");
+		expect(text).toContain("Figures from");
+		expect(text).toContain("The cloud machine is asleep. Wake it above to refresh live figures or clean up disk space.");
 		expect(text).toContain("4.4 GB");
 		expect(button("Free up space")).toBeUndefined();
-
-		// Clicking Wake machine opens an explicit confirmation before POST /sandbox/storage/wake.
-		act(() => button("Wake machine")!.click());
-		expect(confirming.getState().ask!.title).toBe("Wake the cloud machine?");
-		expect(confirming.getState().ask!.body).toContain("bills while awake");
-		expect(calls).toHaveLength(1);
-		await act(async () => void (await confirmNow()));
-		expect(calls.at(-1)).toEqual({ path: "/sandbox/storage/wake", method: "POST" });
-		await until(() => button("Free up space"));
+		expect(button("Wake machine")).toBeUndefined();
 	});
 
 	it("when awake, shows breakdown and confirms what goes and what stays before freeing space", async () => {
@@ -176,7 +168,7 @@ describe("Settings → Sandbox → Storage", () => {
 		expect(ask.body).toContain("installed packages");
 		expect(ask.body).toContain("download caches");
 		expect(ask.body).toContain("without a package.json");
-		expect(ask.body).toContain("reinstall packages");
+		expect(ask.body).toContain("Reinstall packages");
 
 		await act(async () => void (await confirmNow()));
 		expect(calls.at(-1)).toEqual({ path: "/sandbox/storage/clean", method: "POST" });
@@ -191,7 +183,7 @@ describe("Settings → Sandbox → Storage", () => {
 		act(() => root.unmount());
 		root = createRoot(host);
 		await draw(storage({ finishedSessions: [{ name: "azs06/pi-term/main-1", kept: "commits" }] }));
-		await until(() => host.textContent!.includes("azs06/pi-term/main-1 · finished, kept: it has commits not pushed"));
+		await until(() => host.textContent!.includes("azs06/pi-term/main-1 · finished, kept: unpushed commits"));
 	});
 
 	it("offers to clean idle sessions only when some have packages, and asks for just those", async () => {

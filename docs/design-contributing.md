@@ -10,7 +10,7 @@ A page for whoever changes the web app's stylesheet. The rules and the reasons a
   switch, the segmented control, the tag; spec §6.3), in `@layer components`, over the element resets in `base.css` (`@layer base`). Every rule in the parts
   outweighs a layered one, whatever their selectors' weights: a page that places a component differently writes only
   what differs. A state that must win over every page (disabled, a touch size) stays at the end of the parts.
-- **Rules:** `public/app/style.css` imports tokens.css and the components, then nine parts in `public/app/style/`, in
+- **Rules:** `public/app/style.css` imports tokens.css and the components, then eleven parts in `public/app/style/`, in
   cascade order. A rule's place decides what it wins against: put a new rule in the part for its area, after what it
   overrides. Add to a selector's definition rather than defining it again (the ones left are pinned and can only fall).
   Don't use `!important` in a component file: a layered one beats every page's.

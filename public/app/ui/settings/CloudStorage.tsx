@@ -1,12 +1,31 @@
 /* The cloud machine's disk and ~/cloud storage, under Settings → Sandbox. Never wakes a sleeping machine on its own. */
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { toast } from "../../lib/toast.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
-import { FOLDER_ICON } from "../common/icons.ts";
+import { Icon } from "../common/Icon.tsx";
+import { FOLDER_ICON, INFO_ICON } from "../common/icons.ts";
 import { RowTile } from "./RowTile.tsx";
 import { type CloudCleanAnswer, type CloudStorageAnswer, cloudStorageQuery } from "./types.ts";
+
+let cleaningCount = 0;
+const cleaningListeners = new Set<() => void>();
+const setCleaningDelta = (delta: number) => {
+	cleaningCount = Math.max(0, cleaningCount + delta);
+	for (const listener of cleaningListeners) listener();
+};
+
+/** Whether a storage clean is currently in flight (so overview Refresh stays disabled until it finishes). */
+export function useCloudStorageCleaning(): boolean {
+	return useSyncExternalStore(
+		(listener) => {
+			cleaningListeners.add(listener);
+			return () => void cleaningListeners.delete(listener);
+		},
+		() => cleaningCount > 0,
+	);
+}
 
 export function formatStorageBytes(bytes: number): string {
 	if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -20,19 +39,43 @@ export function formatStorageDate(ms: number): string {
 	return new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+/** Explicit confirmation + POST /sandbox/storage/wake, shared by the single Wake control in Sandbox overview. */
+export function askWakeCloudMachine(onStatus: { start(): void; end(): void; fail(message: string): void }): void {
+	askToConfirm({
+		title: "Wake the cloud machine?",
+		body: "Starts the cloud machine so PiTerm can check and clean its disk. It bills while awake and stops after 5 minutes of inactivity.",
+		action: "Wake",
+		run: async () => {
+			onStatus.start();
+			try {
+				const next = await api<CloudStorageAnswer>("/sandbox/storage/wake", { method: "POST" });
+				queryClient.setQueryData(qk.cloudStorage, next);
+				void queryClient.invalidateQueries({ queryKey: qk.sandbox });
+				void queryClient.invalidateQueries({ queryKey: qk.cloudUsage });
+				toast("success", "Cloud machine is awake.");
+			} catch (err) {
+				onStatus.fail((err as Error).message);
+				void queryClient.invalidateQueries({ queryKey: qk.cloudStorage });
+			} finally {
+				onStatus.end();
+			}
+		},
+	});
+}
+
 const KEPT_WORDS: Record<string, string> = {
-	changes: "it has files not committed",
-	commits: "it has commits not pushed",
-	stash: "it has stashed changes",
-	submodules: "it has submodules",
-	worktrees: "it has other worktrees",
+	changes: "uncommitted files",
+	commits: "unpushed commits",
+	stash: "stashed changes",
+	submodules: "submodules",
+	worktrees: "other worktrees",
 	unreadable: "git can't read it",
-	undeletable: "it couldn't be deleted",
+	undeletable: "couldn't be deleted",
 };
 
 export function CloudStorageSection({ open }: { open: boolean }) {
-	const { data, error, isFetching } = useQuery(cloudStorageQuery(open));
-	const [busyAction, setBusyAction] = useState<"wake" | "clean" | "idle" | undefined>();
+	const { data, error } = useQuery(cloudStorageQuery(open));
+	const [busyAction, setBusyAction] = useState<"clean" | "idle" | undefined>();
 	const [failure, setFailure] = useState<string>();
 
 	if (data?.configured === false || (data === undefined && !error)) return null;
@@ -40,25 +83,9 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 	const report = storage?.report ?? null;
 	const problem = failure ?? (error === null ? undefined : `Couldn't load: ${(error as Error).message}`);
 
-	const wake = async () => {
-		setBusyAction("wake");
-		setFailure(undefined);
-		try {
-			const next = await api<CloudStorageAnswer>("/sandbox/storage/wake", { method: "POST" });
-			queryClient.setQueryData(qk.cloudStorage, next);
-			void queryClient.invalidateQueries({ queryKey: qk.sandbox });
-			void queryClient.invalidateQueries({ queryKey: qk.cloudUsage });
-			toast("success", "Cloud machine is awake.");
-		} catch (err) {
-			setFailure((err as Error).message);
-			void queryClient.invalidateQueries({ queryKey: qk.cloudStorage });
-		} finally {
-			setBusyAction(undefined);
-		}
-	};
-
 	const clean = async (scope: "all" | "idle") => {
 		setBusyAction(scope === "idle" ? "idle" : "clean");
+		setCleaningDelta(1);
 		setFailure(undefined);
 		try {
 			const answer = await api<CloudCleanAnswer>("/sandbox/storage/clean", { method: "POST", body: JSON.stringify({ scope }) });
@@ -78,21 +105,14 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 			void queryClient.invalidateQueries({ queryKey: qk.cloudStorage });
 		} finally {
 			setBusyAction(undefined);
+			setCleaningDelta(-1);
 		}
 	};
-
-	const askWake = () =>
-		askToConfirm({
-			title: "Wake the cloud machine?",
-			body: "Starts the cloud machine so PiTerm can check and clean its disk. It bills while awake and stops after 5 minutes of inactivity.",
-			action: "Wake",
-			run: wake,
-		});
 
 	const askClean = () =>
 		askToConfirm({
 			title: "Free up space on the cloud machine?",
-			body: "Deletes installed packages (in folders with a package.json) and download caches, which can be downloaded again, then saves your cloud workspace right away. Also deletes the folders of finished coding sessions whose work is all on GitHub. Keeps your other code, git history, every session's chat, and any packages without a package.json or tracked by git. You'll need to reinstall packages before running a project.",
+			body: "Deletes installed packages (in folders with a package.json) and download caches, then saves ~/cloud right away. Also removes finished coding session folders whose work is on GitHub. Keeps your code, git history, chats, and packages without a package.json or tracked by git. Reinstall packages before running a project.",
 			action: "Free up space",
 			run: () => clean("all"),
 		});
@@ -102,18 +122,24 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 	const label = (name: string) => {
 		if (!finished.has(name)) return idle.has(name) ? " · idle" : "";
 		const kept = finished.get(name);
-		return kept === undefined ? " · finished" : ` · finished, kept: ${KEPT_WORDS[kept] ?? "it may have unsaved work"}`;
+		return kept === undefined ? " · finished" : ` · finished, kept: ${KEPT_WORDS[kept] ?? "may have unsaved work"}`;
 	};
 	const idleBytes = (report?.sessions ?? []).reduce((sum, each) => sum + (idle.has(each.name) ? each.nodeModulesBytes : 0), 0);
 	const askCleanIdle = () =>
 		askToConfirm({
 			title: `Clean up ${idle.size} idle coding session${idle.size === 1 ? "" : "s"}?`,
-			body: `Deletes the packages installed in coding sessions you deleted or haven't used for two weeks (about ${formatStorageBytes(idleBytes)}), then saves your cloud workspace right away. Also deletes the folders of finished sessions whose work is all on GitHub. Keeps your other code, the download caches, and packages everywhere else. You'll need to reinstall packages if you go back to one of these sessions.`,
+			body: `Deletes packages installed in coding sessions deleted or unused for two weeks (about ${formatStorageBytes(idleBytes)}), then saves ~/cloud right away. Also removes finished session folders whose work is on GitHub. Keeps your code, download caches, and packages elsewhere.`,
 			action: "Clean up",
 			run: () => clean("idle"),
 		});
 
 	const canClean = Boolean(storage?.awake && !storage.restoring && !storage.restoreIncomplete && !storage.busy && busyAction === undefined);
+	const summaryMeta = [
+		storage?.lastSave?.size !== undefined ? `Saved copy: ${formatStorageBytes(storage.lastSave.size)} packed` : "",
+		storage?.awake ? "Live figures" : report ? `Figures from ${formatStorageDate(report.measuredAt)}` : "",
+	]
+		.filter(Boolean)
+		.join(" · ");
 
 	return (
 		<section id="setting-cloud-storage" data-page="sandbox" aria-labelledby="cloud-storage-title">
@@ -121,7 +147,7 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 				Storage
 			</h2>
 			<p className="sheet-note">
-				What ~/cloud keeps between starts. Freeing space removes only re-downloadable packages and caches, then saves ~/cloud again. A coding session's folder is deleted once it is finished (its pull request merged or closed, or the session deleted) and everything in it is on GitHub: when the machine next stops, or when you free space. Its chat stays.
+				Files in <code className="sandbox-inline-code">~/cloud</code> persist between starts. Cleanup removes only reinstallable packages, caches, and finished checkouts on GitHub.
 			</p>
 			{problem !== undefined && (
 				<p id="cloud-storage-error" className="connector-error" role="alert">
@@ -140,7 +166,7 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 										? "Not saved yet"
 										: "Workspace saving is off"}
 							</span>
-							{storage.lastSave?.size !== undefined && <small>{`Saved copy: ${formatStorageBytes(storage.lastSave.size)} packed`}</small>}
+							{summaryMeta && <small>{summaryMeta}</small>}
 							{storage.snapshot && <small>{`Disk snapshot: ${formatStorageDate(storage.snapshot.at)}, ${formatStorageBytes(storage.snapshot.size)}`}</small>}
 							{storage.lastFailure && (
 								<small className="setting-blocked">{`Last save failed ${formatStorageDate(storage.lastFailure.at)}: ${storage.lastFailure.error}`}</small>
@@ -151,41 +177,31 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 							{storage.restoring && <small>Restoring ~/cloud…</small>}
 							{storage.awake && storage.busy && <small>Another chat or coding session is using the cloud machine, so cleaning is unavailable right now.</small>}
 							{storage.measureError && <small className="setting-blocked">{`Couldn't measure live disk usage: ${storage.measureError}`}</small>}
-							{!storage.awake && (
-								<small>
-									{report
-										? `The cloud machine is asleep. Showing last known figures from ${formatStorageDate(report.measuredAt)}. Waking it bills while it runs.`
-										: "The cloud machine is asleep. Wake it to see what is using disk space (waking bills while it runs)."}
-								</small>
-							)}
 						</span>
-						<span className="cloud-storage-actions">
-							{storage.awake ? (
-								<>
-									<button
-										type="button"
-										className="ghost"
-										disabled={busyAction !== undefined || isFetching}
-										onClick={() => void queryClient.invalidateQueries({ queryKey: qk.cloudStorage })}
-									>
-										Refresh
+						{storage.awake && (
+							<span className="cloud-storage-actions">
+								{idle.size > 0 && (
+									<button type="button" className="ghost" disabled={!canClean} onClick={askCleanIdle}>
+										{busyAction === "idle" ? "Cleaning up…" : "Clean idle sessions"}
 									</button>
-									{idle.size > 0 && (
-										<button type="button" className="ghost" disabled={!canClean} onClick={askCleanIdle}>
-											{busyAction === "idle" ? "Cleaning up…" : "Clean idle sessions"}
-										</button>
-									)}
-									<button type="button" className="ghost" disabled={!canClean} onClick={askClean}>
-										{busyAction === "clean" ? "Freeing space…" : "Free up space"}
-									</button>
-								</>
-							) : (
-								<button type="button" className="ghost" disabled={busyAction !== undefined} onClick={askWake}>
-									{busyAction === "wake" ? "Waking…" : "Wake machine"}
+								)}
+								<button type="button" className="ghost" disabled={!canClean} onClick={askClean}>
+									{busyAction === "clean" ? "Freeing space…" : "Free up space"}
 								</button>
-							)}
-						</span>
+							</span>
+						)}
 					</div>
+
+					{!storage.awake && (
+						<div className="cloud-storage-notice" role="status">
+							<Icon path={INFO_ICON} size={16} />
+							<span>
+								{report
+									? "The cloud machine is asleep. Wake it above to refresh live figures or clean up disk space."
+									: "The cloud machine is asleep. Wake it above to check disk usage or clean up space."}
+							</span>
+						</div>
+					)}
 
 					{report && (
 						<ul id="cloud-storage-breakdown" className="cloud-storage-list">
@@ -196,7 +212,11 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 								</span>
 							</li>
 							<li className="cloud-storage-item">
-								<span className="cloud-storage-label">~/cloud total</span>
+								<span className="cloud-storage-label">
+									<span>
+										<code className="sandbox-mono">~/cloud</code> total
+									</span>
+								</span>
 								<span className="cloud-storage-val">{formatStorageBytes(report.cloudBytes)}</span>
 							</li>
 							<li className="cloud-storage-item">

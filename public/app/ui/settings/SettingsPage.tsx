@@ -19,7 +19,6 @@ import { PageHead } from "../pages/PageHead.tsx";
 import { ExperimentalRow } from "../sidebar/Experimental.tsx";
 import { AdvisorSection } from "./AdvisorSection.tsx";
 import { CloudStorageSection } from "./CloudStorage.tsx";
-import { CloudUsageSection } from "./CloudUsage.tsx";
 import { ApprovalsSection } from "./Approvals.tsx";
 import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
@@ -336,7 +335,6 @@ export function SettingsPage() {
 					</section>
 					<SandboxSection open={ready} />
 					<CloudStorageSection open={ready} />
-					<CloudUsageSection open={ready} />
 					<ApprovalsSection open={ready} />
 				</IntegrationsProvider>
 			</div>

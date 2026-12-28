@@ -177,7 +177,7 @@ function connect({ key, fetch }: SandboxAccount): SandboxApi {
 export const e2b: RemoteProvider = {
 	id: "e2b",
 	label: "E2B",
-	about: "A sandbox on your E2B account",
+	about: "Managed sandbox on your E2B account.",
 	// 10 GB is the free disk a template gets by default.
 	size: { vcpu: 2, memoryMib: 4096, diskMb: 10_000 },
 	// Checked 2026-12-26 (https://e2b.dev/pricing): billed on the size, all the time a sandbox runs.
