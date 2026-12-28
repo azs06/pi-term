@@ -358,7 +358,7 @@ This is a new `threadsExtension`, added to `mainChat` only and gated on `api.con
 - Temp chats push only a generic "Your temporary chat answered", with no preview.
 - Approval pushes carry the conversation URL.
 
-## 10. pt CLI (cli/pt.ts)
+## 10. pt CLI (cli/client.ts)
 
 - New flags: `--chat <id|new|temp>`, also read from `PI_TERM_CHAT`. The flag maps to `/client?c=` or to an `open` message right after connecting.
 - While attached:

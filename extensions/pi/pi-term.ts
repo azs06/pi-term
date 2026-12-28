@@ -13,7 +13,7 @@
  *                        e.g. from your phone; it lands in pi-term's memory either way
  *   /pt pull [n]         bring the always-on agent's recent memory (its last n summary lines) into this session
  *
- * Auth is the pt CLI's (cli/pt.ts), kept self-contained here because pi loads this file on its own: an Access service
+ * Auth is the pt CLI's (cli/client.ts), kept self-contained here because pi loads this file on its own: an Access service
  * token (env, or ~/.config/pi-term/access-service-token.json), a cloudflared session, or the bearer token file.
  */
 import { execFileSync } from "node:child_process";

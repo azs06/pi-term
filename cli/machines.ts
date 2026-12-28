@@ -1,6 +1,6 @@
 /**
  * `pt machines` and the attached `/machine` (docs/multi-device.md, PR4): the user's machines as GET /runners lists them,
- * a chat's machine (GET /conversations/<id>/machine), and the words for a move or a new primary. Kept apart from pt.ts,
+ * a chat's machine (GET /conversations/<id>/machine), and the words for a move or a new primary. Kept apart from client.ts,
  * which signs in and connects as soon as it loads, so tests can import it.
  */
 

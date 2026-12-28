@@ -1,5 +1,5 @@
 /**
- * pt's live printer and how it prints a transcript's items, kept apart from pt.ts (which signs in and connects as it
+ * pt's live printer and how it prints a transcript's items, kept apart from client.ts (which signs in and connects as it
  * loads) so tests can drive them.
  */
 // @ts-expect-error plain JS module shared with the browser

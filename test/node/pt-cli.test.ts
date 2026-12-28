@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -190,4 +190,20 @@ describe("pt without PI_TERM_URL", () => {
 			expect(err).toContain("PI_TERM_URL is not set");
 		});
 	}
+});
+
+describe("pt in a checkout, with nothing set up", () => {
+	const run = (...args: string[]) => {
+		const env: NodeJS.ProcessEnv = { ...process.env, PI_TERM_HOME: mkdtempSync(join(tmpdir(), "pt-cli-test-")) };
+		for (const key of ["PI_TERM_URL", "PI_TERM_RUNNER_TOKEN"]) delete env[key];
+		return spawnSync(process.execPath, [join(import.meta.dirname, "../../cli/pt.ts"), ...args], { env, encoding: "utf8", timeout: 10_000 });
+	};
+
+	it("prints its version", () => expect(run("--version")).toMatchObject({ status: 0, stdout: "0.0.0-dev\n" }));
+
+	it("starts the runner, and only for `runtime run` exactly", () => {
+		expect(run("runtime", "run")).toMatchObject({ status: 78, stderr: expect.stringContaining("isn't paired") });
+		// `--pair` is an option of the runner's own: `pt` must not pass it on.
+		expect(run("runtime", "run", "--pair")).toMatchObject({ status: 1, stderr: "usage: pt runtime run\n" });
+	});
 });
