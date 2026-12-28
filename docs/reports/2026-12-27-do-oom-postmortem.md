@@ -73,9 +73,9 @@ Six compounding factors caused the crash and hid it from the user:
 
 ## 5. Verification & Remaining Bounds
 
-These results come from automated tests and development runs, not from production. #456 was not tried against a real model or the live agent before merging.
+Except where noted, these results come from automated tests, not production. #456 was not tried against a real model or the live agent before merging.
 
-- **Idle & boot trimming (#455):** `test/memory.test.ts` covers trimming behind the head marker, no `root().context()` calls during tool rounds, and skipping a busy conversation so queued messages keep their system prompt and tools. Development runs, not kept as tests, trimmed ~12 MB of old Main history to ~0.5 MB, and lost the system prompt in 0 of 12 races (6 of 12 before mid-run trims were removed).
+- **Idle & boot trimming (#455):** `test/memory.test.ts` covers trimming behind the head marker, no `root().context()` calls during tool rounds, and skipping a busy conversation so queued messages keep their system prompt and tools. Two figures were reported while the fix was being made, and no test in the repo reproduces them: ~12 MB of old Main history trimmed to ~0.5 MB, and the system prompt lost in 0 of 12 races (6 of 12 before mid-run trims were removed).
 - **Screenshot storage & parallel ceiling (#467):** `test/tool-images.test.ts` covers 50 large screenshots in one run and 18 parallel 1.89M-character captures: transcript rows stay tiny, each request's hydrated images stay ≤ 6M characters (all 18 would be 34M), and idle pruning clears the images. In its 60-screenshot planner test, batch eviction moves the cached prefix about 4 times instead of about 40.
 - **Known limits outside this fix:**
   - User-uploaded photos (up to ~1.4 MB base64 per message) remain inline on `pi.user` entries until trimmed.
