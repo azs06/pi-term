@@ -185,24 +185,25 @@ export async function readCapped(request: Request, limit = PAIR_BODY_LIMIT): Pro
  * address's /48. One host can use any address of its /64, and a home or a small server is often given a /56 or a /48;
  * an IPv4 /24 is the smallest block one operator is commonly given. So filling every slot takes four such networks,
  * not four addresses. An IPv4-mapped IPv6 address counts as its IPv4 address; anything unreadable counts as itself.
+ * `groups`: how much of an IPv6 address counts, in 16-bit groups, where a caller needs a wider or a narrower network.
  */
-export function addressPrefix(address: string): string {
+export function addressPrefix(address: string, groups = 3): string {
 	const ipv4 = /^(?:::ffff:)?(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/i.exec(address)?.[1];
 	if (ipv4 !== undefined) return `${ipv4}.0/24`;
 	if (!address.includes(":") || address.includes(".")) return address;
 	const halves = address.toLowerCase().split("::");
 	if (halves.length > 2) return address;
-	const groups = (part: string | undefined) => (part === undefined || part === "" ? [] : part.split(":"));
-	const head = groups(halves[0]);
-	const tail = groups(halves[1]);
+	const split = (part: string | undefined) => (part === undefined || part === "" ? [] : part.split(":"));
+	const head = split(halves[0]);
+	const tail = split(halves[1]);
 	const missing = 8 - head.length - tail.length;
 	if (halves.length === 1 ? missing !== 0 : missing < 1) return address;
 	const full = [...head, ...Array<string>(halves.length === 1 ? 0 : missing).fill("0"), ...tail];
 	if (!full.every((group) => /^[0-9a-f]{1,4}$/.test(group))) return address;
 	return `${full
-		.slice(0, 3)
+		.slice(0, groups)
 		.map((group) => group.replace(/^0+(?=.)/, ""))
-		.join(":")}::/48`;
+		.join(":")}::/${groups * 16}`;
 }
 
 /** The facts a claim keeps, each written out: what a caller passes can never land as an approval or a secret's hash. */

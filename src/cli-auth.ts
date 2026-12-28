@@ -33,7 +33,7 @@ const CHAT = "(?:main|[1-9]\\d{0,14})";
  * All there is under /cli. The Worker answers any other path 404 without waking the AgentDO, and the AgentDO refuses
  * a CLI login whatever isn't here (403). A route is added with the feature that needs it, and a test of what it allows.
  */
-const ROUTES: readonly (readonly [method: string, path: RegExp, access: "public" | "login"])[] = [
+export const CLI_ROUTES: readonly (readonly [method: string, path: RegExp, access: "public" | "login"])[] = [
 	["POST", /^\/cli\/login$/, "public"],
 	["POST", /^\/cli\/login\/poll$/, "public"],
 	["GET", /^\/cli\/client$/, "login"],
@@ -48,7 +48,7 @@ const ROUTES: readonly (readonly [method: string, path: RegExp, access: "public"
 ];
 
 export function cliRoute(method: string, path: string): "public" | "login" | undefined {
-	return ROUTES.find(([allowed, pattern]) => allowed === method && pattern.test(path))?.[2];
+	return CLI_ROUTES.find(([allowed, pattern]) => allowed === method && pattern.test(path))?.[2];
 }
 
 /** What a CLI login's socket may send: what pt sends today, and `retry` and `seen`. Anything else is refused. */
@@ -105,9 +105,12 @@ export class CliClaims extends Claims<CliApproval> {
 	}
 
 	/**
-	 * Full, the oldest claim of whoever holds the most goes: by network, then by address within it. Refusing the new one
-	 * instead (as Pairings does) would let a stranger who keeps asking keep the user out, and one on the user's own
-	 * network do it alone. A code the user has looked up stays, so it can't be pushed out between Next and Approve.
+	 * Full, the oldest claim of whoever holds the most goes: by network, from the widest in, then by address. Refusing the
+	 * new one instead (as Pairings does) would let a stranger who keeps asking keep the user out, and one on the user's
+	 * own network do it alone. IPv6 is counted by /32, /48 and /64 (IPv4 by /24): one host asks from any address of its
+	 * /64, and one operator holds many /48s. A code the user has looked up stays, so it can't be pushed out between Next
+	 * and Approve. A flood from the user's own address or /64 can't be told from the user, so it does push out a code not
+	 * yet looked up (docs/auth.md).
 	 */
 	protected makeRoom(live: readonly [string, StoredClaim<CliApproval>][]): undefined {
 		if (live.length < CLI_LIVE_CLAIMS) return;
@@ -116,9 +119,9 @@ export class CliClaims extends Claims<CliApproval> {
 			for (const [, claim] of live) counts.set(key(claim), (counts.get(key(claim)) ?? 0) + 1);
 			return (claim: ClaimFacts) => counts.get(key(claim)) ?? 0;
 		};
-		const network = count((claim) => addressPrefix(claim.address ?? ""));
-		const address = count((claim) => claim.address ?? "");
-		const [first] = live.filter(([, claim]) => claim.seen === undefined).sort(([, a], [, b]) => network(b) - network(a) || address(b) - address(a) || a.createdAt - b.createdAt);
+		const crowds = [...[2, 3, 4].map((groups) => count((claim) => addressPrefix(claim.address ?? "", groups))), count((claim) => claim.address ?? "")];
+		const crowded = (a: ClaimFacts, b: ClaimFacts) => crowds.reduce((order, crowd) => order || crowd(b) - crowd(a), 0);
+		const [first] = live.filter(([, claim]) => claim.seen === undefined).sort(([, a], [, b]) => crowded(a, b) || a.createdAt - b.createdAt);
 		if (first !== undefined) this.drop(first[0]);
 	}
 

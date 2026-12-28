@@ -279,6 +279,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 		setFailure(undefined);
 		setReplacing(undefined);
 		setPane("code");
+		requestAnimationFrame(() => codeField.current?.focus());
 	};
 
 	const title = pane === "review" ? "Approve this machine?" : pane === "done" ? "Machine approved" : "Add machine";

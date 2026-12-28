@@ -75,6 +75,7 @@ function CliLoginSheet({ open, onClose }: { open: boolean; onClose: () => void }
 	const [busy, setBusy] = useState(false);
 	const [failure, setFailure] = useState<string>();
 	const codeField = useRef<HTMLInputElement>(null);
+	const review = useRef<HTMLFormElement>(null);
 
 	useEffect(() => {
 		if (!open) return;
@@ -104,6 +105,8 @@ function CliLoginSheet({ open, onClose }: { open: boolean; onClose: () => void }
 			const seen = await ask<PairClaim>("check", code);
 			if (seen.approved) throw new Error("This code was approved already.");
 			setClaim(seen);
+			// Before its buttons, so that what asks and the warning are read first.
+			requestAnimationFrame(() => review.current?.focus());
 		});
 	};
 	const approve = (event: FormEvent<HTMLFormElement>) => {
@@ -125,6 +128,7 @@ function CliLoginSheet({ open, onClose }: { open: boolean; onClose: () => void }
 	const back = () => {
 		setFailure(undefined);
 		setClaim(undefined);
+		requestAnimationFrame(() => codeField.current?.focus());
 	};
 
 	const error = (
@@ -155,9 +159,9 @@ function CliLoginSheet({ open, onClose }: { open: boolean; onClose: () => void }
 					</button>
 				</form>
 				{claim && (
-					<form id="cli-login-review" className="connector-form settings-card" noValidate onSubmit={approve} aria-busy={busy}>
-						<PairFacts claim={claim} />
-						<p className="pair-warning">It will be able to chat and approve requests as you.</p>
+					<form ref={review} id="cli-login-review" tabIndex={-1} aria-labelledby="cli-login-title" aria-describedby="cli-login-facts cli-login-warning" className="connector-form settings-card" noValidate onSubmit={approve} aria-busy={busy}>
+						<PairFacts id="cli-login-facts" claim={claim} />
+						<p id="cli-login-warning" className="pair-warning">It will be able to chat and approve requests as you.</p>
 						{error}
 						<div className="pair-actions">
 							<button type="button" className="ghost danger" disabled={busy} onClick={refuse}>

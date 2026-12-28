@@ -75,7 +75,7 @@ import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { mistralWithV5 } from "./mistral-models.ts";
 import { opencodeGoClientProvider } from "./opencode-go-models.ts";
-import { type ChatMachine, CLIENT_TAG, ClientHub, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus, type SandboxResult, type TaggedMessage } from "./clients.ts";
+import { type ChatMachine, CLIENT_TAG, ClientHub, loginEndedSocket, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus, type SandboxResult, type TaggedMessage } from "./clients.ts";
 import type { CloudUsage } from "./cloud/awake.ts";
 import { CLOUD_RUNNER, CLOUD_TOOLS, type CloudFlush, type KeptNotes, type TakenSnapshot } from "./cloud/box.ts";
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
@@ -1597,7 +1597,8 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.onWatched = (id) => {
 			if (this.conversations.isTemp(id)) this.conversations.refresh(id as unknown as number);
 		};
-		this.clients.afterSubmit = (text, requestId) => this.confirmProposals(text, requestId);
+		this.clients.afterSubmit = (text, requestId, schedules) => this.confirmProposals(text, requestId, schedules);
+		this.clients.schedules = (text) => this.jobs.approves(text);
 		this.clients.onMentions = (mention) => this.handMentions(mention);
 		this.clients.onSandbox = (conversationId, submission, size, steer) => this.tagSandbox(conversationId, submission, size, steer);
 		this.clients.beforeInput = (conversationId, text, photos) => this.nameUnnamedSession(conversationId as unknown as number, text, photos);
@@ -5871,7 +5872,9 @@ export class AgentDO extends DurableObject<Env> {
 		if (access === "public") return url.pathname === "/cli/login" ? this.claimCliLogin(request, url) : this.collectCliLogin(request);
 		const login = await this.cliTokens.verify(request);
 		if (login === undefined || login.tokenId !== request.headers.get(CLI_LOGIN_HEADER)) {
-			return this.cliBadTries.add(askedFrom(request).address) ? Response.json({ error: "unauthorized: too many wrong tokens" }, { status: 429, headers: { "retry-after": "600" } }) : Response.json({ error: "unauthorized" }, { status: 401 });
+			const limited = this.cliBadTries.add(askedFrom(request).address);
+			if (url.pathname === "/cli/client") return loginEndedSocket();
+			return limited ? Response.json({ error: "unauthorized: too many wrong tokens" }, { status: 429, headers: { "retry-after": "600" } }) : Response.json({ error: "unauthorized" }, { status: 401 });
 		}
 		if (access === undefined) return Response.json({ error: "a CLI login can't do that; use the app" }, { status: 403 });
 		if (url.pathname === "/cli/whoami") return Response.json({ kind: "cli", ...login });
@@ -9724,9 +9727,10 @@ export class AgentDO extends DurableObject<Env> {
 		return [...titled, ...cards];
 	}
 
-	/** The user's message may confirm something the agent proposed: a forget, or a scheduled job. */
-	private async confirmProposals(text: string, requestId?: string): Promise<void> {
+	/** The user's message may confirm something the agent proposed: a forget, or (not from a CLI login) a scheduled job. */
+	private async confirmProposals(text: string, requestId?: string, schedules = true): Promise<void> {
 		await this.confirmForget(text);
+		if (!schedules) return;
 		const confirmed = await this.jobs.confirm(text, () => this.github, requestId);
 		if (confirmed?.job !== undefined) this.clients.broadcastNotice(`Scheduled: ${this.jobs.summary(confirmed.job)}`);
 		else if (confirmed?.error !== undefined) this.clients.broadcastNotice(`Could not schedule that: ${confirmed.error}`);

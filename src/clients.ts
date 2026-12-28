@@ -577,6 +577,18 @@ export function snapshotParts(snapshot: AgentEvent & { type: "snapshot" }, limit
 	return [{ snapshot: { ...snapshot, entries: entries.slice(from) }, partial: true, left: from }, whole];
 }
 
+/** Opened and closed again with why: a WebSocket client is never shown the status of an upgrade that was refused. */
+function refusedSocket(code: number, reason: string): Response {
+	const [client, server] = Object.values(new WebSocketPair());
+	server.accept();
+	server.close(code, reason);
+	return new Response(null, { status: 101, webSocket: client });
+}
+
+const LOGIN_ENDED_REASON = "this login has ended; run: pt login";
+/** The answer to a CLI that connects with a login that ended while it was away. */
+export const loginEndedSocket = () => refusedSocket(CLI_LOGIN_ENDED, LOGIN_ENDED_REASON);
+
 export class ClientHub {
 	private readonly streams = new Map<WebSocket, AgentEventStream>();
 	/** Sockets not yet sent what isn't any one conversation's (approvals, the chat list, notices). */
@@ -604,14 +616,12 @@ export class ClientHub {
 
 	/** `login`: the CLI login it was opened with, which says whose device it is. */
 	accept(request: Request, login?: CliLogin): Response {
-		const [client, server] = Object.values(new WebSocketPair());
 		const params = new URL(request.url).searchParams;
 		// A `pt` too old for this Worker is told so and shown nothing. One that doesn't say its version is the oldest.
 		if ((login !== undefined || params.get("kind") === "pt") && olderThan(params.get("version") ?? "0.0.0", versions.minPt)) {
-			server.accept();
-			server.close(UPDATE_REQUIRED, "this pt is too old for your PiTerm; run: pt update");
-			return new Response(null, { status: 101, webSocket: client });
+			return refusedSocket(UPDATE_REQUIRED, "this pt is too old for your PiTerm; run: pt update");
 		}
+		const [client, server] = Object.values(new WebSocketPair());
 		// The chat to show first (`?c=<id>`), so a client opening a thread isn't sent the main chat's snapshot before it.
 		const asked = Number(params.get("c") ?? "");
 		const focus = Number.isSafeInteger(asked) && asked > 0 && asked !== (ROOT_CONVERSATION_ID as unknown as number) ? asked : undefined;
@@ -661,7 +671,7 @@ export class ClientHub {
 			this.unwatch(socket);
 			this.attaching.delete(socket);
 			try {
-				socket.close(CLI_LOGIN_ENDED, "this login has ended; run: pt login");
+				socket.close(CLI_LOGIN_ENDED, LOGIN_ENDED_REASON);
 			} catch {
 				// Closing already.
 			}
@@ -1072,12 +1082,16 @@ export class ClientHub {
 			const conversation = () => this.resolve(target);
 			const conversationId = target as unknown as number;
 			if (message.type === "submit") {
-				if (typeof message.clearsDraft === "number") draftOf = conversationId;
+				// A CLI login has no drafts, so none of its messages uses one up.
+				const clears = login === undefined && typeof message.clearsDraft === "number" ? message.clearsDraft : undefined;
+				if (clears !== undefined) draftOf = conversationId;
 				const photos = validPhotos(message.images);
 				if (typeof message.text !== "string" || (message.text.trim() === "" && photos.length === 0)) throw new Error("empty message");
+				// A schedule runs on after the login is revoked: like "always", it is approved in the app.
+				if (login !== undefined && target === ROOT_CONVERSATION_ID && this.schedules(message.text)) throw new Error("a CLI login can't approve a schedule; approve it in the app");
 				// Read before the message's own awaits (a message naming its chat, as the app's do, has had none): a draft the
 				// same socket sends after this message is kept after it is emptied.
-				const used = typeof message.clearsDraft === "number" ? this.draftUsed(socket, conversationId, message.clearsDraft) : undefined;
+				const used = clears !== undefined ? this.draftUsed(socket, conversationId, clears) : undefined;
 				let into = await conversation();
 				await this.beforeInput(into.id, message.text, photos);
 				const content = photos.length > 0 ? await this.prepareInput(message.text, photos, into) : message.text;
@@ -1099,7 +1113,7 @@ export class ClientHub {
 					for (const why of refused) send(socket, { type: "error", message: why });
 				}
 				// Proposals (a forget, a scheduled job) come from the main chat's tools, so only its messages confirm them.
-				if (target === ROOT_CONVERSATION_ID) await this.afterSubmit(message.text, requestId);
+				if (target === ROOT_CONVERSATION_ID) await this.afterSubmit(message.text, requestId, login === undefined);
 				// What became of it, read now: a replayed submit the server already had gets no events to say so.
 				const record = await submission.status(context).catch(() => undefined);
 				const placed = record?.entry === undefined ? {} : { entry: record.entry as unknown as number };
@@ -1198,7 +1212,10 @@ export class ClientHub {
 	}
 
 	/** Set by the AgentDO: sees each message the user sent to the main chat, once admitted (a forget confirmation). */
-	afterSubmit: (text: string, requestId?: string) => Promise<unknown> | undefined = () => undefined;
+	afterSubmit: (text: string, requestId: string | undefined, schedules: boolean) => Promise<unknown> | undefined = () => undefined;
+
+	/** Set by the AgentDO: whether a message would approve a proposed schedule. */
+	schedules: (text: string) => boolean = () => false;
 
 	/** Set by the AgentDO: notices waiting for the next client to attach (a forget's outcome, after the restart). */
 	takeNotices: () => string[] = () => [];

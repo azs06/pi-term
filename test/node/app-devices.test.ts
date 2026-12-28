@@ -50,6 +50,9 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const signedIn: CliLogin = { tokenId: "0123456789abcdef", label: "studio", deviceId: "pt-host-01", host: "studio", os: "darwin", createdAt: now, lastUsedAt: now - 2 * 3_600_000, expiresAt: now + 1, online: false };
 const waiting = { code: "ABCD-2345", host: "studio", os: "darwin", address: "198.51.100.9", country: "NL", createdAt: now, expiresAt: now + 600_000, approved: false, you: { address: "203.0.113.7", country: "DE" } };
 
+/** Past the frame that moves focus. */
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
 function server(devices: Device[] | "fail", logins: CliLogin[] = []) {
 	const asked: { method: string; url: string; body?: unknown }[] = [];
 	const fetch = vi.fn(async (url: string, init?: RequestInit) => {
@@ -228,10 +231,27 @@ describe("Settings → Devices", () => {
 		expect([...review.querySelectorAll("dd")].map((dd) => dd.textContent)).toEqual(["ABCD-2345", "studio · macOS", "Asked just now from 198.51.100.9 (NL)You are at 203.0.113.7 (DE)"]);
 		expect(review.querySelector(".pair-warning")!.textContent).toContain("chat and approve requests");
 		expect(asked.map((a) => a.url)).toEqual(["/cli-logins/check"]);
+		// Focus goes to the review, named and described by what asks and the warning, not past them; Back, to the code.
+		await frame();
+		expect(document.activeElement).toBe(review);
+		expect(["aria-labelledby", "aria-describedby"].flatMap((name) => review.getAttribute(name)!.split(" ")).map((id) => host.querySelector(`#${id}`)?.textContent)).toEqual(["Approve this login?", expect.stringContaining("studio · macOS"), expect.stringContaining("chat and approve requests")]);
 		await act(async () => review.querySelector<HTMLButtonElement>(button)!.click());
 		await flush();
 		expect(asked.at(-1)).toEqual({ method: "POST", url: `/cli-logins/${action}`, body: { code: "ABCD-2345" } });
 		expect(host.querySelector<HTMLDialogElement>("#cli-login")!.open).toBe(false);
+	});
+
+	it("puts focus back in the code field on Back", async () => {
+		server([laptop]);
+		await render();
+		act(() => host.querySelector<HTMLButtonElement>("#cli-login-add")!.click());
+		const form = host.querySelector<HTMLFormElement>("#cli-login-code")!;
+		act(() => type(form.querySelector("input")!, "abcd 2345"));
+		await act(async () => form.requestSubmit());
+		await flush();
+		act(() => host.querySelector<HTMLButtonElement>("#cli-login-back")!.click());
+		await frame();
+		expect(document.activeElement).toBe(form.querySelector("input"));
 	});
 
 	it("closes the sheet when Settings goes", async () => {

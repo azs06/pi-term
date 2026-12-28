@@ -2241,6 +2241,7 @@ button:disabled {
 	background: var(--color-scrim);
 }
 /* A dialog takes focus itself on opening (so Tab starts inside it): the box is not a control, so no ring around it all. */
+#cli-login-review:focus-visible,
 .sheet:focus-visible,
 .token:focus-visible {
 	outline: none;

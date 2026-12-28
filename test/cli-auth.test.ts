@@ -9,7 +9,7 @@ import agentSource from "../src/agent-do.ts?raw";
 import workerSource from "../src/index.ts?raw";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { CLI_LOGIN_HEADER, USER_EMAIL_HEADER } from "../src/auth.ts";
-import { BadTries, CLI_BAD_TRIES, CLI_IDLE_MS, CLI_LIVE_CLAIMS, CLI_LOGIN_ENDED, CLI_MAX_AGE_MS, CliClaims, cliRoute, CliTokens, MAX_CLI_LOGINS, newCliToken } from "../src/cli-auth.ts";
+import { BadTries, CLI_BAD_TRIES, CLI_IDLE_MS, CLI_LIVE_CLAIMS, CLI_LOGIN_ENDED, CLI_MAX_AGE_MS, CLI_ROUTES, CliClaims, cliRoute, CliTokens, MAX_CLI_LOGINS, newCliToken } from "../src/cli-auth.ts";
 import type { ServerToClient } from "../src/clients.ts";
 import { OWNER_EMAIL_KEY } from "../src/email/recipients.ts";
 import worker, { type Env } from "../src/index.ts";
@@ -224,15 +224,33 @@ describe("what the Worker lets through to /cli", () => {
 	});
 });
 
-/** What a CLI login may ask, written out: a change to it is a decision, made here too. */
+/** The allowlist itself, written out: a route added to it, or one made wider, is a decision, made here too. */
+const CHAT = "(?:main|[1-9]\\d{0,14})";
+const TABLE = [
+	"POST ^/cli/login$ public",
+	"POST ^/cli/login/poll$ public",
+	"GET ^/cli/client$ login",
+	"GET ^/cli/whoami$ login",
+	"POST ^/cli/logout$ login",
+	"GET ^/cli/agents$ login",
+	"GET ^/cli/runners$ login",
+	`GET ^/cli/conversations/${CHAT}/machine$ login`,
+	`POST ^/cli/conversations/${CHAT}/machine$ login`,
+	"GET ^/cli/approvals$ login",
+	"POST ^/cli/approvals/[^/]{1,400}$ login",
+];
+/** Of the paths realPaths makes, those a CLI login may ask. */
 const ALLOWED = ["GET /cli/agents", "GET /cli/approvals", "GET /cli/client", "GET /cli/conversations/1/machine", "GET /cli/conversations/main/machine", "GET /cli/runners", "GET /cli/whoami", "POST /cli/approvals/1", "POST /cli/approvals/x", "POST /cli/conversations/1/machine", "POST /cli/conversations/main/machine", "POST /cli/login", "POST /cli/login/poll", "POST /cli/logout"];
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
-/** Every path the two sources name as a route, with a few below each: a route added there is in this list by itself. */
+/**
+ * Every path the two sources name as a route, so one added there is in this list by itself, each with what the AgentDO
+ * matches below some of them by pattern. What those miss, TABLE catches.
+ */
 function realPaths(): string[] {
 	const named = new Set<string>();
 	for (const source of [agentSource, workerSource] as string[]) for (const [, path] of source.matchAll(/["'`](\/[a-z][a-z0-9/-]*)["'`]/g)) named.add(path!.replace(/\/$/, ""));
-	return [...named].filter((path) => path !== "").flatMap((path) => [path, `${path}/x`, `${path}/1`, `${path}/1/machine`, `${path}/main/machine`, `${path}/x/folders`]);
+	return [...named].filter((path) => path !== "").flatMap((path) => [path, `${path}/x`, `${path}/1`, `${path}/1/machine`, `${path}/main/machine`, `${path}/x/folders`, `${path}/1/entries`, `${path}/x/brief`, `${path}/x/grants`]);
 }
 
 describe("the route scope", () => {
@@ -241,6 +259,7 @@ describe("the route scope", () => {
 		for (const known of ["/pairing", "/runner-tokens", "/cli-logins", "/machines", "/connectors", "/plugins", "/sandbox", "/git-policy", "/branch-rules", "/github-ci", "/devices", "/submit", "/approval-grants", "/agents", "/jobs"]) expect(paths, known).toContain(`/cli${known}`);
 		const allowed = paths.flatMap((path) => METHODS.filter((method) => cliRoute(method, path) !== undefined).map((method) => `${method} ${path}`));
 		expect(allowed.sort()).toEqual(ALLOWED);
+		expect(CLI_ROUTES.map(([method, path, access]) => `${method} ${path.source.replaceAll("\\/", "/")} ${access}`)).toEqual(TABLE);
 	});
 
 	it("answers 404 at the Worker for the rest, and 403 at the AgentDO for a route wired by mistake", async () => {
@@ -380,6 +399,43 @@ describe("the live connection", () => {
 		expect((await user(name, "/cli-logins")).body.logins).toMatchObject([{ tokenId, online: true }]);
 	});
 
+	it("starts no schedule, which would outlive the login, and leaves the user's draft alone", async () => {
+		const name = "cli-lasting";
+		const { bearer } = await login(name);
+		const pt = await open(name, bearer);
+		await pt.next((m) => m.type === "snapshot");
+		const { code } = await inside(agent(name), (instance) => {
+			instance.clients.drafts.put(1, { text: "my long draft" }, { device: "phone-0000001" });
+			return instance.jobs.propose({ title: "t", prompt: "p", schedule: { every: 60 } });
+		});
+		for (const [requestId, text] of [["j1", `confirm schedule ${code}`], ["j2", " Approve. "]]) {
+			pt.send({ type: "submit", text, requestId, conversationId: 1 });
+			expect(await pt.next((m) => m.type === "error" && m.requestId === requestId)).toMatchObject({ message: expect.stringContaining("approve it in the app") });
+		}
+		faux.setResponses([fauxAssistantMessage("Hello.")]);
+		pt.send({ type: "submit", text: "x", requestId: "d1", conversationId: 1, clearsDraft: 9e15 });
+		await pt.next((m) => m.type === "ack" && m.requestId === "d1");
+		expect(await inside(agent(name), (instance) => [instance.jobs.proposals().length, instance.clients.drafts.get(1).text])).toEqual([1, "my long draft"]);
+		expect((await user(name, "/jobs")).body.jobs).toEqual([]);
+		// Nor when the proposal comes between the check and the message being taken.
+		await inside(agent(name), (instance) => instance.clients.afterSubmit("approve", "j3", false));
+		expect((await user(name, "/jobs")).body.jobs).toEqual([]);
+		// The app's own message still does.
+		await inside(agent(name), (instance) => instance.clients.afterSubmit("approve", "j4", true));
+		expect((await user(name, "/jobs")).body.jobs).toHaveLength(1);
+	});
+
+	it("says a login ended to a pt that comes back after it, however many wrong tokens its network sent", async () => {
+		const name = "cli-came-back";
+		const { tokenId, bearer } = await login(name);
+		await user(name, `/cli-logins/${tokenId}`, { method: "DELETE", body: {} });
+		for (let i = 0; i < CLI_BAD_TRIES; i++) await cli(name, "/whoami", { headers: bearer });
+		const pt = await open(name, bearer);
+		expect(await pt.closed()).toBe(CLI_LOGIN_ENDED);
+		expect(pt.received).toEqual([]);
+		expect((await cli(name, "/whoami", { headers: bearer })).status).toBe(429);
+	});
+
 	it("is the device the login was approved for, and is turned away when pt is too old, or doesn't say", async () => {
 		const name = "cli-device";
 		const { bearer } = await login(name);
@@ -448,14 +504,17 @@ describe("the live connection", () => {
 		const byWaking = await open(name, c.bearer);
 		await byWaking.next((m) => m.type === "snapshot");
 		await age(name, c.tokenId, past);
+		const heard = byWaking.received.length;
 		await evictDurableObject(agent(name), { webSockets: "hibernate" });
 		await user(name, "/cli-logins");
 		expect(await byWaking.closed()).toBe(CLI_LOGIN_ENDED);
+		// Not attached again first: it hears nothing between waking and closing.
+		expect(byWaking.received.slice(heard)).toEqual([]);
 	});
 });
 
 describe("limits", () => {
-	it("never keep the user out: a flood makes way for a new code, and a code looked up stays through it", async () => {
+	it("never keep the user out: a flood from another address makes way for a new code, and a code looked up stays through it", async () => {
 		await inside(agent("cli-flood"), async (_, state) => {
 			let now = 1_000_000;
 			const claims = new CliClaims(state.storage.kv, () => now++);
@@ -477,6 +536,13 @@ describe("limits", () => {
 			for (let i = 0; i < CLI_LIVE_CLAIMS * 2; i++) await ask(`2001:db8:1:${i.toString(16)}::1`);
 			now += 10_000;
 			expect(await status(mine)).toBe("pending");
+			// Over IPv6: a neighbour in the user's /48 with a /64 of its own, then an operator with a /40 of /48s.
+			const six = await ask("2001:db8:1:aaaa::1");
+			for (let i = 0; i < CLI_LIVE_CLAIMS * 2; i++) await ask(`2001:db8:1:bbbb::${i.toString(16)}`);
+			for (let i = 0; i < CLI_LIVE_CLAIMS * 2; i++) await ask(`2a00:1:${i.toString(16)}::1`);
+			now += 10_000;
+			expect(await status(six)).toBe("pending");
+			expect(await status(mine)).toBe("pending");
 			// Looked up in Settings, it stays even through a flood from its own address, or from everywhere.
 			expect(claims.check(mine.code)).toBeDefined();
 			for (let i = 0; i < CLI_LIVE_CLAIMS * 2; i++) await ask(i % 2 ? "198.51.100.1" : `10.${i}.0.1`);
@@ -486,6 +552,18 @@ describe("limits", () => {
 			now += PAIR_TTL_MS;
 			claims.sweep();
 			expect([...state.storage.kv.list({ prefix: "cli-" })]).toEqual([]);
+		});
+	});
+
+	it("keep nothing of a claim past its ten minutes: the alarm is set for it and sweeps it", async () => {
+		const name = "cli-swept";
+		await claim(name);
+		await inside(agent(name), async (instance, state) => {
+			const [[key, stored]] = [...state.storage.kv.list<{ expiresAt: number }>({ prefix: "cli-claim:" })] as [[string, { expiresAt: number }]];
+			expect(instance.nextDue()).toBe(stored.expiresAt);
+			state.storage.kv.put(key, { ...stored, expiresAt: Date.now() - 1 });
+			await instance.alarm();
+			expect(state.storage.kv.get(key)).toBeUndefined();
 		});
 	});
 

@@ -1,10 +1,10 @@
 import { claimWords, type PairClaim } from "./pairing.ts";
 
 /** What waits behind a code: what it says it is, and where it asked from beside where the user is. */
-export function PairFacts({ claim }: { claim: PairClaim }) {
+export function PairFacts({ claim, id }: { claim: PairClaim; id?: string }) {
 	const words = claimWords(claim);
 	return (
-		<dl className="pair-facts">
+		<dl id={id} className="pair-facts">
 			<dt>Code</dt>
 			<dd className="pair-code">{claim.code}</dd>
 			<dt>It says it is</dt>
