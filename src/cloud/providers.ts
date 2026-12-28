@@ -106,7 +106,7 @@ export const CLOUD_INSTANCE = { vcpu: 2, memoryMib: 4096, diskMb: 8000 } as cons
 const cloudflare: ProviderInfo = {
 	id: "cloudflare",
 	label: "Cloudflare",
-	about: "Built-in container. CPU billed only while active.",
+	about: "Built-in",
 	size: CLOUD_INSTANCE,
 	// CPU is billed only while busy, so a tiny one saves on memory: 1 vCPU rather than less, for its start's sake. All keep
 	// at least the standard disk, which ~/cloud is restored to. Large is the most an instance may have

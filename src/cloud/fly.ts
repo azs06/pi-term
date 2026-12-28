@@ -60,7 +60,7 @@ function connect({ config, key, fetch }: SandboxAccount): SandboxApi {
 export const fly: RemoteProvider = {
 	id: "fly",
 	label: "Fly.io",
-	about: "VM on your Fly.io account and region.",
+	about: "Your Fly.io account",
 	// Shared CPUs. A machine's disk speed goes with its CPUs, and restoring ~/cloud waits on the disk, so 4 rather than 2.
 	size: { vcpu: 4, memoryMib: 4096, diskMb: 8000 },
 	otherSizes: { tiny: { vcpu: 2, memoryMib: 1024, diskMb: 8000 }, large: { vcpu: 8, memoryMib: 12_288, diskMb: 8000 } },

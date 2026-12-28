@@ -4,13 +4,13 @@
  * sent once and never comes back.
  */
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, Fragment, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
 import { dollars, sandboxSizeLabel } from "../../state.js";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Icon } from "../common/Icon.tsx";
-import { CHECK_ICON, CLOUD_ICON } from "../common/icons.ts";
+import { CHEVRON_RIGHT_ICON, CLOUD_ICON, PLUS_ICON } from "../common/icons.ts";
 import { askWakeCloudMachine, formatStorageBytes, formatStorageDate, useCloudStorageCleaning } from "./CloudStorage.tsx";
 import { cloudUsageWords } from "./CloudUsage.tsx";
 import { ENCRYPTION_COMMAND } from "./Connectors.tsx";
@@ -65,23 +65,10 @@ function lifetimeShort(lifetime: string): string {
 	return `${lifetime} max`;
 }
 
-/** Parse "2 CPUs, 4 GiB memory, 8 GB disk" into structured spec rows, keeping GiB/GB units exact. */
-function sizeSpecs(size: string): { label: string; value: string }[] {
-	const match = /(\d+)\s+CPUs?,\s*([\d.]+)\s+GiB\s+memory,\s*([\d.]+)\s+GB\s+disk/i.exec(size);
-	if (match) {
-		return [
-			{ label: "CPU", value: `${match[1]} vCPU` },
-			{ label: "Memory", value: `${match[2]} GiB` },
-			{ label: "Disk", value: `${match[3]} GB` },
-		];
-	}
-	return [{ label: "Spec", value: size }];
-}
-
-/** Single-line compact specs for provider cards, preserving exact units. */
+/** Single-line compact specs, preserving exact GiB/GB units. */
 function compactSpecs(size: string): string {
 	const match = /(\d+)\s+CPUs?,\s*([\d.]+)\s+GiB\s+memory,\s*([\d.]+)\s+GB\s+disk/i.exec(size);
-	if (match) return `${match[1]} vCPU · ${match[2]} GiB RAM · ${match[3]} GB disk`;
+	if (match) return `${match[1]} vCPU, ${match[2]} GiB RAM, ${match[3]} GB disk`;
 	return size;
 }
 
@@ -109,7 +96,7 @@ export function SandboxSection({ open }: { open: boolean }) {
 	const [openDrawer, setOpenDrawer] = useState<string>();
 	const drafts = useRef<Record<string, Record<string, string>>>({});
 	const drawerTrigger = useRef<HTMLElement | null>(null);
-	const drawerEl = useRef<HTMLLIElement | null>(null);
+	const drawerEl = useRef<HTMLDivElement | null>(null);
 	const prevUsageAwake = useRef<boolean | undefined>(undefined);
 
 	const sandbox = data?.configured ? data : undefined;
@@ -128,19 +115,19 @@ export function SandboxSection({ open }: { open: boolean }) {
 
 	const added = sandbox?.providers.filter((each) => each.state !== "off") ?? [];
 	const more = sandbox?.providers.filter((each) => each.state === "off") ?? [];
-	const gridProviders = sandbox ? (sandbox.hasImage ? [...added, ...more] : added) : [];
+	const rows = sandbox ? (sandbox.hasImage ? [...added, ...more] : added) : [];
 	const drawerProvider = openDrawer ? sandbox?.providers.find((each) => each.id === openDrawer && each.setup !== undefined) : undefined;
 	const moving = sandbox && movingWords(sandbox);
 	const resizing = sandbox && resizingWords(sandbox);
 	const problem = failure ?? (error === null ? undefined : `Couldn't load: ${error.message}`);
 
-	// Focus the drawer's first enabled input (or heading) when opened, and restore focus to the trigger when closed.
+	// Focus the inline form's first enabled input (or heading) on open, and return focus to the trigger on close.
 	const prevDrawer = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		const id = drawerProvider?.id;
 		if (id !== undefined && id !== prevDrawer.current) {
 			const node = drawerEl.current;
-			const target = node?.querySelector<HTMLElement>("input:not(:disabled)") ?? node?.querySelector<HTMLElement>("h3");
+			const target = node?.querySelector<HTMLElement>("input:not(:disabled)") ?? node?.querySelector<HTMLElement>("button");
 			target?.focus();
 			node?.scrollIntoView?.({ block: "nearest" });
 		} else if (id === undefined && prevDrawer.current !== undefined) {
@@ -171,6 +158,10 @@ export function SandboxSection({ open }: { open: boolean }) {
 		);
 	}
 
+	const providerNote = [sandbox && storage?.keepsWorkspace !== false ? "Workspace carries over between providers." : "", moving ?? ""]
+		.filter(Boolean)
+		.join(" ");
+
 	return (
 		<>
 			{sandbox && (
@@ -185,13 +176,10 @@ export function SandboxSection({ open }: { open: boolean }) {
 				/>
 			)}
 			<section id="setting-sandbox" data-page="sandbox" aria-labelledby="sandbox-title">
-				<div className="sandbox-head-row">
-					<h2 id="sandbox-title" className="settings-head">
-						Provider
-					</h2>
-					{sandbox && storage?.keepsWorkspace !== false && <span className="sandbox-head-meta">Workspace carries over between providers</span>}
-				</div>
-				{moving !== undefined && <p className="sheet-note">{moving}</p>}
+				<h2 id="sandbox-title" className="settings-head">
+					Provider
+				</h2>
+				{providerNote && <p className="sheet-note">{providerNote}</p>}
 				{problem !== undefined && (
 					<p id="sandbox-error" className="connector-error" role="alert">
 						{problem}
@@ -199,55 +187,34 @@ export function SandboxSection({ open }: { open: boolean }) {
 				)}
 				{sandbox && (
 					<>
-						<ul id="sandbox-list" className="sandbox-grid">
-							{gridProviders.map((provider) => {
+						<ul id="sandbox-list" className="connectors-list settings-card">
+							{rows.map((provider) => {
 								const isDrawer = drawerProvider?.id === provider.id;
 								const drawerId = `sandbox-drawer-${provider.id}`;
 								return (
-									<Fragment key={provider.id}>
-										<ProviderCard
-											provider={provider}
-											sandbox={sandbox}
-											drawerOpen={isDrawer}
-											drawerId={drawerId}
-											onToggleDrawer={(trigger) => toggleDrawer(provider.id, trigger)}
-											onRemoved={() => {
-												delete drafts.current[provider.id];
-												closeDrawer(provider.id);
-											}}
-											failed={setFailure}
-										/>
-										{isDrawer && drawerProvider && (
-											<li
-												ref={drawerEl}
-												id={drawerId}
-												className="settings-card sandbox-setup-drawer"
-												data-drawer-provider={drawerProvider.id}
-											>
-												<div className="sandbox-drawer-head">
-													<h3 className="sandbox-drawer-title" tabIndex={-1}>
-														{drawerProvider.state === "off" ? `Set up ${drawerProvider.label}` : `${drawerProvider.label} details`}
-													</h3>
-													<button type="button" className="ghost" onClick={() => closeDrawer(drawerProvider.id)}>
-														Cancel
-													</button>
-												</div>
-												<ProviderForm
-													key={`${drawerProvider.id}:${drawerProvider.state}`}
-													provider={drawerProvider}
-													canStoreKeys={sandbox.canStoreKeys}
-													draft={drafts.current[drawerProvider.id]}
-													onDraft={(values) => {
-														drafts.current[drawerProvider.id] = values;
-													}}
-													onSaved={() => {
-														delete drafts.current[drawerProvider.id];
-														closeDrawer(drawerProvider.id);
-													}}
-												/>
-											</li>
-										)}
-									</Fragment>
+									<ProviderRow
+										key={provider.id}
+										provider={provider}
+										sandbox={sandbox}
+										drawerOpen={isDrawer}
+										drawerId={drawerId}
+										drawerRef={isDrawer ? drawerEl : undefined}
+										draft={drafts.current[provider.id]}
+										onDraft={(values) => {
+											drafts.current[provider.id] = values;
+										}}
+										onToggleDrawer={(trigger) => toggleDrawer(provider.id, trigger)}
+										onCloseDrawer={() => closeDrawer(provider.id)}
+										onSaved={() => {
+											delete drafts.current[provider.id];
+											closeDrawer(provider.id);
+										}}
+										onRemoved={() => {
+											delete drafts.current[provider.id];
+											closeDrawer(provider.id);
+										}}
+										failed={setFailure}
+									/>
 								);
 							})}
 						</ul>
@@ -264,20 +231,17 @@ export function SandboxSection({ open }: { open: boolean }) {
 			</section>
 			{sandbox && sandbox.sizes.length > 1 && (
 				<section id="setting-sandbox-size" data-page="sandbox" aria-labelledby="sandbox-size-title">
-					<div className="sandbox-head-row">
-						<h2 id="sandbox-size-title" className="settings-head">
-							Size
-						</h2>
-						<span className="sandbox-head-meta">Stops after 5m idle</span>
-					</div>
+					<h2 id="sandbox-size-title" className="settings-head">
+						Size
+					</h2>
 					<p className="sheet-note">
 						Default machine size. Override per agent or in chat with <code className="sandbox-inline-code">@sandbox-tiny</code>,{" "}
 						<code className="sandbox-inline-code">@sandbox-standard</code>, or <code className="sandbox-inline-code">@sandbox-large</code>. Using a tag moves the chat to the cloud machine until you move it back.
 						{resizing !== undefined && ` ${resizing}`}
 					</p>
-					<ul id="sandbox-sizes" className="sandbox-grid">
+					<ul id="sandbox-sizes" className="connectors-list settings-card">
 						{sandbox.sizes.map((each) => (
-							<SizeCard key={each.id} size={each} sandbox={sandbox} failed={setFailure} />
+							<SizeRow key={each.id} size={each} sandbox={sandbox} failed={setFailure} />
 						))}
 					</ul>
 				</section>
@@ -307,12 +271,15 @@ function SandboxOverview({
 	const [wakeError, setWakeError] = useState<string>();
 	const cleaning = useCloudStorageCleaning();
 
-	// Single consistent running state: prefer storage when loaded (so the pill and Wake/Refresh button never disagree).
+	// Single consistent running state: prefer storage when loaded so pill and Wake/Refresh never disagree.
 	const isRunning = storage !== undefined ? storage.awake : usage !== undefined ? usage.awake : sandbox.running !== null;
 	const activeProviderId = isRunning && sandbox.running !== null ? sandbox.running : sandbox.chosen;
 	const activeProvider = sandbox.providers.find((each) => each.id === activeProviderId);
 	const activeLabel = activeProvider?.label ?? activeProviderId;
 	const activeSize = isRunning && sandbox.runningSize !== null ? sandbox.runningSize : sandbox.size;
+	const activeSizeInfo = sandbox.sizes.find((each) => each.id === activeSize);
+	const activeSpecText = activeSizeInfo?.size ?? activeProvider?.size;
+	const overviewSub = [activeProvider?.about?.replace(/\.$/, ""), activeSpecText ? compactSpecs(activeSpecText) : ""].filter(Boolean).join(" · ");
 	const usageWords = usage ? cloudUsageWords(usage) : undefined;
 	const startWord = lastStartWords(usage);
 	const report = storage?.report ?? null;
@@ -336,15 +303,17 @@ function SandboxOverview({
 	const showKpis = Boolean(usageWords || usageError || storage || storagePending || storageError);
 
 	return (
-		<section id="setting-sandbox-overview" data-page="sandbox" aria-label="Sandbox status">
+		<section id="setting-sandbox-overview" data-page="sandbox" aria-labelledby="sandbox-overview-title">
+			<h2 id="sandbox-overview-title" className="settings-head">
+				Sandbox
+			</h2>
+			<p className="sheet-note">Runs agents in the cloud when your machines are offline. Stops after 5m idle.</p>
 			<div className="settings-card sandbox-overview">
 				<div className="setting sandbox-overview-head">
 					<RowTile icon={CLOUD_ICON} online={isRunning} />
 					<span className="setting-text">
 						<span className="sandbox-overview-title-row">
-							<span className="sandbox-overview-title">
-								{sandbox.sizes.length > 1 ? `${activeLabel} · ${sandboxSizeLabel(activeSize)}` : activeLabel}
-							</span>
+							<span>{sandbox.sizes.length > 1 ? `${activeLabel} · ${sandboxSizeLabel(activeSize)}` : activeLabel}</span>
 							{isRunning ? (
 								<span className="setting-live-pill">
 									<span className="setting-live-dot" aria-hidden="true" />
@@ -357,7 +326,7 @@ function SandboxOverview({
 								</span>
 							)}
 						</span>
-						<small>Runs agents in the cloud when your machines are offline. Stops after 5m idle.</small>
+						{overviewSub && <small>{overviewSub}</small>}
 					</span>
 					{storage &&
 						(storage.awake ? (
@@ -466,15 +435,10 @@ function SandboxOverview({
 	);
 }
 
-function SizeCard({ size: { id, size, hourly, mostUsd }, sandbox, failed }: { size: SandboxSize; sandbox: Sandbox; failed: (text: string | undefined) => void }) {
+function SizeRow({ size: { id, size, hourly, mostUsd }, sandbox, failed }: { size: SandboxSize; sandbox: Sandbox; failed: (text: string | undefined) => void }) {
 	const [busy, setBusy] = useState(false);
 	const label = sandboxSizeLabel(id);
 	const chosen = sandbox.size === id;
-	const rateText = hourlyRate(hourly);
-	const amount = rateText.slice(0, -3);
-	const specs = sizeSpecs(size);
-	const titleId = `sandbox-size-name-${id}`;
-	const descId = `sandbox-size-desc-${id}`;
 	const use = async () => {
 		if (chosen || busy) return;
 		setBusy(true);
@@ -489,58 +453,41 @@ function SizeCard({ size: { id, size, hourly, mostUsd }, sandbox, failed }: { si
 		}
 	};
 	return (
-		<li className="sandbox-grid-item" data-size={id}>
-			<button
-				type="button"
-				className={`sandbox-choice-card sandbox-size-card${chosen ? " is-selected is-active" : ""}`}
-				aria-labelledby={titleId}
-				aria-describedby={descId}
-				aria-pressed={chosen}
-				disabled={busy}
-				onClick={() => void use()}
-			>
-				<span className="sandbox-card-top">
-					<span id={titleId} className="sandbox-card-name">
-						{label}
-					</span>
-					{chosen && (
-						<span className="sandbox-card-active">
-							<Icon path={CHECK_ICON} size={14} />
-							In use
-						</span>
+		<li className="connector" data-size={id}>
+			<div className="setting">
+				<RowTile letter={label} online={sandbox.runningSize === id} />
+				<span className="setting-text">
+					<span>{label}</span>
+					<small>{[compactSpecs(size), SIZE_WORDS[id]].filter(Boolean).join(" · ")}</small>
+				</span>
+				<span className="sandbox-row-end">
+					<span className="sandbox-row-rate">{`${hourlyRate(hourly)} · max ${dollars(mostUsd)}`}</span>
+					{chosen ? (
+						<span className="setting-value sandbox-row-state">In use</span>
+					) : (
+						<button type="button" className="ghost" aria-label={`Use ${label}`} disabled={busy} onClick={() => void use()}>
+							Use
+						</button>
 					)}
 				</span>
-				<span id={descId} className="sandbox-size-body">
-					<span className="sandbox-size-rate-row">
-						<span className="sandbox-size-rate">
-							{amount}
-							<small>/hr</small>
-						</span>
-						<span className="sandbox-card-cap">{`max ${dollars(mostUsd)}`}</span>
-					</span>
-					<span className="sandbox-spec-list">
-						{specs.map((spec) => (
-							<span key={spec.label} className="sandbox-spec-row">
-								<span className="sandbox-spec-k">{spec.label}</span>
-								<span className="sandbox-spec-v">{spec.value}</span>
-							</span>
-						))}
-					</span>
-					{SIZE_WORDS[id] && <span className="sandbox-size-note">{SIZE_WORDS[id]}</span>}
-				</span>
-			</button>
+			</div>
 		</li>
 	);
 }
 
 const listed = (names: string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
 
-function ProviderCard({
+function ProviderRow({
 	provider,
 	sandbox,
 	drawerOpen,
 	drawerId,
+	drawerRef,
+	draft,
+	onDraft,
 	onToggleDrawer,
+	onCloseDrawer,
+	onSaved,
 	onRemoved,
 	failed,
 }: {
@@ -548,7 +495,12 @@ function ProviderCard({
 	sandbox: Sandbox;
 	drawerOpen: boolean;
 	drawerId: string;
+	drawerRef: React.RefObject<HTMLDivElement | null> | undefined;
+	draft: Record<string, string> | undefined;
+	onDraft: (values: Record<string, string>) => void;
 	onToggleDrawer: (trigger: HTMLElement | null) => void;
+	onCloseDrawer: () => void;
+	onSaved: () => void;
 	onRemoved: () => void;
 	failed: (text: string | undefined) => void;
 }) {
@@ -556,6 +508,7 @@ function ProviderCard({
 	const { id, label, about, size, lifetime, hourly, state, reason, update, setup } = provider;
 	const chosen = sandbox.chosen === id;
 	const online = sandbox.running === id;
+	const subline = [about.replace(/\.$/, ""), compactSpecs(size), lifetimeShort(lifetime)].filter(Boolean).join(" · ");
 
 	const act = async (run: () => Promise<unknown>, done?: string) => {
 		setBusy(true);
@@ -574,87 +527,74 @@ function ProviderCard({
 		const nameId = `sandbox-provider-name-${id}`;
 		const descId = `sandbox-provider-desc-${id}`;
 		return (
-			<li className="sandbox-grid-item" data-provider={id}>
+			<li className="connector sandbox-add-item" data-provider={id}>
 				<button
 					type="button"
-					className={`sandbox-choice-card is-unconfigured${drawerOpen ? " is-open" : ""}`}
+					className="setting setting-link sandbox-add-toggle"
 					aria-expanded={drawerOpen}
 					aria-controls={drawerId}
 					aria-labelledby={nameId}
 					aria-describedby={descId}
 					onClick={(event) => onToggleDrawer(event.currentTarget)}
 				>
-					<span className="sandbox-card-top">
-						<span className="sandbox-card-brand">
-							<span className="sandbox-brand-tile" aria-hidden="true">
-								{label.slice(0, 1).toUpperCase()}
-							</span>
-							<span id={nameId} className="sandbox-card-name">
-								<span className="visually-hidden">{drawerOpen ? "Close " : "Set up "}</span>
-								{label}
-							</span>
-						</span>
-						<span className="sandbox-card-setup" aria-hidden="true">
-							{drawerOpen ? "Close" : "+ Set up"}
-						</span>
+					<RowTile icon={PLUS_ICON} add />
+					<span className="setting-text">
+						<span id={nameId}>{`Set up ${label}`}</span>
+						<small id={descId}>{subline}</small>
 					</span>
-					<span id={descId} className="sandbox-card-meta">
-						<span className="sandbox-card-desc">{about}</span>
-						<span className="sandbox-card-specs">{compactSpecs(size)}</span>
-						<span className="sandbox-card-foot">
-							<span className="sandbox-card-rate">{hourlyRate(hourly)}</span>
-							<span className="sandbox-card-cap">{lifetimeShort(lifetime)}</span>
-						</span>
+					<span className="sandbox-row-end">
+						<span className="sandbox-row-rate">{hourlyRate(hourly)}</span>
+						<Icon path={CHEVRON_RIGHT_ICON} size={16} className={`icon setting-chevron${drawerOpen ? " is-open" : ""}`} />
 					</span>
 				</button>
+				{drawerOpen && setup && (
+					<div ref={drawerRef} id={drawerId} className="sandbox-inline-form" data-drawer-provider={id}>
+						<ProviderForm
+							key={`${id}:${state}`}
+							provider={provider}
+							canStoreKeys={sandbox.canStoreKeys}
+							draft={draft}
+							onDraft={onDraft}
+							onCancel={onCloseDrawer}
+							onSaved={onSaved}
+						/>
+					</div>
+				)}
 			</li>
 		);
 	}
 
 	const canRetry = state === "failed" || update?.failed !== undefined;
 	return (
-		<li className={`sandbox-grid-item sandbox-choice-card${chosen ? " is-selected is-active" : ""}`} data-provider={id}>
-			<div className="sandbox-card-top">
-				<span className="sandbox-card-brand">
-					<span className="sandbox-brand-tile" data-online={online ? "true" : undefined} aria-hidden="true">
-						{label.slice(0, 1).toUpperCase()}
-					</span>
-					<span className="sandbox-card-name">{label}</span>
+		<li className="connector" data-provider={id}>
+			<div className="setting">
+				<RowTile letter={label} online={online} />
+				<span className="setting-text">
+					<span>{label}</span>
+					<small>{subline}</small>
+					{state === "building" && <small>Building machine image… This takes a few minutes.</small>}
+					{state === "failed" && <small className="setting-blocked">{`Image build failed: ${reason}`}</small>}
+					{update !== undefined && update.failed === undefined && (
+						<small>Updating machine image… Starts from the previous copy until ready.</small>
+					)}
+					{update?.failed !== undefined && (
+						<small className="setting-blocked">{`Image update failed: ${update.failed}. Still using the previous copy.`}</small>
+					)}
 				</span>
-				{chosen && (
-					<span className="sandbox-card-active">
-						<Icon path={CHECK_ICON} size={14} />
-						In use
-					</span>
-				)}
-				{!chosen && state === "ready" && (
-					<button
-						type="button"
-						className="ghost sandbox-card-use"
-						aria-label={`Use ${label}`}
-						disabled={busy}
-						onClick={() => void act(() => change("/sandbox", "PUT", { provider: id }), `Cloud machine starts on ${label} from now on.`)}
-					>
-						Use
-					</button>
-				)}
-			</div>
-			<p className="sandbox-card-desc">{about}</p>
-			<p className="sandbox-card-specs">{compactSpecs(size)}</p>
-			{state === "building" && <small className="sandbox-card-status">Building machine image… This takes a few minutes.</small>}
-			{state === "failed" && <small className="sandbox-card-status setting-blocked">{`Image build failed: ${reason}`}</small>}
-			{update !== undefined && update.failed === undefined && (
-				<small className="sandbox-card-status">Updating machine image… Starts from the previous copy until ready.</small>
-			)}
-			{update?.failed !== undefined && (
-				<small className="sandbox-card-status setting-blocked">{`Image update failed: ${update.failed}. Still using the previous copy.`}</small>
-			)}
-			<div className="sandbox-card-foot">
-				<span className="sandbox-card-rate">{hourlyRate(hourly)}</span>
-				<span className="sandbox-card-cap">{lifetimeShort(lifetime)}</span>
-			</div>
-			{(setup !== undefined || canRetry) && (
-				<div className="sandbox-card-actions">
+				<span className="sandbox-row-end">
+					<span className="sandbox-row-rate">{hourlyRate(hourly)}</span>
+					{chosen && <span className="setting-value sandbox-row-state">In use</span>}
+					{!chosen && state === "ready" && (
+						<button
+							type="button"
+							className="ghost"
+							aria-label={`Use ${label}`}
+							disabled={busy}
+							onClick={() => void act(() => change("/sandbox", "PUT", { provider: id }), `Cloud machine starts on ${label} from now on.`)}
+						>
+							Use
+						</button>
+					)}
 					{canRetry && (
 						<button
 							type="button"
@@ -698,6 +638,19 @@ function ProviderCard({
 							Remove
 						</button>
 					)}
+				</span>
+			</div>
+			{drawerOpen && setup && (
+				<div ref={drawerRef} id={drawerId} className="sandbox-inline-form" data-drawer-provider={id}>
+					<ProviderForm
+						key={`${id}:${state}`}
+						provider={provider}
+						canStoreKeys={sandbox.canStoreKeys}
+						draft={draft}
+						onDraft={onDraft}
+						onCancel={onCloseDrawer}
+						onSaved={onSaved}
+					/>
 				</div>
 			)}
 		</li>
@@ -711,12 +664,14 @@ function ProviderForm({
 	canStoreKeys,
 	draft,
 	onDraft,
+	onCancel,
 	onSaved,
 }: {
 	provider: SandboxProvider;
 	canStoreKeys: boolean;
 	draft: Record<string, string> | undefined;
 	onDraft: (values: Record<string, string>) => void;
+	onCancel: () => void;
 	onSaved: () => void;
 }) {
 	const form = useRef<HTMLFormElement>(null);
@@ -787,9 +742,14 @@ function ProviderForm({
 					{failure}
 				</p>
 			)}
-			<button type="submit" className="primary" disabled={busy || !canStoreKeys}>
-				{busy ? `Checking with ${label}…` : isNew ? `Set up ${label}` : "Save"}
-			</button>
+			<div className="sandbox-form-actions">
+				<button type="submit" className="primary" disabled={busy || !canStoreKeys}>
+					{busy ? `Checking with ${label}…` : isNew ? `Set up ${label}` : "Save"}
+				</button>
+				<button type="button" className="ghost" onClick={onCancel}>
+					Cancel
+				</button>
+			</div>
 		</form>
 	);
 }

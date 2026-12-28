@@ -650,7 +650,7 @@
 }
 /* Controls on these pages carry a control's edge (3:1 or more), a destructive one its red in full. */
 .project-page .session-new,
-.settings :is(.connector-add, .sandbox-setup-drawer) :is(input, textarea, select) {
+.settings :is(.connector-add, .sandbox-inline-form) :is(input, textarea, select) {
 	border-color: var(--color-border-strong);
 }
 .settings button.danger:not(.menu-row) {
