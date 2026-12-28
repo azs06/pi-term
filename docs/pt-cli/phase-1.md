@@ -83,6 +83,7 @@ Today a runner always says `0.1.0`, and nothing in the Worker compares it.
 - New runners also learn close code 4004, "update required": log it and retry every 15 minutes.
 - **Rule:** the Worker deploys on every merge and machines do not, so a Worker must work with the previous release.
   `MIN_PROTOCOL` rises only one release after the change that needs it.
+- A newer `pt` on an older Worker uses only what the Worker says it supports.
 - `pt` sends its version when it connects. One too old gets a clear error naming `pt update`, and is closed.
 - The machine sheet and `pt machines` show each machine's version. The newest release is read from
   `cli/release.json`, committed after a release is published, so the Worker needs no new outside request.
@@ -167,6 +168,10 @@ Done once phase 2 has `pt runtime install`, and only when the user says so, sinc
 - CI runs the bundle on macOS arm64, Ubuntu x64 and arm64, with Node removed from `PATH`. Ubuntu also runs the
   bubblewrap and pasta probes.
 - A Worker test for each side of `MIN_PROTOCOL`, and for a runner with no protocol number.
+- **The last released `pt` against the new Worker,** on every pull request: CI downloads the release `cli/release.json` names,
+  connects its runtime to the Worker built from the branch, and runs a command, a file read and write, and a chat message from
+  `pt`. A failure means the change breaks machines in use: keep the old way too, or raise `MIN_PROTOCOL` on purpose. It starts
+  with the first release (PR 4).
 - Update tests against a local release folder: bad signature, wrong hash, older version, failed self-check, a runtime that
   does not start, an interruption at each step, a call in flight.
 
@@ -178,7 +183,7 @@ Each targets `main` and ships alone.
 2. **`npm run build:pt`** and the CI smoke tests. Settles Linux, a real relayed request with an image (photon), and that no
    native module of `pi-tui` gets in.
 3. **Versions:** protocol number, `MIN_PROTOCOL`, version in the machine sheet and `pt machines`. Needs `npm run image`.
-4. **Releases:** manifest, signing, the release workflow.
+4. **Releases:** manifest, signing, the release workflow. Also the check of the last released `pt` against each new Worker.
 5. **`pt update`**, rollback, the local socket.
 6. **Cloud image from the bundle.** Needs `npm run image` and a live check.
 
