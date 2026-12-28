@@ -171,9 +171,9 @@ it("sets a provider up via the inline drawer with focus management, and forgets 
 	const trigger = button("Set up Fly.io")!;
 	act(() => trigger.click());
 	await until(() => host.querySelector('input[name="app"]'));
-	// Opening moves focus into the drawer's first input and updates trigger label to Close.
+	// Opening moves focus into the inline form's first input and marks trigger expanded.
 	expect(document.activeElement).toBe(host.querySelector('input[name="app"]'));
-	expect(button("Close Fly.io")).toBe(trigger);
+	expect(trigger.getAttribute("aria-expanded")).toBe("true");
 	type("app", "my-box");
 	expect(host.querySelector('[data-drawer-provider="fly"]')!.textContent).toContain("fly apps create my-box --network my-box");
 	type("key", "FlyV1 secret");
@@ -272,18 +272,18 @@ it("shows each size's rate, per-start max, and exact GiB/GB specs, and picks one
 	// Valid HTML: no <ul> nested inside <button>.
 	expect(host.querySelector("#sandbox-sizes button ul")).toBeNull();
 	answer = sandbox({ size: "large", runningSize: "standard" });
-	await press("Large");
+	await press("Use Large");
 	expect(calls.find((each) => each.path === "/sandbox" && each.method === "PUT")).toEqual({ path: "/sandbox", method: "PUT", body: { size: "large" } });
 	await until(() => card("large")!.includes("In use"));
 	expect(host.querySelector("#setting-sandbox-size .sheet-note")!.textContent).toContain("Running at Standard now. Next start uses Large.");
 	expect(resizingWords({ size: "large", runningSize: "large" })).toBeUndefined();
 });
 
-it("still shows machine specs on the provider card and 5m idle when there is only one size (E2B)", async () => {
+it("still shows machine specs on the provider row and 5m idle when there is only one size (E2B)", async () => {
 	const e2b = provider("e2b", "E2B", { size: "2 CPUs, 4 GiB memory, 10 GB disk", lifetime: "45 minutes" });
 	await draw(sandbox({ chosen: "e2b", providers: [e2b], sizes: [SIZES[1]!] }));
 	expect(host.querySelector("#sandbox-sizes")).toBeNull();
-	expect(host.querySelector('[data-provider="e2b"]')!.textContent).toContain("2 vCPU · 4 GiB RAM · 10 GB disk");
+	expect(host.querySelector('[data-provider="e2b"]')!.textContent).toContain("2 vCPU, 4 GiB RAM, 10 GB disk");
 	expect(host.querySelector("#setting-sandbox-overview")!.textContent).toContain("Stops after 5m idle");
 });
 
