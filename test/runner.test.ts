@@ -109,6 +109,37 @@ it("runs a reply's calls in order when one is view_image, so it looks at the ima
 	expect(system).toContain("If you have view_image, a reply with it runs its calls in order instead");
 });
 
+it("shows the model a video's frames between their times", async () => {
+	const stub = env.AGENT.get(env.AGENT.idFromName("runner-video"));
+	const video = { duration: 4, width: 640, height: 360, start: 0, end: 4, wanted: 2, frames: [{ at: 1, file: "frame-1.jpg" }, { at: 3, file: "frame-2.jpg" }], sound: false };
+	const ran: string[] = [];
+	await connectRunner(stub, (call, send) => {
+		const answer = (value: unknown) => send({ type: "result", id: call.id, ok: true, value });
+		const [first] = call.args as [string];
+		if (call.method === "canonicalPath") return answer(`/private${first}`);
+		if (call.method === "fileInfo") return answer({ name: "a.mp4", path: first, kind: "file", size: 9, mtimeMs: 0 });
+		if (call.method === "exec") return ran.push(first), answer({ exitCode: 0 });
+		if (call.method === "readBinaryFile") return answer(encode(first.endsWith("video.json") ? new TextEncoder().encode(JSON.stringify(video)) : new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0])));
+		send({ type: "result", id: call.id, thrown: `unexpected ${call.method}` });
+	});
+	let results: Message[] = [];
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("watch_video", { path: "/tmp/a.mp4", frames: 2 })], { stopReason: "toolUse" }),
+		(context) => {
+			results = (context.messages as unknown as Message[]).filter((m) => m.role === "toolResult");
+			return fauxAssistantMessage("done");
+		},
+	]);
+	expect((await ask(stub, "watch it")).status).toBe("done");
+	const content = (results[0] as { content: { type: string; text?: string; data?: string }[] }).content;
+	expect(content.map((block) => (block.type === "image" ? `image ${block.data}` : block.text))).toEqual([
+		"/tmp/a.mp4: 0:04.0 long, 640×360. 2 frames, in order:", "Frame 1, at 0:01.0:", "image /9j/4AAAAAAA", "Frame 2, at 0:03.0:", "image /9j/4AAAAAAA", "The video has no sound.",
+	]);
+	// The file the link check resolved is the one opened.
+	expect(ran[0]).toContain("'/private/tmp/a.mp4'");
+	expect(ran.at(-1)).toMatch(/^rm -rf /);
+});
+
 it("tells the model what differs in a Mac's shell, and only for a Mac", async () => {
 	for (const [name, platform, said] of [["runner-darwin", "darwin", true], ["runner-linux", "linux", false]] as const) {
 		const stub = env.AGENT.get(env.AGENT.idFromName(name));

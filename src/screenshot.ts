@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { MAX_RESULT_IMAGE_CHARS } from "./result-limits.ts";
 import { RUNNER_BROWSER_DIR } from "./runner/protocol.ts";
@@ -81,7 +81,7 @@ export const NOT_SET_UP_ON_MAC = 4;
 /** The exit code for a page that loaded without the title asked of it (SHOT_SCRIPT). */
 export const PAGE_NOT_AS_EXPECTED = 6;
 
-const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+export const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /**
  * Runs on the machine (`node -e`, as Node is on both): start the browser with a DevTools port, set the viewport through
@@ -310,8 +310,9 @@ const Parameters = Type.Object({
  * `embed`: how a kept screenshot is embedded to show the user, given the machine it was kept on (src/agent-do.ts): by
  * its path, which the app reads from the chat's machine, or, with several machines paired, by `/file?runner=` with the
  * machine's id as the path's prefix, so the picture loads from the machine that has it, whichever the chat moves to.
+ * `watch`: the tool that watches a video there (src/video.ts), which comes with these wherever they do.
  */
-export function screenshotExtension(embed: (runnerId: string | undefined, path: string) => string = (_runnerId, path) => markdownPath(path)) {
+export function screenshotExtension(embed: (runnerId: string | undefined, path: string) => string = (_runnerId, path) => markdownPath(path), watch: readonly ToolRegistration[] = []) {
 	const screenshot = defineTool({
 		name: "screenshot",
 		description:
@@ -492,7 +493,7 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 			return { output: [{ type: "text" as const, text: `${path}:` }, { type: "image" as const, data: base64(read.value), mimeType }] };
 		},
 	});
-	return defineExtension({ name: "screenshot", tools: [screenshot, viewImage] });
+	return defineExtension({ name: "screenshot", tools: [screenshot, viewImage, ...watch] });
 }
 
 const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
