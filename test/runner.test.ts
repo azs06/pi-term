@@ -133,7 +133,7 @@ it("shows the model a video's frames between their times", async () => {
 	expect((await ask(stub, "watch it")).status).toBe("done");
 	const content = (results[0] as { content: { type: string; text?: string; data?: string }[] }).content;
 	expect(content.map((block) => (block.type === "image" ? `image ${block.data}` : block.text))).toEqual([
-		"/tmp/a.mp4: 0:04.0 long, 640×360. 2 frames:", "At 0:01.0:", "image /9j/4AAAAAAA", "At 0:03.0:", "image /9j/4AAAAAAA", "The video has no sound.",
+		"/tmp/a.mp4: 0:04.0 long, 640×360. 2 frames, in order:", "Frame 1, at 0:01.0:", "image /9j/4AAAAAAA", "Frame 2, at 0:03.0:", "image /9j/4AAAAAAA", "The video has no sound.",
 	]);
 	// The file the link check resolved is the one opened.
 	expect(ran[0]).toContain("'/private/tmp/a.mp4'");

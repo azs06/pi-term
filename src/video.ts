@@ -184,11 +184,12 @@ export function watchVideoTool(transcribe?: TimedTranscriber) {
 					if (mimeType === undefined || data.length > MAX_RESULT_IMAGE_CHARS || chars + data.length > MAX_FRAMES_CHARS) continue;
 					chars += data.length;
 					shown++;
-					pictures.push({ type: "text", text: `At ${clock(frame.at)}:` }, { type: "image", data, mimeType });
+					// Numbered, because some providers are sent all of a result's text first and its pictures after it, in order.
+				pictures.push({ type: "text", text: `Frame ${shown}, at ${clock(frame.at)}:` }, { type: "image", data, mimeType });
 				}
 				if (shown === 0) return out(`Could not watch ${path}: its frames could not be shown`);
 				const whole = video.start === 0 && video.end >= video.duration;
-				const head = `${path}: ${clock(video.duration)} long, ${video.width}×${video.height}. ${shown} frame${shown === 1 ? "" : "s"}${whole ? "" : ` from ${clock(video.start)} to ${clock(video.end)}`}${shown < video.wanted ? ` (${video.wanted - shown} more could not be shown)` : ""}:`;
+				const head = `${path}: ${clock(video.duration)} long, ${video.width}×${video.height}. ${shown} frame${shown === 1 ? "" : "s"}${whole ? "" : ` from ${clock(video.start)} to ${clock(video.end)}`}${shown < video.wanted ? ` (${video.wanted - shown} more could not be shown)` : ""}${shown === 1 ? "" : ", in order"}:`;
 				return { output: [{ type: "text" as const, text: head }, ...pictures, { type: "text" as const, text: await heard(video) }] };
 
 				async function heard({ sound, noSpeech, start, end }: Watched): Promise<string> {

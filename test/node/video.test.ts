@@ -149,8 +149,8 @@ describe.skipIf(!hasFfmpeg)("watch_video with real ffmpeg", () => {
 			return [{ start: 1.5, text: "Hello." }];
 		});
 		expect(result.isError).toBeUndefined();
-		expect(texts(result)[0]).toBe(`${clip}: 0:10.0 long, 1280×720. 4 frames:`);
-		expect(texts(result).slice(1, 5)).toEqual(["At 0:01.3:", "At 0:03.8:", "At 0:06.3:", "At 0:08.8:"]);
+		expect(texts(result)[0]).toBe(`${clip}: 0:10.0 long, 1280×720. 4 frames, in order:`);
+		expect(texts(result).slice(1, 5)).toEqual(["Frame 1, at 0:01.3:", "Frame 2, at 0:03.8:", "Frame 3, at 0:06.3:", "Frame 4, at 0:08.8:"]);
 		expect(images(result).map(pixel)).toEqual(["red", "red", "blue", "blue"].map((colour) => ({ size: "768,432", colour })));
 		expect(texts(result).at(-1)).toContain("[0:01.5] Hello.");
 		expect(heard).toBeGreaterThan(1000);
@@ -160,7 +160,7 @@ describe.skipIf(!hasFfmpeg)("watch_video with real ffmpeg", () => {
 
 	it("watches a part of it, and says so", async () => {
 		const result = await watch({ path: clip, start: 6, end: 60, frames: 2 }, real().env, async () => [{ start: 1, text: "Later." }]);
-		expect(texts(result)[0]).toContain("2 frames from 0:06.0 to 0:10.0:");
+		expect(texts(result)[0]).toContain("2 frames from 0:06.0 to 0:10.0, in order:");
 		expect(images(result).map((block) => pixel(block).colour)).toEqual(["blue", "blue"]);
 		expect(texts(result).at(-1)).toContain("[0:07.0] Later.");
 		expect(texts(await watch({ path: clip, start: 11 }, real().env))[0]).toContain("the video is 10.0 s long");
@@ -227,7 +227,7 @@ describe.skipIf(!hasFfmpeg)("watch_video with real ffmpeg", () => {
 		const gif = make("moving.gif", ...colours, "-filter_complex", "[0][1]concat=n=2:v=1,scale=160:-1");
 		expect(images(await watch({ path: gif, frames: 2 }, real().env)).map((block) => pixel(block).colour)).toEqual(["red", "blue"]);
 		symlinkSync(clip, `${dir}/link.mp4`);
-		expect(texts(await watch({ path: `${dir}/link.mp4`, frames: 1 }, real().env, async () => []))).toEqual([`${dir}/link.mp4: 0:10.0 long, 1280×720. 1 frame:`, "At 0:05.0:", "No speech was heard."]);
+		expect(texts(await watch({ path: `${dir}/link.mp4`, frames: 1 }, real().env, async () => []))).toEqual([`${dir}/link.mp4: 0:10.0 long, 1280×720. 1 frame:`, "Frame 1, at 0:05.0:", "No speech was heard."]);
 		const late = spawnSync("ffmpeg", ["-v", "error", ...colours, "-filter_complex", "[0][1]concat=n=2:v=1", "-output_ts_offset", "100", "-f", "matroska", "-live", "1", "-"], { maxBuffer: 1 << 26 });
 		writeFileSync(`${dir}/late.mkv`, late.stdout);
 		const watched = await watch({ path: `${dir}/late.mkv`, frames: 2 }, real().env);
