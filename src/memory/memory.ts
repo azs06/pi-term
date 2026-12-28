@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Api, AssistantMessage, Context, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
-import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-durable";
+import type { Conversation, ModelRef } from "@earendil-works/pi-durable";
 import { entryToMessages, type LogKind } from "./log.ts";
 import { COMPACT, compactRequest } from "./prompts.ts";
 import { localIso, localTime, zonedTime } from "../jobs/schedule.ts";
@@ -231,27 +231,32 @@ export class Memory {
 	private async indexNow(): Promise<void> {
 		await this.startFreshIfNew();
 		const last = Number(this.store.meta("last_entry") ?? 0);
-		const entries: EntryRecord[] = [];
+		// A rebuild or a long interruption can leave the entire history unindexed. Commit each
+		// page before reading more so old screenshot payloads can be released between reads.
+		const conversation = this.conversation();
 		let cursor: Parameters<Conversation["entries"]>[2];
+		let changed = false;
 		do {
-			const page = await this.conversation().entries({ minEntryId: (last + 1) as never }, 200, cursor, context);
-			entries.push(...page.items);
+			const page = await conversation.entries({ minEntryId: (last + 1) as never, order: "ascending" }, 4, cursor, context);
+			const newest = page.items.at(-1);
+			if (!newest) break;
+			const batch = page.items.flatMap((entry) =>
+				entryToMessages(entry, this.options.pluginSource).map((message) => ({
+					message,
+					entry: entry.id as unknown as number,
+					date: entry.model?.[0]?.timestamp ?? Date.now(),
+				})),
+			);
+			const indexes = this.store.appendMessages(batch, newest.id as unknown as number);
+			for (const index of indexes) this.view = append(this.view, index, this.store, this.options.view, this.options.floor);
+			if (indexes.length > 0) {
+				this.store.setView(this.view);
+				changed = true;
+			}
 			cursor = page.next;
 		} while (cursor !== undefined);
-		if (entries.length === 0) return;
-		entries.sort((a, b) => (a.id as unknown as number) - (b.id as unknown as number));
-		const batch = entries.flatMap((entry) =>
-			entryToMessages(entry, this.options.pluginSource).map((message) => ({
-				message,
-				entry: entry.id as unknown as number,
-				date: (entry.model?.[0] as { timestamp?: number } | undefined)?.timestamp ?? Date.now(),
-			})),
-		);
-		const newest = entries.at(-1)!.id as unknown as number;
-		const indexes = this.store.appendMessages(batch, newest);
-		for (const index of indexes) this.view = append(this.view, index, this.store, this.options.view, this.options.floor);
-		if (indexes.length > 0) {
-			this.viewChanged();
+		if (changed) {
+			this.notify();
 			this.resume();
 		}
 	}
