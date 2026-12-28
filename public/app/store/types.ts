@@ -12,7 +12,22 @@ export type Approval = { id: string; kind?: string; parkedAt?: number; expiresAt
 export type Ticker = { id: string; updatedAt?: number; ended?: boolean; [field: string]: unknown };
 
 /** state.js's State with the fields reduce adds beyond its typedef. */
-export type State = StateDoc & { approvals?: Approval[]; handoffs?: Handoff[]; tickers?: Ticker[]; tickerSkew?: number; plugins?: unknown[] };
+/** A chat's task card (src/contracts/contracts.ts ContractCard). */
+export type TaskCard = {
+	id: string;
+	goal: string;
+	checks: { text: string; by: "agent" | "user"; met?: boolean; evidence?: string }[];
+	state: "working" | "waiting" | "blocked" | "review" | "done" | "stopped";
+	waitingFor?: string;
+	note?: string;
+	progress?: string;
+	next?: string;
+	files?: string[];
+	turns: number;
+	maxTurns: number;
+};
+
+export type State = StateDoc & { approvals?: Approval[]; handoffs?: Handoff[]; tickers?: Ticker[]; tickerSkew?: number; task?: TaskCard | null; plugins?: unknown[] };
 
 /** A server frame. Only the fields the app routes on are typed; state.js reads the rest. */
 export type Frame = {

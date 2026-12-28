@@ -5,6 +5,7 @@ import { MENTION_ANSWER_KIND, type MentionAnswerData } from "../agents/mentions.
 import { AGENT_REPORT_KIND } from "../agents/reports.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData } from "../github/webhook.ts";
 import { CAPTURE_KIND, type CaptureData, INBOX_FILE } from "../capture.ts";
+import { TASK_CHECK_PREFIX } from "../contracts/contracts.ts";
 import { JOB_REPORT_KIND, type JobReportData } from "../jobs/jobs.ts";
 import { PLUGIN_EVENT_KIND, type PluginEventData } from "../plugins/types.ts";
 import { REACTION_KIND, REACTIONS, type ReactionData } from "../reactions.ts";
@@ -99,6 +100,8 @@ export function entryToMessages(entry: EntryRecord, pluginSource?: (toolName: st
 	if (message === undefined) return [];
 	if (entry.kind === "pi.user") {
 		const text = textOf(message.content).trim();
+		// PiTerm carrying a task on (src/contracts/): its own words, and nothing to remember.
+		if (text.startsWith(TASK_CHECK_PREFIX)) return [];
 		// A message from one of the user's agents (docs/threads.md §18.5) is a Main input, but not the user's words: logged
 		// as what came in, under the agent's name, so recall never shows it as something the user said.
 		const sent = parseMessage(text);

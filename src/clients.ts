@@ -4,6 +4,7 @@ import { type Conversation, type ConversationId, type Harness, type ModelRef, RO
 import type { CloudAlert } from "./cloud/storage.ts";
 import { type AgentEvent, type AgentEventStream, type SnapshotEvent, watchEvents } from "./conversations/events.ts";
 import type { AgentInput, AgentRecord } from "./agents/agents.ts";
+import type { ContractCard } from "./contracts/contracts.ts";
 import type { ConversationSummary } from "./conversations/conversations.ts";
 import { MAIN_MENTION, MAX_MENTIONED_AGENTS } from "./agents/mentions.ts";
 import { isSizeId, type SizeId } from "./cloud/providers.ts";
@@ -41,6 +42,8 @@ import type { SignIn } from "./runner/protocol.ts";
  * and hears the draft of the chat it shows, on attach and whenever another socket writes it (src/drafts.ts).
  */
 
+export type ContractAction = "stop" | "accept" | "continue" | "dismiss";
+
 export type SandboxResult = { readonly moved?: boolean; readonly error?: string };
 
 export type TaggedMessage = {
@@ -76,6 +79,8 @@ export type ClientToServer =
 	| { readonly type: "status" }
 	/** Stop a live ticker and unpin its card (src/ticker/), from its × button. */
 	| { readonly type: "ticker_stop"; readonly id: string; readonly requestId?: string }
+	/** A button on a chat's task card (src/contracts/). */
+	| { readonly type: "task_action"; readonly id: string; readonly action: ContractAction; readonly requestId?: string; readonly conversationId?: number }
 	/** Whether the client is on screen: sent on connect and whenever that changes (tab hidden, window blurred, page left). */
 	| { readonly type: "presence"; readonly visible: boolean }
 	| { readonly type: "configure"; readonly model?: { provider: string; modelId: string }; readonly thinkingLevel?: string | null; readonly conversationId?: number }
@@ -235,6 +240,8 @@ export type ServerToClient =
 	| { readonly type: "activity" }
 	/** The live ticker cards (src/ticker/) of the chat shown (`conversationId`), on attach and whenever one changes; `now` is the server's clock, for "updated Xs ago". */
 	| { readonly type: "tickers"; readonly conversationId: number; readonly tickers: readonly unknown[]; readonly now: number }
+	/** The task card of the chat shown (`conversationId`, src/contracts/), or none: on attach and whenever it changes. */
+	| { readonly type: "task"; readonly conversationId: number; readonly task: ContractCard | null }
 	/** The socket watches this conversation now (after `open`, `?c=`, or a fallback to the main chat); its snapshot follows. */
 	| { readonly type: "opened"; readonly conversationId: number; readonly kind: FocusKind; readonly title: string; readonly agentId?: string; readonly project?: string; readonly requestId?: string }
 	/** The agent a `create-agent` made (or had made already, for its requestId). */
@@ -904,6 +911,26 @@ export class ClientHub {
 		}
 	}
 
+	/** Set by the AgentDO: the task card pinned in a conversation. */
+	contract: (conversationId: ConversationId) => ContractCard | undefined = () => undefined;
+
+	/** Set by the AgentDO. */
+	onContractAction: (conversationId: ConversationId, id: string, action: ContractAction, requestId: string) => Promise<void> = async () => {
+		throw new Error("tasks aren't available");
+	};
+
+	/** Set by the AgentDO: the user pressed Stop in this chat. */
+	onAbort: (conversationId: ConversationId) => void = () => {};
+
+	/** The task cards of the chats shown: each socket its own. */
+	broadcastContract(): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) if (this.streams.has(socket)) this.sendContract(socket, focusOf(socket));
+	}
+
+	private sendContract(socket: WebSocket, id: ConversationId): void {
+		send(socket, { type: "task", conversationId: id as unknown as number, task: this.contract(id) ?? null });
+	}
+
 	broadcastRenamed(conversationId: number, title: string): void {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "renamed", conversationId, kind: "session", title });
 	}
@@ -1064,8 +1091,14 @@ export class ClientHub {
 				return send(socket, { type: "ack", conversationId, requestId });
 			}
 			if (message.type === "status") return send(socket, { type: "runners", runners: this.runners(), choices: this.choices() });
+			if (message.type === "task_action") {
+				await this.onContractAction((await conversation()).id, String(message.id), message.action, String(message.requestId ?? crypto.randomUUID()));
+				return send(socket, { type: "ack", conversationId, requestId });
+			}
 			if (message.type === "abort") {
-				await (await conversation()).abort(context);
+				const into = await conversation();
+				this.onAbort(into.id);
+				await into.abort(context);
 				return send(socket, { type: "ack", conversationId });
 			}
 			if (message.type === "retry") {
@@ -1357,6 +1390,7 @@ export class ClientHub {
 			}
 			// Each chat's own cards, on every attach (an `open` too): the app drops the last chat's when it switches.
 			send(socket, { type: "tickers", conversationId, tickers: this.tickers(conversation.id), now: Date.now() });
+			this.sendContract(socket, conversation.id);
 			// Its machine, on every attach: the app drops the last chat's when it switches.
 			this.sendMachine(socket, conversation.id, true);
 			// And its draft as last written on any device, or that it has none: read now, after anything sent before it.

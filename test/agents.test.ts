@@ -594,7 +594,7 @@ describe("threads and the main chat", () => {
 		expect(threadSet).toEqual(expect.arrayContaining(["coding-tools", "web", "machine", "helpers", "reminders", "usage"]));
 		expect(threadSet.at(-1)).toBe("today");
 		expect((await selected(stub, thread.id)).tools).toBeUndefined();
-		expect((await selected(stub, temp.id)).extensions).toEqual([...threadSet.slice(0, -1), "temp-chat", "today"]);
+		expect((await selected(stub, temp.id)).extensions).toEqual([...threadSet.slice(0, -1).filter((name) => name !== "task-contract"), "temp-chat", "today"]);
 		expect((await call(stub, "/context")).body).toEqual([]);
 	});
 });

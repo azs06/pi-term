@@ -193,6 +193,14 @@ export class UsageLedger {
 	}
 
 	/**
+	 * What one conversation's own calls cost since `since`, a subscription's at list price: what a task contract's
+	 * automatic turns are held to (src/contracts/).
+	 */
+	conversationSpent(conversationId: number, since: number): number {
+		return this.storage.sql.exec<{ usd: number | null }>("SELECT SUM(cost + list_cost) AS usd FROM usage_calls WHERE conversation_id = ? AND at >= ?", conversationId, since).one().usd ?? 0;
+	}
+
+	/**
 	 * Let go of calls older than any report reaches (USAGE_KEEP_MS), from the AgentDO's daily upkeep; how many went. A
 	 * transcript's call the backfill finds again after this (it reads each chat once, by cursor) goes the next day.
 	 */

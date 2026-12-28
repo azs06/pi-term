@@ -14,6 +14,7 @@
 - `src/runner/protocol.ts`: the runner wire protocol (JSON frames over one WebSocket), shared by both sides.
 - `src/runner/remote-env.ts`: `RemoteExecutionEnv` (an `ExecutionEnv` whose files and processes live on the runner) and `RunnerLink` (call correlation, plus a liveness watchdog that fails in-flight calls when the Mac goes silent).
 - `src/runner/relay-provider.ts`: a pi-ai provider whose requests stream through the runner.
+- `src/contracts/`: task contracts ([task-contracts.md](task-contracts.md)): a multi-step request's record, and the hooks that carry it on until it is done.
 - `src/jobs/`: scheduled jobs: their schedules (`schedule.ts`), the free check before a run (`gate.ts`), runs and reports (`jobs.ts`), and the agent's tools (`extension.ts`).
 - `runner/`: the Mac side. `main.ts` (connection, heartbeat, reconnect, single-instance lock), `server.ts` (serves calls with `NodeExecutionEnv` and model requests with pi's `ModelRuntime`), `access.ts` (which folders the agent may use, and the shell sandbox), and `install.sh`/`uninstall.sh` (launchd).
 

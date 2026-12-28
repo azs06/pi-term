@@ -4,6 +4,7 @@ import { type AgentChange, AgentDoc, type Conversation, type ConversationId, typ
 import { AGENT_NAME_CHARS, type AgentFace, AgentInputError, avatarOf, faceInput, storedFace } from "../agents/agents.ts";
 import { MENTION_ANSWER_KIND, type MentionAnswerData } from "../agents/mentions.ts";
 import { parseMessage } from "../agents/messages.ts";
+import { TASK_CHECK_PREFIX } from "../contracts/contracts.ts";
 
 /**
  * The user's other chats (docs/threads.md): threads are ownerless pi-durable conversations in the root AgentDO, like a
@@ -297,6 +298,8 @@ export function lastOf(entry: EntryRecord): LastMessage | undefined {
 	const at = Number(message.timestamp) || Date.now();
 	const entryId = entry.id as unknown as number;
 	const said = entryText(entry);
+	// PiTerm carrying a task on isn't what was last said.
+	if (from === "user" && said.startsWith(TASK_CHECK_PREFIX)) return undefined;
 	// Its header parsed before the line is cut, which would cut the words and keep the header.
 	const sent = from === "user" ? parseMessage(said) : undefined;
 	// Another agent's words are Markdown as often as a reply's: its words, not its marks.
@@ -916,7 +919,7 @@ export class Conversations {
 				last = Math.max(last, entryId);
 				if (entry.kind !== "pi.user" && entry.kind !== "pi.assistant") continue;
 				const text = entryText(entry);
-				if (text === "") continue;
+				if (text === "" || text.startsWith(TASK_CHECK_PREFIX)) continue;
 				const at = Number((entry.model?.[0] as { timestamp?: unknown } | undefined)?.timestamp) || this.now();
 				added += this.sql(
 					"INSERT OR IGNORE INTO pt_thread_text (conversation_id, entry_id, role, at, text) VALUES (?, ?, ?, ?, ?)",

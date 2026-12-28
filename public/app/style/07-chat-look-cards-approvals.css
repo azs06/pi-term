@@ -2349,3 +2349,124 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 .error-card > .card-actions {
 	margin: 0;
 }
+/* The chat's task contract (ui/transcript/TaskCard.tsx), pinned as a ticker is. */
+.task-cards {
+	padding: var(--space-1) var(--gutter) var(--space-2);
+	max-width: calc(var(--size-760) + 2 * var(--gutter));
+	width: 100%;
+	margin: 0 auto;
+	box-sizing: border-box;
+	flex: none;
+}
+.task-card {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3) var(--space-3);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-3);
+	background: var(--color-surface);
+	min-width: 0;
+}
+.task-card[data-tone="danger"] {
+	border-color: var(--color-danger);
+}
+.task-head {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.task-badge {
+	flex: none;
+}
+.task-card[data-tone="live"] .task-badge {
+	color: var(--color-success);
+	border-color: var(--color-success);
+}
+.task-card[data-tone="danger"] .task-badge {
+	color: var(--color-danger);
+	border-color: var(--color-danger);
+}
+.task-count {
+	flex: 1;
+	min-width: 0;
+}
+.task-fold .icon {
+	transition: transform var(--duration-base) var(--ease-standard);
+}
+.task-fold[aria-expanded="false"] .icon {
+	transform: rotate(-90deg);
+}
+.task-stop {
+	flex: none;
+}
+button.task-stop.task-armed {
+	color: var(--color-danger);
+}
+.task-goal {
+	margin: 0;
+	font: var(--type-title-3);
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+.task-body {
+	display: grid;
+	gap: var(--space-2);
+	/* A long list scrolls here instead of pushing the chat away. */
+	max-height: 30dvh;
+	overflow-y: auto;
+}
+.task-checks {
+	display: grid;
+	gap: var(--space-1-5);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.task-checks li {
+	display: flex;
+	gap: var(--space-2);
+	font: var(--type-small);
+	color: var(--color-text);
+}
+.task-mark {
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	width: var(--size-16);
+	height: var(--size-16);
+	border: 1px solid var(--color-border);
+	border-radius: 50%;
+}
+.task-checks li[data-met] .task-mark {
+	border-color: var(--color-success);
+	color: var(--color-success);
+}
+.task-check {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.task-yours,
+.task-evidence {
+	color: var(--color-text-muted);
+}
+.task-evidence {
+	display: block;
+}
+.task-line {
+	margin: 0;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+	overflow-wrap: anywhere;
+}
+.task-files {
+	font: var(--type-code-sm);
+}
+.task-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}

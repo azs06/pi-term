@@ -579,7 +579,7 @@ describe("pt_tool_images end-to-end in AgentDO", () => {
 		expect((await call(stub, "/configure", "POST", { model: { provider: "faux", modelId: "small" } })).status).toBe(200);
 		let shotNum = 0;
 		shotFactory = () => fakeBase64(`compact-${++shotNum}`, 300_000);
-		const PART = "words to keep in mind ".repeat(2_200); // ~12k tokens
+		const PART = "words to keep in mind ".repeat(2_000); // ~11k tokens, sized with the prompt and tools to compact mid-run
 		let step = 0;
 		let compacted = false;
 
