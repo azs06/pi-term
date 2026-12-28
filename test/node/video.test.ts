@@ -234,4 +234,29 @@ describe.skipIf(!hasFfmpeg)("watch_video with real ffmpeg", () => {
 		expect(texts(watched)[0]).toContain("0:09.9 long");
 		expect(images(watched).map((block) => pixel(block).colour)).toEqual(["red", "blue"]);
 	});
+
+	it("takes a recording of one picture as long as its sound, and hears only the part asked for", async () => {
+		const slide = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=320x240:r=10:d=0.1", "-f", "lavfi", "-i", "sine=d=8", "-map", "0", "-map", "1", "-c:v", "libvpx", "-c:a", "libopus", "-f", "webm", "-live", "1", "-"], { maxBuffer: 1 << 26 });
+		writeFileSync(`${dir}/slide.webm`, slide.stdout);
+		const heard: number[] = [];
+		const listen = async (audio: Uint8Array) => (heard.push(audio.byteLength), []);
+		const whole = await watch({ path: `${dir}/slide.webm`, frames: 2 }, real().env, listen);
+		expect(texts(whole)[0]).toMatch(/: 0:0[78]\.\d long/);
+		expect(images(whole)).toHaveLength(1);
+		await watch({ path: `${dir}/slide.webm`, frames: 2, end: 2 }, real().env, listen);
+		expect(heard[1]!).toBeLessThan(heard[0]! / 2);
+	});
+
+	it("doesn't show what a killed ffmpeg left half written", async () => {
+		const bin = mkdtempSync("/tmp/watch-video-half-");
+		try {
+			// Killed halfway through the first frame; after that it finds none, which it calls a success.
+			writeFileSync(`${bin}/ffmpeg`, `#!/bin/bash\n[ -f ${bin}/ran ] && exit 0\ntouch ${bin}/ran\nprintf '\\xff\\xd8\\xff\\xe0half' > "\${@: -1}"\nkill -9 $$\n`, { mode: 0o755 });
+			const result = await watch({ path: clip, frames: 2 }, real({ ...process.env, PATH: `${bin}:${process.env.PATH}` }).env);
+			expect(images(result)).toEqual([]);
+			expect(texts(result)[0]).toContain("no frame could be read");
+		} finally {
+			rmSync(bin, { recursive: true, force: true });
+		}
+	});
 });

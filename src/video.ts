@@ -45,7 +45,7 @@ export const NO_FFMPEG = 4;
  */
 export const VIDEO_SCRIPT = `
 import { spawnSync } from "node:child_process";
-import { existsSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, statSync, writeFileSync } from "node:fs";
 const [video, dir, from, to, count] = process.argv.slice(1);
 const deadline = Date.now() + ${SCRIPT_SECONDS} * 1000;
 const fail = (text, code = 1) => { console.error(text); process.exit(code); };
@@ -67,8 +67,9 @@ if (picture === undefined) fail("the file has no moving picture, only " + (strea
 const sound = streams.find((stream) => stream.codec_type === "audio");
 let duration = Number(format.duration);
 if (!(duration > 0)) {
-	// A browser's recording doesn't say how long it is: its last packet does, counted from where its times start.
-	const packets = run("ffprobe", ["-v", "error", "-select_streams", String(picture.index), ...input, "-show_entries", "packet=pts_time", "-of", "csv=p=0"], 40);
+	// A browser's recording doesn't say how long it is: its last packet does, of picture or sound, counted from
+	// where its times start.
+	const packets = run("ffprobe", ["-v", "error", ...input, "-show_entries", "packet=pts_time", "-of", "csv=p=0"], 40);
 	if (!packets.done) fail("it doesn't say how long it is, and that could not be worked out: " + packets.why);
 	const last = packets.stdout.split("\\n").reduce((last, line) => Math.max(last, Number.parseFloat(line) || 0), 0);
 	duration = Math.max(0, last - (Number(format.start_time) || 0));
@@ -80,6 +81,8 @@ const span = Math.max(0, end - start);
 const frames = [];
 const grab = (at) => {
 	const file = "frame-" + (frames.length + 1) + ".jpg";
+	// ffmpeg leaves the file as it was when it finds no frame: what a failed try left there must not pass for one.
+	rmSync(dir + "/" + file, { force: true });
 	const made = run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-ss", at.toFixed(3), ...input, "-map", "0:" + picture.index, "-map_metadata", "-1", "-frames:v", "1", "-vf", "scale=w='min(${FRAME_SIZE},iw)':h='min(${FRAME_SIZE},ih)':force_original_aspect_ratio=decrease", "-pix_fmt", "yuvj420p", "-q:v", "4", dir + "/" + file], ${FRAME_SECONDS});
 	const bytes = size(dir + "/" + file);
 	if (made.done && bytes > ${MAX_FRAME_BYTES}) return "the picture is too big";
@@ -95,7 +98,8 @@ for (let i = 0; i < wanted && Date.now() < framesUntil; i++) said = grab(start +
 if (frames.length === 0) said = grab(start);
 if (frames.length === 0) fail("no frame could be read: " + said);
 let noSpeech;
-if (sound !== undefined) {
+if (sound !== undefined && span === 0) noSpeech = "the file gives no times to listen by";
+else if (sound !== undefined) {
 	const made = run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-ss", String(start), "-t", String(Math.min(span, ${MAX_SPEECH_SECONDS})), ...input, "-map", "0:" + sound.index, "-map_metadata", "-1", "-map_chapters", "-1", "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", dir + "/speech.mp3"], ${SCRIPT_SECONDS});
 	const bytes = size(dir + "/speech.mp3");
 	if (!made.done) noSpeech = "the sound could not be read: " + made.why.slice(-300);
