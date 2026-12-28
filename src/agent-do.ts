@@ -570,6 +570,8 @@ async function smallJson(request: Request): Promise<Record<string, unknown> | un
 	}
 }
 
+const CONFIRM_FORGET = /^confirm forget ([a-z0-9]{6})$/i;
+
 /** Where a request came from: Cloudflare sets both on every request it proxies, over any a client sent. */
 function askedFrom(request: Request): { address?: string; country?: string } {
 	const address = request.headers.get("cf-connecting-ip")?.replace(/[^0-9a-fA-F:.]/g, "").slice(0, 45);
@@ -1597,8 +1599,8 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.onWatched = (id) => {
 			if (this.conversations.isTemp(id)) this.conversations.refresh(id as unknown as number);
 		};
-		this.clients.afterSubmit = (text, requestId, schedules) => this.confirmProposals(text, requestId, schedules);
-		this.clients.schedules = (text) => this.jobs.approves(text);
+		this.clients.afterSubmit = (text, requestId, confirms) => (confirms ? this.confirmProposals(text, requestId) : undefined);
+		this.clients.confirms = (text) => this.jobs.approves(text) || CONFIRM_FORGET.test(text.trim());
 		this.clients.onMentions = (mention) => this.handMentions(mention);
 		this.clients.onSandbox = (conversationId, submission, size, steer) => this.tagSandbox(conversationId, submission, size, steer);
 		this.clients.beforeInput = (conversationId, text, photos) => this.nameUnnamedSession(conversationId as unknown as number, text, photos);
@@ -5896,7 +5898,7 @@ export class AgentDO extends DurableObject<Env> {
 			} catch {
 				return Response.json({ error: "not found" }, { status: 404 });
 			}
-			const lasting = said.approve && this.approvals.pending().find((card) => card.id === id)?.ci !== undefined;
+			const lasting = said.approve && this.approvals.find(id)?.ci !== undefined;
 			if (lasting || (said.always !== undefined && said.always !== false)) return Response.json({ error: "a CLI login can answer once, not for good; approve this in the app" }, { status: 403 });
 			body = JSON.stringify({ approve: said.approve });
 		}
@@ -9727,10 +9729,9 @@ export class AgentDO extends DurableObject<Env> {
 		return [...titled, ...cards];
 	}
 
-	/** The user's message may confirm something the agent proposed: a forget, or (not from a CLI login) a scheduled job. */
-	private async confirmProposals(text: string, requestId?: string, schedules = true): Promise<void> {
+	/** The user's message may confirm something the agent proposed: a forget, or a scheduled job. Not from a CLI login (ClientHub.confirms). */
+	private async confirmProposals(text: string, requestId?: string): Promise<void> {
 		await this.confirmForget(text);
-		if (!schedules) return;
 		const confirmed = await this.jobs.confirm(text, () => this.github, requestId);
 		if (confirmed?.job !== undefined) this.clients.broadcastNotice(`Scheduled: ${this.jobs.summary(confirmed.job)}`);
 		else if (confirmed?.error !== undefined) this.clients.broadcastNotice(`Could not schedule that: ${confirmed.error}`);
@@ -9765,7 +9766,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** A proposed forget waiting for the user to confirm it by sending "confirm forget <code>". */
 	private confirmForget(text: string): Promise<unknown> | undefined {
-		const code = text.trim().match(/^confirm forget ([a-z0-9]{6})$/i)?.[1]?.toLowerCase();
+		const code = text.trim().match(CONFIRM_FORGET)?.[1]?.toLowerCase();
 		if (code === undefined) return undefined;
 		const proposals = (this.ctx.storage.kv.get<Proposal[]>("forget-proposals") ?? []).filter((p) => Date.now() - p.at < PROPOSAL_TTL_MS);
 		const proposal = proposals.find((p) => p.code === code);

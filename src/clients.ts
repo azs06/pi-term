@@ -1087,8 +1087,8 @@ export class ClientHub {
 				if (clears !== undefined) draftOf = conversationId;
 				const photos = validPhotos(message.images);
 				if (typeof message.text !== "string" || (message.text.trim() === "" && photos.length === 0)) throw new Error("empty message");
-				// A schedule runs on after the login is revoked: like "always", it is approved in the app.
-				if (login !== undefined && target === ROOT_CONVERSATION_ID && this.schedules(message.text)) throw new Error("a CLI login can't approve a schedule; approve it in the app");
+				// A schedule runs on after the login is revoked, and what is forgotten doesn't come back: both are confirmed in the app.
+				if (login !== undefined && target === ROOT_CONVERSATION_ID && this.confirms(message.text)) throw new Error("a CLI login can't confirm a schedule or a forget; do it in the app");
 				// Read before the message's own awaits (a message naming its chat, as the app's do, has had none): a draft the
 				// same socket sends after this message is kept after it is emptied.
 				const used = clears !== undefined ? this.draftUsed(socket, conversationId, clears) : undefined;
@@ -1211,11 +1211,11 @@ export class ClientHub {
 		};
 	}
 
-	/** Set by the AgentDO: sees each message the user sent to the main chat, once admitted (a forget confirmation). */
-	afterSubmit: (text: string, requestId: string | undefined, schedules: boolean) => Promise<unknown> | undefined = () => undefined;
+	/** Set by the AgentDO: sees each message the user sent to the main chat, once admitted (a confirmation, unless it came from a CLI login). */
+	afterSubmit: (text: string, requestId: string | undefined, confirms: boolean) => Promise<unknown> | undefined = () => undefined;
 
-	/** Set by the AgentDO: whether a message would approve a proposed schedule. */
-	schedules: (text: string) => boolean = () => false;
+	/** Set by the AgentDO: whether a message would confirm a proposed schedule or forget. */
+	confirms: (text: string) => boolean = () => false;
 
 	/** Set by the AgentDO: notices waiting for the next client to attach (a forget's outcome, after the restart). */
 	takeNotices: () => string[] = () => [];

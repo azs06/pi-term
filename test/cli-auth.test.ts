@@ -404,7 +404,7 @@ describe("the live connection", () => {
 		expect((await user(name, "/cli-logins")).body.logins).toMatchObject([{ tokenId, online: true }]);
 	});
 
-	it("starts no schedule, which would outlive the login, and leaves the user's draft alone", async () => {
+	it("starts no schedule and forgets nothing, which revoking the login wouldn't undo, and leaves the user's draft alone", async () => {
 		const name = "cli-lasting";
 		const { bearer } = await login(name);
 		const pt = await open(name, bearer);
@@ -413,9 +413,11 @@ describe("the live connection", () => {
 			instance.clients.drafts.put(1, { text: "my long draft" }, { device: "phone-0000001" });
 			return instance.jobs.propose({ title: "t", prompt: "p", schedule: { every: 60 } });
 		});
-		for (const [requestId, text] of [["j1", `confirm schedule ${code}`], ["j2", " Approve. "]]) {
+		const forgets = () => inside(agent(name), (_, state) => state.storage.kv.get<unknown[]>("forget-proposals"));
+		await inside(agent(name), (_, state) => state.storage.kv.put("forget-proposals", [{ code: "abc234", from: 1, n: 1, at: Date.now() }]));
+		for (const [requestId, text] of [["j1", `confirm schedule ${code}`], ["j2", " Approve. "], ["j3", " Confirm forget ABC234 "]]) {
 			pt.send({ type: "submit", text, requestId, conversationId: 1 });
-			expect(await pt.next((m) => m.type === "error" && m.requestId === requestId)).toMatchObject({ message: expect.stringContaining("approve it in the app") });
+			expect(await pt.next((m) => m.type === "error" && m.requestId === requestId)).toMatchObject({ message: expect.stringContaining("do it in the app") });
 		}
 		faux.setResponses([fauxAssistantMessage("Hello.")]);
 		pt.send({ type: "submit", text: "x", requestId: "d1", conversationId: 1, clearsDraft: 9e15 });
@@ -424,9 +426,13 @@ describe("the live connection", () => {
 		expect((await user(name, "/jobs")).body.jobs).toEqual([]);
 		// Nor when the proposal comes between the check and the message being taken.
 		await inside(agent(name), (instance) => instance.clients.afterSubmit("approve", "j3", false));
+		await inside(agent(name), (instance) => instance.clients.afterSubmit("confirm forget abc234", "j3", false));
+		expect(await forgets()).toHaveLength(1);
 		expect((await user(name, "/jobs")).body.jobs).toEqual([]);
 		// The app's own message still does.
 		await inside(agent(name), (instance) => instance.clients.afterSubmit("approve", "j4", true));
+		await inside(agent(name), (instance) => instance.clients.afterSubmit("confirm forget abc234", "j5", true));
+		expect(await forgets()).toEqual([]);
 		expect((await user(name, "/jobs")).body.jobs).toHaveLength(1);
 	});
 
