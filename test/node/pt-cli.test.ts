@@ -205,8 +205,8 @@ describe("a runner too old for the Worker", () => {
 		);
 		servers.push(fake.server);
 		const home = mkdtempSync(join(tmpdir(), "pt-cli-test-"));
-		// The 15 minutes pass in 10 ms here; any other wait keeps its length.
-		const clock = "const wait = setTimeout; globalThis.setTimeout = (run, ms, ...args) => wait(run, ms === 900000 ? 10 : ms, ...args);";
+		// The 15 minutes pass in 10 ms here; a reconnect's own wait (half a second or more) never ends.
+		const clock = "const wait = setTimeout; globalThis.setTimeout = (run, ms, ...args) => wait(run, ms === 900000 ? 10 : ms < 400 ? ms : 2 ** 30, ...args);";
 		const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(clock)}`, join(import.meta.dirname, "../../cli/pt.ts"), "runtime", "run"], {
 			env: { HOME: home, PATH: "/usr/bin:/bin", PI_TERM_HOME: home, PI_TERM_URL: fake.url, PI_TERM_RUNNER: "test", PI_TERM_RUNNER_TOKEN: "none", PI_TERM_RELAY: "", PI_TERM_NOTES_SYNC: "off" },
 			stdio: ["ignore", "pipe", "pipe"],

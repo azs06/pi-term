@@ -6347,13 +6347,13 @@ export class AgentDO extends DurableObject<Env> {
 			if (runnerId === CLOUD_RUNNER && !supported(hello)) return this.cloudTooOld(attachment.credential);
 			this.ctx.storage.kv.put(`runner-hello:${runnerId}`, hello);
 			this.ctx.storage.kv.put(runnerSeenKey(runnerId), Date.now());
-			if (runnerId === this.primaryRunner() && hello.git) this.ctx.storage.kv.put("git-identity", hello.git);
 			socket.serializeAttachment({ ...attachment, hello, helloAt: Date.now() } satisfies RunnerAttachment);
 			if (!supported(hello)) {
 				console.warn(`runner "${runnerId}" (${hello.version}, protocol ${protocolOf(hello)}) needs an update; protocol ${versions.minProtocol} is the oldest used`);
 				link.close("it needs an update"); // looked up again, it is rebuilt with this hello
 				return this.clients.broadcastRunners();
 			}
+			if (runnerId === this.primaryRunner() && hello.git) this.ctx.storage.kv.put("git-identity", hello.git);
 			link.handle(hello);
 			// Its connection is timed to here; a hello sent again later is none of the start's.
 			if (runnerId === CLOUD_RUNNER && (this.startClock?.current === "container" || this.startClock?.current === "connect")) this.startClock.stage("workspace");

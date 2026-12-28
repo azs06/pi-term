@@ -209,7 +209,9 @@ function statusLine(state: any): string {
 			: `${state.runners.filter((runner: MachineRow) => runner.runnerId !== "cloud" && runner.online).length} of your machines online`
 		: mac?.online
 			? `Mac online (${mac.hostname})`
-			: "Mac asleep";
+			: mac?.needsUpdate
+				? "Mac needs update"
+				: "Mac asleep";
 	// Who answers now: the chosen model (on a machine's login, for a relayed one), or a fallback while none can run it.
 	const path = answerPath(state);
 	const why = path.until ? `${path.why}; it answers ${path.until}` : path.why;

@@ -599,8 +599,8 @@ export class ClientHub {
 	accept(request: Request): Response {
 		const [client, server] = Object.values(new WebSocketPair());
 		const params = new URL(request.url).searchParams;
-		// A `pt` too old for this Worker is told so and shown nothing. One that doesn't say its version predates this.
-		if (params.get("kind") === "pt" && olderThan(params.get("version") ?? undefined, versions.minPt)) {
+		// A `pt` too old for this Worker is told so and shown nothing. One that doesn't say its version is the oldest.
+		if (params.get("kind") === "pt" && olderThan(params.get("version") ?? "0.0.0", versions.minPt)) {
 			server.accept();
 			server.close(UPDATE_REQUIRED, "this pt is too old for your PiTerm; run: pt update");
 			return new Response(null, { status: 101, webSocket: client });

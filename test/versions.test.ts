@@ -366,7 +366,8 @@ describe("a pt that connects", () => {
 		versions.minPt = "0.3.0";
 		expect(await open(stub, "kind=pt&version=0.2.9")).toEqual({ code: 4004, reason: expect.stringContaining("pt update") });
 		expect(await (await stub.fetch("https://agent/devices")).json()).toMatchObject({ devices: [] });
-		// At the minimum, one from before versions, a checkout's, and a browser whatever it says.
-		for (const query of ["kind=pt&version=0.3.0", "kind=pt", "kind=pt&version=0.0.0-dev", "kind=web&version=0.0.1"]) expect(await open(stub, query), query).toEqual(expect.any(String));
+		expect(await open(stub, "kind=pt")).toMatchObject({ code: 4004 });
+		// At the minimum, a checkout's, and a browser whatever it says.
+		for (const query of ["kind=pt&version=0.3.0", "kind=pt&version=0.0.0-dev", "kind=web&version=0.0.1"]) expect(await open(stub, query), query).toEqual(expect.any(String));
 	});
 });
