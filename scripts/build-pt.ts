@@ -17,6 +17,7 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 import { build, formatMessages, type BuildOptions, type Metafile, type Plugin } from "esbuild";
+import { PROTOCOL } from "../src/runner/protocol.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 /** Ignored by git: releases, and the Node archives they are made with. */
@@ -39,7 +40,7 @@ export type Platform = keyof typeof NODE.sha256;
 const PLATFORMS = Object.keys(NODE.sha256) as Platform[];
 
 /** What release.json says. */
-export type Release = { readonly version: string; readonly commit: string; readonly platform: string };
+export type Release = { readonly version: string; readonly commit: string; readonly protocol: number; readonly platform: string };
 
 /**
  * Packages others try and do without: `ws`'s native speed-ups, and Kerberos sign-in to a proxy. In a release they are
@@ -217,7 +218,7 @@ if (import.meta.main) {
 	rmSync(out, { recursive: true, force: true });
 	for (const platform of platforms) {
 		const folder = join(out, `pt-${version}-${platform}`);
-		await buildBundle(folder, { version, commit, platform });
+		await buildBundle(folder, { version, commit, protocol: PROTOCOL, platform });
 		await addNode(folder, platform);
 		const archive = pack(folder);
 		writeFileSync(`${folder}.tar.gz`, archive);

@@ -6,6 +6,7 @@ import type { Metafile } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildBundle } from "../scripts/build-pt.ts";
 import { smoke, withHome } from "../scripts/smoke-pt.ts";
+import { PROTOCOL } from "../src/runner/protocol.ts";
 import { probeBubblewrap } from "./access.ts";
 
 const RUNNER = import.meta.dirname;
@@ -56,7 +57,7 @@ describe("the runner as a bundle", () => {
 		bundle = join(home, ".local/share/pi-term/versions/0.0.0");
 		for (const folder of [bundle, join(home, "granted"), join(home, "private"), join(home, ".config/pi-term")]) mkdirSync(folder, { recursive: true });
 		for (const folder of [".local", ".local/share", ".local/share/pi-term", ".config", ".config/pi-term"]) chmodSync(join(home, folder), 0o700);
-		metafile = await buildBundle(bundle, { version: "0.0.0", commit: "none", platform: "test" }, {
+		metafile = await buildBundle(bundle, { version: "0.0.0", commit: "none", protocol: PROTOCOL, platform: "test" }, {
 			entryPoints: { trial: "trial" },
 			plugins: [
 				{

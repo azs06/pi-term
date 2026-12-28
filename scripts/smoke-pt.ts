@@ -35,7 +35,7 @@ export async function withHome<T>(use: (home: string) => T | Promise<T>): Promis
 
 /** Runs every check on the unpacked release at `release`, in the empty folder `home`; throws at the first that fails. */
 export async function smoke(release: string, home: string, say: (line: string) => void = () => {}): Promise<void> {
-	const { version } = JSON.parse(readFileSync(join(release, "release.json"), "utf8")) as { version: string };
+	const { version, protocol } = JSON.parse(readFileSync(join(release, "release.json"), "utf8")) as { version: string; protocol: number };
 	const links = join(home, "a folder");
 	mkdirSync(links);
 	symlinkSync(release, join(links, "current"));
@@ -105,6 +105,8 @@ export async function smoke(release: string, home: string, say: (line: string) =
 	runner.once("close", (code, signal) => worker.fail(new Error(`the runner stopped (${signal ?? `exit ${code}`})`)));
 	try {
 		const hello = await worker.next((frame) => frame.type === "hello");
+		ok(Number.isSafeInteger(protocol), "release.json has no protocol number");
+		deepEqual([hello.version, hello.protocol], [version, protocol]);
 		deepEqual(hello.signIns, { smoke: { state: "ok" }, "smoke-bedrock": { state: "ok" }, "openai-codex": { state: "ok" } });
 		ok(hello.models.includes("smoke/smoke-model") && hello.models.some((each: string) => each.startsWith("openai-codex/")), hello.models.join(", "));
 		equal(hello.sandbox, process.platform === "darwin" ? "seatbelt" : "bwrap");

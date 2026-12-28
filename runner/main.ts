@@ -22,7 +22,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { connect as connectSocket, createServer } from "node:net";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
-import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type RunnerOs, type RunnerSandbox, type ToRunner, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
+import { type FromRunner, type GitIdentity, parseFrame, PROTOCOL, type RunnerHello, type RunnerOs, type RunnerSandbox, type ToRunner, UPDATE_REQUIRED, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
 import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
 import { applyGrants, removeGrant } from "./grant.ts";
 import { describeWsl, hostPlatform, runnerOs, runnerSandbox } from "./platform.ts";
@@ -37,8 +37,8 @@ import { RelayWatch } from "./relay.ts";
 import { DEFAULT_URL, identity, pair } from "./pair.ts";
 import { claudeCodeStatus } from "./claude-code.ts";
 import { type RelayStatus, RunnerServer, relayStatus, setShellEnv } from "./server.ts";
+import { VERSION } from "./version.ts";
 
-const VERSION = "0.1.0";
 const HEARTBEAT_MS = 25_000;
 /** No pong for this long means the socket is dead (typically after the Mac slept); reconnect. */
 const DEAD_AFTER_MS = 70_000;
@@ -48,6 +48,8 @@ const BACKOFF_MIN_MS = 1_000;
 const BACKOFF_MAX_MS = 30_000;
 /** Another live process holds this runner id (close code 4000): wait long, or the two would evict each other forever. */
 const REPLACED_RETRY_MS = 5 * 60_000;
+/** The Worker no longer works with this runner (UPDATE_REQUIRED): only an update, or an older Worker again, changes that. */
+const UPDATE_RETRY_MS = 15 * 60_000;
 
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
 // Pairing mode: get a credential through the web, then exit (install.sh --pair goes on to install the service).
@@ -211,6 +213,8 @@ function acquireLock(path: string): Promise<void> {
 }
 
 let backoff = BACKOFF_MIN_MS;
+/** The log has said that an update is required; it is said once, not at every retry. */
+let updateLogged = false;
 
 function connect(): void {
 	log(`connecting to ${baseUrl}`);
@@ -278,6 +282,7 @@ function connect(): void {
 				sandbox: sandbox(),
 				home: homedir(),
 				version: VERSION,
+				protocol: PROTOCOL,
 				models,
 				signIns,
 				...(accounts !== undefined && { relayAccounts: accounts }),
@@ -365,6 +370,11 @@ function connect(): void {
 		if (event.code === 4003) {
 			log("this runner's credential was revoked; pair it again (`node runner/main.ts --pair`) or mint a new one with `pt runner-token`, and restart");
 			process.exit(0); // a clean exit, so launchd does not restart it into the same refusal
+		}
+		if (event.code === UPDATE_REQUIRED) {
+			if (!updateLogged) log(`this runner (${VERSION}) is too old for ${baseUrl}; run: pt update. Until then it tries again every ${UPDATE_RETRY_MS / 60_000} minutes`);
+			updateLogged = true;
+			return end(UPDATE_RETRY_MS);
 		}
 		const replaced = event.code === 4000;
 		const delay = replaced ? REPLACED_RETRY_MS : Math.round(backoff * (0.5 + Math.random() / 2));

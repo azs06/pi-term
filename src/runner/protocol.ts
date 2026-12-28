@@ -13,6 +13,15 @@
  * they changed).
  */
 
+/**
+ * This protocol's number, which a runner's hello carries. It goes up only for a change that optional fields cannot
+ * express, and a Worker turns away only runners below its minimum (src/runner/versions.ts).
+ */
+export const PROTOCOL = 1;
+
+/** The close code for a connection too old for the Worker, a runner's or `pt`'s: it must be updated, so don't reconnect as usual. */
+export const UPDATE_REQUIRED = 4004;
+
 /** ExecutionEnv methods a runner serves; the readers they open are served by the reader methods (`ReaderMethod`). */
 export const ENV_METHODS = [
 	"absolutePath",
@@ -73,6 +82,8 @@ export type RunnerHello = {
 	readonly platform: string;
 	readonly home: string;
 	readonly version: string;
+	/** The runner's `PROTOCOL`. Older runners don't say, which counts as 0 (`protocolOf`). */
+	readonly protocol?: number;
 	/** Models this runner can relay, as `provider/modelId`, from its own pi configuration. */
 	readonly models?: readonly string[];
 	/**
@@ -119,6 +130,12 @@ export type RunnerHello = {
 	/** Supports bidirectional `/runner/skills` sync and `skills-sync` frames (older runners only send legacy `SkillsFrame`). */
 	readonly skillsSync?: boolean;
 };
+
+/** A hello's protocol number; 0 when it has none, or no whole number of 0 or more. */
+export function protocolOf(hello: Pick<RunnerHello, "protocol"> | undefined): number {
+	const protocol: unknown = hello?.protocol;
+	return Number.isSafeInteger(protocol) && (protocol as number) > 0 ? (protocol as number) : 0;
+}
 
 /**
  * Whether Claude Code can run here on the user's Claude subscription: `ok` (signed in with claude.ai), `signed-out`,
