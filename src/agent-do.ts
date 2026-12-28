@@ -96,7 +96,8 @@ import { browse, BrowseError } from "./browse.ts";
 import { filesExtension } from "./files/extension.ts";
 import { type EmailSender, emailExtension } from "./email/extension.ts";
 import { OWNER_EMAIL_KEY, ownerAddress } from "./email/recipients.ts";
-import { USER_EMAIL_HEADER } from "./auth.ts";
+import { CLI_LOGIN_HEADER, USER_EMAIL_HEADER } from "./auth.ts";
+import { BadTries, CliClaims, cliRoute, CliTokens, loginFacts, MAX_CLI_LOGINS, newCliToken } from "./cli-auth.ts";
 import { appsExtension } from "./apps/extension.ts";
 import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
 import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
@@ -567,6 +568,13 @@ async function smallJson(request: Request): Promise<Record<string, unknown> | un
 	} catch {
 		return {};
 	}
+}
+
+/** Where a request came from: Cloudflare sets both on every request it proxies, over any a client sent. */
+function askedFrom(request: Request): { address?: string; country?: string } {
+	const address = request.headers.get("cf-connecting-ip")?.replace(/[^0-9a-fA-F:.]/g, "").slice(0, 45);
+	const country = /^[A-Z]{2}$/.exec(request.headers.get("cf-ipcountry") ?? "")?.[0];
+	return { ...(address && { address }), ...(country && { country }) };
 }
 
 /** A git name may hold any letters (it becomes the commit author, nothing else); an email, the usual characters. */
@@ -1306,6 +1314,9 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly relaySessions = new Map<string, ConversationId>();
 	private readonly tokens: RunnerTokens;
 	private readonly pairings: Pairings;
+	private readonly cliClaims: CliClaims;
+	private readonly cliTokens: CliTokens;
+	private readonly cliBadTries = new BadTries();
 	private readonly clients: ClientHub;
 	private memory!: Memory;
 	private readonly usage: UsageLedger;
@@ -1497,6 +1508,8 @@ export class AgentDO extends DurableObject<Env> {
 		super(ctx, env);
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.pairings = new Pairings(ctx.storage.kv);
+		this.cliClaims = new CliClaims(ctx.storage.kv);
+		this.cliTokens = new CliTokens(ctx.storage.kv);
 		this.usage = new UsageLedger(ctx.storage);
 		this.toolCalls = new ToolLedger(ctx.storage, () => this.reminders.timeZone);
 		this.agents = new Agents(ctx.storage);
@@ -1538,6 +1551,8 @@ export class AgentDO extends DurableObject<Env> {
 			() => this.modelChoices(),
 		);
 		this.devices = new Devices(ctx.storage.kv);
+		this.clients.cliLive = (tokenId) => this.cliTokens.has(tokenId);
+		this.clients.cliUsed = (tokenId) => this.cliTokens.use(tokenId) !== undefined;
 		this.clients.onDevice = (id, kind, autoLabel) => this.devices.touch(id, kind, autoLabel);
 		// Drafts follow the user between devices in every chat of theirs but a temporary one, which no other device can show.
 		this.clients.draftable = (id) => {
@@ -2726,6 +2741,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
+		// Before anything else: what a CLI login asks is checked against /cli's short list, whatever path it came by.
+		if (request.headers.has(CLI_LOGIN_HEADER) || url.pathname === "/cli" || url.pathname.startsWith("/cli/")) return this.cliRequest(request, url);
 		// The Worker names the user who signed in through Access (and strips any client's claim): their address for email.
 		const userEmail = request.headers.get(USER_EMAIL_HEADER)?.trim().toLowerCase();
 		if (userEmail && userEmail !== this.ctx.storage.kv.get<string>(OWNER_EMAIL_KEY)) this.ctx.storage.kv.put(OWNER_EMAIL_KEY, userEmail);
@@ -2754,6 +2771,7 @@ export class AgentDO extends DurableObject<Env> {
 		try {
 			if (url.pathname === "/runner-tokens") return await this.runnerTokens(request, url);
 			if (url.pathname.startsWith("/pairing/")) return await this.approvePairing(request, url.pathname.slice("/pairing/".length));
+			if (url.pathname === "/cli-logins" || url.pathname.startsWith("/cli-logins/")) return await this.cliLoginsRoute(request, url.pathname.slice("/cli-logins".length));
 			if (url.pathname.startsWith("/machines/")) return await this.machineFoldersRoute(request, url.pathname.slice("/machines/".length));
 			if (request.method === "GET" && url.pathname === "/runners") {
 				const runners = this.runnerStatuses().map(({ runnerId, online, name, primary, state, lastSeenAt, restricted, version, newVersion, needsUpdate }) => {
@@ -5702,10 +5720,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (refused !== undefined) return Response.json({ error: refused.error }, { status: refused.status });
 		const body = await smallJson(request);
 		if (body === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
-		// Cloudflare sets both on every request it proxies, over any a client sent.
-		const address = request.headers.get("cf-connecting-ip")?.replace(/[^0-9a-fA-F:.]/g, "").slice(0, 45) || undefined;
-		const country = /^[A-Z]{2}$/.exec(request.headers.get("cf-ipcountry") ?? "")?.[0];
-		const claim = await this.pairings.claim({ ...claimFacts(body), ...(address && { address }), ...(country && { country }) });
+		const claim = await this.pairings.claim({ ...claimFacts(body), ...askedFrom(request) });
 		if ("refused" in claim) return Response.json({ error: claim.refused }, { status: 429 });
 		// Nothing of it is kept past its expiry: the alarm then sweeps it, approved or not.
 		await this.alarmBy(claim.expiresAt);
@@ -5821,11 +5836,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (action !== "check" && action !== "approve") return Response.json({ error: "not found" }, { status: 404 });
 		const claim = this.pairings.check(body.code);
 		if (claim === undefined) return gone();
-		if (action === "check") {
-			const address = request.headers.get("cf-connecting-ip") ?? undefined;
-			const country = /^[A-Z]{2}$/.exec(request.headers.get("cf-ipcountry") ?? "")?.[0];
-			return Response.json({ ...claim, you: { ...(address && { address }), ...(country && { country }) } });
-		}
+		if (action === "check") return Response.json({ ...claim, you: askedFrom(request) });
 		if (claim.approved) return Response.json({ error: "this code was approved already" }, { status: 409 });
 		if (body.preset !== "personal" && body.preset !== "restricted") return Response.json({ error: 'choose what the machine may do: preset "personal" or "restricted"' }, { status: 400 });
 		const name = typeof body.name === "string" ? cleanRunnerName(body.name) : "";
@@ -5848,6 +5859,115 @@ export class AgentDO extends DurableObject<Env> {
 		const approval: PairApproval = { runnerId, name, preset: body.preset, replace: paired !== undefined, ...(paired !== undefined && { stamp: paired.createdAt }) };
 		if (this.pairings.approve(body.code, approval) !== "ok") return gone();
 		return Response.json({ approved: true, runnerId, name, preset: body.preset, replaces: paired !== undefined });
+	}
+
+	/**
+	 * Everything under /cli, and anything else a CLI login's request (CLI_LOGIN_HEADER) names: the Worker sends only what
+	 * /cli has, and a route it lets through by mistake is refused here. The token is checked first, so that nobody without
+	 * one learns more than that.
+	 */
+	private async cliRequest(request: Request, url: URL): Promise<Response> {
+		const access = cliRoute(request.method, url.pathname);
+		if (access === "public") return url.pathname === "/cli/login" ? this.claimCliLogin(request, url) : this.collectCliLogin(request);
+		const login = await this.cliTokens.verify(request);
+		if (login === undefined || login.tokenId !== request.headers.get(CLI_LOGIN_HEADER)) {
+			return this.cliBadTries.add(askedFrom(request).address) ? Response.json({ error: "unauthorized: too many wrong tokens" }, { status: 429, headers: { "retry-after": "600" } }) : Response.json({ error: "unauthorized" }, { status: 401 });
+		}
+		if (access === undefined) return Response.json({ error: "a CLI login can't do that; use the app" }, { status: 403 });
+		if (url.pathname === "/cli/whoami") return Response.json({ kind: "cli", ...login });
+		if (url.pathname === "/cli/logout") {
+			this.endCliLogin(login.tokenId);
+			return Response.json({ revoked: true });
+		}
+		if (url.pathname === "/cli/client") return this.clients.accept(request, login);
+		// The rest are the app's own routes, asked as the app asks them.
+		const path = url.pathname.slice("/cli".length);
+		let body = request.method === "POST" ? await readCapped(request) : undefined;
+		if (path.startsWith("/approvals/")) {
+			const said = await smallJson(new Request(url, { method: "POST", body }));
+			if (typeof said?.approve !== "boolean") return Response.json({ error: "approve must be true or false" }, { status: 400 });
+			// Lasting grants are made in the app: "always", and a repository's CI, which one yes opens until it is revoked.
+			let id: string;
+			try {
+				id = decodeURIComponent(path.slice("/approvals/".length));
+			} catch {
+				return Response.json({ error: "not found" }, { status: 404 });
+			}
+			const lasting = said.approve && this.approvals.pending().find((card) => card.id === id)?.ci !== undefined;
+			if (lasting || (said.always !== undefined && said.always !== false)) return Response.json({ error: "a CLI login can answer once, not for good; approve this in the app" }, { status: 403 });
+			body = JSON.stringify({ approve: said.approve });
+		}
+		return this.fetch(new Request(`${url.origin}${path}`, { method: request.method, ...(body !== undefined && { headers: { "content-type": "application/json" }, body }) }));
+	}
+
+	/** `POST /cli/login {deviceId, host?, os?, label?}` (public): a code for the user to approve, as claimPairing's. */
+	private async claimCliLogin(request: Request, url: URL): Promise<Response> {
+		const refused = machineRefusal(request);
+		if (refused !== undefined) return Response.json({ error: refused.error }, { status: refused.status });
+		const body = await smallJson(request);
+		if (body === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
+		const facts = loginFacts(body);
+		if (facts === undefined) return Response.json({ error: "send this install's deviceId" }, { status: 400 });
+		const claim = await this.cliClaims.claim({ ...facts, ...askedFrom(request) });
+		if ("refused" in claim) return Response.json({ error: claim.refused }, { status: 429 });
+		await this.alarmBy(claim.expiresAt);
+		const base = (this.env.PUBLIC_URL ?? url.origin).replace(/\/$/, "");
+		return Response.json({ code: formatCode(claim.code), secret: claim.secret, expiresAt: claim.expiresAt, expiresIn: PAIR_TTL_MS / 1000, interval: PAIR_POLL_MS / 1000, approveAt: `${base}/#settings` });
+	}
+
+	/** `POST /cli/login/poll {code, secret}` (public): its token, made now and given out once, after the user's approval. */
+	private async collectCliLogin(request: Request): Promise<Response> {
+		const refused = machineRefusal(request);
+		if (refused !== undefined) return Response.json({ error: refused.error }, { status: refused.status });
+		const body = await smallJson(request);
+		if (body === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
+		const fresh = await newCliToken();
+		const answer = await this.cliClaims.poll(body.code, body.secret);
+		if (answer.status !== "approved") return Response.json(answer, { status: { pending: 200, "slow-down": 429, gone: 404 }[answer.status] });
+		// Nothing waits between the claim going and the login being kept: a restart leaves both or neither.
+		const { tokenId, label, deviceId, host, createdAt, expiresAt } = this.cliTokens.add(fresh, answer.approval);
+		this.devices.touch(deviceId, "pt", `pt on ${host ?? label}`);
+		await this.alarmBy(expiresAt);
+		return Response.json({ status: "approved", tokenId, token: fresh.token, label, createdAt, expiresAt });
+	}
+
+	/**
+	 * The signed-in user's side of CLI logins (Settings → Devices): `GET /cli-logins` lists them, `DELETE
+	 * /cli-logins/<tokenId>` revokes one, and `POST /cli-logins/check|refuse {code}` and `/approve {code, label?}` answer a
+	 * code, as approvePairing does a machine's. Never reached with a CLI login (cliRequest).
+	 */
+	private async cliLoginsRoute(request: Request, rest: string): Promise<Response> {
+		if (rest === "" && request.method === "GET") {
+			const open = this.clients.cliOpen();
+			return Response.json({ logins: this.cliTokens.list().map((login) => ({ ...login, online: open.has(login.tokenId) })) });
+		}
+		const action = rest.slice(1);
+		const revoking = request.method === "DELETE" && /^[0-9a-f]{16}$/.test(action);
+		if (!revoking && !(request.method === "POST" && ["check", "approve", "refuse"].includes(action))) return Response.json({ error: "not found" }, { status: 404 });
+		const refusal = crossSiteRefusal(request);
+		if (refusal !== undefined) return Response.json({ error: refusal }, { status: 403 });
+		if (revoking) return this.endCliLogin(action) ? Response.json({ revoked: true }) : Response.json({ error: "no such login" }, { status: 404 });
+		const body = await smallJson(request);
+		if (body === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
+		if (this.cliClaims.limited()) return Response.json({ error: "too many codes that matched nothing; try again in 10 minutes" }, { status: 429 });
+		const gone = () => Response.json({ error: "no pt is waiting with that code (codes last 10 minutes)" }, { status: 404 });
+		if (action === "refuse") return this.cliClaims.refuse(body.code) ? Response.json({ refused: true }) : gone();
+		const claim = this.cliClaims.check(body.code);
+		if (claim?.deviceId === undefined) return gone();
+		if (action === "check") return Response.json({ ...claim, you: askedFrom(request) });
+		if (claim.approved) return Response.json({ error: "this code was approved already" }, { status: 409 });
+		if (this.cliTokens.list().length + this.cliClaims.approved() >= MAX_CLI_LOGINS) return Response.json({ error: `there are ${MAX_CLI_LOGINS} CLI logins already; revoke one first` }, { status: 409 });
+		const { host, os, address, country, deviceId } = claim;
+		const label = (typeof body.label === "string" && cleanRunnerName(body.label)) || claim.label || host || "pt";
+		if (this.cliClaims.approve(body.code, { label, deviceId, host, os, address, country }) !== "ok") return gone();
+		return Response.json({ approved: true, label });
+	}
+
+	/** Revoked, logged out, expired, or its device removed: its token stops working and its sockets close at once. */
+	private endCliLogin(tokenId: string): boolean {
+		const revoked = this.cliTokens.revoke(tokenId);
+		this.clients.endCli(tokenId);
+		return revoked;
 	}
 
 	/**
@@ -9689,7 +9809,8 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * The devices the user talks to the agent from (Settings → Devices): `GET /devices` lists them, most recently seen
 	 * first; `PATCH /devices/<id>` `{ name }` names one (empty: back to its automatic label); `DELETE /devices/<id>`
-	 * forgets one: its notifications stop and its sockets close. It is not signed out: if it connects again, it is back.
+	 * forgets one: its notifications stop, its sockets close and its CLI logins are revoked. A browser is not signed out:
+	 * if it connects again, it is back.
 	 */
 	private async devicesRoute(request: Request, url: URL): Promise<Response> {
 		if (url.pathname === "/devices") {
@@ -9713,6 +9834,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (request.method === "DELETE") {
 			this.push.unsubscribeDevice(id);
 			this.clients.disconnectDevice(id);
+			this.cliClaims.forgetDevice(id);
+			for (const login of this.cliTokens.list()) if (login.deviceId === id) this.endCliLogin(login.tokenId);
 			this.devices.remove(id);
 			return Response.json({ deleted: true });
 		}
@@ -12525,6 +12648,12 @@ export class AgentDO extends DurableObject<Env> {
 		} catch (error) {
 			console.error(`pairing: ${String(error)}`);
 		}
+		try {
+			this.cliClaims.sweep();
+			for (const tokenId of this.cliTokens.sweep()) this.endCliLogin(tokenId);
+		} catch (error) {
+			console.error(`cli logins: ${String(error)}`);
+		}
 		// What codemode scripts fetched, past its fifteen minutes (src/codemode/journal.ts).
 		try {
 			this.scripts.sweep();
@@ -12585,11 +12714,11 @@ export class AgentDO extends DurableObject<Env> {
 			.finally(() => this.sweeping.delete(key));
 	}
 
-	/** When the next scheduled job, reminder or ticker poll is due, the next sweep of integrations' caches, or a pairing code or a codemode script's kept results expire. */
+	/** When the next scheduled job, reminder or ticker poll is due, the next sweep of integrations' caches, or a pairing code, a CLI login or a codemode script's kept results expire. */
 	private nextDue(): number | undefined {
 		const expiry = this.conversations.nextExpiry();
 		const temps = expiry === undefined ? undefined : Math.max(expiry, this.tempsRetryAt);
-		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.handoffs.nextDue(), this.events.nextDue(), this.background.nextDue(), this.plugins?.nextSweep(), this.pairings.nextExpiry(), this.scripts.nextExpiry()].filter((at): at is number => at !== undefined);
+		const times = [this.jobs.nextDue(), this.reminders.nextDue(), this.tickers.nextDue(), temps, this.purgeDue(), this.agentCaps.nextDue(), this.handoffs.nextDue(), this.events.nextDue(), this.background.nextDue(), this.plugins?.nextSweep(), this.pairings.nextExpiry(), this.cliClaims.nextExpiry(), this.cliTokens.nextExpiry(), this.scripts.nextExpiry()].filter((at): at is number => at !== undefined);
 		return times.length === 0 ? undefined : Math.min(...times);
 	}
 

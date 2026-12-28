@@ -14,6 +14,25 @@ Both speak the same WebSocket protocol (`/client`, `src/clients.ts`) and share o
 Replies, files and notes are Markdown drawn by marked and sanitized by DOMPurify (`public/app/lib/sanitize.ts`, `purify.ts`). The model writes what it read, so raw HTML in a reply keeps no form controls (a task list's checkbox survives, as a bare disabled box), `<style>`, SVG, classes, ids, inline styles, roles, ARIA or data attributes: it can't pass for the app's own controls (a file's **Get public link**, an app's **Public link…**), which are drawn after sanitizing, and those check the file id or app name they send before sending it. The page is served with a Content-Security-Policy (`src/app-shell.ts`): scripts only from the bundle under `/app/` (not the rest of the Worker's origin, where `/file` and `/files` serve what the agent wrote), plus the page's one inline script by its hash (the build refuses a page whose inline script isn't listed); requests and the socket only to the Worker, and `blob:` for the file viewer; images and media from any HTTPS site; Google Fonts; frames only of the Worker's files and `blob:`; and no other site may frame the app. The bundle's content-hashed files under `/app/` are cached for a year.
 
 
+## CLI logins (`/cli`)
+
+What a client with a CLI login speaks (`src/cli-auth.ts`; why, in [auth.md](auth.md)). The same with and without Cloudflare Access.
+
+**Every request**: `Authorization: Bearer ptc_<16 hex>.<64 hex>` (none for the two login routes). No `Origin`, cookie or `Sec-WebSocket-Protocol`; Node's `fetch` and `WebSocket` send none. The only query parameter is `agent`, for an agent other than `root`. A POST has `content-type: application/json` and a body of at most 4 KB, `{}` if there is nothing to say. An error is `{error}`.
+
+| Route | |
+|---|---|
+| `POST /cli/login` `{deviceId, host?, os?, label?}` | `{code, secret, expiresAt, expiresIn: 600, interval: 5, approveAt}`. `deviceId` is `~/.config/pi-term/device-id`'s (400 without one). Show `code` and `approveAt`; keep `secret` in memory. |
+| `POST /cli/login/poll` `{code, secret}` | Every `interval` seconds. 200 `{status: "pending"}`; 429 `{status: "slow-down"}`, wait and go on; 404 `{status: "gone"}`, refused, expired, collected or pushed out by newer codes: start again; 200 `{status: "approved", tokenId, token, label, createdAt, expiresAt}`, once. A lost answer can't be asked for again: log in again, and revoke the unused login in Settings. |
+| `GET /cli/whoami` | `{kind: "cli", tokenId, label, deviceId, host?, os?, address?, country?, createdAt, lastUsedAt, expiresAt}`. `expiresAt` moves on with use. |
+| `POST /cli/logout` | `{revoked: true}`: this login ends, and no other. To replace a login, log the old one out first; the new one doesn't end it. |
+| `GET /cli/client?kind=pt&version=<version>[&c=<chat>][&label=<label>][&device=<id>][&parts=1]` | The WebSocket, as `/client`. The device is always the login's own. Takes `submit`, `abort`, `retry`, `status`, `presence`, `configure`, `open`, `end`, `keep` and `seen`, and the `ping` the runtime answers; anything else gets an `error` frame. |
+| `GET /cli/agents`, `GET /cli/runners`, `GET\|POST /cli/conversations/<id or main>/machine`, `GET /cli/approvals`, `POST /cli/approvals/<id>` `{approve}` | As the same route without `/cli`. The approval's id is URL-encoded. `always`, or yes to a repository's CI, is 403: those are given in the app. |
+
+**Statuses** besides the route's own: 401, not a login, or no longer one: log in again. 403, a web page, or something a CLI login can't do. 429 on a route with a token: too many wrong tokens from this network, and this one is wrong too (`Retry-After`). 400, 413, 414, 415 and 426: a request that isn't as above. 404: no such route or agent. A redirect or an HTML page: Access has no bypass for `/cli` yet (`scripts/setup-access.ts`).
+
+**Close codes**: 4012, the login ended (revoked, logged out, expired); 4010, its device was removed in Settings, its login with it; 4004, this pt is too old, or didn't send its `version`. Don't reconnect after any of them.
+
 ## Photos
 
 **Photos** (or **Camera**) in the composer's **+** menu attaches up to four photos to a message; the browser shrinks each to at most 1280 px (JPEG) first, and one message carries about 1 MB of photos (they are stored in its transcript row, which holds at most 2 MB). They go to the model with the text. A model that can't see images (DeepSeek) would get only "(image omitted)", so then Claude Haiku 5.5 (with `ANTHROPIC_API_KEY`) describes each photo first, copying any text in it, and the description goes along with the message. The photos stay in the message and show in the chat; memory keeps "[image]" and the description.

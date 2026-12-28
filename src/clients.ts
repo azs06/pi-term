@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { CLI_LOGIN_ENDED, CLI_MESSAGES, type CliLogin } from "./cli-auth.ts";
 import type { CloudAlert } from "./cloud/storage.ts";
 import { type AgentEvent, type AgentEventStream, type SnapshotEvent, watchEvents } from "./conversations/events.ts";
 import type { AgentInput, AgentRecord } from "./agents/agents.ts";
@@ -40,6 +41,9 @@ import type { SignIn } from "./runner/protocol.ts";
  *
  * A client that hands drafts between devices says so (`?drafts=1`): it sends a chat's draft as the user types (`draft`),
  * and hears the draft of the chat it shows, on attach and whenever another socket writes it (src/drafts.ts).
+ *
+ * A socket opened with a CLI login (`/cli/client`, src/cli-auth.ts) carries the login's id in its attachment: only the
+ * messages CLI_MESSAGES lists are taken from it, and it is closed once the login ends.
  */
 
 export type SandboxResult = { readonly moved?: boolean; readonly error?: string };
@@ -328,6 +332,8 @@ type ClientAttachment = {
 	readonly drafts?: true;
 	/** The last draft this socket wrote: a message it sends next empties it even before the client hears it was kept. */
 	readonly drafted?: { readonly conversationId: number; readonly at: number };
+	/** Opened with this CLI login (its token's id). */
+	readonly cliLogin?: string;
 };
 
 const attachmentOf = (socket: WebSocket) => socket.deserializeAttachment() as ClientAttachment | null;
@@ -596,11 +602,12 @@ export class ClientHub {
 		this.drafts = new Drafts(ctx.storage.kv);
 	}
 
-	accept(request: Request): Response {
+	/** `login`: the CLI login it was opened with, which says whose device it is. */
+	accept(request: Request, login?: CliLogin): Response {
 		const [client, server] = Object.values(new WebSocketPair());
 		const params = new URL(request.url).searchParams;
 		// A `pt` too old for this Worker is told so and shown nothing. One that doesn't say its version is the oldest.
-		if (params.get("kind") === "pt" && olderThan(params.get("version") ?? "0.0.0", versions.minPt)) {
+		if ((login !== undefined || params.get("kind") === "pt") && olderThan(params.get("version") ?? "0.0.0", versions.minPt)) {
 			server.accept();
 			server.close(UPDATE_REQUIRED, "this pt is too old for your PiTerm; run: pt update");
 			return new Response(null, { status: 101, webSocket: client });
@@ -608,15 +615,15 @@ export class ClientHub {
 		// The chat to show first (`?c=<id>`), so a client opening a thread isn't sent the main chat's snapshot before it.
 		const asked = Number(params.get("c") ?? "");
 		const focus = Number.isSafeInteger(asked) && asked > 0 && asked !== (ROOT_CONVERSATION_ID as unknown as number) ? asked : undefined;
-		const watches: ClientAttachment = { ...(focus === undefined ? {} : { focus: focus as ConversationId }), ...(params.get("parts") === "1" ? { parts: true as const } : {}), ...(params.get("drafts") === "1" ? { drafts: true as const } : {}) };
-		const id = deviceId(params.get("device"));
+		const watches: ClientAttachment = { ...(focus === undefined ? {} : { focus: focus as ConversationId }), ...(params.get("parts") === "1" ? { parts: true as const } : {}), ...(params.get("drafts") === "1" && login === undefined ? { drafts: true as const } : {}), ...(login !== undefined && { cliLogin: login.tokenId }) };
+		const id = login?.deviceId ?? deviceId(params.get("device"));
 		if (id === undefined) {
 			this.ctx.acceptWebSocket(server, [CLIENT_TAG]);
 			server.serializeAttachment({ ...watches, visible: true, heardAt: Date.now() } satisfies ClientAttachment);
 		} else {
-			const kind = deviceKind(params.get("kind"));
+			const kind = login === undefined ? deviceKind(params.get("kind")) : "pt";
 			// pt names its host; a browser is known by its user agent.
-			const autoLabel = cleanLabel(params.get("label"), 80) || labelFromUserAgent(request.headers.get("user-agent") ?? "");
+			const autoLabel = cleanLabel(params.get("label"), 80) || (login && `pt on ${login.host ?? login.label}`) || labelFromUserAgent(request.headers.get("user-agent") ?? "");
 			this.ctx.acceptWebSocket(server, [CLIENT_TAG, deviceTag(id)]);
 			// Visible until it says otherwise: the app reports presence as soon as it connects.
 			server.serializeAttachment({ ...watches, deviceId: id, kind, autoLabel, visible: true, heardAt: Date.now() } satisfies ClientAttachment);
@@ -632,7 +639,32 @@ export class ClientHub {
 	/** Give every open client socket a fresh stream; call after the object wakes. */
 	reattach(): void {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
-			if (!this.streams.has(socket)) void this.attach(socket);
+			const login = attachmentOf(socket)?.cliLogin;
+			if (login !== undefined && !this.cliLive(login)) this.endCli(login);
+			else if (!this.streams.has(socket)) void this.attach(socket);
+		}
+	}
+
+	/** Set by the AgentDO: whether a CLI login still stands, and the same with its use noted. */
+	cliLive: (tokenId: string) => boolean = () => false;
+	cliUsed: (tokenId: string) => boolean = () => false;
+
+	/** The CLI logins with a socket open. */
+	cliOpen(): Set<string | undefined> {
+		return new Set(this.ctx.getWebSockets(CLIENT_TAG).map((socket) => attachmentOf(socket)?.cliLogin));
+	}
+
+	/** A CLI login ended: its sockets hear nothing more. */
+	endCli(tokenId: string): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+			if (attachmentOf(socket)?.cliLogin !== tokenId) continue;
+			this.unwatch(socket);
+			this.attaching.delete(socket);
+			try {
+				socket.close(CLI_LOGIN_ENDED, "this login has ended; run: pt login");
+			} catch {
+				// Closing already.
+			}
 		}
 	}
 
@@ -1003,11 +1035,17 @@ export class ClientHub {
 
 	async message(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
 		let message: ClientToServer;
+		const login = attachmentOf(socket)?.cliLogin;
+		if (login !== undefined && !this.cliUsed(login)) return this.endCli(login);
 		try {
 			message = JSON.parse(typeof data === "string" ? data : new TextDecoder().decode(data));
 		} catch {
 			this.heard(socket);
 			return send(socket, { type: "error", message: "malformed message" });
+		}
+		if (login !== undefined && !CLI_MESSAGES.has(message?.type)) {
+			const requestId = (message as { requestId?: unknown } | null)?.requestId;
+			return send(socket, { type: "error", ...(typeof requestId === "string" && { requestId }), message: "a CLI login can't do that; use the app" });
 		}
 		if (message?.type === "presence") return this.heard(socket, message.visible === true);
 		this.heard(socket);

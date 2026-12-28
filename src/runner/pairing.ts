@@ -30,9 +30,6 @@ export const PAIR_BODY_LIMIT = 4096;
  */
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_LENGTH = 8;
-const CLAIM_PREFIX = "pair-claim:";
-const MISSES_KEY = "pair-misses";
-
 /**
  * What the user chose for a code: the machine's id and name, its preset, and whether it may replace a paired machine.
  * `stamp` is the stamp of the credential it replaces: the machine collects only while that one is still the current
@@ -40,39 +37,44 @@ const MISSES_KEY = "pair-misses";
  */
 export type PairApproval = { readonly runnerId: string; readonly name: string; readonly preset: CapsPreset; readonly replace: boolean; readonly stamp?: number };
 
-type StoredClaim = {
-	readonly secretHash: string;
-	readonly createdAt: number;
-	readonly expiresAt: number;
-	/** What the machine says of itself, for the user to recognise it: never trusted for anything else. */
+/** What a claimant said of itself, for the user to recognise it: never trusted for anything else. */
+export type ClaimFacts = {
 	readonly host?: string;
 	readonly os?: RunnerOs;
+	/** A CLI login's (src/cli-auth.ts): its name for itself, and the device it asks as. */
+	readonly label?: string;
+	readonly deviceId?: string;
 	/** Where the claim came from (Cloudflare's CF-Connecting-IP and CF-IPCountry), for the user to compare with their own. */
 	readonly address?: string;
 	readonly country?: string;
-	readonly approval?: PairApproval;
 };
 
-export type ClaimView = {
+export type StoredClaim<Approval> = ClaimFacts & {
+	readonly secretHash: string;
+	readonly createdAt: number;
+	readonly expiresAt: number;
+	readonly approval?: Approval;
+	/** The signed-in user has looked this code up (CliLogins keeps such a claim when it makes room). */
+	readonly seen?: true;
+};
+
+export type ClaimView = ClaimFacts & {
 	readonly code: string;
-	readonly host?: string;
-	readonly os?: RunnerOs;
-	readonly address?: string;
-	readonly country?: string;
 	readonly createdAt: number;
 	readonly expiresAt: number;
 	readonly approved: boolean;
 };
 
 /** The machine's answer while it waits. Every claim that isn't live (unknown, expired, refused, collected, a wrong secret) is "gone", alike. */
-export type PollAnswer = { readonly status: "pending" } | { readonly status: "slow-down" } | { readonly status: "gone" } | { readonly status: "approved"; readonly approval: PairApproval };
+export type PollAnswer<Approval> = { readonly status: "pending" } | { readonly status: "slow-down" } | { readonly status: "gone" } | { readonly status: "approved"; readonly approval: Approval };
 
-async function sha256(text: string): Promise<string> {
+export async function sha256(text: string): Promise<string> {
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function sameText(a: string, b: string): boolean {
+/** In constant time. */
+export function sameText(a: string, b: string): boolean {
 	const given = new TextEncoder().encode(a);
 	const expected = new TextEncoder().encode(b);
 	return given.byteLength === expected.byteLength && crypto.subtle.timingSafeEqual(given, expected);
@@ -124,9 +126,9 @@ export function claimFacts(body: unknown): { host?: string; os?: RunnerOs } {
 export function crossSiteRefusal(request: Request): string | undefined {
 	if (!/^application\/json(\s*;|$)/i.test(request.headers.get("content-type") ?? "")) return "send JSON";
 	const site = request.headers.get("sec-fetch-site");
-	if (site !== null && site !== "same-origin" && site !== "none") return `a ${site} request can't approve a machine`;
+	if (site !== null && site !== "same-origin" && site !== "none") return `a ${site} request can't do this`;
 	const origin = request.headers.get("origin");
-	if (origin !== null && origin !== new URL(request.url).origin) return "a request from another origin can't approve a machine";
+	if (origin !== null && origin !== new URL(request.url).origin) return "a request from another origin can't do this";
 	return undefined;
 }
 
@@ -203,47 +205,52 @@ export function addressPrefix(address: string): string {
 		.join(":")}::/48`;
 }
 
-/** The claims waiting to be approved and collected, in the AgentDO's synchronous KV, and the count of codes typed wrong. */
-export class Pairings {
+/** The facts a claim keeps, each written out: what a caller passes can never land as an approval or a secret's hash. */
+function onlyFacts({ host, os, label, deviceId, address, country }: ClaimFacts): ClaimFacts {
+	return {
+		...(host !== undefined && { host }),
+		...(os !== undefined && { os }),
+		...(label !== undefined && { label }),
+		...(deviceId !== undefined && { deviceId }),
+		...(address !== undefined && { address }),
+		...(country !== undefined && { country }),
+	};
+}
+
+/**
+ * The claims waiting to be approved and collected, in the AgentDO's synchronous KV, and the count of codes typed wrong.
+ * Machines' (Pairings) and CLI logins' (src/cli-auth.ts) are apart, under their own `keys`, so a flood of one can't
+ * use up the other's.
+ */
+export abstract class Claims<Approval> {
 	/** When each claim's machine last asked, so a machine asking too often is told to slow down. Lost on a restart, which costs nothing. */
 	private readonly polled = new Map<string, number>();
 
 	constructor(
-		private readonly kv: SyncKvStorage,
+		protected readonly kv: SyncKvStorage,
+		private readonly keys: { readonly claim: string; readonly misses: string; readonly secret: string },
 		private readonly now: () => number = Date.now,
 	) {}
 
+	/** Called with the live claims before a new one is stored: why it is refused, or nothing once there is room for it. */
+	protected abstract makeRoom(live: readonly [string, StoredClaim<Approval>][], address: string | undefined): string | undefined;
+
 	/**
 	 * A new claim, for a machine that asked: its code, its secret (returned once, kept only as a hash) and when it
-	 * expires. Refused while too many are waiting, in all or from the machine's address.
+	 * expires, unless there is no room for it (makeRoom).
 	 */
-	async claim(facts: { host?: string; os?: RunnerOs; address?: string; country?: string }): Promise<{ code: string; secret: string; expiresAt: number } | { refused: string }> {
-		const secret = `ptp_${[...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+	async claim(facts: ClaimFacts): Promise<{ code: string; secret: string; expiresAt: number } | { refused: string }> {
+		const secret = `${this.keys.secret}${[...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 		const secretHash = await sha256(secret);
 		// From here on nothing waits, so the counts can't change before the claim is stored.
 		this.sweep();
-		const live = this.claims();
-		if (live.length >= PAIR_LIMITS.live) return { refused: "too many machines are waiting to be paired; try again in a few minutes" };
-		// Counted by network: a host on IPv6 has a /64 of addresses to ask from, and its operator often more.
-		const network = facts.address === undefined ? undefined : addressPrefix(facts.address);
-		if (network !== undefined && live.filter(([, claim]) => claim.address !== undefined && addressPrefix(claim.address) === network).length >= PAIR_LIMITS.perNetwork) {
-			return { refused: "too many machines from this network are waiting to be paired; try again in a few minutes" };
-		}
+		const refused = this.makeRoom(this.claims(), facts.address);
+		if (refused !== undefined) return { refused };
 		let code = newCode();
-		while (this.kv.get(CLAIM_PREFIX + code) !== undefined) code = newCode();
+		while (this.kv.get(this.keys.claim + code) !== undefined) code = newCode();
 		const createdAt = this.now();
 		const expiresAt = createdAt + PAIR_TTL_MS;
-		// Each field written out: what a caller passes can never land as an approval or a secret's hash.
-		const { host, os, address, country } = facts;
-		this.kv.put(CLAIM_PREFIX + code, {
-			secretHash,
-			createdAt,
-			expiresAt,
-			...(host !== undefined && { host }),
-			...(os !== undefined && { os }),
-			...(address !== undefined && { address }),
-			...(country !== undefined && { country }),
-		} satisfies StoredClaim);
+		this.kv.put(this.keys.claim + code, { secretHash, createdAt, expiresAt, ...onlyFacts(facts) } satisfies StoredClaim<Approval>);
 		return { code, secret, expiresAt };
 	}
 
@@ -251,14 +258,14 @@ export class Pairings {
 	 * The machine asking after its claim. Approved, the claim is removed in the same step, so its credential is given
 	 * out once: a second ask, or a replayed one, finds it gone.
 	 */
-	async poll(typed: unknown, secret: unknown): Promise<PollAnswer> {
+	async poll(typed: unknown, secret: unknown): Promise<PollAnswer<Approval>> {
 		const given = typeof secret === "string" ? await sha256(secret) : "";
 		// Nothing below waits: the claim is read, checked and taken in one step.
 		const code = normalCode(typed);
 		const claim = code === undefined ? undefined : this.live(code);
 		if (code === undefined || claim === undefined || !sameText(given, claim.secretHash)) return { status: "gone" };
 		if (claim.approval !== undefined) {
-			this.kv.delete(CLAIM_PREFIX + code);
+			this.kv.delete(this.keys.claim + code);
 			this.polled.delete(code);
 			return { status: "approved", approval: claim.approval };
 		}
@@ -285,12 +292,10 @@ export class Pairings {
 			this.miss();
 			return undefined;
 		}
+		if (claim.seen === undefined) this.kv.put(this.keys.claim + code, { ...claim, seen: true } satisfies StoredClaim<Approval>);
 		return {
 			code: formatCode(code),
-			...(claim.host !== undefined && { host: claim.host }),
-			...(claim.os !== undefined && { os: claim.os }),
-			...(claim.address !== undefined && { address: claim.address }),
-			...(claim.country !== undefined && { country: claim.country }),
+			...onlyFacts(claim),
 			createdAt: claim.createdAt,
 			expiresAt: claim.expiresAt,
 			approved: claim.approval !== undefined,
@@ -298,7 +303,7 @@ export class Pairings {
 	}
 
 	/** Approve a code, once: "gone" when no claim is live for it (a miss), "approved" when it already was. */
-	approve(typed: unknown, approval: PairApproval): "ok" | "gone" | "approved" {
+	approve(typed: unknown, approval: Approval): "ok" | "gone" | "approved" {
 		if (this.limited()) return "gone";
 		const code = normalCode(typed);
 		const claim = code === undefined ? undefined : this.live(code);
@@ -307,7 +312,7 @@ export class Pairings {
 			return "gone";
 		}
 		if (claim.approval !== undefined) return "approved";
-		this.kv.put(CLAIM_PREFIX + code, { ...claim, approval } satisfies StoredClaim);
+		this.kv.put(this.keys.claim + code, { ...claim, approval } satisfies StoredClaim<Approval>);
 		return "ok";
 	}
 
@@ -320,7 +325,82 @@ export class Pairings {
 			return false;
 		}
 		this.polled.delete(code);
-		return this.kv.delete(CLAIM_PREFIX + code);
+		return this.kv.delete(this.keys.claim + code);
+	}
+
+	/** Remove the codes whose approval `which` picks and that are not yet collected; true when there were any. */
+	protected forgetWhere(which: (approval: Approval) => boolean): boolean {
+		let forgot = false;
+		for (const [key, claim] of this.claims(true)) {
+			if (claim.approval === undefined || !which(claim.approval)) continue;
+			this.drop(key);
+			forgot = true;
+		}
+		return forgot;
+	}
+
+	protected drop(key: string): void {
+		this.kv.delete(key);
+		this.polled.delete(key.slice(this.keys.claim.length));
+	}
+
+	/** Remove every expired claim, and the count of misses once its window ends: nothing of a claim outlives it. */
+	sweep(): void {
+		const now = this.now();
+		for (const [key, claim] of this.claims(true)) {
+			if (claim.expiresAt <= now) this.drop(key);
+		}
+		const misses = this.kv.get<{ count: number; until: number }>(this.keys.misses);
+		if (misses !== undefined && !(misses.until > now)) this.kv.delete(this.keys.misses);
+	}
+
+	/** When the next claim expires or the misses' window ends, for the alarm that sweeps them. */
+	nextExpiry(): number | undefined {
+		const times = this.claims(true).map(([, claim]) => claim.expiresAt);
+		const misses = this.kv.get<{ until: number }>(this.keys.misses)?.until;
+		if (misses !== undefined) times.push(misses);
+		return times.length === 0 ? undefined : Math.min(...times);
+	}
+
+	protected claims(all = false): [string, StoredClaim<Approval>][] {
+		const now = this.now();
+		return [...this.kv.list<StoredClaim<Approval>>({ prefix: this.keys.claim })].filter(([, claim]) => all || claim.expiresAt > now);
+	}
+
+	/** The claim for `code` while it is live; an expired one is removed as it is found. */
+	private live(code: string): StoredClaim<Approval> | undefined {
+		const claim = this.kv.get<StoredClaim<Approval>>(this.keys.claim + code);
+		if (claim === undefined) return undefined;
+		if (claim.expiresAt > this.now()) return claim;
+		this.kv.delete(this.keys.claim + code);
+		this.polled.delete(code);
+		return undefined;
+	}
+
+	private misses(): { count: number; until: number } | undefined {
+		const misses = this.kv.get<{ count: number; until: number }>(this.keys.misses);
+		return misses !== undefined && misses.until > this.now() ? misses : undefined;
+	}
+
+	private miss(): void {
+		const misses = this.misses();
+		this.kv.put(this.keys.misses, misses === undefined ? { count: 1, until: this.now() + PAIR_LIMITS.windowMs } : { ...misses, count: misses.count + 1 });
+	}
+}
+
+export class Pairings extends Claims<PairApproval> {
+	constructor(kv: SyncKvStorage, now?: () => number) {
+		super(kv, { claim: "pair-claim:", misses: "pair-misses", secret: "ptp_" }, now);
+	}
+
+	protected makeRoom(live: readonly [string, StoredClaim<PairApproval>][], address: string | undefined): string | undefined {
+		if (live.length >= PAIR_LIMITS.live) return "too many machines are waiting to be paired; try again in a few minutes";
+		// Counted by network: a host on IPv6 has a /64 of addresses to ask from, and its operator often more.
+		const network = address === undefined ? undefined : addressPrefix(address);
+		if (network !== undefined && live.filter(([, claim]) => claim.address !== undefined && addressPrefix(claim.address) === network).length >= PAIR_LIMITS.perNetwork) {
+			return "too many machines from this network are waiting to be paired; try again in a few minutes";
+		}
+		return undefined;
 	}
 
 	/**
@@ -329,58 +409,6 @@ export class Pairings {
 	 * collection would otherwise undo it, or be refused only when the machine asks. Its machine is told the code is gone.
 	 */
 	forget(runnerId: string): boolean {
-		let forgot = false;
-		for (const [key, claim] of this.claims(true)) {
-			if (claim.approval?.runnerId !== runnerId) continue;
-			this.kv.delete(key);
-			this.polled.delete(key.slice(CLAIM_PREFIX.length));
-			forgot = true;
-		}
-		return forgot;
-	}
-
-	/** Remove every expired claim, and the count of misses once its window ends: nothing of a claim outlives it. */
-	sweep(): void {
-		const now = this.now();
-		for (const [key, claim] of this.claims(true)) {
-			if (claim.expiresAt > now) continue;
-			this.kv.delete(key);
-			this.polled.delete(key.slice(CLAIM_PREFIX.length));
-		}
-		const misses = this.kv.get<{ count: number; until: number }>(MISSES_KEY);
-		if (misses !== undefined && !(misses.until > now)) this.kv.delete(MISSES_KEY);
-	}
-
-	/** When the next claim expires or the misses' window ends, for the alarm that sweeps them. */
-	nextExpiry(): number | undefined {
-		const times = this.claims(true).map(([, claim]) => claim.expiresAt);
-		const misses = this.kv.get<{ until: number }>(MISSES_KEY)?.until;
-		if (misses !== undefined) times.push(misses);
-		return times.length === 0 ? undefined : Math.min(...times);
-	}
-
-	private claims(all = false): [string, StoredClaim][] {
-		const now = this.now();
-		return [...this.kv.list<StoredClaim>({ prefix: CLAIM_PREFIX })].filter(([, claim]) => all || claim.expiresAt > now);
-	}
-
-	/** The claim for `code` while it is live; an expired one is removed as it is found. */
-	private live(code: string): StoredClaim | undefined {
-		const claim = this.kv.get<StoredClaim>(CLAIM_PREFIX + code);
-		if (claim === undefined) return undefined;
-		if (claim.expiresAt > this.now()) return claim;
-		this.kv.delete(CLAIM_PREFIX + code);
-		this.polled.delete(code);
-		return undefined;
-	}
-
-	private misses(): { count: number; until: number } | undefined {
-		const misses = this.kv.get<{ count: number; until: number }>(MISSES_KEY);
-		return misses !== undefined && misses.until > this.now() ? misses : undefined;
-	}
-
-	private miss(): void {
-		const misses = this.misses();
-		this.kv.put(MISSES_KEY, misses === undefined ? { count: 1, until: this.now() + PAIR_LIMITS.windowMs } : { ...misses, count: misses.count + 1 });
+		return this.forgetWhere((approval) => approval.runnerId === runnerId);
 	}
 }
