@@ -32,6 +32,8 @@ on:
       - runner/install.sh
       - runner/install-report.ts
       - runner/sandbox-probe.ts
+      - runner/sandbox-report.ts
+      - runner/root.ts
 
 permissions: {}
 

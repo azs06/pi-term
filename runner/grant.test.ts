@@ -152,7 +152,7 @@ describe("runner/grant.ts", () => {
 		const linkDir = join(root, "repo with space");
 		symlinkSync(resolve(import.meta.dirname, ".."), linkDir);
 		const accessFile = join(root, ".config/pi-term/access.jsonc");
-		const ran = spawnSync(process.execPath, [join(linkDir, "runner/grant.ts"), accessFile, "read-write", "~/pi-term-sessions"], {
+		const ran = spawnSync(process.execPath, [join(linkDir, "runner/grant-cli.ts"), accessFile, "read-write", "~/pi-term-sessions"], {
 			env: { ...process.env, HOME: root },
 			encoding: "utf8",
 		});

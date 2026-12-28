@@ -1,10 +1,8 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { resolve } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import { type CallFrame, type CallMethod, type CancelFrame, READER_METHODS, type ResultFrame } from "../src/runner/protocol.ts";
 import { type AccessControl, scrubbedEnv } from "./access.ts";
-
-const HELPER = resolve(import.meta.dirname, "file-helper.ts");
+import { FILE_HELPER } from "./root.ts";
 
 /** The agent's file methods, and the ones the runner asks for itself (notes media and keeping notes: runner/media-files.ts). */
 export type HelperMethod = CallMethod | "hashFile" | "downloadFile" | "readPointerFiles" | "copyFile";
@@ -44,7 +42,7 @@ export class FileHelper {
 		const { command, args } = confinement;
 		const env: NodeJS.ProcessEnv = { ...process.env };
 		for (const key of Object.keys(scrubbedEnv(process.env))) delete env[key];
-		this.child = spawn(command, [...args, HELPER], { cwd: "/", env, stdio: ["ignore", "inherit", "inherit", "ipc"], serialization: "json" });
+		this.child = spawn(command, [...args, FILE_HELPER], { cwd: "/", env, stdio: ["ignore", "inherit", "inherit", "ipc"], serialization: "json" });
 		this.child.on("message", (frame: ResultFrame) => {
 			const call = this.pending.get(frame.id);
 			this.pending.delete(frame.id);

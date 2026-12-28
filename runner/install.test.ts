@@ -147,8 +147,8 @@ function reporting(report: string[], { repo = "repo", script, manifest }: { repo
 	writeFileSync(join(runner, "install.sh"), readFileSync(INSTALL, "utf8"));
 	writeFileSync(join(runner, "install-report.ts"), script ?? `console.log(${JSON.stringify(report.join("\n"))});\n`);
 	writeFileSync(join(runner, "sandbox-tools.json"), manifest ?? readFileSync(join(import.meta.dirname, "sandbox-tools.json"), "utf8"));
-	for (const file of ["access.ts", "sandbox-tools.ts", "platform.ts", "seccomp.ts"]) writeFileSync(join(runner, file), readFileSync(join(import.meta.dirname, file)));
-	writeFileSync(join(runner, "probe-lib.ts"), readFileSync(join(import.meta.dirname, "sandbox-probe.ts")));
+	for (const file of ["access.ts", "root.ts", "sandbox-tools.ts", "platform.ts", "seccomp.ts"]) writeFileSync(join(runner, file), readFileSync(join(import.meta.dirname, file)));
+	writeFileSync(join(runner, "probe-lib.ts"), readFileSync(join(import.meta.dirname, "sandbox-report.ts")));
 	writeFileSync(join(root, "src/runner/protocol.ts"), readFileSync(join(import.meta.dirname, "../src/runner/protocol.ts")));
 	writeFileSync(join(runner, "sandbox-probe.ts"), FAKE_PROBE);
 	return join(runner, "install.sh");
