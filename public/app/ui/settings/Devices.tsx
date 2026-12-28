@@ -10,14 +10,15 @@ import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
-import { BACK_ICON, BROWSER_ICON, CHEVRON_RIGHT_ICON, CLOSE_ICON } from "../common/icons.ts";
+import { BACK_ICON, BROWSER_ICON, CHEVRON_RIGHT_ICON, CLOSE_ICON, TERMINAL_ICON } from "../common/icons.ts";
+import { CliLogins } from "./CliLogins.tsx";
 import { type Device, devicesQuery } from "./types.ts";
 import { RowTile } from "./RowTile.tsx";
 
 const DEVICE_KINDS: Record<Device["kind"], { label: string; icon: string }> = {
 	web: { label: "Browser", icon: BROWSER_ICON },
 	pwa: { label: "App on the Home Screen", icon: "M6.5 2.5h7a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1ZM9 15h2" },
-	pt: { label: "pt in a terminal", icon: "M3.5 4.5h13a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM6 8l2.5 2L6 12M10 12.5h4" },
+	pt: { label: "pt in a terminal", icon: TERMINAL_ICON },
 };
 const kindOf = (device: Device) => DEVICE_KINDS[device.kind] ?? DEVICE_KINDS.web;
 
@@ -80,6 +81,7 @@ export function DevicesSection({ open }: { open: boolean }) {
 					</button>
 				)}
 			</div>
+			<CliLogins open={open} />
 			{/* Settings leaving (Back, or the URL) takes the sheet with it. */}
 			<DeviceSheet device={onSettings ? shown : undefined} onClose={() => setPicked(undefined)} />
 		</section>
@@ -135,13 +137,13 @@ function DeviceSheet({ device, onClose }: { device: Device | undefined; onClose:
 	const remove = () =>
 		askToConfirm({
 			title: `Remove ${name}?`,
-			body: `It comes off this list and stops getting alerts${device?.online ? ", and its open pages disconnect" : ""}. It isn't signed out: using PiTerm there again puts it back on the list.`,
+			body: `It comes off this list and stops getting alerts${device?.online ? ", and its open pages disconnect" : ""}. ${device?.kind === "pt" ? "Any CLI login there is revoked too." : "It isn't signed out: using PiTerm there again puts it back on the list."}`,
 			action: "Remove",
 			run: async () => {
 				await api(path, { method: "DELETE" });
 				onClose();
 				toast("info", `${name} removed.`);
-				await refresh();
+				await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: qk.cliLogins })]);
 			},
 		});
 

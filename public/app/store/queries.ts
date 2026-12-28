@@ -92,6 +92,8 @@ export const qk = {
 	approvalGrants: ["approval-grants"] as const,
 	/** GET /devices (Settings' Devices). */
 	devices: ["devices"] as const,
+	/** GET /cli-logins (Settings' Devices). */
+	cliLogins: ["cli-logins"] as const,
 	connectors: ["connectors"] as const,
 	/** GET /events: the event sources and the events of the last two weeks (Settings' Events). */
 	events: ["events"] as const,

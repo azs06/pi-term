@@ -10,6 +10,8 @@ import { machineState, platformLabel, versionLabel } from "../machines/machines.
 
 export type PairClaim = {
 	code: string;
+	/** A CLI login's name for itself. */
+	label?: string;
 	host?: string;
 	os?: string;
 	address?: string;
@@ -47,7 +49,8 @@ const place = (at: { address?: string; country?: string } | undefined) => [at?.a
  */
 export function claimWords(claim: PairClaim, now = Date.now()): { said: string; from: string; you?: string; same: boolean } {
 	const platform = platformLabel(claim.os);
-	const said = claim.host ? `${claim.host}${platform ? ` · ${platform}` : ""}` : (platform ?? "It didn't say");
+	const itself = claim.host ? `${claim.host}${platform ? ` · ${platform}` : ""}` : (platform ?? "It didn't say");
+	const said = claim.label && claim.label !== claim.host ? `${claim.label} (${itself})` : itself;
 	const same = claim.you?.address !== undefined && claim.you.address === claim.address;
 	return { said, from: `Asked ${ago(claim.createdAt, now)} from ${place(claim)}`, ...(claim.you && { you: same ? "The same address as you" : `You are at ${place(claim.you)}` }), same };
 }

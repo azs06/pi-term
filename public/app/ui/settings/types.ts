@@ -363,6 +363,10 @@ export const ciReposQuery = (open: boolean) =>
 
 /** From GET /devices (src/agent-do.ts devicesRoute) */
 export type Device = { id: string; kind: "web" | "pwa" | "pt"; name: string | null; autoLabel: string; lastSeenAt: number; viewing: boolean; online: boolean; alerts: boolean };
+/** A `pt login` the user approved (src/cli-auth.ts). */
+export type CliLogin = { tokenId: string; label: string; deviceId: string; host?: string; os?: string; createdAt: number; lastUsedAt: number; expiresAt: number; online: boolean };
+export const cliLoginsQuery = (open: boolean) => queryOptions({ queryKey: qk.cliLogins, queryFn: async () => (await api<{ logins?: CliLogin[] }>("/cli-logins")).logins ?? [], enabled: open });
+
 export const devicesQuery = (open: boolean) => queryOptions({ queryKey: qk.devices, queryFn: async () => (await api<{ devices?: Device[] }>("/devices")).devices ?? [], enabled: open });
 
 export const patternList = (text: string): string[] => text.split(",").map((pattern) => pattern.trim()).filter(Boolean);

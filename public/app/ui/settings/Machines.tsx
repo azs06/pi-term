@@ -11,7 +11,8 @@ import { useScopedConfirm } from "../common/confirm.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { BACK_ICON, CLOSE_ICON, CLOUD_ICON, DEVICE_ICON, PLUS_ICON } from "../common/icons.ts";
-import { claimWords, machineRows, PAIR_COMMAND, type PairClaim, PRESETS, type Preset, typedCode } from "./pairing.ts";
+import { machineRows, PAIR_COMMAND, type PairClaim, PRESETS, type Preset, typedCode } from "./pairing.ts";
+import { PairFacts } from "./PairFacts.tsx";
 import { RowTile } from "./RowTile.tsx";
 
 function MachineFolders({ runner }: { runner: Runner }) {
@@ -280,7 +281,6 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 		setPane("code");
 	};
 
-	const words = claim ? claimWords(claim) : undefined;
 	const title = pane === "review" ? "Approve this machine?" : pane === "done" ? "Machine approved" : "Add machine";
 	return (
 		<Dialog open={open} onClose={onClose} closeOnBackdrop id="add-machine" className="sheet modal add-machine" aria-labelledby="add-machine-title">
@@ -309,19 +309,9 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 						Next
 					</button>
 				</form>
-				{pane === "review" && claim && words && (
+				{pane === "review" && claim && (
 					<form id="add-machine-review" className="connector-form settings-card" noValidate onSubmit={approve} aria-busy={busy}>
-						<dl className="pair-facts">
-							<dt>Code</dt>
-							<dd className="pair-code">{claim.code}</dd>
-							<dt>It says it is</dt>
-							<dd>{words.said}</dd>
-							<dt>From</dt>
-							<dd>
-								{words.from}
-								{words.you && <small data-same={words.same ? "" : undefined}>{words.you}</small>}
-							</dd>
-						</dl>
+						<PairFacts claim={claim} />
 						<p className="pair-warning">Only approve a code that a machine of yours is showing you now. Someone who sends you a code is asking for access to your agent.</p>
 						<label>
 							Name
