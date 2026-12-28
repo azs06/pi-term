@@ -6,7 +6,7 @@
  */
 import { ago, machineLabel, ownMachines } from "../../state.js";
 import type { Runner } from "../../store/types.ts";
-import { platformLabel } from "../machines/machines.ts";
+import { machineState, platformLabel, versionLabel } from "../machines/machines.ts";
 
 export type PairClaim = {
 	code: string;
@@ -68,7 +68,7 @@ export function machineRows(runners: readonly Runner[]): { id: string; name: str
 		return {
 			id: runner.runnerId,
 			name: machineLabel([...runners], runner.runnerId),
-			about: [runner.primary && "Primary", runner.restricted ? "Restricted" : "Personal", platformLabel(runner.os), runner.online ? "online" : runner.state === "never" ? "never connected" : "asleep"].filter(Boolean).join(" · "),
+			about: [runner.primary && "Primary", runner.restricted ? "Restricted" : "Personal", platformLabel(runner.os), machineState(runner), versionLabel(runner)].filter(Boolean).join(" · "),
 			...(folders !== undefined && { folders }),
 			...(sessionHint !== undefined && { sessionHint }),
 		};

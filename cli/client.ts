@@ -6,7 +6,7 @@
  *   pt --chat <chat> …     the same in another chat: an agent by name, a chat's id, main, new (a thread) or temp;
  *                          `pt --chat Writer "…"` sends. PI_TERM_CHAT sets it too (the flag wins).
  *   pt status              paired runners and the current model
- *   pt machines            your machines (a * on the chat's), its state, primary and Restricted, platform, last seen;
+ *   pt machines            your machines (a * on the chat's), its state, primary and Restricted, platform, version, last seen;
  *                          `machines primary <machine>` makes one the primary, `machines move <machine> [--yes]` moves
  *                          the chat (--chat picks which) as the app's machine sheet does, asking first where it would
  *   pt pair <code>         approve a machine's pairing code (from `./runner/install.sh --pair` on it), as Settings → Add
@@ -36,6 +36,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 // @ts-expect-error plain JS module shared with the browser
 import { answerPath, emptyState, inFocus, machineLabel, macRunner, reduce, severalMachines, transcript } from "../public/app/state.js";
+import { VERSION } from "../runner/version.ts";
+import { UPDATE_REQUIRED } from "../src/runner/protocol.ts";
 import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
 import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, moveText, parseMachines, StatusLines } from "./machines.ts";
 import { submissionOutcome } from "./outcome.ts";
@@ -135,9 +137,16 @@ function open(onMessage: (message: any, session: Session) => void, query = "", f
 	params.set("device", deviceId());
 	params.set("kind", "pt");
 	params.set("label", `pt on ${hostname()}`);
+	params.set("version", VERSION);
 	const socket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/client?${params}`, { headers } as never);
 	const session: Session = { socket, state: emptyState(), ready: undefined as never, connected: false };
 	socket.addEventListener("open", () => (session.connected = true));
+	// Before the close listeners below, whose words are for a connection lost: this one would be refused again.
+	socket.addEventListener("close", (event) => {
+		if (event.code !== UPDATE_REQUIRED) return;
+		console.error(red(event.reason));
+		process.exit(1);
+	});
 	if (first !== undefined) socket.addEventListener("open", () => sendMessage(session, first));
 	session.ready = new Promise((resolve, reject) => {
 		socket.addEventListener("message", (event) => {
@@ -489,7 +498,7 @@ async function main(): Promise<void> {
 			const signIns = broken.map(([provider, signIn]) => `  ${provider} ${signIn.state}${signIn.reason ? ` (${signIn.reason})` : ""}`).join("");
 			// A server that lists paired machines also names them and says which is primary; an older one lists only connected ones.
 			const name = runner.name && runner.name !== runner.runnerId ? ` (${runner.name})` : "";
-			const state = runner.state ? `  ${runner.state}${runner.primary ? ", primary" : ""}${runner.restricted ? ", restricted" : ""}` : "";
+			const state = runner.state ? `  ${runner.needsUpdate ? "needs update" : runner.state}${runner.primary ? ", primary" : ""}${runner.restricted ? ", restricted" : ""}` : "";
 			const host = runner.hostname ? `  ${runner.hostname}` : "";
 			console.log(`${runner.runnerId}${name}${state}${host}  heartbeat ${runner.lastHeartbeat ?? "none yet"}  relays ${runner.models?.length ?? 0} models${signIns}`);
 		}
