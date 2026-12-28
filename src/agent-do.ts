@@ -69,7 +69,8 @@ import { freeName, type IntegrationUse, integrationUseKey, ownScoutName, SCOUT_A
 import { type Answered, callFrom, UsageLedger } from "./usage/ledger.ts";
 import { ToolLedger } from "./usage/tools.ts";
 import { toolFailuresExtension } from "./tool-failures/guard.ts";
-import { type Transcriber, validAudio, workersAiTranscriber } from "./voice.ts";
+import { watchVideoTool } from "./video.ts";
+import { type Transcriber, validAudio, workersAiTimedTranscriber, workersAiTranscriber } from "./voice.ts";
 import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { mistralWithV5 } from "./mistral-models.ts";
@@ -1896,7 +1897,7 @@ export class AgentDO extends DurableObject<Env> {
 			// One instance each, shared by the main chat and threads: a conversation selects extensions by name.
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL) : undefined;
 			// With several machines, a kept screenshot is embedded by the machine that has it (`/file?runner=`).
-			const screenshot = screenshotExtension((runnerId, path) => (runnerId === undefined || this.single() ? markdownPath(path) : machineFilePath(runnerId, path)));
+			const screenshot = screenshotExtension((runnerId, path) => (runnerId === undefined || this.single() ? markdownPath(path) : machineFilePath(runnerId, path)), [watchVideoTool(env.AI ? workersAiTimedTranscriber(env.AI) : undefined)]);
 			this.baseImageMakers = images;
 			const imageTools = images.length > 0 && env.FILES && env.PUBLIC_URL ? imagesExtension((conversationId) => this.imageMakersFor(conversationId), env.FILES, env.PUBLIC_URL) : undefined;
 			const files = filesExtension(

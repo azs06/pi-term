@@ -34,9 +34,10 @@ RUN case "${TARGETARCH:-amd64}" in \
 
 # Headless Chromium, for the screenshot tool and for Playwright scripts (playwright-core with executablePath
 # /usr/bin/chromium; no browser download). Fonts so text, emoji and Bengali render instead of boxes (CJK fonts would add 90 MB).
+# ffmpeg, for the watch_video tool (src/video.ts), adds about 200 MB.
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends chromium fonts-dejavu-core fonts-liberation fonts-noto-color-emoji fonts-lohit-beng-bengali \
+	&& apt-get install -y --no-install-recommends chromium ffmpeg fonts-dejavu-core fonts-liberation fonts-noto-color-emoji fonts-lohit-beng-bengali \
 	&& rm -rf /var/lib/apt/lists/*
 
 # agent-browser, the browser CLI the agent's skill uses (vercel-labs/agent-browser): its npm package carries the native

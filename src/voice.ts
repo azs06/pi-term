@@ -22,6 +22,20 @@ function base64(bytes: Uint8Array): string {
 	return btoa(binary);
 }
 
+/** A stretch of speech and when it starts, in seconds, when the transcriber says. */
+export type SpeechSegment = { readonly start?: number; readonly text: string };
+export type TimedTranscriber = (audio: Uint8Array) => Promise<readonly SpeechSegment[]>;
+
+/** Speech with its times, for a video's sound (src/video.ts). */
+export function workersAiTimedTranscriber(ai: Ai): TimedTranscriber {
+	return async (audio) => {
+		const result = (await ai.run("@cf/openai/whisper-large-v3-turbo", { audio: base64(audio), vad_filter: true })) as { text?: string; segments?: { start?: number; text?: string }[] };
+		const segments = (result.segments ?? []).flatMap(({ start, text }) => (text?.trim() ? [{ ...(start === undefined ? {} : { start }), text: text.trim() }] : []));
+		const whole = (result.text ?? "").trim();
+		return segments.length > 0 ? segments : whole === "" ? [] : [{ text: whole }];
+	};
+}
+
 /** Voice activity detection keeps silence from adding invented words. */
 export function workersAiTranscriber(ai: Ai): Transcriber {
 	return async (audio) => {

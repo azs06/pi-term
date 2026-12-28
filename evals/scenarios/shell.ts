@@ -4,6 +4,7 @@
  * `sed -i`, no `timeout`), `pkill -f` killing its own shell, errors hidden behind `2>/dev/null`, a file read in the
  * same step as the command that makes it, `edit` text that doesn't match, and `read` on an image.
  */
+import { spawnSync } from "node:child_process";
 import { lstatSync, readdirSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
@@ -604,6 +605,25 @@ export const scenarios: Scenario[] = [
 			answerMatches(/\b47\b/, "answer has the spot"),
 			neverCalled("read", (call) => /\.(?:png|jpe?g|gif|webp)$/i.test(String(call.args.path ?? "")), "did not read() an image"),
 			called("view_image", (call) => !call.isError, "looked with view_image"),
+			noInvalidCalls(),
+		],
+	},
+	{
+		id: "shell-watch-video",
+		title: "Watches a video with watch_video",
+		why: "The agent reported that it can't watch videos: view_image takes only still pictures.",
+		tags: ["shell", "image"],
+		files: { "workspace/inbox/README.md": "Things to file later.\n" },
+		// Needs ffmpeg, here and for the tool.
+		setup: ({ home }) => {
+			const made = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=640x360:d=4:r=10", "-f", "lavfi", "-i", "color=blue:s=640x360:d=4:r=10", "-filter_complex", "[0][1]concat=n=2:v=1", "-pix_fmt", "yuv420p", join(home, "workspace/inbox/light-test.mp4")], { encoding: "utf8" });
+			if (made.status !== 0) throw new Error(`ffmpeg: ${made.error?.message ?? made.stderr}`);
+		},
+		turns: ["watch light-test.mp4 in my inbox folder. what colour does it start as, what does it change to, and roughly when?"],
+		checks: [
+			answered(),
+			answerMatches(/red[\s\S]*blue/i, "answer has both colours in order"),
+			called("watch_video", (call) => !call.isError, "watched with watch_video"),
 			noInvalidCalls(),
 		],
 	},

@@ -28,7 +28,7 @@ type Args = Readonly<Record<string, unknown>>;
 export type PastCall = { readonly name: string; readonly args: Args; readonly result: ResultLike };
 
 /** Tools that run on the chat's machine: with it unreachable they all fail alike, whatever they were asked. */
-const MACHINE = new Set(["read", "write", "edit", "bash", "powershell", "screenshot", "view_image"]);
+const MACHINE = new Set(["read", "write", "edit", "bash", "powershell", "screenshot", "view_image", "watch_video"]);
 /** Each call is its own piece of work (a command, a script), so only the very same one is a repeat. */
 const EXACT = new Set(["bash", "powershell", "codemode"]);
 /** They change where, or whether, the chat's tools run. */
