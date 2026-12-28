@@ -1,15 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { clock, MAX_FRAMES, NO_FFMPEG, watchVideoTool } from "../../src/video.ts";
-import type { TimedTranscriber } from "../../src/voice.ts";
+import { type TimedTranscriber, workersAiTimedTranscriber } from "../../src/voice.ts";
 
 const ok = <T>(value: T) => ({ ok: true as const, value });
 type Block = { type: string; text?: string; data?: string; mimeType?: string };
 type Result = { isError?: boolean; output: Block[] };
-const watch = (args: object, env?: unknown, transcribe?: TimedTranscriber): Promise<Result> => (watchVideoTool(transcribe) as any).execute(args, { env, conversationId: ROOT_CONVERSATION_ID }, {} as never);
+const watch = (args: object, env?: unknown, transcribe?: TimedTranscriber, context: object = {}): Promise<Result> => (watchVideoTool(transcribe) as any).execute(args, { env, conversationId: ROOT_CONVERSATION_ID }, context as never);
 const texts = (result: Result) => result.output.filter((block) => block.type === "text").map((block) => block.text!);
 const images = (result: Result) => result.output.filter((block) => block.type === "image");
 
@@ -20,6 +20,11 @@ function real(env: NodeJS.ProcessEnv = process.env) {
 		commands,
 		env: {
 			absolutePath: async (path: string) => ok(resolve("/tmp", path)),
+			canonicalPath: async (path: string) => (existsSync(path) ? ok(realpathSync(path)) : { ok: false as const, error: { message: `no ${path}` } }),
+			fileInfo: async (path: string) => {
+				const stat = lstatSync(path);
+				return ok({ kind: stat.isFile() ? "file" : stat.isDirectory() ? "directory" : "other", size: stat.size });
+			},
 			exec: async (command: string, options: { onOutput?: (text: string) => void }) => {
 				commands.push(command);
 				const ran = spawnSync("/bin/bash", ["-c", command], { encoding: "utf8", env });
@@ -38,12 +43,43 @@ describe("watch_video", () => {
 		expect(texts(await watch({ path: "/etc/a.mp4" }, real().env))[0]).toBe("only videos under /tmp, ~/workspace or ~/cloud; /etc/a.mp4 is not");
 		expect(texts(await watch({ path: "/tmp/../etc/a.mp4" }, real().env))[0]).toContain("/etc/a.mp4 is not");
 		expect(texts(await watch({ path: "/tmp/a.mp4", start: 5, end: 5 }, real().env))[0]).toBe("end must be after start");
+		expect(texts(await watch({ path: "/tmp/a.mp4", end: 0 }, real().env))[0]).toBe("end must be after start");
+		expect(texts(await watch({ path: "/tmp/mp4" }, real().env))[0]).toContain("only .mp4");
+		expect(texts(await watch({ path: "/tmp/no-such-video.mp4" }, real().env))[0]).toContain("Could not read /tmp/no-such-video.mp4");
+	});
+
+	it("runs nothing on a link to a file the machine's file access refuses, or on what isn't a file", async () => {
+		const machine = real();
+		const env = { ...machine.env, canonicalPath: async () => ok("/private/secret.mp4"), fileInfo: async (path: string) => ({ ok: false as const, error: { message: `${path} is not allowed` } }) };
+		expect(texts(await watch({ path: "/tmp/link.mp4" }, env))[0]).toBe("Could not read /tmp/link.mp4: /private/secret.mp4 is not allowed");
+		const dir = mkdtempSync("/tmp/watch-video-pipe-");
+		try {
+			expect(spawnSync("mkfifo", [`${dir}/pipe.mp4`]).status).toBe(0);
+			expect(texts(await watch({ path: `${dir}/pipe.mp4` }, machine.env))[0]).toBe(`${dir}/pipe.mp4 is not a file`);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+		expect(machine.commands).toEqual([]);
+	});
+
+	it("says why when ffmpeg is killed, which prints nothing", async () => {
+		const dir = mkdtempSync("/tmp/watch-video-killed-");
+		try {
+			writeFileSync(`${dir}/ffprobe`, "#!/bin/sh\nkill -9 $$\n", { mode: 0o755 });
+			writeFileSync(`${dir}/a.mp4`, "x");
+			const result = await watch({ path: `${dir}/a.mp4` }, real({ ...process.env, PATH: `${dir}:${process.env.PATH}` }).env);
+			expect(texts(result)[0]).toContain("not a video ffmpeg can read: stopped by SIGKILL");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("says plainly when the machine has no ffmpeg, and cleans up", async () => {
 		const commands: string[] = [];
 		const env = {
 			absolutePath: async (path: string) => ok(path),
+			canonicalPath: async (path: string) => ok(path),
+			fileInfo: async () => ok({ kind: "file" }),
 			exec: async (command: string, options: { onOutput?: (text: string) => void }) => {
 				commands.push(command);
 				options.onOutput?.("ffprobe is not installed");
@@ -58,6 +94,26 @@ describe("watch_video", () => {
 
 	it("writes times as a player does", () => {
 		expect([0, 75.25, 59.96, 3675].map(clock)).toEqual(["0:00.0", "1:15.3", "1:00.0", "1:01:15.0"]);
+	});
+});
+
+describe("workersAiTimedTranscriber", () => {
+	const heard = (answer: object) => workersAiTimedTranscriber({ run: async () => answer } as unknown as Ai)(new Uint8Array(3));
+
+	it("gives each stretch its time, and none that Whisper didn't say", async () => {
+		expect(await heard({ text: "a b", segments: [{ start: 0, text: " a " }, { start: 2.5, text: " " }, { start: null, text: "b" }, { text: "c" }] })).toEqual([{ start: 0, text: "a" }, { text: "b" }, { text: "c" }]);
+	});
+
+	it("falls back to the whole text, and to nothing", async () => {
+		expect(await heard({ text: " all of it " })).toEqual([{ text: "all of it" }]);
+		expect(await heard({ segments: [] })).toEqual([]);
+	});
+
+	it("passes the signal on", async () => {
+		let given: unknown;
+		const { signal } = new AbortController();
+		await workersAiTimedTranscriber({ run: async (_model: string, _input: object, options: object) => ((given = options), {}) } as unknown as Ai)(new Uint8Array(3), signal);
+		expect(given).toEqual({ signal });
 	});
 });
 
@@ -138,8 +194,44 @@ describe.skipIf(!hasFfmpeg)("watch_video with real ffmpeg", () => {
 		expect(fake.isError).toBe(true);
 		expect(texts(fake)[0]).toContain("not a video ffmpeg can read");
 		const sound = make("sound.mp4", "-f", "lavfi", "-i", "sine=d=1");
-		expect(texts(await watch({ path: sound }, real().env))[0]).toContain("no picture, only audio");
+		expect(texts(await watch({ path: sound }, real().env))[0]).toContain("no moving picture, only audio");
+		const cover = make("cover.mp4", "-f", "lavfi", "-i", "sine=d=1", "-f", "lavfi", "-i", "color=red:s=64x64:r=1:d=1", "-map", "0", "-map", "1", "-frames:v", "1", "-c:v", "png", "-disposition:v", "attached_pic");
+		expect(texts(await watch({ path: cover }, real().env))[0]).toContain("no moving picture, only audio, a cover");
+		writeFileSync(`${dir}/concat.mp4`, "ffconcat version 1.0\nfile 'one.mp4'\n");
+		make("one.mp4", "-f", "lavfi", "-i", "color=red:s=64x64:r=10:d=1", "-pix_fmt", "yuv420p");
+		const listed = await watch({ path: `${dir}/concat.mp4` }, real().env);
+		expect(images(listed)).toEqual([]);
+		expect(texts(listed)[0]).toContain("not a video ffmpeg can read");
 		writeFileSync(`${dir}/list.mp4`, "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\nhttp://127.0.0.1:9/a.ts\n#EXT-X-ENDLIST\n");
 		expect((await watch({ path: `${dir}/list.mp4` }, real().env)).isError).toBe(true);
+	});
+
+	it("leaves the video's own metadata out of the sound it reads", async () => {
+		writeFileSync(`${dir}/meta.txt`, `;FFMETADATA1\ncomment=${"x".repeat(5_000_000)}\n`);
+		const big = make("big.mkv", "-i", clip, "-i", `${dir}/meta.txt`, "-map", "0", "-map_metadata", "1", "-c", "copy");
+		let heard = 0;
+		await watch({ path: big, frames: 1 }, real().env, async (audio) => ((heard = audio.byteLength), []));
+		expect(heard).toBeGreaterThan(1000);
+		expect(heard).toBeLessThan(100_000);
+	});
+
+	it("stops waiting for the speech when the user stops, and still cleans up", async () => {
+		const machine = real();
+		const stop = new AbortController();
+		const result = await watch({ path: clip, frames: 1 }, machine.env, () => (stop.abort(new Error("stopped")), new Promise(() => {})), { abortSignal: stop.signal });
+		expect(texts(result).at(-1)).toContain("(stopped)");
+		expect(machine.commands.at(-1)).toMatch(/^rm -rf /);
+	});
+
+	it("watches a gif, a link to a video, and one whose times don't start at 0", async () => {
+		const gif = make("moving.gif", ...colours, "-filter_complex", "[0][1]concat=n=2:v=1,scale=160:-1");
+		expect(images(await watch({ path: gif, frames: 2 }, real().env)).map((block) => pixel(block).colour)).toEqual(["red", "blue"]);
+		symlinkSync(clip, `${dir}/link.mp4`);
+		expect(texts(await watch({ path: `${dir}/link.mp4`, frames: 1 }, real().env, async () => []))).toEqual([`${dir}/link.mp4: 0:10.0 long, 1280×720. 1 frame:`, "At 0:05.0:", "No speech was heard."]);
+		const late = spawnSync("ffmpeg", ["-v", "error", ...colours, "-filter_complex", "[0][1]concat=n=2:v=1", "-output_ts_offset", "100", "-f", "matroska", "-live", "1", "-"], { maxBuffer: 1 << 26 });
+		writeFileSync(`${dir}/late.mkv`, late.stdout);
+		const watched = await watch({ path: `${dir}/late.mkv`, frames: 2 }, real().env);
+		expect(texts(watched)[0]).toContain("0:09.9 long");
+		expect(images(watched).map((block) => pixel(block).colour)).toEqual(["red", "blue"]);
 	});
 });

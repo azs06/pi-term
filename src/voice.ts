@@ -24,13 +24,13 @@ function base64(bytes: Uint8Array): string {
 
 /** A stretch of speech and when it starts, in seconds, when the transcriber says. */
 export type SpeechSegment = { readonly start?: number; readonly text: string };
-export type TimedTranscriber = (audio: Uint8Array) => Promise<readonly SpeechSegment[]>;
+export type TimedTranscriber = (audio: Uint8Array, signal?: AbortSignal) => Promise<readonly SpeechSegment[]>;
 
 /** Speech with its times, for a video's sound (src/video.ts). */
 export function workersAiTimedTranscriber(ai: Ai): TimedTranscriber {
-	return async (audio) => {
-		const result = (await ai.run("@cf/openai/whisper-large-v3-turbo", { audio: base64(audio), vad_filter: true })) as { text?: string; segments?: { start?: number; text?: string }[] };
-		const segments = (result.segments ?? []).flatMap(({ start, text }) => (text?.trim() ? [{ ...(start === undefined ? {} : { start }), text: text.trim() }] : []));
+	return async (audio, signal) => {
+		const result = (await ai.run("@cf/openai/whisper-large-v3-turbo", { audio: base64(audio), vad_filter: true }, { signal })) as { text?: string; segments?: { start?: number | null; text?: string }[] };
+		const segments = (result.segments ?? []).flatMap(({ start, text }) => (text?.trim() ? [{ ...(typeof start === "number" && Number.isFinite(start) ? { start } : {}), text: text.trim() }] : []));
 		const whole = (result.text ?? "").trim();
 		return segments.length > 0 ? segments : whole === "" ? [] : [{ text: whole }];
 	};
