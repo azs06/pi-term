@@ -98,7 +98,7 @@ describe("pairing this machine", () => {
 		const worker = await fakeWorker({ approveAfter: 3 });
 		const said: string[] = [];
 		const paired = await pair({ url: worker.url, agent: "root", stateDir: join(dir, "state"), host: "studio", os: "linux", ...quiet, say: (line) => said.push(line) });
-		expect(paired).toEqual({ id: "studio-linux", name: "Studio Linux", url: worker.url, pairedAt: expect.any(Number) });
+		expect(paired).toEqual({ id: "studio-linux", name: "Studio Linux", url: worker.url, restricted: true, pairedAt: expect.any(Number) });
 		// The claim says only what the machine is: never an id, a name or what it may do.
 		expect(worker.seen[0]).toMatchObject({ path: "/runner/pair", body: { host: "studio", os: "linux" } });
 		expect(Object.keys(worker.seen[0].body).sort()).toEqual(["host", "os"]);

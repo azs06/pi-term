@@ -11,15 +11,15 @@
  * `pt pair`), then saves the credential it is given once. Kept apart from main.ts, which connects as it loads, so tests
  * can import it.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const DEFAULT_URL = "https://pi.soikat.dev";
 export const RUNNER_JSON = "runner.json";
 export const RUNNER_TOKEN = "runner-token";
 
-/** What runner.json holds. */
-export type Paired = { readonly id: string; readonly name?: string; readonly url?: string; readonly agent?: string; readonly pairedAt?: number };
+/** What runner.json holds. `restricted`: as it was paired; Settings may have changed it since. */
+export type Paired = { readonly id: string; readonly name?: string; readonly url?: string; readonly agent?: string; readonly restricted?: boolean; readonly pairedAt?: number };
 
 /** Who this runner connects as, and where; or why it can't start. */
 export type Identity =
@@ -43,6 +43,7 @@ export function readPaired(stateDir: string): { paired?: Paired; error?: string 
 				...(typeof value.name === "string" && { name: value.name }),
 				...(typeof value.url === "string" && { url: value.url }),
 				...(typeof value.agent === "string" && { agent: value.agent }),
+				...(value.restricted === true && { restricted: true }),
 				...(typeof value.pairedAt === "number" && { pairedAt: value.pairedAt }),
 			},
 		};
@@ -79,10 +80,110 @@ export function identity(env: Env, stateDir: string, { macDefault = true }: { re
 }
 
 /** Write a file in one step (a rename), readable by this user only, so a crash never leaves half of one. */
-function writePrivate(path: string, text: string): void {
+export function writePrivate(path: string, text: string): void {
 	const temporary = `${path}.${process.pid}.tmp`;
-	writeFileSync(temporary, text, { mode: 0o600 });
-	renameSync(temporary, path);
+	// One left by a crash would keep its own mode.
+	rmSync(temporary, { force: true });
+	try {
+		writeFileSync(temporary, text, { mode: 0o600, flag: "wx" });
+		renameSync(temporary, path);
+	} catch (error) {
+		rmSync(temporary, { force: true });
+		throw error;
+	}
+}
+
+/** `expiresIn` is in seconds; a Worker from before it sent only `expiresAt`, on its own clock. */
+type ClaimAnswer = { code: string; secret: string; expiresAt: number; expiresIn?: number; interval: number; approveAt: string; error?: string };
+
+export type CodeOptions = {
+	readonly url: string;
+	/** Where a code is asked for; `<path>/poll` is asked after it. */
+	readonly path: string;
+	readonly query?: string;
+	/** What this machine says of itself. */
+	readonly facts: unknown;
+	readonly headers?: Record<string, string>;
+	/** The lines that show the code; `until` is when it runs out. */
+	readonly show: (claim: { readonly code: string; readonly approveAt: string; readonly until: string }) => readonly string[];
+	/** What to say of an answer that isn't pi-term's JSON. */
+	readonly stranger: (response: Response) => string;
+	readonly fetch?: typeof fetch;
+	readonly sleep?: (ms: number) => Promise<void>;
+	readonly say?: (line: string) => void;
+	readonly now?: () => number;
+};
+
+/** Node's fetch says only "fetch failed"; why is in its cause. */
+export function reasonOf(error: unknown): string {
+	const { cause, message } = error as { cause?: { code?: string; message?: string }; message?: string };
+	return cause?.code ?? cause?.message ?? message ?? String(error);
+}
+
+/** On a network that dropped, a request would wait minutes; the next ask may get through. */
+const ASK_TIMEOUT_MS = 30_000;
+
+/**
+ * Ask for a code, show it, and ask after it until the user answers in the app or it runs out ("expired"): what pairing
+ * a machine and `pt login` (cli/login.ts) share. `lost`: the ask before the last got no answer, so an approval given out
+ * once may have gone with it.
+ */
+export async function askForCode<T extends { status: string }>(options: CodeOptions): Promise<{ answer: T | { status: "expired" }; lost: boolean }> {
+	const doFetch = options.fetch ?? fetch;
+	const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+	const say = options.say ?? ((line: string) => console.log(line));
+	const now = options.now ?? Date.now;
+	const ask = async <A>(path: string, body: unknown): Promise<{ status: number; body: A }> => {
+		let response: Response;
+		let text: string;
+		try {
+			response = await doFetch(`${options.url}${path}${options.query ?? ""}`, {
+				method: "POST",
+				headers: { ...options.headers, "content-type": "application/json" },
+				body: JSON.stringify(body),
+				redirect: "manual",
+				signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
+			});
+			text = await response.text();
+		} catch (error) {
+			throw new Error(`could not reach ${options.url} (${reasonOf(error)})`, { cause: error });
+		}
+		try {
+			return { status: response.status, body: JSON.parse(text) as A };
+		} catch {
+			throw new Error(options.stranger(response));
+		}
+	};
+	const claimed = await ask<ClaimAnswer>(options.path, options.facts);
+	if (claimed.status !== 200) throw new Error(`could not get a code: ${claimed.body.error ?? claimed.status}`);
+	const { code, secret, approveAt } = claimed.body;
+	// Timed by this machine's clock from how long the code lives: a clock minutes off the Worker's (a new VM, a Pi before
+	// NTP) must neither give up at once nor wait for ever.
+	const expiresAt = typeof claimed.body.expiresIn === "number" && claimed.body.expiresIn > 0 ? now() + claimed.body.expiresIn * 1000 : claimed.body.expiresAt;
+	for (const line of options.show({ code, approveAt, until: new Date(expiresAt).toLocaleTimeString() })) say(line);
+	let interval = Math.max(1, claimed.body.interval) * 1000;
+	let unreachable = false;
+	while (now() < expiresAt + interval) {
+		await sleep(interval);
+		let answer: { status: number; body: T };
+		try {
+			answer = await ask<T>(`${options.path}/poll`, { code, secret });
+			if (answer.status >= 500) throw new Error(`${options.url} answered ${answer.status}`);
+		} catch (error) {
+			if (!unreachable) say(`${error instanceof Error ? error.message : String(error)}; still trying`);
+			unreachable = true;
+			continue;
+		}
+		const lost = unreachable;
+		unreachable = false;
+		if (answer.body.status === "pending") continue;
+		if (answer.body.status === "slow-down") {
+			interval += 5_000;
+			continue;
+		}
+		return { answer: answer.body, lost };
+	}
+	return { answer: { status: "expired" }, lost: unreachable };
 }
 
 export type PairOptions = {
@@ -100,9 +201,7 @@ export type PairOptions = {
 	readonly now?: () => number;
 };
 
-/** `expiresIn` is in seconds; a Worker from before it sent only `expiresAt`, on its own clock. */
-type ClaimAnswer = { code: string; secret: string; expiresAt: number; expiresIn?: number; interval: number; approveAt: string };
-type PollAnswer = { status: "pending" | "slow-down" | "gone" | "refused" | "approved"; runnerId?: string; name?: string; preset?: string; token?: string; error?: string };
+type PollAnswer = { status: "gone" | "refused" | "approved"; runnerId?: string; name?: string; preset?: string; token?: string; error?: string };
 
 /**
  * Pair this machine: claim a code, print it, ask after it until it is approved or expires, then save runner.json and
@@ -111,8 +210,6 @@ type PollAnswer = { status: "pending" | "slow-down" | "gone" | "refused" | "appr
  * `~/.config/pi-term` would hand this machine's credential to every other, and replace theirs.
  */
 export async function pair(options: PairOptions): Promise<Paired> {
-	const doFetch = options.fetch ?? fetch;
-	const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 	const say = options.say ?? ((line: string) => console.log(line));
 	const now = options.now ?? Date.now;
 	for (const file of [RUNNER_TOKEN, RUNNER_JSON]) {
@@ -121,64 +218,44 @@ export async function pair(options: PairOptions): Promise<Paired> {
 			throw new Error(`${path} is there already: this machine (or a copy of this folder) is paired. To pair it again, remove ${RUNNER_TOKEN} and ${RUNNER_JSON} from ${options.stateDir}, or set PI_TERM_HOME to a folder of its own`);
 		}
 	}
-	const query = options.agent === "root" ? "" : `?agent=${encodeURIComponent(options.agent)}`;
-	const ask = async <T>(path: string, body: unknown): Promise<{ status: number; body: T }> => {
-		const response = await doFetch(`${options.url}${path}${query}`, { method: "POST", headers: { ...options.headers, "content-type": "application/json" }, body: JSON.stringify(body), redirect: "manual" });
-		const text = await response.text();
-		try {
-			return { status: response.status, body: JSON.parse(text) as T };
-		} catch {
-			// Access's sign-in page, or a redirect to it: the bypass for /runner is missing.
-			throw new Error(`${options.url}${path} answered ${response.status}, not pi-term: if Cloudflare Access asks to sign in there, add the Access bypass for /runner (scripts/setup-access.ts, step 5)`);
-		}
-	};
-	const claimed = await ask<ClaimAnswer & { error?: string }>("/runner/pair", { host: options.host, os: options.os });
-	if (claimed.status !== 200) throw new Error(`could not get a pairing code: ${claimed.body.error ?? claimed.status}`);
-	const { code, secret, approveAt } = claimed.body;
-	// Timed by this machine's clock from how long the code lives: a clock minutes off the Worker's (a new VM, a Pi before
-	// NTP) must neither give up at once nor wait for ever.
-	const expiresAt = typeof claimed.body.expiresIn === "number" && claimed.body.expiresIn > 0 ? now() + claimed.body.expiresIn * 1000 : claimed.body.expiresAt;
-	say("");
-	say(`  Pairing code:  ${code}`);
-	say("");
-	say(`  Approve it in PiTerm: ${approveAt} → Machines → Add machine`);
-	say(`  or from a terminal signed in to PiTerm: pt pair ${code}`);
-	say(`  The code lasts until ${new Date(expiresAt).toLocaleTimeString()}. Only approve a code this machine shows you.`);
-	say("");
-	let interval = Math.max(1, claimed.body.interval) * 1000;
-	let unreachable = false;
-	while (now() < expiresAt + interval) {
-		await sleep(interval);
-		let answer: { status: number; body: PollAnswer };
-		try {
-			answer = await ask<PollAnswer>("/runner/pair/poll", { code, secret });
-		} catch (error) {
-			if (!unreachable) say(`could not reach ${options.url} (${error instanceof Error ? error.message : String(error)}); still trying`);
-			unreachable = true;
-			continue;
-		}
-		unreachable = false;
-		const { body } = answer;
-		if (body.status === "pending") continue;
-		if (body.status === "slow-down") {
-			interval += 5_000;
-			continue;
-		}
-		if (body.status !== "approved" || !body.runnerId || !body.token) {
-			throw new Error(body.status === "refused" ? (body.error ?? "the pairing was refused") : "the code expired or was refused; run the pairing again for a new one");
-		}
-		const paired: Paired = {
-			id: body.runnerId,
-			...(body.name && { name: body.name }),
-			...(options.url !== DEFAULT_URL && { url: options.url }),
-			...(options.agent !== "root" && { agent: options.agent }),
-			pairedAt: now(),
-		};
-		mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
-		writePrivate(join(options.stateDir, RUNNER_JSON), `${JSON.stringify(paired, null, 2)}\n`);
-		writePrivate(join(options.stateDir, RUNNER_TOKEN), `${body.token}\n`);
-		say(`paired as ${body.name ?? body.runnerId} ("${body.runnerId}", ${body.preset === "restricted" ? "Restricted" : "Personal"}); saved ${join(options.stateDir, RUNNER_TOKEN)}`);
-		return paired;
+	const { url, headers, fetch, sleep } = options;
+	const { answer: body } = await askForCode<PollAnswer>({
+		url,
+		path: "/runner/pair",
+		query: options.agent === "root" ? "" : `?agent=${encodeURIComponent(options.agent)}`,
+		facts: { host: options.host, os: options.os },
+		show: ({ code, approveAt, until }) => [
+			"",
+			`  Pairing code:  ${code}`,
+			"",
+			`  Approve it in PiTerm: ${approveAt} → Machines → Add machine`,
+			`  or from a terminal signed in to PiTerm: pt pair ${code}`,
+			`  The code lasts until ${until}. Only approve a code this machine shows you.`,
+			"",
+		],
+		// Access's sign-in page, or a redirect to it: the bypass for /runner is missing.
+		stranger: ({ status }) => `${url}/runner/pair answered ${status}, not pi-term: if Cloudflare Access asks to sign in there, add the Access bypass for /runner (scripts/setup-access.ts, step 5)`,
+		headers,
+		fetch,
+		sleep,
+		say,
+		now,
+	});
+	if (body.status === "expired") throw new Error("the code expired before it was approved; run the pairing again for a new one");
+	if (body.status !== "approved" || !body.runnerId || !body.token) {
+		throw new Error(body.status === "refused" ? (body.error ?? "the pairing was refused") : "the code expired or was refused; run the pairing again for a new one");
 	}
-	throw new Error("the code expired before it was approved; run the pairing again for a new one");
+	const paired: Paired = {
+		id: body.runnerId,
+		...(body.name && { name: body.name }),
+		...(url !== DEFAULT_URL && { url }),
+		...(options.agent !== "root" && { agent: options.agent }),
+		...(body.preset === "restricted" && { restricted: true }),
+		pairedAt: now(),
+	};
+	mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
+	writePrivate(join(options.stateDir, RUNNER_JSON), `${JSON.stringify(paired, null, 2)}\n`);
+	writePrivate(join(options.stateDir, RUNNER_TOKEN), `${body.token}\n`);
+	say(`paired as ${body.name ?? body.runnerId} ("${body.runnerId}", ${body.preset === "restricted" ? "Restricted" : "Personal"}); saved ${join(options.stateDir, RUNNER_TOKEN)}`);
+	return paired;
 }

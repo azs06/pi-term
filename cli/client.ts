@@ -5,6 +5,7 @@
  *   pt send <message>      send one message, stream the run, exit when it finishes
  *   pt --chat <chat> …     the same in another chat: an agent by name, a chat's id, main, new (a thread) or temp;
  *                          `pt --chat Writer "…"` sends. PI_TERM_CHAT sets it too (the flag wins).
+ *   pt login [address]     sign in: approve the code it shows in the app (cli/login.ts); `pt logout` signs out
  *   pt status              paired runners and the current model
  *   pt machines            your machines (a * on the chat's), its state, primary and Restricted, platform, version, last seen;
  *                          `machines primary <machine>` makes one the primary, `machines move <machine> [--yes]` moves
@@ -22,36 +23,37 @@
  * chat, /main back; /chats lists the chats, /chat <chat> opens one (as --chat takes it); /machine lists your machines and
  * where the chat runs, /machine <machine> [--yes] moves the chat; /quit exits. The prompt names the chat a line goes to.
  *
- * PI_TERM_URL (required) is your Worker's address, e.g. https://pi.example.com. There is no default: pt stops with a
- * message until it is set.
+ * PI_TERM_URL is your Worker's address, e.g. https://pi.example.com, else the one of `pt login`. There is no default: pt
+ * stops with a message until there is one.
  *
- * Auth, first match wins: CF_ACCESS_CLIENT_ID + CF_ACCESS_CLIENT_SECRET (an Access service token); the service token
- * saved by scripts/setup-access.ts; a `cloudflared access login` session for the URL; the bearer token in
- * ~/.config/pi-term/token (before Access is set up).
+ * Where it connects and how it signs in: cli/auth.ts. A CLI login reaches only /cli, so `pair`, `runner-token`,
+ * `revoke-runner` and `machines primary` need another sign-in.
  */
-import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 // @ts-expect-error plain JS module shared with the browser
 import { answerPath, emptyState, inFocus, machineLabel, macRunner, reduce, severalMachines, transcript } from "../public/app/state.js";
 import { VERSION } from "../runner/version.ts";
 import { UPDATE_REQUIRED } from "../src/runner/protocol.ts";
+import { askCli, authFor, deviceId, endedText, LOGIN_CLOSED, savedAddress, stateDirOf } from "./auth.ts";
 import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
 import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, moveText, parseMachines, StatusLines } from "./machines.ts";
 import { submissionOutcome } from "./outcome.ts";
 import { pairCode, parsePair } from "./pair.ts";
 import { type Item, itemText, LivePrinter } from "./printer.ts";
 
+const stateDir = stateDirOf(process.env);
 // No default: a fresh install must not talk to someone else's Worker. Point it at yours.
-const configuredUrl = process.env.PI_TERM_URL?.trim();
-if (!configuredUrl) {
-	console.error("PI_TERM_URL is not set. Point it at your PiTerm Worker, e.g. export PI_TERM_URL=https://pi.example.com");
+const auth = authFor(process.env, stateDir);
+if (auth === undefined) {
+	console.error("PI_TERM_URL is not set. Point it at your PiTerm Worker, e.g. export PI_TERM_URL=https://pi.example.com, or run: pt login https://pi.example.com");
 	process.exit(1);
 }
-const baseUrl = configuredUrl.replace(/\/$/, "");
-const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
+const baseUrl = auth.url;
+/** Someone who has used `pt login` is told to again; anyone else, what they have always used. */
+const signIn = savedAddress(stateDir) === undefined ? `cloudflared access login ${baseUrl}` : `pt login ${baseUrl}`;
 
 const tty = process.stdout.isTTY;
 const style = (code: string) => (text: string) => (tty ? `\x1b[${code}m${text}\x1b[0m` : text);
@@ -61,58 +63,31 @@ const amber = style("33");
 const red = style("31");
 const terminal = { write: (text: string) => void process.stdout.write(text), bold, dim, amber, red };
 
-function authHeaders(): Record<string, string> {
-	const { CF_ACCESS_CLIENT_ID: id, CF_ACCESS_CLIENT_SECRET: secret } = process.env;
-	if (id && secret) return { "cf-access-client-id": id, "cf-access-client-secret": secret };
-	try {
-		// Written by scripts/setup-access.ts.
-		const saved = JSON.parse(readFileSync(join(stateDir, "access-service-token.json"), "utf8"));
-		if (saved.clientId && saved.clientSecret) return { "cf-access-client-id": saved.clientId, "cf-access-client-secret": saved.clientSecret };
-	} catch {
-		// No saved service token.
-	}
-	try {
-		const token = execFileSync("cloudflared", ["access", "token", `-app=${baseUrl}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-		if (token.startsWith("ey")) return { "cf-access-token": token };
-	} catch {
-		// No cloudflared session for this URL; fall back to the bearer token.
-	}
-	try {
-		return { authorization: `Bearer ${readFileSync(join(stateDir, "token"), "utf8").trim()}` };
-	} catch {
-		return {};
-	}
+/** The CLI login requests go with, or, with none, the headers of another sign-in. */
+let login = auth.login;
+let headers = login === undefined ? auth.headers() : {};
+if (login === undefined && Object.keys(headers).length === 0 && savedAddress(stateDir) !== undefined) {
+	console.error(`not signed in to ${baseUrl}. Run: ${signIn}`);
+	process.exit(1);
 }
 
-const headers = authHeaders();
-
-/** This install's device id (Settings → Devices in the app lists it), made once and kept beside the other credentials. */
-function deviceId(): string {
-	const path = join(stateDir, "device-id");
-	try {
-		const saved = readFileSync(path, "utf8").trim();
-		if (/^[A-Za-z0-9_-]{8,64}$/.test(saved)) return saved;
-	} catch {
-		// None yet.
-	}
-	const id = crypto.randomUUID().replaceAll("-", "");
-	try {
-		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-		writeFileSync(path, `${id}\n`, { mode: 0o600 });
-		chmodSync(path, 0o600);
-	} catch {
-		// A read-only config (a container with only the token mounted): this run goes by a one-off id.
-	}
-	return id;
+/** A CLI login can't do `what`: go on with another sign-in, if there is one. */
+function beyondLogin(what: string): void {
+	if (login === undefined) return;
+	const other = auth!.headers();
+	if (Object.keys(other).length === 0) throw new Error(`a CLI login can't ${what}. Do it in the app: ${baseUrl}/#settings → Machines`);
+	login = undefined;
+	headers = other;
 }
 
 /** Plain headers only: a Headers object or an entry list would not survive the spread over the defaults. */
-type ApiInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
+type ApiInit = { method?: string; body?: string; headers?: Record<string, string> };
 
 async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+	if (login !== undefined) return askCli<T>(login, path, init);
 	const response = await fetch(`${baseUrl}${path}`, { ...init, headers: { ...headers, ...(init.headers ?? {}) }, redirect: "manual" });
 	if (response.status === 401 || response.status === 403 || response.status === 302) {
-		throw new Error(`not signed in to ${baseUrl}. Run: cloudflared access login ${baseUrl}`);
+		throw new Error(`not signed in to ${baseUrl}. Run: ${signIn}`);
 	}
 	if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`);
 	return (await response.json()) as T;
@@ -128,23 +103,33 @@ type Session = { socket: WebSocket; state: any; ready: Promise<void>; connected:
 
 const cantConnect = () => `could not connect to ${baseUrl} (signed in?)`;
 
+/** Why a socket never opened. A WebSocket client isn't shown the answer it got, so with a login pt asks who it is. */
+async function whyNot(): Promise<string> {
+	return askCli(login!, "/whoami").then(
+		() => `could not connect to ${baseUrl}`,
+		(error: Error) => error.message,
+	);
+}
+
 /**
  * Connect as this install's device, with `query` choosing the chat to stream first (`?c=<id>`), and `first` sent as soon
  * as the socket is open (an `open` for a new chat). `ready` once the first snapshot is in, whichever chat's it is.
  */
 function open(onMessage: (message: any, session: Session) => void, query = "", first?: Record<string, unknown>): Session {
 	const params = new URLSearchParams(query);
-	params.set("device", deviceId());
+	params.set("device", deviceId(stateDir));
 	params.set("kind", "pt");
 	params.set("label", `pt on ${hostname()}`);
 	params.set("version", VERSION);
-	const socket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/client?${params}`, { headers } as never);
+	const to = login === undefined ? { url: baseUrl, headers } : { url: `${login.url}/cli`, headers: { authorization: `Bearer ${login.token}` } };
+	const socket = new WebSocket(`${to.url.replace(/^http/, "ws")}/client?${params}`, { headers: to.headers } as never);
 	const session: Session = { socket, state: emptyState(), ready: undefined as never, connected: false };
 	socket.addEventListener("open", () => (session.connected = true));
 	// Before the close listeners below, whose words are for a connection lost: this one would be refused again.
 	socket.addEventListener("close", (event) => {
-		if (event.code !== UPDATE_REQUIRED) return;
-		console.error(red(event.reason));
+		const ended = login !== undefined && LOGIN_CLOSED.has(event.code);
+		if (event.code !== UPDATE_REQUIRED && !ended) return;
+		console.error(red(ended ? endedText(baseUrl) : event.reason));
 		process.exit(1);
 	});
 	if (first !== undefined) socket.addEventListener("open", () => sendMessage(session, first));
@@ -158,7 +143,8 @@ function open(onMessage: (message: any, session: Session) => void, query = "", f
 			if (message.type === "snapshot") resolve();
 			onMessage(message, session);
 		});
-		socket.addEventListener("error", () => reject(new Error(cantConnect())));
+		// With a login, the close that follows asks why, and says so.
+		if (login === undefined) socket.addEventListener("error", () => reject(new Error(cantConnect())));
 	});
 	return session;
 }
@@ -250,7 +236,7 @@ async function machinesOf(conversationId: number, move: { machine: string; yes: 
 	const rows = await api<MachineRow[]>("/runners");
 	const named = move.machine.toLowerCase() === "cloud" ? { runnerId: "cloud" } : findMachine(rows, move.machine);
 	if (named === undefined) throw new Error(`no machine "${move.machine}" (${rows.map((row) => machineName(row)).join(", ") || "none paired"})`);
-	const answer = await asked<MoveAnswer>(machinePath(conversationId), { method: "POST", body: JSON.stringify({ machine: named.runnerId, ...(move.yes && { approved: true }) }) });
+	const answer = await asked<MoveAnswer>(machinePath(conversationId), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ machine: named.runnerId, ...(move.yes && { approved: true }) }) });
 	return [moveText(answer, named.runnerId === "cloud" ? "the cloud machine" : machineName(named), again)];
 }
 
@@ -325,8 +311,8 @@ async function attach(chat?: string): Promise<void> {
 	});
 	focus = new ChatFocus(gate);
 	// On from the start: a socket closed before the chat asked for is shown would leave every line waiting for it.
-	session.socket.addEventListener("close", () => {
-		printer.line(red(session.connected ? "disconnected" : cantConnect()));
+	session.socket.addEventListener("close", async () => {
+		printer.line(red(session.connected ? "disconnected" : login === undefined ? cantConnect() : await whyNot()));
 		process.exit(1);
 	});
 	let inputClosed = false;
@@ -478,8 +464,8 @@ async function sendOnce(text: string, chat?: string): Promise<void> {
 	session.socket.addEventListener("open", () => sendMessage(session, { type: "presence", visible: false }));
 	// On from connecting: our submission's outcome exits first, so a close that gets here means none came (or none was
 	// sent, closed before the chat asked for was shown), never a success.
-	session.socket.addEventListener("close", () => {
-		console.error(red(!session.connected ? `${cantConnect()}; nothing was sent` : into === undefined ? "disconnected; nothing was sent" : "disconnected before the answer finished"));
+	session.socket.addEventListener("close", async () => {
+		console.error(red(!session.connected ? `${login === undefined ? cantConnect() : await whyNot()}; nothing was sent` : into === undefined ? "disconnected; nothing was sent" : "disconnected before the answer finished"));
 		process.exit(1);
 	});
 	await session.ready;
@@ -510,6 +496,7 @@ async function main(): Promise<void> {
 	if (command === "machines") {
 		const parsed = parseMachines(args);
 		if (parsed.kind === "primary") {
+			beyondLogin("choose the primary machine");
 			const rows = await api<MachineRow[]>("/runners");
 			const named = findMachine(rows, parsed.machine);
 			if (named === undefined || named.runnerId === "cloud") throw new Error(`no machine "${parsed.machine}" of yours (${rows.filter((row) => row.runnerId !== "cloud").map((row) => machineName(row)).join(", ") || "none paired"})`);
@@ -526,6 +513,7 @@ async function main(): Promise<void> {
 	}
 	if (command === "pair") {
 		const parsed = parsePair(args);
+		beyondLogin("pair a machine");
 		// JSON, as the approval routes take nothing else (src/runner/pairing.ts crossSiteRefusal).
 		const post = <T>(path: string, body: unknown) => asked<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 		const ask = (question: string) => {
@@ -542,6 +530,7 @@ async function main(): Promise<void> {
 		const runnerId = args.find((arg) => !arg.startsWith("--")) ?? "mac";
 		// The cloud machine's credential is minted by the agent each time it starts; a minted one would impersonate it.
 		if (runnerId === "cloud") throw new Error(`"cloud" is the cloud machine's own id; pick another name for this machine`);
+		beyondLogin("mint a machine's credential");
 		const body = { runnerId, ...(flags.has("--replace") && { replace: true }), ...(flags.has("--restricted") && { preset: "restricted" }) };
 		const { token, caps } = await api<{ token: string; caps?: Record<string, boolean> }>("/runner-tokens", { method: "POST", body: JSON.stringify(body) }).catch((error: Error) => {
 			if (/: 409 /.test(error.message) && !flags.has("--replace")) {
@@ -569,7 +558,7 @@ async function main(): Promise<void> {
 					return {};
 				}
 			})();
-			writeFileSync(pairedPath, `${JSON.stringify({ ...before, id: runnerId, ...(before.id !== runnerId && { name: undefined }) }, null, 2)}\n`, { mode: 0o600 });
+			writeFileSync(pairedPath, `${JSON.stringify({ ...before, id: runnerId, ...(before.id !== runnerId && { name: undefined }), restricted: restricted || undefined }, null, 2)}\n`, { mode: 0o600 });
 		}
 		console.log(`minted a ${restricted ? "restricted " : ""}credential for runner "${runnerId}" and saved it to ${path}`);
 		console.log("restart the runner to use it: launchctl kickstart -k gui/$(id -u)/com.pi-term.runner");
@@ -577,10 +566,11 @@ async function main(): Promise<void> {
 	}
 	if (command === "revoke-runner") {
 		if (!args[0]) throw new Error("usage: pt revoke-runner <id>");
+		beyondLogin("revoke a machine's credential");
 		console.log(JSON.stringify(await api(`/runner-tokens?runner=${encodeURIComponent(args[0])}`, { method: "DELETE" })));
 		return;
 	}
-	throw new Error(`unknown command "${command}" (attach, send, status, machines, pair, runner-token, revoke-runner)`);
+	throw new Error(`unknown command "${command}" (attach, send, status, machines, login, logout, pair, runner-token, revoke-runner)`);
 }
 
 main().catch((error) => {

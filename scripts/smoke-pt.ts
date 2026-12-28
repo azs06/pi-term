@@ -74,20 +74,28 @@ export async function smoke(release: string, home: string, say: (line: string) =
 	writeFileSync(join(home, "pi/auth.json"), JSON.stringify({ "openai-codex": { type: "oauth", access, refresh: "none", expires: Date.now() + 86_400_000 } }), { mode: 0o600 });
 	const worker = await fakeWorker();
 	// Not `run`, which would block the stand-in for the Worker in this process.
-	const status = (url: Record<string, string>) =>
+	const client = (args: string[], url: Record<string, string> = {}) =>
 		new Promise<{ code: number | null; output: string }>((done, fail) => {
-			const client = spawn(pt, ["status"], { cwd: "/", env: { ...env, ...url }, stdio: ["ignore", "pipe", "pipe"], timeout: TIMEOUT_MS });
+			const child = spawn(pt, args, { cwd: "/", env: { ...env, ...url }, stdio: ["ignore", "pipe", "pipe"], timeout: TIMEOUT_MS });
 			let output = "";
-			for (const stream of [client.stdout, client.stderr]) stream.on("data", (text) => (output += text));
-			client.once("error", fail);
-			client.once("close", (code) => done({ code, output }));
+			for (const stream of [child.stdout, child.stderr]) stream.on("data", (text) => (output += text));
+			child.once("error", fail);
+			child.once("close", (code) => done({ code, output }));
 		});
 	try {
-		const lost = await status({});
+		const lost = await client(["status"]);
 		match(lost.output, /PI_TERM_URL is not set/);
 		equal(lost.code, 1);
+		const loggedIn = await client(["login", worker.url]);
+		match(loggedIn.output, /ABCD-2345[^]*Logged in to/);
+		equal(loggedIn.code, 0, loggedIn.output);
+		const known = await client(["status"]);
+		match(known.output, /no runners connected/);
+		const loggedOut = await client(["logout"]);
+		match(loggedOut.output, /Logged out of/);
+		ok(!existsSync(join(home, ".config/pi-term/cli-token")));
 		writeFileSync(join(home, ".config/pi-term/token"), "smoke-token", { mode: 0o600 });
-		const found = await status({ PI_TERM_URL: worker.url });
+		const found = await client(["status"], { PI_TERM_URL: worker.url });
 		match(found.output, /no runners connected/);
 		equal(found.code, 0, found.output);
 	} catch (error) {
@@ -95,7 +103,7 @@ export async function smoke(release: string, home: string, say: (line: string) =
 		provider.close();
 		throw error;
 	}
-	say("pt status signs in and asks the Worker");
+	say("pt logs in, asks the Worker and logs out, and still signs in with a token");
 
 	const runner = spawn(pt, ["runtime", "run"], { cwd: "/", env: { ...env, AWS_BEDROCK_FORCE_HTTP1: "1", PI_TERM_URL: worker.url, PI_TERM_RUNNER: "smoke", PI_TERM_RUNNER_TOKEN: "none" }, stdio: ["ignore", "pipe", "pipe"] });
 	const exited = new Promise<void>((done) => runner.once("exit", () => done()));
@@ -194,8 +202,16 @@ async function fakeWorker() {
 	let failure: Error | undefined;
 	let socket: Socket | undefined;
 	const server = createServer((request, response) => {
-		const known = request.url === "/runners" && request.headers.authorization === "Bearer smoke-token";
-		response.writeHead(known ? 200 : 404, { "content-type": "application/json" }).end(known ? "[]" : "{}");
+		const token = `ptc_${"0".repeat(16)}.${"0".repeat(64)}`;
+		const answers: Record<string, unknown> = {
+			"/cli/login ": { code: "ABCD-2345", secret: "none", expiresIn: 600, interval: 1, approveAt: "https://pi.example.com/#settings" },
+			"/cli/login/poll ": { status: "approved", tokenId: "0".repeat(16), token, label: "smoke", createdAt: 0, expiresAt: 0 },
+			[`/cli/runners Bearer ${token}`]: [],
+			[`/cli/logout Bearer ${token}`]: { revoked: true },
+			"/runners Bearer smoke-token": [],
+		};
+		const answer = answers[`${request.url} ${request.headers.authorization ?? ""}`];
+		response.writeHead(answer === undefined ? 404 : 200, { "content-type": "application/json" }).end(JSON.stringify(answer ?? {}));
 	});
 	server.on("upgrade", (request, upgraded: Socket) => {
 		socket = upgraded;

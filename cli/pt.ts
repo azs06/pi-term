@@ -4,6 +4,7 @@
  * starts quickly although a release holds the whole runner too.
  *
  *   pt --version           print this pt's version
+ *   pt login, pt logout    sign this terminal in to a PiTerm, and out (cli/login.ts)
  *   pt runtime run         run this machine's runner in the foreground, as the service does (runner/main.ts)
  *
  * Everything else is the client's (cli/client.ts), which connects as it loads.
@@ -12,6 +13,7 @@ import { VERSION } from "../runner/version.ts";
 
 const args = process.argv.slice(2);
 if (args.length === 1 && args[0] === "--version") console.log(VERSION);
+else if (args[0] === "login" || args[0] === "logout") await (await import("./login.ts")).run(args);
 else if (args[0] !== "runtime") await import("./client.ts");
 else if (args.length === 2 && args[1] === "run") await import("../runner/main.ts");
 else {
