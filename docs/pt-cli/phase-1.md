@@ -23,7 +23,8 @@ Run on macOS arm64 with Node 24 and esbuild, in throwaway folders:
 
 Since then (PR 2, `scripts/smoke-pt.ts`): a connection, the file helper, a command and a relayed request with a large image work
 from the bundle on macOS arm64 and Linux arm64, and on Linux x64 under emulation (all but pasta, which emulation cannot run).
-The relay never resizes an image, it passes the Worker's request on whole, so photon's WASM is left out.
+A ChatGPT sign-in and Bedrock work from it too; pi-ai loads both by a computed path, so the runner registers
+loaders the bundle can hold. The relay never resizes an image, it passes the Worker's request on whole, so photon's WASM is left out.
 
 **Not tried:** WSL, Intel Macs, a real Linux x64 machine.
 
@@ -185,7 +186,8 @@ Each targets `main` and ships alone.
 
 1. **Bundle-ready runner:** `root.ts`, no `isMain()`, boundary test, launcher and service files read-only, `~/.config/pi-term` always denied. Needs `npm run image`.
 2. **`npm run build:pt`** and the CI smoke tests. Settles Linux, a real relayed request with an image (photon), and that no
-   native module of `pi-tui` gets in.
+   native module of `pi-tui` gets in. Needs `npm run image` too (`package.json` and `runner/` are the image's inputs); one
+   run after both is enough if it ships with PR 1.
 3. **Versions:** protocol number, `MIN_PROTOCOL`, version in the machine sheet and `pt machines`. Needs `npm run image`.
 4. **Releases:** manifest, signing, the release workflow. Also the check of the last released `pt` against each new Worker.
 5. **`pt update`**, rollback, the local socket.

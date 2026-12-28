@@ -19,7 +19,7 @@ import { crc32, deflateSync } from "node:zlib";
 
 /** Where bubblewrap, pasta and sandbox-exec are, and, on most machines, no Node. */
 const PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter);
-const TIMEOUT_MS = 60_000;
+const TIMEOUT_MS = 30_000;
 
 type Frame = { readonly type: string; readonly id?: number; readonly [key: string]: any };
 
@@ -40,7 +40,8 @@ export async function smoke(release: string, home: string, say: (line: string) =
 	mkdirSync(links);
 	symlinkSync(release, join(links, "current"));
 	const pt = join(links, "current/pt");
-	const env = { HOME: home, PATH, PI_TERM_NOTES_SYNC: "off", PI_TERM_RELAY: "smoke", PI_CODING_AGENT_DIR: join(home, "pi") };
+	// NODE_OPTIONS: one the machine's own Node might take and the release's refuses, which must not reach it.
+	const env = { HOME: home, PATH, NODE_OPTIONS: "--no-such-option", PI_TERM_NOTES_SYNC: "off", PI_TERM_RELAY: "smoke,smoke-bedrock,openai-codex", PI_CODING_AGENT_DIR: join(home, "pi") };
 	const run = (...args: string[]) => spawnSync(pt, args, { cwd: "/", env, encoding: "utf8", timeout: TIMEOUT_MS });
 
 	const printed = run("--version");
@@ -61,19 +62,30 @@ export async function smoke(release: string, home: string, say: (line: string) =
 
 	const provider = await fakeProvider();
 	const model = { id: "smoke-model", input: ["text", "image"] };
-	writeFileSync(join(home, "pi/models.json"), JSON.stringify({ providers: { smoke: { baseUrl: provider.url, api: "openai-completions", apiKey: "none", models: [model] } } }));
+	const providers = {
+		smoke: { baseUrl: provider.url, api: "openai-completions", apiKey: "none", models: [model] },
+		"smoke-bedrock": { baseUrl: provider.url, api: "bedrock-converse-stream", apiKey: "none", models: [model] },
+	};
+	writeFileSync(join(home, "pi/models.json"), JSON.stringify({ providers }));
+	// A ChatGPT sign-in that has not run out, so nothing is asked of OpenAI: only its account claim is read.
+	const claims = { "https://api.openai.com/auth": { chatgpt_account_id: "smoke" } };
+	const access = ["{}", JSON.stringify(claims), "none"].map((part) => Buffer.from(part).toString("base64url")).join(".");
+	writeFileSync(join(home, "pi/auth.json"), JSON.stringify({ "openai-codex": { type: "oauth", access, refresh: "none", expires: Date.now() + 86_400_000 } }), { mode: 0o600 });
 	const worker = await fakeWorker();
-	const runner = spawn(pt, ["runtime", "run"], { cwd: "/", env: { ...env, PI_TERM_URL: worker.url, PI_TERM_RUNNER: "smoke", PI_TERM_RUNNER_TOKEN: "none" }, stdio: ["ignore", "pipe", "pipe"] });
+	const runner = spawn(pt, ["runtime", "run"], { cwd: "/", env: { ...env, AWS_BEDROCK_FORCE_HTTP1: "1", PI_TERM_URL: worker.url, PI_TERM_RUNNER: "smoke", PI_TERM_RUNNER_TOKEN: "none" }, stdio: ["ignore", "pipe", "pipe"] });
 	const exited = new Promise<void>((done) => runner.once("exit", () => done()));
 	let log = "";
 	for (const stream of [runner.stdout, runner.stderr]) stream.on("data", (text) => (log += text));
+	// Closed rather than exited: by then all it said is in the log.
+	runner.once("close", (code, signal) => worker.fail(new Error(`the runner stopped (${signal ?? `exit ${code}`})`)));
 	try {
 		const hello = await worker.next((frame) => frame.type === "hello");
-		deepEqual(hello.models, ["smoke/smoke-model"]);
+		deepEqual(hello.signIns, { smoke: { state: "ok" }, "smoke-bedrock": { state: "ok" }, "openai-codex": { state: "ok" } });
+		ok(hello.models.includes("smoke/smoke-model") && hello.models.some((each: string) => each.startsWith("openai-codex/")), hello.models.join(", "));
 		equal(hello.sandbox, process.platform === "darwin" ? "seatbelt" : "bwrap");
 		// The probe's own words (runner/access.ts probeSandbox): commands have a network only once pasta's passed too.
 		if (process.platform === "linux") match(log, /sandbox: bubblewrap .*; each command in its own network namespace through pasta/);
-		say(`the runner connects, with its sandbox (${hello.sandbox}${process.platform === "linux" ? " and pasta" : ""}) working`);
+		say(`the runner connects, with its sandbox (${hello.sandbox}${process.platform === "linux" ? " and pasta" : ""}) working, and offers the models of an API key and of a ChatGPT sign-in`);
 
 		let id = 0;
 		const ask = (frame: Record<string, unknown>) => {
@@ -104,6 +116,11 @@ export async function smoke(release: string, home: string, say: (line: string) =
 		const text = worker.frames.filter((frame) => frame.type === "model-event" && frame.event.type === "text_delta").map((frame) => frame.event.delta);
 		equal(text.join(""), "A picture.");
 		say(`a relayed request with an image of ${Math.round(image.length / 1e6)} MB reaches the provider unchanged, and its answer comes back`);
+
+		// The provider here doesn't speak Bedrock's stream: being asked is what shows that the release has its code.
+		const asked = await ask({ type: "model", provider: "smoke-bedrock", modelId: "smoke-model", messages: [{ role: "user", timestamp: 0, content: "Hello" }], options: {} });
+		match(provider.path(), /converse-stream$/, JSON.stringify([asked, worker.frames.at(-2)]));
+		say("a relayed Bedrock request reaches the provider");
 	} catch (error) {
 		throw new Error(`${error instanceof Error ? error.message : String(error)}\nThe runner said:\n${log}`, { cause: error });
 	} finally {
@@ -121,25 +138,28 @@ function stop(server: Server): void {
 	server.closeAllConnections();
 }
 
-/** Answers every request as an OpenAI-compatible provider, and keeps the last one's body. */
+/** Answers every request as an OpenAI-compatible provider, and keeps the last one's path and body. */
 async function fakeProvider() {
 	let body = "";
+	let path = "";
 	const server = createServer(async (request, response) => {
 		const chunks: Buffer[] = [];
 		for await (const chunk of request) chunks.push(chunk as Buffer);
 		body = Buffer.concat(chunks).toString("utf8");
+		path = request.url ?? "";
 		const chunk = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ id: "1", object: "chat.completion.chunk", created: 0, model: "smoke-model", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
 		response.writeHead(200, { "content-type": "text/event-stream" });
 		response.end(`${chunk({ role: "assistant", content: "A picture." }, null)}${chunk({}, "stop")}data: [DONE]\n\n`);
 	});
 	const port = await listen(server);
-	return { url: `http://127.0.0.1:${port}/v1`, received: () => body, close: () => stop(server) };
+	return { url: `http://127.0.0.1:${port}/v1`, received: () => body, path: () => path, close: () => stop(server) };
 }
 
 /** The Worker's /runner socket, just enough WebSocket (RFC 6455) for one runner: whole text frames each way. */
 async function fakeWorker() {
 	const frames: Frame[] = [];
 	const waiting = new Set<() => void>();
+	let failure: Error | undefined;
 	let socket: Socket | undefined;
 	const server = createServer((_request, response) => void response.writeHead(404).end());
 	server.on("upgrade", (request, upgraded: Socket) => {
@@ -191,14 +211,20 @@ async function fakeWorker() {
 				}, TIMEOUT_MS);
 				const check = () => {
 					const found = frames.find(wanted);
-					if (found === undefined) return;
+					if (found === undefined && failure === undefined) return;
 					clearTimeout(timer);
 					waiting.delete(check);
-					done(found);
+					if (found !== undefined) done(found);
+					else fail(failure);
 				};
 				waiting.add(check);
 				check();
 			}),
+		/** Ends every wait for a frame, now and later. */
+		fail(error: Error) {
+			failure = error;
+			for (const check of waiting) check();
+		},
 		close() {
 			socket?.destroy();
 			stop(server);

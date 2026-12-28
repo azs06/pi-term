@@ -16,7 +16,7 @@ import { isBuiltin } from "node:module";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
-import { build, type BuildOptions } from "esbuild";
+import { build, formatMessages, type BuildOptions, type Metafile, type Plugin } from "esbuild";
 
 const ROOT = join(import.meta.dirname, "..");
 /** Ignored by git: releases, and the Node archives they are made with. */
@@ -41,25 +41,53 @@ const PLATFORMS = Object.keys(NODE.sha256) as Platform[];
 /** What release.json says. */
 export type Release = { readonly version: string; readonly commit: string; readonly platform: string };
 
-/** Packages that are not in the bundle and need not be: `ws` tries these native speed-ups and does without them. */
-const OPTIONAL = new Set(["bufferutil", "utf-8-validate"]);
+/**
+ * Packages others try and do without: `ws`'s native speed-ups, and Kerberos sign-in to a proxy. In a release they are
+ * always missing. Left as imports, Node would look for them in every folder above the release, where a command may be
+ * allowed to write, and the runner would run what it found outside the sandbox.
+ */
+const missing: Plugin = {
+	name: "missing",
+	setup(plugin) {
+		plugin.onResolve({ filter: /^(bufferutil|utf-8-validate|kerberos)$/ }, ({ path }) => ({ path, namespace: "missing" }));
+		plugin.onLoad({ filter: /.*/, namespace: "missing" }, ({ path }) => ({ contents: `throw new Error(${JSON.stringify(`${path} is not part of pt`)});` }));
+	},
+};
+
+/**
+ * Files whose computed import() esbuild cannot follow, and why a release does without what they would load. Any other
+ * fails the build: it would first be missed on a user's machine.
+ */
+const COMPUTED_IMPORTS = [
+	// Only node's own modules.
+	"@earendil-works/pi-ai/dist/auth/context.js",
+	"@earendil-works/pi-ai/dist/env-api-keys.js",
+	// Given loaders esbuild can follow (runner/server.ts modelRuntime).
+	"@earendil-works/pi-ai/dist/auth/oauth/load.js",
+	"@earendil-works/pi-ai/dist/api/bedrock-converse-stream.lazy.js",
+	// Loads pi's extensions, which the runner has none of.
+	"jiti/lib/jiti.mjs",
+	"jiti/lib/jiti-static.mjs",
+].map((file) => `node_modules/${file}`);
 
 const ENTRY = `#!/bin/sh
 # Runs this release's pt on its own Node. The folder's real path, so a running pt stays with its version when "current" moves on.
 here=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd -P) || exit 1
+# Options meant for the machine's own Node can stop this one, or the file helper in its sandbox.
+unset NODE_OPTIONS
 exec "$here/node/bin/node" "$here/pt.js" "$@"
 `;
 
 /**
  * Everything in a release but Node, written into `folder`. `extra` is for tests: another entry, sharing the chunks
- * (runner/bundle.test.ts).
+ * (runner/bundle.test.ts). Returns what esbuild says each file holds and imports.
  */
-export async function buildBundle(folder: string, release: Release, extra: { readonly entryPoints?: Record<string, string>; readonly plugins?: BuildOptions["plugins"] } = {}): Promise<void> {
+export async function buildBundle(folder: string, release: Release, extra: { readonly entryPoints?: Record<string, string>; readonly plugins?: BuildOptions["plugins"] } = {}): Promise<Metafile> {
 	mkdirSync(folder, { recursive: true });
-	const { metafile } = await build({
+	const { metafile, warnings } = await build({
 		absWorkingDir: ROOT,
 		entryPoints: { pt: "cli/pt.ts", runtime: "runner/main.ts", "file-helper": "runner/file-helper.ts", ...extra.entryPoints },
-		plugins: extra.plugins,
+		plugins: [missing, ...(extra.plugins ?? [])],
 		outdir: folder,
 		bundle: true,
 		// `pt` loads the runner's part only for `pt runtime run`.
@@ -74,13 +102,17 @@ export async function buildBundle(folder: string, release: Release, extra: { rea
 		// CommonJS packages in the bundle call require() for node's own modules.
 		banner: { js: 'import { createRequire as bundledRequire } from "node:module"; const require = bundledRequire(import.meta.url);' },
 		metafile: true,
-		logLevel: "warning",
+		// Warnings are checked below. esbuild keeps these two to itself unless asked.
+		logLevel: "error",
+		logOverride: { "unsupported-dynamic-import": "warning", "unsupported-require-call": "warning" },
 	});
+	const unknown = warnings.filter((each) => !(each.id === "unsupported-dynamic-import" && COMPUTED_IMPORTS.includes(each.location?.file ?? "")));
+	if (unknown.length > 0) throw new Error((await formatMessages(unknown, { kind: "warning" })).join("\n"));
 	// A release has no node_modules: what esbuild left outside must be node's own. (A .node file has no loader and
 	// already failed the build.)
 	const outside = Object.values(metafile.outputs)
 		.flatMap((output) => output.imports)
-		.filter((each) => each.external && !isBuiltin(each.path) && !OPTIONAL.has(each.path));
+		.filter((each) => each.external && !isBuiltin(each.path));
 	if (outside.length > 0) throw new Error(`not in the bundle: ${[...new Set(outside.map((each) => each.path))].join(", ")}`);
 	const pi = JSON.parse(readFileSync(join(ROOT, "node_modules/@earendil-works/pi-coding-agent/package.json"), "utf8")) as { name: string; version: string };
 	// Node reads the nearest package.json for the module type, and pi for its own version, which decides the model
@@ -90,6 +122,7 @@ export async function buildBundle(folder: string, release: Release, extra: { rea
 	writeFileSync(join(folder, "release.json"), `${JSON.stringify(release, null, "\t")}\n`);
 	writeFileSync(join(folder, "pt"), ENTRY);
 	chmodSync(join(folder, "pt"), 0o755);
+	return metafile;
 }
 
 const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");

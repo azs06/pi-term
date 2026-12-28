@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { Metafile } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildBundle } from "../scripts/build-pt.ts";
 import { smoke, withHome } from "../scripts/smoke-pt.ts";
@@ -41,19 +42,21 @@ describe("what the runner and pt may import", () => {
 	});
 });
 
-const sandboxed = it.runIf(process.platform === "darwin" || (process.platform === "linux" && probeBubblewrap().ok));
+const linux = process.platform === "linux" ? probeBubblewrap() : undefined;
+const sandboxed = it.runIf(process.platform === "darwin" || linux?.ok);
 
 describe("the runner as a bundle", () => {
 	/** A home of its own, under the real one: the temp folders are open to every command, so nothing there shows a denial. */
 	let home: string;
 	let bundle: string;
+	let metafile: Metafile;
 
 	beforeAll(async () => {
 		home = mkdtempSync(join(homedir(), ".pi-term-bundle-test-"));
 		bundle = join(home, ".local/share/pi-term/versions/0.0.0");
 		for (const folder of [bundle, join(home, "granted"), join(home, "private"), join(home, ".config/pi-term")]) mkdirSync(folder, { recursive: true });
 		for (const folder of [".local", ".local/share", ".local/share/pi-term", ".config", ".config/pi-term"]) chmodSync(join(home, folder), 0o700);
-		await buildBundle(bundle, { version: "0.0.0", commit: "none", platform: "test" }, {
+		metafile = await buildBundle(bundle, { version: "0.0.0", commit: "none", platform: "test" }, {
 			entryPoints: { trial: "trial" },
 			plugins: [
 				{
@@ -81,12 +84,16 @@ describe("the runner as a bundle", () => {
 	};
 
 	it("doesn't load the runner to start pt", () => {
-		const loads = (file: string): string[] => [...readFileSync(join(bundle, file), "utf8").matchAll(/^import .*?"\.\/([^"]+)";$/gm)].flatMap(([, name]) => [name, ...loads(name)]);
-		expect(loads("pt.js").reduce((size, file) => size + readFileSync(join(bundle, file)).length, 0)).toBeLessThan(10_000);
+		const loaded = new Set([Object.keys(metafile.outputs).find((file) => file.endsWith("/pt.js"))!]);
+		// A set also visits what is added on the way.
+		for (const file of loaded) for (const each of metafile.outputs[file].imports) if (each.kind === "import-statement" && !each.external) loaded.add(each.path);
+		expect([...loaded].reduce((size, file) => size + metafile.outputs[file].bytes, 0)).toBeLessThan(10_000);
 	});
 
-	// Starts, connects, runs the tools and relays a request with a large image (scripts/smoke-pt.ts).
-	sandboxed("works as a release does", () => withHome((other) => smoke(bundle, other)), 60_000);
+	// Starts, connects, runs the tools and relays requests (scripts/smoke-pt.ts, whose own limits are shorter, so that it
+	// is what says why). It expects the system's pasta on Linux too.
+	const complete = it.runIf(process.platform === "darwin" || (linux?.ok && linux.pastaTool?.origin === "system"));
+	complete("works as a release does", () => withHome((other) => smoke(bundle, other)), 180_000);
 
 	sandboxed("runs the file helper confined: the grant only, and never the bundle", () => {
 		const ran = start("trial.js");

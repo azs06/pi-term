@@ -57,9 +57,15 @@ let runtime: Promise<Models> | undefined;
 /**
  * pi's own model runtime: the same auth.json, models.json, and token refresh (with its file locking) as the `pi` CLI,
  * so relayed subscription logins never leave this machine and never race the CLI's refreshes. Loaded on first use.
+ * The two `register` calls are for a release (scripts/build-pt.ts): pi-ai loads its OAuth flows and Bedrock by a computed
+ * path, which a bundle cannot hold, unless given these loaders.
  */
 export function modelRuntime(): Promise<Models> {
-	runtime ??= import("@earendil-works/pi-coding-agent").then(({ ModelRuntime }) => ModelRuntime.create());
+	runtime ??= Promise.all([import("@earendil-works/pi-coding-agent"), import("@earendil-works/pi-ai/lazy-oauth"), import("@earendil-works/pi-ai/lazy-bedrock-provider")]).then(([{ ModelRuntime }, oauth, bedrock]) => {
+		oauth.registerLazyOAuthFlows();
+		bedrock.registerLazyBedrockProvider();
+		return ModelRuntime.create();
+	});
 	return runtime;
 }
 
