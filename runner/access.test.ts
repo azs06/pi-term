@@ -321,6 +321,14 @@ describe("policy", () => {
 			expect(denial(p, join(homedir(), ".local/bin/pt-other"), "write", "cfg")).toBeUndefined();
 		});
 
+		it("is nothing in a container, which starts no session: the agent's own folders stay its own", () => {
+			// Not on this machine's own platform: a WSL distro refuses the container shell.
+			const text = JSON.stringify({ folders: [{ path: "~", access: "read-write" }], shell: "container", shellUser: "agent" });
+			const p = policyFrom(text, "/cfg/access.jsonc", join(dir, "state"), { os: "linux" });
+			expect(p.summary.error).toBeUndefined();
+			expect(p.readOnly).toEqual([canonical(join(homedir(), ".local/share/pi-term"))]);
+		});
+
 		it("names each platform's own folders", () => {
 			const names = (platform: NodeJS.Platform) => startsOutside(platform).map((path) => path.split("/").slice(-2).join("/"));
 			expect(names("darwin")).toEqual(expect.arrayContaining(["bin/pt", "Library/LaunchAgents"]));

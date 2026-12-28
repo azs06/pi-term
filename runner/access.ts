@@ -252,8 +252,11 @@ function linksTo(path: string): readonly string[] {
 	return [];
 }
 
-/** What is never written on this machine (`AccessPolicy.readOnly`): a bundle's own code too, wherever it was put. */
-const keptReadOnly = () => [runnerData(), ...(CHECKOUT === undefined && !within(CODE_ROOT, runnerData()) ? [CODE_ROOT] : []), ...startsOutside()];
+/**
+ * What is never written on this machine (`AccessPolicy.readOnly`): a bundle's own code too, wherever it was put. A
+ * container has no session that starts anything, and its XDG_DATA_HOME is the agent's own folder (cloud/entrypoint.sh).
+ */
+const keptReadOnly = (shell?: "container") => [runnerData(), ...(CHECKOUT === undefined && !within(CODE_ROOT, runnerData()) ? [CODE_ROOT] : []), ...(shell === "container" ? [] : startsOutside())];
 
 /**
  * The screenshot browser's folder (runner/install.sh --browser), for commands to read and run, or nothing. Only when
@@ -416,7 +419,7 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		const runtime = process.platform === "linux" && config.shell !== "container" ? linuxRuntimeDeny() : [];
 		const wslRules = host.os === "wsl" ? wslDeny(host.wsl?.roots ?? ["/mnt"]) : [];
 		const deny = [...builtInDeny(stateDir), ...runtime, ...wslRules, ...strings(config.deny, "deny")].map(absolute);
-		const readOnly = keptReadOnly();
+		const readOnly = keptReadOnly(config.shell === "container" ? "container" : undefined);
 		const browser = screenshotBrowserGrant(home, stateDir);
 		const toolPaths = [...[...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths")].map(absolute), ...(browser !== undefined ? [browser] : [])];
 		const toolWritePaths = strings(config.toolWritePaths, "toolWritePaths").map((path) => {

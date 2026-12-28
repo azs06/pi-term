@@ -30,7 +30,7 @@ describe("what the runner and pt may import", () => {
 		const others: string[] = [];
 		for (const file of [...sources(RUNNER), ...sources(join(RUNNER, "../cli"))]) {
 			for (const name of imports(readFileSync(file, "utf8"))) {
-				if ( name.startsWith("./") || name.startsWith("node:") || SHARED.includes(name)) continue;
+				if (name.startsWith("./") || name.startsWith("node:") || SHARED.includes(name)) continue;
 				if (!PACKAGES.some((pack) => name === pack || name.startsWith(`${pack}/`))) others.push(`${file}: ${name}`);
 			}
 		}
