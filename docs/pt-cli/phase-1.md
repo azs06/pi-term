@@ -21,8 +21,11 @@ Run on macOS arm64 with Node 24 and esbuild, in throwaway folders:
 | Relay (`ModelRuntime`) from the bundle | Loads in about 0.2 s, reports sign-in state. No model request was made |
 | Size | 125 MB unpacked, 117 MB of it Node; 40 MB as tar.gz |
 
-**Not tried:** Linux (bubblewrap, pasta), WSL, Intel Macs, a real connection, a relayed request, image resizing (photon's
-WASM is not copied by esbuild and may need to be).
+Since then (PR 2, `scripts/smoke-pt.ts`): a connection, the file helper, a command and a relayed request with a large image work
+from the bundle on macOS arm64 and Linux arm64, and on Linux x64 under emulation (all but pasta, which emulation cannot run).
+The relay never resizes an image, it passes the Worker's request on whole, so photon's WASM is left out.
+
+**Not tried:** WSL, Intel Macs, a real Linux x64 machine.
 
 ## 1. Decouple
 
@@ -50,6 +53,7 @@ exists already; what is missing is something that keeps it.
     pt                    entry script: runs node/bin/node on pt.js; the launcher and the service both use it
     release.json          version, commit, protocol, platform
     pt.js  runtime.js  file-helper.js  <chunks>  sandbox-tools.json
+    package.json          the module type, and pi's version, which it reads there and its model catalog depends on
     node/bin/node         pinned Node, from nodejs.org, checked by sha256
   current -> versions/0.2.0
 ~/.local/bin/pt           launcher: runs current/pt
@@ -72,7 +76,7 @@ exists already; what is missing is something that keeps it.
 
 Today a runner always says `0.1.0`, and nothing in the Worker compares it.
 
-- **Version:** semver, set at build time. A checkout says `0.0.0-dev+<commit>`.
+- **Version:** semver, set at build time. A checkout says `0.0.0-dev`, a build given none `0.0.0-dev+<commit>`.
 - **Protocol number:** one integer beside the wire types. The hello carries it; a runner without one counts as 0. Additive
   changes keep using optional hello fields (`checks`, `readers`, `skillsSync`), as now. The number goes up only for a
   change those cannot express.

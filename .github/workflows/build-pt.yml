@@ -1,0 +1,56 @@
+# Builds pt's release on each platform it is for and tries it out there with no Node on the PATH (scripts/build-pt.ts,
+# scripts/smoke-pt.ts). It publishes nothing. Read-only token, no secrets: it runs code from the agent's PRs.
+name: Build pt
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - cli/**
+      - runner/**
+      - src/runner/protocol.ts
+      - public/app/state.js
+      - scripts/build-pt.ts
+      - scripts/smoke-pt.ts
+      - package.json
+      - package-lock.json
+      - .github/workflows/build-pt.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-pt-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The Linux sandbox's programs, and namespaces for them, as in checks.yml.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends bubblewrap passt
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+      - run: npm run build:pt
+      # The release's own Node runs the script too. It fails if bubblewrap's or pasta's probe does.
+      - name: The release works without Node on the PATH
+        run: |
+          release="$(echo .pt/release/*/)"
+          env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin "${release}node/bin/node" scripts/smoke-pt.ts "${release%/}.tar.gz"
+      # The file helper's confinement, asked past the runner's own checks. checks.yml runs it on Linux.
+      - if: runner.os == 'macOS'
+        run: npx vitest run -c vitest.node.config.ts runner/bundle.test.ts

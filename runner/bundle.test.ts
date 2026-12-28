@@ -1,12 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildBundle } from "../scripts/build-pt.ts";
+import { smoke, withHome } from "../scripts/smoke-pt.ts";
 import { probeBubblewrap } from "./access.ts";
 
 const RUNNER = import.meta.dirname;
+const CLI = join(RUNNER, "../cli");
 
 /** Source files of a folder, without its tests. */
 const sources = (folder: string) => readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts")).map((file) => join(folder, file));
@@ -28,9 +30,10 @@ describe("what the runner and pt may import", () => {
 
 	it("nothing of the Worker's or the web app's but the protocol and the state reducer, and no other package", () => {
 		const others: string[] = [];
-		for (const file of [...sources(RUNNER), ...sources(join(RUNNER, "../cli"))]) {
+		for (const file of [...sources(RUNNER), ...sources(CLI)]) {
 			for (const name of imports(readFileSync(file, "utf8"))) {
 				if (name.startsWith("./") || name.startsWith("node:") || SHARED.includes(name)) continue;
+				if (name.startsWith("../runner/") && file.startsWith(CLI)) continue; // one release
 				if (!PACKAGES.some((pack) => name === pack || name.startsWith(`${pack}/`))) others.push(`${file}: ${name}`);
 			}
 		}
@@ -50,12 +53,8 @@ describe("the runner as a bundle", () => {
 		bundle = join(home, ".local/share/pi-term/versions/0.0.0");
 		for (const folder of [bundle, join(home, "granted"), join(home, "private"), join(home, ".config/pi-term")]) mkdirSync(folder, { recursive: true });
 		for (const folder of [".local", ".local/share", ".local/share/pi-term", ".config", ".config/pi-term"]) chmodSync(join(home, folder), 0o700);
-		await build({
-			entryPoints: {
-				main: join(RUNNER, "main.ts"),
-				"file-helper": join(RUNNER, "file-helper.ts"),
-				trial: "trial",
-			},
+		await buildBundle(bundle, { version: "0.0.0", commit: "none", platform: "test" }, {
+			entryPoints: { trial: "trial" },
 			plugins: [
 				{
 					name: "trial",
@@ -65,21 +64,10 @@ describe("the runner as a bundle", () => {
 					},
 				},
 			],
-			outdir: bundle,
-			bundle: true,
-			splitting: true,
-			// One flat folder: runner/root.ts finds the code beside whichever file holds it.
-			entryNames: "[name]",
-			chunkNames: "[name]-[hash]",
-			platform: "node",
-			format: "esm",
-			target: "node24",
-			// CommonJS packages in the bundle call require() for node's own modules.
-			banner: { js: 'import { createRequire as bundledRequire } from "node:module"; const require = bundledRequire(import.meta.url);' },
-			logLevel: "error",
 		});
-		writeFileSync(join(bundle, "package.json"), '{ "type": "module" }\n');
-		copyFileSync(join(RUNNER, "sandbox-tools.json"), join(bundle, "sandbox-tools.json"));
+		// A release brings its own Node; the one running the tests stands in for it, so that they download nothing.
+		mkdirSync(join(bundle, "node/bin"), { recursive: true });
+		symlinkSync(process.execPath, join(bundle, "node/bin/node"));
 		writeFileSync(join(home, "private/secret"), "secret");
 		writeFileSync(join(home, ".config/pi-term/access.jsonc"), JSON.stringify({ folders: [{ path: "~/granted", access: "read-write" }] }));
 	}, 60_000);
@@ -92,11 +80,13 @@ describe("the runner as a bundle", () => {
 		return spawnSync(process.execPath, [join(from, file)], { cwd: "/", env, encoding: "utf8", timeout: 30_000 });
 	};
 
-	it("starts as the runner, not as one of the commands in it", () => {
-		const ran = start("main.js");
-		expect(ran.stderr).toContain("isn't paired");
-		expect(ran.status).toBe(78);
+	it("doesn't load the runner to start pt", () => {
+		const loads = (file: string): string[] => [...readFileSync(join(bundle, file), "utf8").matchAll(/^import .*?"\.\/([^"]+)";$/gm)].flatMap(([, name]) => [name, ...loads(name)]);
+		expect(loads("pt.js").reduce((size, file) => size + readFileSync(join(bundle, file)).length, 0)).toBeLessThan(10_000);
 	});
+
+	// Starts, connects, runs the tools and relays a request with a large image (scripts/smoke-pt.ts).
+	sandboxed("works as a release does", () => withHome((other) => smoke(bundle, other)), 60_000);
 
 	sandboxed("runs the file helper confined: the grant only, and never the bundle", () => {
 		const ran = start("trial.js");
