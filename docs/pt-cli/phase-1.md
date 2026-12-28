@@ -1,0 +1,195 @@
+# pt CLI, phase 1: decouple, package, version, update
+
+Status: design, 2026-12-29 (Claude, reviewed by Neon). No product code yet. Phase 2 (installer, login, onboard) is [phase-2.md](phase-2.md).
+
+## Goal
+
+`pt` and the machine runtime become one release that runs without the repo, Node or npm on the machine. The cloud
+machine runs the same runtime. A machine that falls behind is noticed, and can be updated and rolled back.
+
+Not in phase 1: installing on a new machine, signing in, any change to routing, the new terminal UI.
+
+## What the trials showed
+
+Run on macOS arm64 with Node 24 and esbuild, in throwaway folders:
+
+| Trial | Result |
+|---|---|
+| Plain bundle of `runner/main.ts` | Exits at once with grant.ts's usage: `isMain()` (`runner/grant.ts`) is true for every module in one file |
+| Same, with that block removed and code splitting | Starts, and reports "not paired" |
+| File helper from the bundle, on the bundled Node, under Seatbelt | Reads and writes a granted folder; refused an ungranted one, and its own install folder even with all of `~` granted |
+| Relay (`ModelRuntime`) from the bundle | Loads in about 0.2 s, reports sign-in state. No model request was made |
+| Size | 125 MB unpacked, 117 MB of it Node; 40 MB as tar.gz |
+
+**Not tried:** Linux (bubblewrap, pasta), WSL, Intel Macs, a real connection, a relayed request, image resizing (photon's
+WASM is not copied by esbuild and may need to be).
+
+## 1. Decouple
+
+`runner/` imports only `src/runner/protocol.ts` from the Worker, and `cli/` only `public/app/state.js`. So the boundary
+exists already; what is missing is something that keeps it.
+
+- **Keep the folders where they are for now.** Neon proposed `packages/{protocol,runtime,cli}`. The bundle gives the
+  same independence, while a move touches the image's input list (`scripts/runner-image.ts` `inputs`), `.dockerignore`,
+  CI path filters, the evals and every open branch. Do it later as its own mechanical PR, if at all.
+- **A test guards the boundary:** nothing under `runner/` or `cli/` imports from `src/` or `public/` except those
+  two files, and the npm packages each may import are listed too. (`runner/tsconfig.json` already typechecks `cli/` without
+  the Workers types.)
+- **No module runs on import.** `grant.ts` and `sandbox-probe.ts` lose their `isMain()` blocks. Their command-line forms
+  become small entry files until `install.sh` is gone.
+- **One place knows where the code is.** A new `runner/root.ts` answers "the install folder", "the file helper" and "the
+  sandbox-tools manifest" for both a checkout and a bundle. It replaces `import.meta.dirname` in `access.ts` (RUNNER_ROOT
+  and the helper profile's reads), `confined-files.ts` (HELPER) and `sandbox-tools.ts`.
+- **The bundle's files sit flat in one folder**, so `import.meta.dirname` means the same in every chunk.
+
+## 2. The release
+
+```
+~/.local/share/pi-term/
+  versions/0.2.0/
+    pt                    entry script: runs node/bin/node on pt.js; the launcher and the service both use it
+    release.json          version, commit, protocol, platform
+    pt.js  runtime.js  file-helper.js  <chunks>  sandbox-tools.json
+    node/bin/node         pinned Node, from nodejs.org, checked by sha256
+  current -> versions/0.2.0
+~/.local/bin/pt           launcher: runs current/pt
+```
+
+- Built by `npm run build:pt` for darwin-arm64, linux-x64 and linux-arm64 (glibc). Intel Macs wait until one needs it. WSL uses the Linux build.
+- `pt runtime run` loads `runtime.js` only when asked, so plain `pt` stays quick to start.
+- `~/.local/share/pi-term` is already read-only to the agent (`runnerData`, `runner/access.ts`), whatever is granted.
+- **The launcher and the service file are not.** Checked with `AccessControl.check`: with `~` granted, the agent may
+  write `~/.local/bin/pt`, `~/Library/LaunchAgents/com.pi-term.runner.plist` and the systemd unit. The service files are
+  exposed that way today. All three get added to the read-only paths in PR 1, with a test that grants `~` under the real sandbox on macOS and Linux.
+  Two traps there: `denyPlaceholders` creates a missing read-only path as a *folder*, so on Linux it would put a folder at
+  `~/.local/bin/pt` before the install does; read-only files need a file kind, and a missing service file must not become an
+  empty unit. And the launcher must stay a regular file, never a symlink, as bubblewrap cannot bind over one.
+  PR 1 also denies `~/.config/pi-term` always, not only when it is the runner's state folder (Neon's point: with a custom
+  `PI_TERM_HOME` the default folder, where `pt login` keeps its token, would be open). Shell startup
+  files stay writable under such a grant, so `pt grant ~` should also warn (phase 2).
+
+## 3. Versions and compatibility
+
+Today a runner always says `0.1.0`, and nothing in the Worker compares it.
+
+- **Version:** semver, set at build time. A checkout says `0.0.0-dev+<commit>`.
+- **Protocol number:** one integer beside the wire types. The hello carries it; a runner without one counts as 0. Additive
+  changes keep using optional hello fields (`checks`, `readers`, `skillsSync`), as now. The number goes up only for a
+  change those cannot express.
+- **The Worker keeps `MIN_PROTOCOL`.** Below it, a machine stays connected but **counts as offline everywhere**: routing,
+  fallback cards, relay, `claude_code`, workspace and skills sync, file browsing and captures. Only the machine list says
+  **Needs update**. So a chat falls back exactly as if the machine were asleep, which a test must show for the primary.
+  Closing the socket instead would make today's runners reconnect every 30 s.
+- New runners also learn close code 4004, "update required": log it and retry every 15 minutes.
+- **Rule:** the Worker deploys on every merge and machines do not, so a Worker must work with the previous release.
+  `MIN_PROTOCOL` rises only one release after the change that needs it.
+- A newer `pt` on an older Worker uses only what the Worker says it supports.
+- `pt` sends its version when it connects. One too old gets a clear error naming `pt update`, and is closed.
+- The machine sheet and `pt machines` show each machine's version. The newest release is read from
+  `cli/release.json`, committed after a release is published, so the Worker needs no new outside request.
+
+## 4. Releases and signing
+
+A release is code that runs on every machine, outside the sandbox. Two parties must not be able to ship one alone: the
+Worker, and anyone who gets hold of the GitHub repo.
+
+1. The owner runs `npm run release:sign` on a clean checkout of a commit on `main`. It builds the bundle **there**, from that
+   commit and the lockfile, and adds each platform's Node from nodejs.org, checked against the sha256 pinned in the repo.
+2. It uploads the three archives and `manifest.json` (version, protocol, commit, each file's name, size and sha256) to a
+   draft release. CI downloads and smoke-tests each on its own platform.
+3. Once CI passes, it signs the manifest it made in step 1 with an Ed25519 key, uploads the signature and publishes.
+4. `pt` holds the public key and refuses an unsigned or altered manifest, a file that does not match, or an older version
+   than the one installed (except by `pt update --rollback`).
+
+**Why the build is local.** My first draft had CI build and the owner sign CI's hashes. Neon pointed out that this protects
+nothing: a hacked repo would build the backdoor, and hashes do not show it. CI now only tests.
+
+- The private key is passphrase-protected (scrypt) and stays off GitHub, in `~/.config/pi-term`. PiTerm's agent cannot read
+  it there. Agents run directly in the user's terminal can, so the passphrase matters.
+- `pt` ships with a spare public key. It covers a *lost* key. For a *leaked* one, publish a release signed by the spare that
+  drops the old key, and re-run the installer on any machine that may have updated in between.
+- **First install:** no `pt` is there yet to check a signature. So `release:sign` also writes the release's `install.sh` with the
+  version and each archive's sha256 inside it. The script checks what it downloads against those. It is then the one thing a
+  first install trusts, over HTTPS from GitHub.
+- Release immutability is off for the repo today. Turning it on is worthwhile, but it is not a replacement for signing.
+
+## 5. Updating
+
+`pt update` is manual at first. `pt` and Settings only say that a new version exists.
+
+1. Take a lock. Fetch and verify the manifest, then the archive, into a staging folder beside `versions`.
+2. Run the new version's self-check from staging: it starts, the helper runs in the sandbox, `access.jsonc` parses.
+3. With a runtime running, ask it to drain. It stays connected, refuses new work with "restarting for an update", and waits
+   for tool calls, relayed model streams and workspace or skills syncs. After 2 minutes, stop and say what is still running
+   (a `claude_code` run can take two hours); `--now` skips the wait.
+4. Move the version in, switch `current` with one rename, restart the service.
+5. The runtime must answer on the local socket within 30 s with a **new process id and the new version**. If not, switch back
+   and restart. Being offline is not a failure: it only has to start, not to connect.
+6. Keep the last two versions. Never delete one a process still runs from: its sandbox profile names that folder.
+
+With no runtime on the machine (only `pt login`), steps 3 to 5 are skipped. With one started by hand, `pt update` drains it,
+switches, and asks the user to start it again.
+
+`pt update --rollback` switches to the previous version without the network. If the current version cannot start at all, that
+command cannot either; the docs give the one-line fix: `ln -sfn versions/<previous> ~/.local/share/pi-term/current`.
+`pt update --check` changes nothing.
+
+**The local socket.** `runner.sock` is only a lock today (`runner/main.ts` `acquireLock`). It gains three requests: status,
+drain and stop. Drain and stop need a secret made at each start and kept in the state folder,
+which the agent cannot read: Seatbelt starts from "allow", so a file rule alone may not stop a command from *connecting*. PR 5
+tests that too. It must never be a TCP port, which commands on a Mac may be able to reach.
+
+## 6. The cloud machine
+
+The image copies the same bundle in place of `runner/` and the `npm ci` step, and keeps its own Node 24. The entry point,
+`shell: "container"` and the `agent` user stay as they are. `npm run image` builds the bundle first. Its input hash must then come
+from the files esbuild says it used, plus the build script: today's list reads only the top level of `runner/`. The bundle is
+built on a Mac for Linux, so it must hold no native module. This also changes the public image that Fly and E2B use, so it goes last, and
+a live start is checked on Cloudflare before merging.
+
+## 7. Moving the existing Mac
+
+Done once phase 2 has `pt runtime install`, and only when the user says so, since it restarts the live runner.
+
+- **Its identity stays:** the state folder is not moved, so the token, `access.jsonc`, notes state and the id `mac` carry
+  over. The service keeps the label `com.pi-term.runner`, so the old and new can never both run.
+- **Its address must be saved first.** `pair.ts` leaves the URL out of `runner.json` when it equals `DEFAULT_URL`, and a
+  Mac paired by `pt runner-token` has no `runner.json` at all. Removing the default would cut such machines off. So before
+  it goes, the installer writes the URL and id from the existing plist or unit into `runner.json`. With neither, the
+  runtime stops and names the command to run.
+- The plist's captured `PATH` is kept, since the agent's commands depend on it.
+- **Going back:** the old plist is kept as `.bak`; the checkout still works with `npm run runner`.
+- macOS may ask again for access to folders such as Documents, as Node's path changes with each version. Not verified.
+
+## 8. Tests
+
+- Boundary test, and a bundle test that starts every entry and runs the file helper under the real sandbox. Its folders
+  must sit outside `/tmp`, which the policy shares on purpose; my first trial passed files it should not have.
+- CI runs the bundle on macOS arm64, Ubuntu x64 and arm64, with Node removed from `PATH`. Ubuntu also runs the
+  bubblewrap and pasta probes.
+- A Worker test for each side of `MIN_PROTOCOL`, and for a runner with no protocol number.
+- **The last released `pt` against the new Worker,** on every pull request: CI downloads the release `cli/release.json` names,
+  connects its runtime to the Worker built from the branch, and runs a command, a file read and write, and a chat message from
+  `pt`. A failure means the change breaks machines in use: keep the old way too, or raise `MIN_PROTOCOL` on purpose. It starts
+  with the first release (PR 4).
+- Update tests against a local release folder: bad signature, wrong hash, older version, failed self-check, a runtime that
+  does not start, an interruption at each step, a call in flight.
+
+## 9. Pull requests
+
+Each targets `main` and ships alone.
+
+1. **Bundle-ready runner:** `root.ts`, no `isMain()`, boundary test, launcher and service files read-only, `~/.config/pi-term` always denied. Needs `npm run image`.
+2. **`npm run build:pt`** and the CI smoke tests. Settles Linux, a real relayed request with an image (photon), and that no
+   native module of `pi-tui` gets in.
+3. **Versions:** protocol number, `MIN_PROTOCOL`, version in the machine sheet and `pt machines`. Needs `npm run image`.
+4. **Releases:** manifest, signing, the release workflow. Also the check of the last released `pt` against each new Worker.
+5. **`pt update`**, rollback, the local socket.
+6. **Cloud image from the bundle.** Needs `npm run image` and a live check.
+
+PRs 1 and 2 are enough for phase 2 to start; `pt login` does not wait for 4 or 5. The install script needs 4. The Mac moves after phase 2.
+
+## Open decision
+
+**Who signs?** Recommended: the owner, on their Mac, with a passphrase, as above. The other way is to build and sign in CI: no
+command to run, but then the GitHub repo alone can ship code to every machine.
