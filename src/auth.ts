@@ -132,6 +132,16 @@ export async function authorizeClient(request: Request, env: AuthEnv, fetcher?: 
 	return undefined;
 }
 
+/**
+ * Whether a page of another origin opened this WebSocket. No CORS check guards one, and a browser sends the Access cookie
+ * (SameSite=Lax) with one from any page of the same site, such as an app the agent published on the apps host. A browser
+ * always says the page's Origin; `pt` and other programs send none.
+ */
+export function otherOrigin(request: Request): boolean {
+	const origin = request.headers.get("origin");
+	return origin !== null && origin !== new URL(request.url).origin;
+}
+
 export const USER_EMAIL_HEADER = "x-pi-user-email";
 
 /**
