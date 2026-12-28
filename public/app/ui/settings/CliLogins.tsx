@@ -161,7 +161,7 @@ function CliLoginSheet({ open, onClose }: { open: boolean; onClose: () => void }
 				{claim && (
 					<form ref={review} id="cli-login-review" tabIndex={-1} aria-labelledby="cli-login-title" aria-describedby="cli-login-facts cli-login-warning" className="connector-form settings-card" noValidate onSubmit={approve} aria-busy={busy}>
 						<PairFacts id="cli-login-facts" claim={claim} />
-						<p id="cli-login-warning" className="pair-warning">It will be able to chat and approve requests as you.</p>
+						<p id="cli-login-warning" className="pair-warning">Only approve a code your own terminal is showing now. It will be able to chat and approve requests as you.</p>
 						{error}
 						<div className="pair-actions">
 							<button type="button" className="ghost danger" disabled={busy} onClick={refuse}>

@@ -230,6 +230,7 @@ describe("Settings → Devices", () => {
 		const review = host.querySelector<HTMLFormElement>("#cli-login-review")!;
 		expect([...review.querySelectorAll("dd")].map((dd) => dd.textContent)).toEqual(["ABCD-2345", "studio · macOS", "Asked just now from 198.51.100.9 (NL)You are at 203.0.113.7 (DE)"]);
 		expect(review.querySelector(".pair-warning")!.textContent).toContain("chat and approve requests");
+		expect(review.querySelector(".pair-warning")!.textContent).toContain("Only approve a code your own terminal is showing");
 		expect(asked.map((a) => a.url)).toEqual(["/cli-logins/check"]);
 		// Focus goes to the review, named and described by what asks and the warning, not past them; Back, to the code.
 		await frame();

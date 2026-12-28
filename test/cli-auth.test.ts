@@ -272,14 +272,19 @@ describe("the route scope", () => {
 		const before = await inside(stub, (_, state) => [...state.storage.kv.list({ prefix: "runner-token:" })].length);
 		for (const [method, path] of refused) {
 			if (!ALLOWED.includes(`${method} /cli${path}`)) expect((await worker.fetch(new Request(`https://pi.example.com/cli${path}`, { method, headers: bearer }), asleep())).status, `${method} /cli${path}`).toBe(404);
-			// As if the Worker had sent it on: with the login's identity, the path as the app's own, and as /cli's.
-			for (const at of [path, `/cli${path}`]) {
-				if (ALLOWED.includes(`${method} ${at}`)) continue;
-				const response = await stub.fetch(`https://pi.example.com${at}`, { method, headers: { ...bearer, [CLI_LOGIN_HEADER]: tokenId } });
-				expect(response.status, `${method} ${at}`).toBe(403);
-				await response.arrayBuffer();
-			}
 		}
+		// As if the Worker had sent it on: with the login's identity, the path as the app's own, and as /cli's. Asked inside
+		// the object: thousands of requests to it one by one take longer than a test may on a busy machine.
+		const wired = refused.flatMap(([method, path]) => [`${method} ${path}`, `${method} /cli${path}`]).filter((at) => !ALLOWED.includes(at));
+		const answers = await inside(stub, async (instance) => {
+			const statuses: string[] = [];
+			for (const at of wired) {
+				const [method, path] = at.split(" ");
+				statuses.push(`${at} ${(await instance.fetch(new Request(`https://pi.example.com${path}`, { method, headers: { ...bearer, [CLI_LOGIN_HEADER]: tokenId } }))).status}`);
+			}
+			return statuses;
+		});
+		expect(answers).toEqual(wired.map((at) => `${at} 403`));
 		expect(await inside(stub, (_, state) => [...state.storage.kv.list({ prefix: "runner-token:" })].length)).toBe(before);
 	});
 
