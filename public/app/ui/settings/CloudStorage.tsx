@@ -1,6 +1,6 @@
 /* The cloud machine's disk and ~/cloud storage, under Settings → Sandbox. Never wakes a sleeping machine on its own. */
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { toast } from "../../lib/toast.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { askToConfirm } from "../common/confirm.ts";
@@ -8,6 +8,24 @@ import { Icon } from "../common/Icon.tsx";
 import { FOLDER_ICON, INFO_ICON } from "../common/icons.ts";
 import { RowTile } from "./RowTile.tsx";
 import { type CloudCleanAnswer, type CloudStorageAnswer, cloudStorageQuery } from "./types.ts";
+
+let cleaningCount = 0;
+const cleaningListeners = new Set<() => void>();
+const setCleaningDelta = (delta: number) => {
+	cleaningCount = Math.max(0, cleaningCount + delta);
+	for (const listener of cleaningListeners) listener();
+};
+
+/** Whether a storage clean is currently in flight (so overview Refresh stays disabled until it finishes). */
+export function useCloudStorageCleaning(): boolean {
+	return useSyncExternalStore(
+		(listener) => {
+			cleaningListeners.add(listener);
+			return () => void cleaningListeners.delete(listener);
+		},
+		() => cleaningCount > 0,
+	);
+}
 
 export function formatStorageBytes(bytes: number): string {
 	if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -67,6 +85,7 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 
 	const clean = async (scope: "all" | "idle") => {
 		setBusyAction(scope === "idle" ? "idle" : "clean");
+		setCleaningDelta(1);
 		setFailure(undefined);
 		try {
 			const answer = await api<CloudCleanAnswer>("/sandbox/storage/clean", { method: "POST", body: JSON.stringify({ scope }) });
@@ -86,6 +105,7 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 			void queryClient.invalidateQueries({ queryKey: qk.cloudStorage });
 		} finally {
 			setBusyAction(undefined);
+			setCleaningDelta(-1);
 		}
 	};
 
@@ -177,8 +197,8 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 							<Icon path={INFO_ICON} size={16} />
 							<span>
 								{report
-									? "The sandbox is asleep. Wake it above to refresh live figures or clean up disk space."
-									: "The sandbox is asleep. Wake it above to check disk usage or clean up space."}
+									? "The cloud machine is asleep. Wake it above to refresh live figures or clean up disk space."
+									: "The cloud machine is asleep. Wake it above to check disk usage or clean up space."}
 							</span>
 						</div>
 					)}

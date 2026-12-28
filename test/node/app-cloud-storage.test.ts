@@ -149,7 +149,7 @@ describe("Settings → Sandbox → Storage", () => {
 		expect(text).toContain("Saved copy: 2.7 GB packed");
 		expect(text).toContain("No space left on device");
 		expect(text).toContain("Figures from");
-		expect(text).toContain("The sandbox is asleep. Wake it above to refresh live figures or clean up disk space.");
+		expect(text).toContain("The cloud machine is asleep. Wake it above to refresh live figures or clean up disk space.");
 		expect(text).toContain("4.4 GB");
 		expect(button("Free up space")).toBeUndefined();
 		expect(button("Wake machine")).toBeUndefined();

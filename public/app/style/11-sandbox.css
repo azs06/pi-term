@@ -60,6 +60,9 @@
 	background: var(--color-text-faint);
 	flex: none;
 }
+.settings .settings-card > .sandbox-overview-error {
+	padding: var(--space-3) 0;
+}
 .sandbox-kpis {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -86,6 +89,12 @@
 	overflow-wrap: anywhere;
 }
 .sandbox-kpi-sub {
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+}
+.sandbox-overview-note {
+	margin: 0;
+	padding: var(--space-2) 0 var(--space-3);
 	font: var(--type-caption);
 	color: var(--color-text-muted);
 }
@@ -185,7 +194,13 @@ button.sandbox-choice-card {
 	color: var(--color-text-muted);
 	white-space: nowrap;
 }
-.sandbox-card-use {
+.sandbox-card-meta {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+.settings button.ghost.sandbox-card-use {
 	font: var(--type-label-xs);
 	min-height: var(--control-h-sm);
 	padding: 0 var(--space-2);
@@ -194,6 +209,12 @@ button.sandbox-choice-card {
 .sandbox-card-desc {
 	margin: 0;
 	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.sandbox-card-specs {
+	margin: 0;
+	font: var(--type-code-sm);
+	font-variant-numeric: tabular-nums;
 	color: var(--color-text-muted);
 }
 .sandbox-card-status {
@@ -229,11 +250,24 @@ button.sandbox-choice-card {
 	gap: var(--space-1-5);
 	padding-top: var(--space-1);
 }
-.sandbox-card-actions > button {
+.settings .sandbox-card-actions > button.ghost {
 	font: var(--type-label-xs);
 	min-height: var(--control-h-sm);
 	padding: 0 var(--space-2);
 	border-radius: var(--radius-md);
+}
+.sandbox-size-body {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+.sandbox-size-rate-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-2);
+	flex-wrap: wrap;
 }
 .sandbox-size-rate {
 	font: var(--type-figure-sm);
@@ -245,14 +279,11 @@ button.sandbox-choice-card {
 	color: var(--color-text-muted);
 }
 .sandbox-spec-list {
-	list-style: none;
-	margin: 0;
-	padding: 0;
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-1);
 }
-.sandbox-spec-list li {
+.sandbox-spec-row {
 	display: flex;
 	align-items: baseline;
 	justify-content: space-between;
@@ -274,8 +305,10 @@ button.sandbox-choice-card {
 	font: var(--type-small);
 	color: var(--color-text-muted);
 }
+/* Full-width inline setup drawer: below the 3-card row on desktop, directly under its card on mobile. */
 .sandbox-setup-drawer {
-	margin-top: var(--space-3);
+	grid-column: 1 / -1;
+	order: 1;
 }
 .sandbox-drawer-head {
 	display: flex;
@@ -296,6 +329,9 @@ button.sandbox-choice-card {
 	.sandbox-grid,
 	.sandbox-kpis {
 		grid-template-columns: 1fr;
+	}
+	.sandbox-setup-drawer {
+		order: 0;
 	}
 	.sandbox-kpi + .sandbox-kpi {
 		border-left: 0;

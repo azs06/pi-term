@@ -14,8 +14,6 @@ export function cloudUsageWords(usage: Extract<CloudUsageAnswer, { configured: t
 	month: string;
 	awake: string;
 	range: string;
-	atMost: string;
-	floor?: string;
 	since?: string;
 } {
 	const [year, month] = usage.month.split("-").map(Number) as [number, number];
@@ -26,8 +24,6 @@ export function cloudUsageWords(usage: Extract<CloudUsageAnswer, { configured: t
 		month: name,
 		awake: `${awakeWords(usage.awakeMs)} awake`,
 		range: floor === atMost ? atMost : `${floor}\u2013${atMost}`,
-		atMost: `at most ${atMost}`,
-		...(floor !== atMost && { floor: `at least ${floor}` }),
 		...(usage.partial && {
 			since: `Since ${new Date(usage.since).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: usage.timeZone })}`,
 		}),
