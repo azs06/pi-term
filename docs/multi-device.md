@@ -341,9 +341,11 @@ what the Worker still works with; tests change it.
 - **`versions.minProtocol`** is 0 now, so every machine in use works. A machine below it stays connected but has no
   `link()` in the AgentDO, the one way to use a machine: routing, fallback cards, relay, claude_code, files, captures, jobs,
   checks and screenshots all see it as asleep. Of what it sends, only its hello is read, and its own requests (skills,
-  media, git) are refused. `connection()` is the connection itself, for listing the machine and for its credential.
+  media, git) are refused. Until its hello, the `protocol` in the URL it connects with counts, not its last hello.
+  `connection()` is the connection itself, for listing the machine and for its credential.
 - **It shows as Needs update** in Settings, the machine sheet, the Machines list, `pt machines` and `pt status` (`needsUpdate`, still
-  `state: "asleep"` for clients that don't know it). The agent's prompt and errors say so instead of "asleep".
+  `state: "asleep"` for clients that don't know it). The agent's prompt and errors, skipped jobs
+  and the line on a chat's machine say so instead of "asleep".
 - **The cloud machine** below it is cut off (4003, which ends its runner) and its start fails at once with the reason, as
   one whose ~/cloud won't restore. Nothing can be asked of it, a save included. So `minProtocol` must never rise before the
   deployed image is new enough.

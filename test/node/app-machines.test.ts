@@ -321,13 +321,13 @@ describe("a machine's version", () => {
 	const OLD = { ...LINUX, version: "0.1.0", newVersion: "0.3.0", needsUpdate: true as const };
 
 	it("is on the sheet, with the newest release when it runs an older one", () => {
-		const options = sheetOptions([{ ...MAC, version: "0.2.0", newVersion: "0.3.0" }, OLD, { ...OFFICE, version: "0.0.0-dev" }, CLOUD], VIEW);
+		const options = sheetOptions([{ ...MAC, version: "0.2.0", newVersion: "0.3.0" }, OLD, { ...OFFICE, version: "0.0.0-dev" }, { ...CLOUD, version: "0.2.0" }], VIEW);
 		expect(options.map(({ id, state, version }) => [id, state, version])).toEqual([
 			["auto", "Mac while it's awake, Cloud while it sleeps", undefined],
 			["mac", "online", "0.2.0 · 0.3.0 available"],
 			["box", "Needs update", "0.1.0 · 0.3.0 available"],
 			["office", "online", "0.0.0-dev"],
-			["cloud", "online", undefined],
+			["cloud", "online", "0.2.0"],
 		]);
 		// Its work can't be copied there, though it may well be awake.
 		expect(sheetOptions([MAC, OLD, CLOUD], { ...VIEW, handoff: true }).find((option) => option.id === "box")?.disabled).toBe("Needs update");
@@ -339,10 +339,17 @@ describe("a machine's version", () => {
 		expect(deriveMachines([MAC, OLD], false, NOW)[1]).toMatchObject({ state: "unknown", label: "checking" });
 	});
 
+	it("is why the chat's tools run elsewhere, not sleep", () => {
+		const elsewhere = { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep", pref: "pin" as const };
+		expect(chipText([MAC, OLD, CLOUD], elsewhere)).toEqual({ name: "Cloud", note: "Linux box needs update", state: "online" });
+		expect(chipText([MAC, OLD, CLOUD], { ...elsewhere, machine: "box", why: "offline" })).toEqual({ name: "Linux box", note: "needs update", state: "offline" });
+		expect(chatMachineLine([MAC, OLD, CLOUD], elsewhere)).toBe("this chat's tools run on the cloud machine (Linux box needs an update)");
+	});
+
 	it("is in `pt machines`", () => {
 		expect(machineLines([{ ...MAC, version: "0.3.0" }, OLD, CLOUD], undefined, NOW)).toEqual([
 			"  Mac (mac)  online  primary, macOS, 0.3.0",
-			"  Linux box (box)  needs update  Linux, 0.1.0 (0.3.0 available), last seen 3h ago",
+			"  Linux box (box)  needs update  Linux, 0.1.0 (0.3.0 available)",
 			"  Cloud (cloud)  online",
 		]);
 	});

@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { PROTOCOL } from "../src/runner/protocol.ts";
 import { DEFAULT_URL, identity, pair, readPaired } from "./pair.ts";
 
 let dir: string;
@@ -215,7 +216,7 @@ describe("runner/main.ts", () => {
 		for (let i = 0; i < 300 && upgrades.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100));
 		for (const child of children) child.kill("SIGKILL");
 		const { out } = await running;
-		expect(upgrades[0], out).toEqual({ url: "/runner?agent=root&runner=mac", authorization: "Bearer ptr_mac" });
+		expect(upgrades[0], out).toEqual({ url: `/runner?agent=root&runner=mac&protocol=${PROTOCOL}`, authorization: "Bearer ptr_mac" });
 		expect(existsSync(join(dir, "state/runner.json"))).toBe(false);
 	}, 40_000);
 
@@ -232,6 +233,6 @@ describe("runner/main.ts", () => {
 		for (let i = 0; i < 300 && upgrades.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100));
 		for (const child of children) child.kill("SIGKILL");
 		const { out } = await running;
-		expect(upgrades[0], out).toEqual({ url: "/runner?agent=root&runner=laptop", authorization: "Bearer ptr_laptop" });
+		expect(upgrades[0], out).toEqual({ url: `/runner?agent=root&runner=laptop&protocol=${PROTOCOL}`, authorization: "Bearer ptr_laptop" });
 	}, 40_000);
 });

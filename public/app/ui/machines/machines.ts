@@ -92,11 +92,12 @@ export function chipText(runners: readonly Runner[], machine: ChatMachine): { na
 	const online = machine.machine === "cloud" || runners.some((r) => r.runnerId === machine.machine && r.online);
 	const home = machineLabel([...runners], machine.home);
 	const homeAwake = runners.some((r) => r.runnerId === machine.home && r.online);
+	const old = (id: string) => runners.some((r) => r.runnerId === id && r.needsUpdate);
 	const note =
 		machine.why === "asleep" || (machine.why === "fallback" && machine.home !== machine.machine)
 			? machine.why === "fallback" && homeAwake
 				? `instead of ${home}`
-				: `${home} asleep`
+				: `${home} ${old(machine.home) ? "needs update" : "asleep"}`
 			: machine.why === "unfit"
 				? machine.home !== machine.machine
 					? `${home} has no checkout folder`
@@ -104,7 +105,9 @@ export function chipText(runners: readonly Runner[], machine: ChatMachine): { na
 				: machine.why === "project"
 					? "project open"
 					: machine.why === "offline"
-						? "asleep"
+						? old(machine.machine)
+							? "needs update"
+							: "asleep"
 						: undefined;
 	return { name, ...(note && { note }), state: online ? "online" : "offline" };
 }
@@ -177,7 +180,7 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 	}
 	if (machine.cloud) {
 		const cloud = runners.find((r) => r.runnerId === "cloud");
-		options.push({ id: "cloud", name: "Cloud", ...(locked && { disabled: locked }), current: where === "cloud", primary: false, restricted: false, state: cloud?.online ? "online" : "stopped", asks: false });
+		options.push({ id: "cloud", name: "Cloud", ...(locked && { disabled: locked }), current: where === "cloud", primary: false, restricted: false, state: cloud?.online ? "online" : "stopped", ...(cloud?.version && { version: versionLabel(cloud) }), asks: false });
 	}
 	return options;
 }

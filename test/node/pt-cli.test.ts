@@ -185,6 +185,14 @@ describe("pt too old for the Worker", () => {
 	}
 });
 
+it("pt status says which machine needs an update", async () => {
+	const server = createServer((_request, response) => response.setHeader("content-type", "application/json").end(JSON.stringify([{ runnerId: "mac", hostname: "studio", state: "asleep", needsUpdate: true, primary: true, models: [] }])));
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const result = await pt({ url, paths: [], received: [], server, listeners: new Map() }, ["status"]).exited;
+	expect(result, result.err).toMatchObject({ code: 0, out: expect.stringContaining("mac  needs update, primary  studio") });
+});
+
 describe("a runner too old for the Worker", () => {
 	it("says so once, and asks again every 15 minutes only", async () => {
 		let hellos = 0;

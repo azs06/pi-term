@@ -6,9 +6,10 @@ import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
-import { forgetInJobs } from "../src/jobs/jobs.ts";
+import { forgetInJobs, jobTiming } from "../src/jobs/jobs.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
 import type { RunnerHello } from "../src/runner/protocol.ts";
+import { versions } from "../src/runner/versions.ts";
 import { fakeRunner, mintRunnerToken, openRunnerSocket, waitForRunner } from "./helpers.ts";
 
 /** The main chat's model, and the jobs' model: a separate provider, so each test knows which one was asked. */
@@ -377,6 +378,27 @@ describe("scheduled jobs", () => {
 		await waitForRunner(stub, "test-mac");
 		expect((await settle(stub, id, since)).last).toMatchObject({ outcome: "reported", text: "Mac is fine." });
 		expect(starts).toHaveLength(0);
+	});
+
+	it("says a machine that is too old needs an update, not that it stayed asleep", async () => {
+		const stub = agent("jobs-old-mac");
+		const wait = jobTiming.macWaitMs;
+		versions.minProtocol = 1;
+		try {
+			const mac = await openRunnerSocket(stub, "mac");
+			mac.send(JSON.stringify(MAC));
+			await until(async () => (await call(stub, "/runners")).body, (rows) => rows[0]?.needsUpdate === true);
+			const { id } = await createJob(stub, { title: "On the Mac", prompt: "Check the Mac.", schedule: { every: 60 }, machine: "mac" });
+			await until(() => job(stub, id), (j) => typeof j.waitingSince === "number");
+			expect((await job(stub, id)).summary).toContain("waiting for the Mac: it needs an update");
+			jobTiming.macWaitMs = 0;
+			await inside(stub, (instance) => instance.jobs.fireDue());
+			expect((await job(stub, id)).last).toMatchObject({ outcome: "skipped" });
+			expect((await reports(stub)).map((r) => r.text)).toEqual(["Skipped this run: the Mac needs an update (run `pt update` on it), and this job runs only there."]);
+		} finally {
+			versions.minProtocol = 0;
+			jobTiming.macWaitMs = wait;
+		}
 	});
 
 	it("lists the user's agents and reads one's chat, but can't message one", async () => {

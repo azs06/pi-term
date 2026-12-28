@@ -221,18 +221,55 @@ describe("a machine below the minimum", () => {
 		expect(await lender.githubToken("mac", token)).toMatchObject({ status: 503 }); // GitHub isn't set up in tests
 	});
 
-	it("settles what was sent before it said hello, rather than leaving it to hang", async () => {
-		const stub = agent("ver-late");
+	it("is judged before its hello by the protocol it connects with, not by the last hello of a newer runner", async () => {
+		const stub = agent("ver-rollback");
 		versions.minProtocol = 1;
-		const first = await connect(stub, "mac", { protocol: 1 });
-		first.socket.close(1001, "downgraded");
+		const token = await mintRunnerToken(stub, "mac");
+		const newer = await connect(stub, "mac", { protocol: 1 }, token);
+		newer.socket.close(1001, "rolled back");
 		await waitForRunnerGone(stub, "mac-host");
+		const usable = () => inside(stub, (instance) => instance.link("mac") !== undefined);
+		const old = await openRunnerSocket(stub, "mac", token);
+		expect(await usable()).toBe(false); // a command sent now would run there, and then be called failed
+		old.send(JSON.stringify(hello("mac", { version: "0.0.9" })));
+		await until(async () => ((await row(stub))?.needsUpdate ? true : undefined), "its hello");
+		expect(await usable()).toBe(false);
+		// One new enough is used from the start, as before there were numbers.
+		await openRunnerSocket(stub, "mac", token, 1);
+		expect(await usable()).toBe(true);
+	});
+
+	it("tells open clients as its hello comes", async () => {
+		const stub = agent("ver-clients");
+		versions.minProtocol = 1;
+		await mintRunnerToken(stub, "mac");
+		const client = (await stub.fetch("https://agent/client?device=abcdefgh1234&kind=web", { headers: { upgrade: "websocket" } })).webSocket!;
+		const told: Row[][] = [];
+		client.addEventListener("message", (event) => {
+			const message = JSON.parse(event.data as string);
+			if (message.type === "runners") told.push(message.runners);
+		});
+		client.accept();
 		const socket = await openRunnerSocket(stub, "mac");
-		const settled = inside(stub, (instance) => instance.link("mac").call("exec", "/", ["ls", {}], {}));
-		await sleep(20);
-		socket.send(JSON.stringify(hello("mac", { version: "0.0.9" })));
-		expect(await settled).toMatchObject({ ok: false, error: { message: expect.stringContaining("needs an update") } });
-		expect(socket.readyState).toBe(WebSocket.OPEN);
+		await sleep(50);
+		told.length = 0;
+		socket.send(JSON.stringify(hello("mac")));
+		expect(await until(() => told.at(-1), "the machines are sent")).toEqual([expect.objectContaining({ runnerId: "mac", online: false, needsUpdate: true })]);
+	});
+
+	it("is the one the agent's prompt says needs an update, of several", async () => {
+		const stub = agent("ver-prompt");
+		versions.minProtocol = 1;
+		await connect(stub, "mac", { protocol: 1 });
+		await connect(stub, "box");
+		const seen = oneCommand();
+		const done = await submit(stub, "list");
+		await until(async () => ((await done()) === "done" ? true : undefined), "the run ends");
+		const lines = seen.system.split("\\n");
+		const line = (id: string) => lines.find((l) => l.includes(`id \\"${id}\\"`));
+		expect(line("box")).toContain("needs an update before PiTerm can use it");
+		expect(line("mac")).toBeDefined();
+		expect(line("mac")).not.toContain("needs an update");
 	});
 
 	it("still counts as connected when its credential would be replaced", async () => {
@@ -267,6 +304,28 @@ it("cuts off a cloud machine below the minimum and says why at once, and the nex
 	expect(await wake).toEqual({ up: true });
 });
 
+it("never has the user update the cloud machine, whose last hello is from before the minimum rose", async () => {
+	const stub = agent("ver-cloud-home");
+	const token = await mintRunnerToken(stub, "mac");
+	const status = () => inside(stub, async (instance) => (await instance.cloudStatus(1)).text as string);
+	await inside(stub, async (instance, state) => {
+		state.storage.kv.put("runner-hello:cloud", hello("cloud"));
+		await instance.useMachine(1, "cloud", false, "t0", undefined, true);
+		expect(instance.homeOf(1)).toBe("cloud");
+	});
+	versions.minProtocol = 1;
+	await connect(stub, "mac", { protocol: 1 }, token);
+	expect(await status()).toContain("The user's computer is online.");
+	expect(await inside(stub, (instance) => instance.needsUpdate("cloud"))).toBe(false);
+	expect(await inside(stub, (instance) => instance.homeAway("cloud"))).toBe("This chat was put on the cloud machine");
+	await connect(stub, "box");
+	expect(await status()).toMatch(/The primary machine, .*, is online\.$/);
+	expect(await status()).not.toContain("pt update");
+	// The user's own, when it is the one too old.
+	await connect(stub, "mac", { version: "0.0.9" }, token);
+	expect(await status()).toMatch(/The primary machine, .*, needs an update before PiTerm can use it/);
+});
+
 describe("versions", () => {
 	it("compares releases, and never a checkout's or an unreleased build's", () => {
 		expect(olderThan("0.9.0", "0.10.0")).toBe(true);
@@ -284,7 +343,8 @@ describe("versions", () => {
 		const cloudToken = await inside(stub, (instance) => instance.tokens.mintReserved("cloud") as Promise<string>);
 		await connect(stub, "cloud", { version: "0.1.0" }, cloudToken);
 		await until(async () => await row(stub, "cloud"), "the cloud machine is listed");
-		for (const each of await runners(stub)) expect(each).not.toHaveProperty("newVersion"); // nothing is published yet
+		versions.newest = null; // before anything is published
+		for (const each of await runners(stub)) expect(each).not.toHaveProperty("newVersion");
 		versions.newest = "0.2.0";
 		expect(Object.fromEntries((await runners(stub)).map((r) => [r.runnerId, [r.version, r.newVersion]]))).toEqual({ mac: ["0.1.0", "0.2.0"], dev: ["0.0.0-dev+0123456789ab", undefined], cloud: ["0.1.0", undefined] });
 	});

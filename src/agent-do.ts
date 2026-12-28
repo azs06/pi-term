@@ -442,6 +442,8 @@ type RunnerAttachment = {
 	readonly helloAt?: number;
 	/** Stamp of the credential this connection authenticated with; it is cut off when that credential is replaced. */
 	readonly credential?: number;
+	/** The protocol the runner connected with, which counts until its hello says it again; none is 0 (`protocolOf`). */
+	readonly protocol?: number;
 	/**
 	 * Set when a newer connection for the same runner arrives. A socket whose peer died (a killed or sleeping runner)
 	 * never finishes its close handshake, so it can stay "open" indefinitely; it must never be picked again.
@@ -1824,6 +1826,7 @@ export class AgentDO extends DurableObject<Env> {
 				timeZone,
 				relayed: (model) => viaMac(model.provider),
 				relayServes: (model) => this.relayServes(model),
+				macNeedsUpdate: () => this.needsUpdate(this.primaryRunner() ?? DEFAULT_RUNNER),
 				started: (conversationId) => this.submitted(conversationId),
 				changed: () => this.clients.broadcastSummaries(),
 				alarmBy: (at) => this.alarmBy(at),
@@ -2560,6 +2563,7 @@ export class AgentDO extends DurableObject<Env> {
 					this.ctx.storage.kv.delete(untrustedRunKey(conversationId as unknown as number));
 				},
 				online: (runnerId) => this.link(runnerId)?.alive ?? false,
+				needsUpdate: (runnerId) => this.needsUpdate(runnerId),
 				paired: (runnerId) => !RESERVED_RUNNER_IDS.has(runnerId) && this.tokens.stamp(runnerId) !== undefined,
 				gate: { fetch: gateFetch ?? ((input, init) => fetch(input, init)), github: () => this.github, plugins: () => this.plugins },
 				timeZone,
@@ -5992,7 +5996,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		const [client, server] = Object.values(new WebSocketPair());
 		this.ctx.acceptWebSocket(server, [runnerTag(runnerId)]);
-		server.serializeAttachment({ acceptedAt: Date.now(), credential } satisfies RunnerAttachment);
+		server.serializeAttachment({ acceptedAt: Date.now(), credential, protocol: Number(url.searchParams.get("protocol")) } satisfies RunnerAttachment);
 		return new Response(null, { status: 101, webSocket: client });
 	}
 
@@ -6222,16 +6226,22 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The live link for `runnerId`, for everything a machine is used for. A runner too old for this Worker has none, so it
-	 * counts as offline everywhere (docs/multi-device.md, Versions). Until a connection says hello, the machine's last one
-	 * speaks for it; what was sent to one that turns out too old is settled when it does (webSocketMessage).
+	 * counts as offline everywhere (docs/multi-device.md, Versions). Before its hello, the protocol it connected with says
+	 * so: its last hello may be a newer runner's, and a command sent on that word would run on one rolled back since.
 	 */
 	private link(runnerId: string): RunnerLink | undefined {
 		const link = this.connection(runnerId);
-		return link !== undefined && supported(link.hello ?? this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`)) ? link : undefined;
+		if (link === undefined) return undefined;
+		const said = link.hello ?? ((link.socket as WebSocket).deserializeAttachment() as RunnerAttachment | null) ?? undefined;
+		return supported(said) ? link : undefined;
 	}
 
-	/** Whether the machine's runner, as it last said hello, is too old for this Worker; a sleeping one's too. */
+	/**
+	 * Whether the machine's runner, as it last said hello, is too old for this Worker; a sleeping one's too. Never the cloud
+	 * machine's: its last hello says nothing of the image its next start gets, and nobody can run `pt update` there.
+	 */
 	private needsUpdate(runnerId: string): boolean {
+		if (runnerId === CLOUD_RUNNER) return false;
 		const hello = this.connection(runnerId)?.hello ?? this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`);
 		return hello !== undefined && !supported(hello);
 	}
@@ -6341,7 +6351,7 @@ export class AgentDO extends DurableObject<Env> {
 			socket.serializeAttachment({ ...attachment, hello, helloAt: Date.now() } satisfies RunnerAttachment);
 			if (!supported(hello)) {
 				console.warn(`runner "${runnerId}" (${hello.version}, protocol ${protocolOf(hello)}) needs an update; protocol ${versions.minProtocol} is the oldest used`);
-				link.close("it needs an update"); // settles what was sent to it before it said so
+				link.close("it needs an update"); // looked up again, it is rebuilt with this hello
 				return this.clients.broadcastRunners();
 			}
 			link.handle(hello);
@@ -8838,7 +8848,7 @@ export class AgentDO extends DurableObject<Env> {
 		// Before looking for a card: from here to asking, nothing awaits, so two chats asking at once share one card.
 		const digest = await callDigest(WAKE_CALL);
 		const home = this.homeOf(conversationId);
-		const where = this.link(home)?.alive ? ` Tools use ${this.machineName(home)} meanwhile.` : ` ${this.single() ? "The user's computer" : `The chat's machine, ${this.machineName(home)},`} ${this.away(home, "is asleep")}, so no machine is available meanwhile.`;
+		const where = this.link(home)?.alive ? ` Tools use ${this.machineName(home)} meanwhile.` : ` ${this.homeAway(home)}, so no machine is available meanwhile.`;
 		if (this.jobs.ofConversation(conversationId) !== undefined) {
 			return { text: `The cloud machine failed to start at ${when(mark.at)} (${mark.reason}). Waking it again needs the user's approval, and a scheduled job can't ask for it: say so in your report.`, isError: true };
 		}
@@ -8921,6 +8931,12 @@ export class AgentDO extends DurableObject<Env> {
 		return { text: "The cloud machine is up again: this run's tools use it from now on. It has only ~/cloud as last saved and the synced workspace; carry on." };
 	}
 
+	/** Why a chat's own machine can't stand in for the cloud machine while that can't start. */
+	private homeAway(home: string): string {
+		if (home === CLOUD_RUNNER) return "This chat was put on the cloud machine";
+		return `${this.single() ? "The user's computer" : `The chat's machine, ${this.machineName(home)},`} ${this.away(home, "is asleep")}`;
+	}
+
 	/** Said while the cloud machine is marked unavailable: since when, why, and what is left (for this chat). */
 	private unavailableText(conversationId: ConversationId): string {
 		const mark = this.cloudUnavailable();
@@ -8930,7 +8946,7 @@ export class AgentDO extends DurableObject<Env> {
 		const macAlive = this.link(home)?.alive === true;
 		const where = macAlive
 			? ` Tools use ${this.machineName(home)} (online) instead, from the next call: what this task left only on the cloud machine is not there.`
-			: ` ${this.single() ? "The user's computer" : `The chat's machine, ${this.machineName(home)},`} ${this.away(home, "is asleep")}, so no machine is available.`;
+			: ` ${this.homeAway(home)}, so no machine is available.`;
 		return ` Its start failed at ${when(mark.at)}: ${mark.reason}. PiTerm does not use it, nor try it again by itself, until the user approves a wake.${where} Tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).`;
 	}
 
@@ -8945,8 +8961,10 @@ export class AgentDO extends DurableObject<Env> {
 	private async cloudStatus(conversationId: ConversationId): Promise<{ text: string; isError?: boolean }> {
 		if (this.cloud === undefined) return { text: "There is no cloud machine here.", isError: true };
 		// Checked now, not just "heard from in the last minute": the agent asks to know where to work.
-		const home = this.homeOf(conversationId);
-		const macOnline = home !== CLOUD_RUNNER && (await this.link(home)?.check()) === true;
+		// A chat put on the cloud machine hears of the primary: the one of the user's it could be moved to.
+		const own = this.homeOf(conversationId);
+		const home = own === CLOUD_RUNNER ? (this.primaryRunner() ?? DEFAULT_RUNNER) : own;
+		const macOnline = (await this.link(home)?.check()) === true;
 		const kv = this.ctx.storage.kv;
 		const upAt = kv.get<number>(CLOUD_UP_KEY);
 		const downAt = kv.get<number>(CLOUD_DOWN_KEY);
@@ -8984,7 +9002,7 @@ export class AgentDO extends DurableObject<Env> {
 		const project = this.projects.opened();
 		if (this.followsMainProject(conversationId) && project !== undefined) lines.push(`The open project "${project.name}" keeps this chat on the cloud machine${mark === undefined ? "" : " once it is up again"}.`);
 		else if (this.cloudTask(conversationId) !== undefined) lines.push("This chat's work stays on the cloud machine until the user moves it (stay_on_cloud).");
-		lines.push(`${this.single() ? "The user's computer" : `The chat's own machine, ${this.machineName(home)},`} ${macOnline ? "is online" : this.away(home, "is offline (probably asleep)")}.`);
+		lines.push(`${this.single() ? "The user's computer" : `${own === CLOUD_RUNNER ? "The primary machine" : "The chat's own machine"}, ${this.machineName(home)},`} ${macOnline ? "is online" : this.away(home, "is offline (probably asleep)")}.`);
 		return { text: lines.join("\n") };
 	}
 

@@ -69,7 +69,7 @@ export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView
 	return rows.map((row) => {
 		const id = row.runnerId === machineName(row) ? "" : ` (${row.runnerId})`;
 		const state = row.online ? "online" : row.needsUpdate ? "needs update" : row.runnerId === "cloud" ? "stopped" : row.state === "never" ? "never connected" : "asleep";
-		const marks = [row.primary ? "primary" : "", row.restricted ? "restricted" : "", row.os ? (PLATFORMS[row.os] ?? row.os) : "", row.version ? `${row.version}${row.newVersion ? ` (${row.newVersion} available)` : ""}` : "", !row.online && row.lastSeenAt !== undefined && row.state !== "never" ? `last seen ${ago(row.lastSeenAt, now)}` : ""].filter(Boolean);
+		const marks = [row.primary ? "primary" : "", row.restricted ? "restricted" : "", row.os ? (PLATFORMS[row.os] ?? row.os) : "", row.version ? `${row.version}${row.newVersion ? ` (${row.newVersion} available)` : ""}` : "", !row.online && !row.needsUpdate && row.lastSeenAt !== undefined && row.state !== "never" ? `last seen ${ago(row.lastSeenAt, now)}` : ""].filter(Boolean);
 		// An agent without files and shell (locked "tools") has no machine of its own to mark.
 		const here = chat?.work === row.runnerId && chat.locked !== "tools" ? "*" : " ";
 		return `${here} ${machineName(row)}${id}  ${state}${marks.length > 0 ? `  ${marks.join(", ")}` : ""}`;
@@ -83,6 +83,7 @@ export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView
 export function chatMachineLine(rows: readonly MachineRow[], chat: ChatMachineView): string {
 	if (chat.locked === "tools") return "this agent has no files and shell tools, so it isn't moved between machines";
 	const named = (id: string) => (id === "cloud" ? "the cloud machine" : machineName(rows.find((row) => row.runnerId === id) ?? { runnerId: id }));
+	const old = rows.some((row) => row.runnerId === chat.home && row.needsUpdate);
 	const awake = rows.some((row) => row.runnerId === chat.home && row.online);
 	const standIn =
 		chat.why === "project"
@@ -94,7 +95,7 @@ export function chatMachineLine(rows: readonly MachineRow[], chat: ChatMachineVi
 				: chat.machine !== chat.home && (chat.why === "asleep" || chat.why === "fallback")
 					? chat.why === "fallback" && awake
 						? ` (instead of ${named(chat.home)})`
-						: ` (${named(chat.home)} is asleep)`
+						: ` (${named(chat.home)} ${old ? "needs an update" : "is asleep"})`
 					: "";
 	return `this chat's tools run on ${named(chat.machine)}${standIn}`;
 }

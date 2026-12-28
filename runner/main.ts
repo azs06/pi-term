@@ -183,7 +183,7 @@ function logAccess(summary: AccessSummary): void {
 	for (const warning of access.windowsDriveWarnings()) log(`warning: ${warning}`);
 }
 
-const socketUrl = `${baseUrl.replace(/^http/, "ws")}/runner?agent=${encodeURIComponent(agent)}&runner=${encodeURIComponent(runnerId)}`;
+const socketUrl = `${baseUrl.replace(/^http/, "ws")}/runner?agent=${encodeURIComponent(agent)}&runner=${encodeURIComponent(runnerId)}&protocol=${PROTOCOL}`;
 
 function log(message: string): void {
 	console.log(`${new Date().toISOString()} ${message}`);
