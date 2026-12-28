@@ -44,11 +44,12 @@ it("makes an archive tar unpacks, the same whatever order its files come in", ()
 	const archive = tar(new Map(files));
 	expect(archive.equals(tar(new Map([...files].reverse())))).toBe(true);
 	writeFileSync(join(dir, "a.tar"), archive);
-	const unpacked = spawnSync("tar", ["-xf", "a.tar"], { cwd: dir, encoding: "utf8" });
+	const unpacked = spawnSync("sh", ["-c", "umask 000; tar -xf a.tar"], { cwd: dir, encoding: "utf8" });
 	expect(unpacked.stderr).toBe("");
 	expect(unpacked.status).toBe(0);
 	expect(readFileSync(join(dir, "pt/node/big")).equals(big)).toBe(true);
 	expect(readFileSync(join(dir, "pt/even")).length).toBe(512);
 	expect(statSync(join(dir, "pt/pt")).mode & 0o777).toBe(0o755);
 	expect(statSync(join(dir, "pt/even")).mode & 0o777).toBe(0o644);
+	for (const folder of ["pt", "pt/node"]) expect(statSync(join(dir, folder)).mode & 0o777, folder).toBe(0o755);
 });

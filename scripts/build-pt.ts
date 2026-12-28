@@ -73,8 +73,8 @@ const COMPUTED_IMPORTS = [
 const ENTRY = `#!/bin/sh
 # Runs this release's pt on its own Node. The folder's real path, so a running pt stays with its version when "current" moves on.
 here=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd -P) || exit 1
-# Options meant for the machine's own Node can stop this one, or the file helper in its sandbox.
-unset NODE_OPTIONS
+# Meant for the machine's own Node or pi: they can stop this one or its file helper, or have it read another's files.
+unset NODE_OPTIONS NODE_PATH NODE_V8_COVERAGE PI_PACKAGE_DIR
 exec "$here/node/bin/node" "$here/pt.js" "$@"
 `;
 
@@ -161,12 +161,17 @@ async function addNode(folder: string, platform: Platform): Promise<void> {
 const MTIME = 946_684_800;
 
 /**
- * `files` (by path in the archive) as a ustar archive in name order, all owned by root. Written here because the
- * options for this differ between GNU's tar and macOS's.
+ * `files` (by path in the archive) and their folders as a ustar archive in name order, all owned by root. Folders are
+ * named so that they unpack as 0755 whatever the umask. Written here because the options for this differ between GNU's
+ * tar and macOS's.
  */
 export function tar(files: ReadonlyMap<string, { readonly data: Uint8Array; readonly executable: boolean }>): Buffer {
 	const parts: Uint8Array[] = [];
-	for (const [name, { data, executable }] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
+	const entries = new Map(files);
+	for (const name of files.keys()) {
+		for (let at = name.indexOf("/"); at !== -1; at = name.indexOf("/", at + 1)) entries.set(name.slice(0, at + 1), { data: Buffer.alloc(0), executable: true });
+	}
+	for (const [name, { data, executable }] of [...entries].sort(([a], [b]) => (a < b ? -1 : 1))) {
 		if (Buffer.byteLength(name) > 100) throw new Error(`too long a path for the archive: ${name}`);
 		const header = Buffer.alloc(512);
 		const octal = (value: number, at: number, length: number) => header.write(`${value.toString(8).padStart(length - 1, "0")}\0`, at);
@@ -177,7 +182,7 @@ export function tar(files: ReadonlyMap<string, { readonly data: Uint8Array; read
 		octal(data.length, 124, 12);
 		octal(MTIME, 136, 12);
 		header.write("        ", 148); // the checksum counts its own field as spaces
-		header.write("0", 156); // a regular file
+		header.write(name.endsWith("/") ? "5" : "0", 156); // a folder, or a regular file
 		header.write("ustar\x0000", 257);
 		octal(header.reduce((sum: number, byte: number) => sum + byte, 0), 148, 7);
 		parts.push(header, data, Buffer.alloc((512 - (data.length % 512)) % 512));

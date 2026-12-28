@@ -11,7 +11,7 @@
 import { VERSION } from "../runner/version.ts";
 
 const args = process.argv.slice(2);
-if (args[0] === "--version") console.log(VERSION);
+if (args.length === 1 && args[0] === "--version") console.log(VERSION);
 else if (args[0] !== "runtime") await import("./client.ts");
 else if (args.length === 2 && args[1] === "run") await import("../runner/main.ts");
 else {

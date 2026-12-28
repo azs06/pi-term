@@ -40,8 +40,9 @@ export async function smoke(release: string, home: string, say: (line: string) =
 	mkdirSync(links);
 	symlinkSync(release, join(links, "current"));
 	const pt = join(links, "current/pt");
-	// NODE_OPTIONS: one the machine's own Node might take and the release's refuses, which must not reach it.
-	const env = { HOME: home, PATH, NODE_OPTIONS: "--no-such-option", PI_TERM_NOTES_SYNC: "off", PI_TERM_RELAY: "smoke,smoke-bedrock,openai-codex", PI_CODING_AGENT_DIR: join(home, "pi") };
+	// NODE_OPTIONS: one the machine's own Node might take and the release's refuses, which must not reach it. Nor may
+	// another pi's folder, which the runner would read its version from.
+	const env = { HOME: home, PATH, NODE_OPTIONS: "--no-such-option", PI_PACKAGE_DIR: join(home, "no-pi"), PI_TERM_NOTES_SYNC: "off", PI_TERM_RELAY: "smoke,smoke-bedrock,openai-codex", PI_CODING_AGENT_DIR: join(home, "pi") };
 	const run = (...args: string[]) => spawnSync(pt, args, { cwd: "/", env, encoding: "utf8", timeout: TIMEOUT_MS });
 
 	const printed = run("--version");
@@ -72,6 +73,30 @@ export async function smoke(release: string, home: string, say: (line: string) =
 	const access = ["{}", JSON.stringify(claims), "none"].map((part) => Buffer.from(part).toString("base64url")).join(".");
 	writeFileSync(join(home, "pi/auth.json"), JSON.stringify({ "openai-codex": { type: "oauth", access, refresh: "none", expires: Date.now() + 86_400_000 } }), { mode: 0o600 });
 	const worker = await fakeWorker();
+	// Not `run`, which would block the stand-in for the Worker in this process.
+	const status = (url: Record<string, string>) =>
+		new Promise<{ code: number | null; output: string }>((done, fail) => {
+			const client = spawn(pt, ["status"], { cwd: "/", env: { ...env, ...url }, stdio: ["ignore", "pipe", "pipe"], timeout: TIMEOUT_MS });
+			let output = "";
+			for (const stream of [client.stdout, client.stderr]) stream.on("data", (text) => (output += text));
+			client.once("error", fail);
+			client.once("close", (code) => done({ code, output }));
+		});
+	try {
+		const lost = await status({});
+		match(lost.output, /PI_TERM_URL is not set/);
+		equal(lost.code, 1);
+		writeFileSync(join(home, ".config/pi-term/token"), "smoke-token", { mode: 0o600 });
+		const found = await status({ PI_TERM_URL: worker.url });
+		match(found.output, /no runners connected/);
+		equal(found.code, 0, found.output);
+	} catch (error) {
+		worker.close();
+		provider.close();
+		throw error;
+	}
+	say("pt status signs in and asks the Worker");
+
 	const runner = spawn(pt, ["runtime", "run"], { cwd: "/", env: { ...env, AWS_BEDROCK_FORCE_HTTP1: "1", PI_TERM_URL: worker.url, PI_TERM_RUNNER: "smoke", PI_TERM_RUNNER_TOKEN: "none" }, stdio: ["ignore", "pipe", "pipe"] });
 	const exited = new Promise<void>((done) => runner.once("exit", () => done()));
 	let log = "";
@@ -99,11 +124,16 @@ export async function smoke(release: string, home: string, say: (line: string) =
 		equal(readFileSync(file, "utf8"), "hello");
 		equal((await call("readTextFile", file)).value, "hello");
 		equal((await call("readTextFile", join(home, "private/secret"))).ok, false);
+		for (const denied of [join(home, "private/planted"), join(release, "planted.js")]) {
+			equal((await call("writeFile", denied, "x")).ok, false, denied);
+			ok(!existsSync(denied), denied);
+		}
 		say("the file helper reads and writes the granted folder only");
 
-		equal((await call("exec", "cat a.txt; cat ../private/secret || echo refused", { streamOutput: true })).ok, true);
+		equal((await call("exec", `cat a.txt; cat ../private/secret || echo refused; echo x > ../private/planted; echo x > '${join(release, "planted.js")}'`, { streamOutput: true })).ok, true);
 		const output = worker.frames.filter((frame) => frame.type === "output").map((frame) => frame.text).join("");
 		ok(output.startsWith("hello") && output.includes("refused") && !output.includes("the secret"), output);
+		for (const denied of [join(home, "private/planted"), join(release, "planted.js")]) ok(!existsSync(denied), `a command wrote ${denied}`);
 		say("a command runs in the sandbox");
 
 		const image = noisyPng(2600, 1300);
@@ -161,7 +191,10 @@ async function fakeWorker() {
 	const waiting = new Set<() => void>();
 	let failure: Error | undefined;
 	let socket: Socket | undefined;
-	const server = createServer((_request, response) => void response.writeHead(404).end());
+	const server = createServer((request, response) => {
+		const known = request.url === "/runners" && request.headers.authorization === "Bearer smoke-token";
+		response.writeHead(known ? 200 : 404, { "content-type": "application/json" }).end(known ? "[]" : "{}");
+	});
 	server.on("upgrade", (request, upgraded: Socket) => {
 		socket = upgraded;
 		const accept = createHash("sha1").update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
