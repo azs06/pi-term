@@ -254,6 +254,12 @@ export function hourlyWords({ floorUsd, atMostUsd }: SandboxProvider["hourly"]):
 	return `${floor === atMost ? `about ${atMost}` : `${floor} to ${atMost}`} an hour`;
 }
 
+/** Compact hourly rate for cards: "$0.04–$0.18/hr" or "~$0.17/hr". */
+export function hourlyRate({ floorUsd, atMostUsd }: SandboxProvider["hourly"]): string {
+	const [floor, atMost] = [dollars(floorUsd), dollars(atMostUsd)];
+	return `${floor === atMost ? `~${atMost}` : `${floor}\u2013${atMost}`}/hr`;
+}
+
 // Asked again while a provider builds its copy of the machine: asking is what follows the build.
 export const sandboxQuery = (open: boolean) =>
 	queryOptions({

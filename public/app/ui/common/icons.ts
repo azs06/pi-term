@@ -60,6 +60,7 @@ export const UNREAD_ICON = "M16 10v1.5a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3H5A1.5 1
 export const ASKED_ICON = "M5.5 4v5.5A2.5 2.5 0 0 0 8 12h7.5M12.5 9l3 3-3 3";
 export const REPEAT_ICON = "M4.5 9.5V8a2.5 2.5 0 0 1 2.5-2.5h8.5M13 3l2.5 2.5L13 8M15.5 10.5V12a2.5 2.5 0 0 1-2.5 2.5H4.5M7 17l-2.5-2.5L7 12";
 export const CLOCK_ICON = "M17.5 10A7.5 7.5 0 1 1 2.5 10A7.5 7.5 0 1 1 17.5 10M10 5.5V10l3 2";
+export const INFO_ICON = "M17.5 10A7.5 7.5 0 1 1 2.5 10A7.5 7.5 0 1 1 17.5 10M10 9v4.5M10 6.5h.01";
 export const PLAY_ICON = "M7 5.2v9.6a.6.6 0 0 0 .9.5l7.4-4.8a.6.6 0 0 0 0-1L7.9 4.7a.6.6 0 0 0-.9.5Z";
 export const RUN_NOW_ICON = "M5 5.2v9.6a.6.6 0 0 0 .9.5l7-4.8a.6.6 0 0 0 0-1l-7-4.8a.6.6 0 0 0-.9.5ZM15.5 5v10";
 export const PAUSE_ICON = "M7 5v10M13 5v10";
