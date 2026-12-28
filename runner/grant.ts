@@ -367,6 +367,8 @@ export function applyGrants(
 		if (denied !== undefined) {
 			throw new Error(`refusing to grant ${grant.path}: inside protected path ${denied}`);
 		}
+		const kept = grant.access === "read-write" ? baseline.readOnly.find((root) => within(target, root)) : undefined;
+		if (kept !== undefined) throw new Error(`refusing read-write grant on ${grant.path}: ${kept} is always read-only for the agent`);
 		if (grant.access === "read-write" && runnerCanon !== undefined) {
 			// Direct read-write on the runner's own checkout (or inside it) is always refused.
 			if (within(target, runnerCanon)) {

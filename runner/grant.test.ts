@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, sym
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseJsonc } from "./access.ts";
+import { parseJsonc, startsOutside } from "./access.ts";
 import { applyGrants, normalizeGrantPath, removeGrant } from "./grant.ts";
 
 let root: string;
@@ -146,6 +146,14 @@ describe("runner/grant.ts", () => {
 		expect(res.warnings.some((w) => w.includes("inside git repository") && w.includes("my-app"))).toBe(true);
 		expect(res.warnings.some((w) => w.includes("inside git repository") && w.includes("my-worktree"))).toBe(true);
 		expect(res.warnings.some((w) => w.includes("downgrading ~/workspace to read-only"))).toBe(true);
+	});
+
+	it("refuses a read-write grant where the agent may only read", () => {
+		const accessFile = join(root, ".config/pi-term/access.jsonc");
+		// The policy's own home, which it reads as it loads.
+		const path = startsOutside()[0]!;
+		expect(() => applyGrants(accessFile, [{ path, access: "read-write" }])).toThrow("always read-only");
+		expect(existsSync(accessFile)).toBe(false);
 	});
 
 	it("runs when invoked via a symlinked repo path", () => {

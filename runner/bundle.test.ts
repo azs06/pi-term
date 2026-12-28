@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
@@ -9,21 +9,28 @@ import { probeBubblewrap } from "./access.ts";
 const RUNNER = import.meta.dirname;
 
 /** Source files of a folder, without its tests. */
-const sources = (folder: string) => readdirSync(folder).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts")).map((file) => join(folder, file));
+const sources = (folder: string) => readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts")).map((file) => join(folder, file));
 
 /**
  * The runner and pt are released without this repo (docs/pt-cli/phase-1.md): what they import is what a release holds,
  * and what a machine depends on. Adding to these lists is a decision, not a detail.
  */
 describe("what the runner and pt may import", () => {
+	const imports = (text: string) =>
+		[...text.matchAll(/^(?:import|export)\s(?:[^"';]*?\sfrom\s)?["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']/gm)].map((found) => found[1] ?? found[2] ?? "");
+
 	const SHARED = ["../src/runner/protocol.ts", "../public/app/state.js"];
 	const PACKAGES = ["@earendil-works/chord", "@earendil-works/pi-ai", "@earendil-works/pi-coding-agent", "@earendil-works/pi-durable"];
+
+	it("is read from every form of import", () => {
+		expect(imports(`import "a";\nimport { x,\n\ty } from "b";\nexport * from 'c';\nconst d = await import("d");`)).toEqual(["a", "b", "c", "d"]);
+	});
 
 	it("nothing of the Worker's or the web app's but the protocol and the state reducer, and no other package", () => {
 		const others: string[] = [];
 		for (const file of [...sources(RUNNER), ...sources(join(RUNNER, "../cli"))]) {
-			for (const [, name = ""] of readFileSync(file, "utf8").matchAll(/^(?:import|export)\s(?:[^"';]*?\sfrom\s)?"([^"]+)"|\bimport\("([^"]+)"\)/gm)) {
-				if (!name || name.startsWith("./") || name.startsWith("node:") || SHARED.includes(name)) continue;
+			for (const name of imports(readFileSync(file, "utf8"))) {
+				if ( name.startsWith("./") || name.startsWith("node:") || SHARED.includes(name)) continue;
 				if (!PACKAGES.some((pack) => name === pack || name.startsWith(`${pack}/`))) others.push(`${file}: ${name}`);
 			}
 		}
@@ -79,10 +86,10 @@ describe("the runner as a bundle", () => {
 
 	afterAll(() => rmSync(home, { recursive: true, force: true }));
 
-	const start = (file: string) => {
+	const start = (file: string, from = bundle) => {
 		const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PI_TERM_RUNNER: "bundle-test" };
 		for (const key of ["PI_TERM_HOME", "PI_TERM_URL", "PI_TERM_RUNNER_TOKEN"]) delete env[key];
-		return spawnSync(process.execPath, [join(bundle, file)], { cwd: "/", env, encoding: "utf8", timeout: 30_000 });
+		return spawnSync(process.execPath, [join(from, file)], { cwd: "/", env, encoding: "utf8", timeout: 30_000 });
 	};
 
 	it("starts as the runner, not as one of the commands in it", () => {
@@ -95,6 +102,14 @@ describe("the runner as a bundle", () => {
 		const ran = start("trial.js");
 		expect(ran.status, ran.stderr).toBe(0);
 		expect(JSON.parse(ran.stdout.trim().split("\n").at(-1)!)).toEqual({ manifest: true, wrote: true, read: "hello", secret: false, planted: false });
+	});
+
+	sandboxed("keeps a bundle put inside a granted folder read-only", () => {
+		const moved = join(home, "granted/bundle");
+		cpSync(bundle, moved, { recursive: true });
+		const ran = start("trial.js", moved);
+		expect(ran.status, ran.stderr).toBe(0);
+		expect(JSON.parse(ran.stdout.trim().split("\n").at(-1)!)).toMatchObject({ wrote: true, planted: false });
 	});
 });
 

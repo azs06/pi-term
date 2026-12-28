@@ -324,13 +324,42 @@ describe("policy", () => {
 		it("names each platform's own folders", () => {
 			const names = (platform: NodeJS.Platform) => startsOutside(platform).map((path) => path.split("/").slice(-2).join("/"));
 			expect(names("darwin")).toEqual(expect.arrayContaining(["bin/pt", "Library/LaunchAgents"]));
-			expect(names("linux")).toEqual(expect.arrayContaining(["bin/pt", "systemd/user", ".config/autostart"]));
+			expect(names("linux")).toEqual(expect.arrayContaining(["bin/pt", "systemd/user", ".config/environment.d", ".config/autostart"]));
+			const moved = startsOutside("linux", { XDG_CONFIG_HOME: "/cfg", XDG_DATA_HOME: "/data" });
+			expect(moved).toEqual(expect.arrayContaining(["/cfg/systemd/user", "/cfg/environment.d", "/cfg/autostart", "/data/systemd/user"]));
 		});
 
 		it("denies the default state folder too when the runner's is somewhere else, and names it once when it isn't", () => {
 			expect(denial(everything(), join(homedir(), ".config/pi-term/cli-token"), "read", "cfg")).toContain("protected");
 			const own = join(homedir(), ".config/pi-term");
 			expect(builtInDeny(own).filter((path) => path === own || path === "~/.config/pi-term")).toEqual([own]);
+		});
+
+		it.runIf(process.platform === "darwin")("cannot be redirected through a symlink on the way there", async () => {
+			const home = await mkdtemp(join(homedir(), ".pi-term-startup-test-"));
+			try {
+				await mkdir(join(home, "dot/bin"), { recursive: true });
+				await mkdir(join(home, "dot/Library/LaunchAgents"), { recursive: true });
+				await mkdir(join(home, ".local"));
+				await mkdir(join(home, "state"), { mode: 0o700 });
+				await symlink(join(home, "dot/bin"), join(home, ".local/bin"));
+				await symlink(join(home, "dot/Library"), join(home, "Library"));
+				await writeFile(join(home, "state/access.jsonc"), JSON.stringify({ folders: [{ path: "~", access: "read-write" }] }));
+				const script = `
+					const { AccessControl } = await import(${JSON.stringify(join(import.meta.dirname, "access.ts"))});
+					console.log(new AccessControl(process.env.HOME + "/state/access.jsonc", process.env.HOME + "/state").shellPath);`;
+				const env = { ...process.env, HOME: home };
+				const shell = execFileSync(process.execPath, ["--input-type=module", "-e", script], { env, encoding: "utf8" }).trim().split("\n").at(-1)!;
+				const run = (command: string) => spawnSync(shell, ["-c", command], { cwd: "/", env, encoding: "utf8" });
+				expect(run(`touch "$HOME/.local/bin/tool"`).status).toBe(0);
+				for (const link of [".local/bin", "Library"]) {
+					expect(run(`rm "$HOME/${link}"`).status, link).not.toBe(0);
+					expect(run(`mv "$HOME/${link}" "$HOME/moved"`).status, link).not.toBe(0);
+				}
+				expect(readlinkSync(join(home, "Library"))).toBe(join(home, "dot/Library"));
+			} finally {
+				await rm(home, { recursive: true, force: true });
+			}
 		});
 
 		sandboxed("holds for commands: a real sandbox, home granted whole, state somewhere else", async () => {

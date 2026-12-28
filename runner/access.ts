@@ -19,7 +19,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
-import { CODE_READS, CODE_ROOT } from "./root.ts";
+import { CHECKOUT, CODE_READS, CODE_ROOT } from "./root.ts";
 import { detectPlatform, type HostPlatform, hostFacts, letterFolders, onWindowsDrive, windowsDriveOf, windowsDrives, type WslInfo } from "./platform.ts";
 import {
 	type BundledTool,
@@ -223,15 +223,37 @@ const unfollowed = (path: string) => join(canonical(dirname(path)), basename(pat
 const PT_LAUNCHER = "~/.local/bin/pt";
 
 /**
- * What the user's session starts by itself, outside the sandbox: launchd agents, systemd user units and desktop autostart
- * entries, the runner's own service among them. A command that could write there would run unconfined at the next login,
- * so a grant as broad as `~` leaves them read-only, and `pt` with them. A folder that is a symlink is named at both ends.
- * Shell startup files are not here: they are the user's to have edited, and a grant of `~` includes them.
+ * What the user's session starts by itself, outside the sandbox: launchd agents, systemd user units and their
+ * environment, and desktop autostart entries, the runner's own service among them. A command that could write there would
+ * run unconfined at the next login, so a grant as broad as `~` leaves them read-only, and `pt` with them. Each is named
+ * where it really is, with every symlink on the way there, or one could be replaced with a folder of the command's own.
+ *
+ * It narrows what a grant of `~` gives away, and is no boundary under one: shell startup files are the user's to have
+ * edited, so such a grant includes them, and bubblewrap can keep neither a symlink nor a missing `pt` from being replaced.
  */
-export function startsOutside(platform: NodeJS.Platform = process.platform): string[] {
-	const folders = platform === "darwin" ? ["~/Library/LaunchAgents"] : ["~/.config/systemd/user", "~/.local/share/systemd/user", "~/.config/autostart"];
-	return [...new Set([PT_LAUNCHER, ...folders].map(expandHome).flatMap((path) => [unfollowed(path), canonical(path)]))];
+export function startsOutside(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string[] {
+	const roots = (name: string, usual: string) => [usual, ...(env[name]?.startsWith("/") ? [env[name]] : [])];
+	const folders =
+		platform === "darwin"
+			? ["~/Library/LaunchAgents"]
+			: [
+					...roots("XDG_CONFIG_HOME", "~/.config").flatMap((root) => ["systemd/user", "environment.d", "autostart"].map((name) => `${root}/${name}`)),
+					...roots("XDG_DATA_HOME", "~/.local/share").map((root) => `${root}/systemd/user`),
+				];
+	return [...new Set([PT_LAUNCHER, ...folders].map(expandHome).flatMap((path) => [unfollowed(path), canonical(path), ...linksTo(path)]))];
 }
+
+/** Every symlink on the way to `path`, as far as it exists. */
+function linksTo(path: string): readonly string[] {
+	for (let head = path; head !== "/"; head = dirname(head)) {
+		const hops = symlinkHops(head);
+		if (hops !== undefined) return hops.links;
+	}
+	return [];
+}
+
+/** What is never written on this machine (`AccessPolicy.readOnly`): a bundle's own code too, wherever it was put. */
+const keptReadOnly = () => [runnerData(), ...(CHECKOUT === undefined && !within(CODE_ROOT, runnerData()) ? [CODE_ROOT] : []), ...startsOutside()];
 
 /**
  * The screenshot browser's folder (runner/install.sh --browser), for commands to read and run, or nothing. Only when
@@ -330,7 +352,7 @@ function denyAll(error: string, stateDir: string, host: HostPlatform): AccessPol
 	return {
 		grants: [],
 		deny: [...builtInDeny(stateDir), ...(host.os === "wsl" ? wslDeny(host.wsl?.roots ?? ["/mnt"]) : [])].map((path) => canonical(expandHome(path))),
-		readOnly: [runnerData(), ...startsOutside()],
+		readOnly: keptReadOnly(),
 		toolPaths: [],
 		toolWritePaths: [],
 		shellEnv: {},
@@ -394,7 +416,7 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		const runtime = process.platform === "linux" && config.shell !== "container" ? linuxRuntimeDeny() : [];
 		const wslRules = host.os === "wsl" ? wslDeny(host.wsl?.roots ?? ["/mnt"]) : [];
 		const deny = [...builtInDeny(stateDir), ...runtime, ...wslRules, ...strings(config.deny, "deny")].map(absolute);
-		const readOnly = [runnerData(), ...startsOutside()];
+		const readOnly = keptReadOnly();
 		const browser = screenshotBrowserGrant(home, stateDir);
 		const toolPaths = [...[...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths")].map(absolute), ...(browser !== undefined ? [browser] : [])];
 		const toolWritePaths = strings(config.toolWritePaths, "toolWritePaths").map((path) => {
