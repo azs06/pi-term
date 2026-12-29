@@ -18,6 +18,8 @@ built yet.
 
 The agent itself stays in the cloud. `pt` does not work offline.
 
+How to put it into use, step by step: [rollout.md](rollout.md).
+
 ## Build order
 
 | Step | Pull request | Needs |
