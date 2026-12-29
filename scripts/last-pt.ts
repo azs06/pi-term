@@ -1,6 +1,6 @@
 /**
  * The last released pt, on this machine, against the Worker of this checkout (`wrangler dev --local`): it pairs, connects,
- * logs in, chats, and runs a command reads and writes a file for the agent, and logs out. CI does it on every pull request
+ * logs in, chats, and runs a command, reads and writes a file for the agent, and logs out. CI does it on every pull request
  * (.github/workflows/last-pt.yml).
  *
  *   node scripts/last-pt.ts                          the release cli/release.json names, checked with cli/release-keys.json
@@ -15,9 +15,9 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import release from "../cli/release.json" with { type: "json" };
-import { checkArchive, MANIFEST, type ReleaseKey, releaseUrl, SIGNATURE, verifyManifest } from "../cli/releases.ts";
+import { releaseUrl } from "../cli/release-address.ts";
+import { checkArchive, MANIFEST, type ReleaseKey, SIGNATURE, verifyManifest } from "../cli/releases.ts";
 import { startWorker } from "../test/node/fixtures/dev-worker.ts";
-import { repoOf } from "./github-releases.ts";
 
 /** Downloads the release's archive for `platform` from `url` into `dir`, and checks it. */
 export async function fetchRelease(url: string, version: string, platform: string, dir: string, keys?: readonly ReleaseKey[]): Promise<string> {
@@ -100,13 +100,12 @@ async function tryOut(archive: string, dir: string): Promise<void> {
 
 if (import.meta.main) {
 	const { values } = parseArgs({ options: { archive: { type: "string" } } });
-	const { version } = release as { version: string | null };
+	const { version, repo } = release as { version: string | null; repo?: string };
 	if (values.archive === undefined && version === null) console.log("Skipped: no pt is released yet (cli/release.json)");
 	else {
 		const dir = realpathSync(mkdtempSync(join(homedir(), ".pi-term-last-pt-")));
 		try {
-			const repo = () => repoOf(execFileSync("git", ["config", "remote.origin.url"], { cwd: import.meta.dirname, encoding: "utf8" }));
-			await tryOut(values.archive === undefined ? await fetchRelease(releaseUrl(repo(), version!), version!, `${process.platform}-${process.arch}`, dir) : resolve(values.archive), dir);
+			await tryOut(values.archive === undefined ? await fetchRelease(releaseUrl(repo!, version!), version!, `${process.platform}-${process.arch}`, dir) : resolve(values.archive), dir);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

@@ -1,15 +1,19 @@
 /**
- * `pt onboard` against the real Worker, from the source and from a release's bundle: paired with a code approved as the
+ * `pt onboard` against the real Worker, from the source, from a release's bundle and as the install script puts it: paired with a code approved as the
  * app does, its runner connects with what was saved and runs a command in the real sandbox. Always with --no-service: a
  * service would be the user's own.
  */
-import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { probeBubblewrap } from "../../runner/access.ts";
 import { type DevWorker, programs, startWorker } from "./fixtures/dev-worker.ts";
+import { installScript } from "./fixtures/install-script.ts";
 
 const sandboxed = it.runIf(process.platform === "darwin" || (process.platform === "linux" && probeBubblewrap().ok));
 let dir: string;
@@ -24,11 +28,31 @@ afterEach(async () => {
 	rmSync(dir, { recursive: true, force: true });
 }, 30_000);
 
-for (const [name, program] of programs) {
+/** Downloads and installs a release as a user does. */
+async function installed(dir: string, home: string): Promise<string[]> {
+	await programs[1]![1](dir);
+	renameSync(join(dir, "release"), join(dir, "pt"));
+	const run = promisify(execFile);
+	await run("tar", ["-czf", join(dir, "archive"), "-C", dir, "pt"]);
+	const archive = readFileSync(join(dir, "archive"));
+	const server = createServer((request, response) => void (request.url === "/install.sh" ? response.end(script) : names.includes(request.url!.slice(1)) ? response.end(archive) : response.writeHead(404).end()));
+	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const { script, names } = installScript("0.0.0", archive, url);
+	try {
+		const { stdout } = await run("/bin/sh", ["-c", `curl -fsSL ${url}/install.sh | sh`], { env: { HOME: home, PATH: "/usr/bin:/bin" } });
+		expect(stdout).toContain("Installed pt 0.0.0.");
+	} finally {
+		server.close();
+	}
+	return [join(home, ".local/bin/pt")];
+}
+
+for (const [name, program] of [...programs, ["the install script", installed]] as const) {
 	sandboxed(`onboards, connects, runs a command in the sandbox, and onboards again: ${name}`, async () => {
 		const { url, app } = worker;
-		const [command, ...before] = await program(dir);
 		const home = mkdtempSync(join(dir, "user-"));
+		const [command, ...before] = await program(dir, home);
 		for (const folder of ["code", "private"]) mkdirSync(join(home, folder));
 		writeFileSync(join(home, "private/secret"), "the secret");
 		const children: ChildProcess[] = [];
@@ -74,6 +98,8 @@ for (const [name, program] of programs) {
 			await expect.poll(async () => (await pt("runtime", "status")).out, { timeout: 30_000 }).toContain("Runner: running, connected");
 			await approved("login", ["login", url], (code) => app("/cli-logins/approve", "POST", { code }));
 			expect((await pt("machines")).out).toContain(id);
+			const doctor = await pt("doctor");
+			expect(doctor, doctor.out).toMatchObject({ code: 0, out: expect.stringMatching(/ok +Logged in to [^]*ok +Runner: running, connected[^]*ok +The sandbox works/) });
 			await pt("send", `use_machine ${JSON.stringify({ machine: id })}`);
 			const ran = await pt("send", `bash ${JSON.stringify({ command: `echo made > "${home}/code/made"; cat "${home}/private/secret" || echo refused; echo x > "${home}/.config/pi-term/access.jsonc" || echo kept` })}`);
 			expect(ran.out, runner.out).toMatch(/refused[^]*kept/);

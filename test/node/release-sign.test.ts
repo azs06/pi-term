@@ -94,7 +94,7 @@ describe("scripts/release-sign.ts", () => {
 		// CI got the files' addresses, and nothing that opens more.
 		expect(Object.keys(JSON.parse(hub.runs[0]!.inputs.files!)).sort()).toEqual(NAMES.filter((name) => !/install|sig/.test(name)));
 		expect(JSON.stringify(hub.runs)).not.toContain("owner");
-		expect(JSON.parse(readFileSync(join(root, "cli/release.json"), "utf8"))).toEqual({ version: "0.2.0", protocol: 1, commit: sha });
+		expect(JSON.parse(readFileSync(join(root, "cli/release.json"), "utf8"))).toEqual({ version: "0.2.0", protocol: 1, commit: sha, repo: "example/pt" });
 		expect([...said, ...hub.sent].join("\n")).not.toContain(PASSPHRASE);
 		expect(readdirSync(stateDir).sort()).toEqual(["release-key-spare.json", "release-key.json"]);
 
@@ -145,7 +145,7 @@ describe("scripts/release-sign.ts", () => {
 			},
 		});
 		await done;
-		expect(said.join("\n")).toMatch(/stop here: there are no release keys yet\. Run: node scripts\/release-keys\.ts[^]*stop here: scripts\/install\.sh doesn't exist[^]*manifest\.json/);
+		expect(said.join("\n")).toMatch(/stop here: there are no release keys yet\. Run: node scripts\/release-keys\.ts[^]*stop here: scripts\/install\.sh is missing[^]*manifest\.json/);
 		expect(asked()).toBe(0);
 		expect(readdirSync(join(root, ".pt/pt-v0.2.0")).length).toBe(4);
 		expect(hub.requests).toEqual([]);
@@ -387,6 +387,13 @@ it("installs nothing by npm-shrinkwrap.json, which npm would read instead of the
 it("finds the repository in origin's address", () => {
 	for (const origin of ["https://github.com/example/pt.git\n", "https://github.com/example/pt", "git@github.com:example/pt.git", "ssh://git@github.com/example/pt.git"]) expect(repoOf(origin)).toBe("example/pt");
 	for (const origin of ["https://example.com/example/pt", "/srv/pt.git", "https://github.com/example/pt/../../x"]) expect(() => repoOf(origin), origin).toThrow("not a GitHub repository");
+});
+
+it("fills the real template", () => {
+	const sha = (at: number) => String(at).repeat(64);
+	const manifest: Manifest = { version: "0.2.0", protocol: 1, commit: "a".repeat(40), files: ["darwin-arm64", "linux-arm64", "linux-x64"].map((platform, at) => ({ platform, name: `pt-0.2.0-${platform}.tar.gz`, size: 1, sha256: sha(at) })) };
+	const script = stampInstall(readFileSync(join(import.meta.dirname, "../../scripts/install.sh"), "utf8"), manifest, "https://example.com/r");
+	for (const line of ["version='0.2.0'", "url='https://example.com/r'", `darwin-arm64) sum='${sha(0)}'`, `linux-arm64) sum='${sha(1)}'`, `linux-x64) sum='${sha(2)}'`]) expect(script).toContain(line);
 });
 
 it("fills install.sh's template only when it holds each placeholder once, and no other", () => {

@@ -4,6 +4,8 @@
  * Worker's program): POST /pairing/check shows what a waiting machine said of itself, /pairing/approve names it and
  * gives it a preset, /pairing/refuse ends its claim. The browser never sees the machine's credential.
  */
+import published from "../../../../cli/release.json";
+import { installCommand } from "../../../../cli/release-address.ts";
 import { ago, machineLabel, ownMachines } from "../../state.js";
 import type { Runner } from "../../store/types.ts";
 import { machineState, platformLabel, versionLabel } from "../machines/machines.ts";
@@ -30,8 +32,13 @@ export const PRESETS: { value: Preset; label: string; about: string }[] = [
 	{ value: "restricted", label: "Restricted", about: "Tools only, in the folders its access.jsonc grants: no GitHub, workspace, Artifacts, USER.md or relay" },
 ];
 
-/** `address`: this PiTerm's, which the machine can't know. */
-export const pairCommand = (address = location.origin) => `PI_TERM_URL=${address} ./runner/install.sh --pair`;
+export type Published = { version: string | null; repo?: string };
+
+/** What to run on the new machine: a release's two commands, or, while there is none, the checkout's one. `address`: this PiTerm's, which the machine can't know. */
+export function pairCommands({ version, repo }: Published = published, address = location.origin): { install?: string; pair: string } {
+	if (version === null || repo === undefined) return { pair: `PI_TERM_URL=${address} ./runner/install.sh --pair` };
+	return { install: installCommand(repo, version), pair: `pt onboard ${address}` };
+}
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 

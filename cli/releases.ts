@@ -25,9 +25,6 @@ export type ReleaseKey = { readonly name: string; readonly key: string };
 export const RELEASE_KEYS: readonly ReleaseKey[] = published.keys;
 
 export const archiveName = (version: string, platform: string) => `pt-${version}-${platform}.tar.gz`;
-export const releaseTag = (version: string) => `pt-v${version}`;
-/** Always the version's own page: "latest" is another kind of release's (docs/releases.md). */
-export const releaseUrl = (repo: string, version: string) => `https://github.com/${repo}/releases/download/${releaseTag(version)}`;
 
 /** The one way to write a manifest. */
 export function manifestText({ version, protocol, commit, files }: Manifest): string {

@@ -11,7 +11,7 @@ import { useScopedConfirm } from "../common/confirm.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { BACK_ICON, CLOSE_ICON, CLOUD_ICON, DEVICE_ICON, PLUS_ICON } from "../common/icons.ts";
-import { machineRows, pairCommand, type PairClaim, PRESETS, type Preset, typedCode } from "./pairing.ts";
+import { machineRows, pairCommands, type PairClaim, PRESETS, type Preset, typedCode } from "./pairing.ts";
 import { PairFacts } from "./PairFacts.tsx";
 import { RowTile } from "./RowTile.tsx";
 
@@ -200,6 +200,21 @@ export function MachinesSection() {
 
 type Pane = "code" | "review" | "done";
 
+function PairSteps() {
+	const { install, pair } = pairCommands();
+	return (
+		<p className="sheet-note">
+			{install === undefined ? "On the new machine, in its PiTerm checkout (the pi-term folder), run " : "On the new machine, run "}
+			{install !== undefined && (
+				<>
+					<code>{install}</code>, then{" "}
+				</>
+			)}
+			<code>{pair}</code>. It shows a code for 10 minutes.
+		</p>
+	);
+}
+
 /** Exported for its tests */
 export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 	const [pane, setPane] = useState<Pane>("code");
@@ -296,9 +311,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 			</header>
 			<div className="modal-body">
 				<form id="add-machine-code" className="connector-form settings-card" noValidate hidden={pane !== "code"} onSubmit={check} aria-busy={busy}>
-					<p className="sheet-note">
-						On the new machine, in its PiTerm checkout (the pi-term folder), run <code>{pairCommand()}</code>. It shows a code for 10 minutes.
-					</p>
+					<PairSteps />
 					<label>
 						Code
 						<input ref={codeField} name="code" className="pair-code" placeholder="ABCD-2345" maxLength={32} autoComplete="off" autoCapitalize="characters" spellCheck={false} />

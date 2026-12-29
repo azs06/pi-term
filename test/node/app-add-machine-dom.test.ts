@@ -2,10 +2,13 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import published from "../../cli/release.json";
 import { AddMachineSheet } from "../../public/app/ui/settings/Machines.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+/** What pairing.ts reads. */
+const released: { version: string | null; repo?: string } = published;
 let host: HTMLDivElement;
 let root: Root;
 
@@ -75,4 +78,20 @@ it("takes a pasted code with spaces round it, and goes back to the code without 
 	await flush();
 	expect(host.querySelector<HTMLElement>("#add-machine-review .connector-error")!.hidden).toBe(true);
 	expect(host.querySelector("#add-machine-review button[type=submit]")!.textContent).toBe("Approve");
+});
+
+it("says what to run on the new machine: install and onboard, once there is a release", async () => {
+	const show = () => {
+		act(() => root.render(createElement(AddMachineSheet, { open: true, onClose: () => {} })));
+		return host.querySelector("#add-machine-code")!.closest(".add-machine")!.querySelector(".sheet-note")!.textContent;
+	};
+	expect(show()).toContain(released.version === null ? "in its PiTerm checkout" : "| sh, then pt onboard ");
+	act(() => root.render(null));
+	const before = { ...released };
+	Object.assign(released, { version: "0.2.0", repo: "example/pt" });
+	try {
+		expect(show()).toBe(`On the new machine, run curl -fsSL https://github.com/example/pt/releases/download/pt-v0.2.0/install.sh | sh, then pt onboard ${location.origin}. It shows a code for 10 minutes.`);
+	} finally {
+		Object.assign(released, { repo: undefined }, before);
+	}
 });

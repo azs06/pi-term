@@ -23,7 +23,8 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { askHere, saidYes } from "../cli/ask.ts";
 import { stateDirOf } from "../cli/auth.ts";
-import { archiveName, type Manifest, MANIFEST, manifestText, parseManifest, type ReleaseKey, releaseTag, releaseUrl, SIGNATURE, verifyManifest } from "../cli/releases.ts";
+import { installCommand, releaseTag, releaseUrl } from "../cli/release-address.ts";
+import { archiveName, type Manifest, MANIFEST, manifestText, parseManifest, type ReleaseKey, SIGNATURE, verifyManifest } from "../cli/releases.ts";
 import { compareVersions, parseVersion } from "../cli/semver.ts";
 import { type GitHub, github, type GitHubRelease, repoOf, type Run } from "./github-releases.ts";
 import { INSTALL_TEMPLATE, stampInstall } from "./install-template.ts";
@@ -263,7 +264,7 @@ async function release(version: string, { root, stateDir, dryRun, keyFile = join
 	if (keys.length === 0) stop(`there are no release keys yet. Run: node scripts/release-keys.ts, then commit ${PUBLIC_KEYS} and merge it`);
 	else if (key === undefined) stop(`there is no key at ${keyFile}. Name another with --key <file>`);
 	else if (!knows(keys)) stop(`${PUBLIC_KEYS} doesn't have the ${key.name} key of ${keyFile}`);
-	if (!existsSync(join(root, INSTALL_TEMPLATE))) stop(`${INSTALL_TEMPLATE} doesn't exist yet, and without it no machine could install the release`);
+	if (!existsSync(join(root, INSTALL_TEMPLATE))) stop(`${INSTALL_TEMPLATE} is missing, and without it no machine could install the release`);
 
 	const tag = releaseTag(version);
 	// Main's, as this checkout may be an older one.
@@ -275,7 +276,7 @@ async function release(version: string, { root, stateDir, dryRun, keyFile = join
 	if (hub !== undefined && published !== undefined) {
 		const manifest = await complete(hub, published, version, keys, (each) => stampInstall(git("show", `${each.commit}:${INSTALL_TEMPLATE}`), each, releaseUrl(repo, version)));
 		say(`pt ${version} is already published: ${published.html_url}`);
-		return record(root, manifest, recorded.version, say);
+		return record(root, repo, manifest, recorded.version, say);
 	}
 	const latest = newest(releases, recorded.version);
 	if (latest !== undefined && compareVersions(wanted, parseVersion(latest)!) <= 0) throw new Error(`${version} is not newer than ${latest}, the last release`);
@@ -367,7 +368,8 @@ async function release(version: string, { root, stateDir, dryRun, keyFile = join
 	await hub.publish(draft.id, tag, commit, prerelease);
 	const { html_url: url } = await mustHold(hub, draft.id, exact, false);
 	say(`Published pt ${version}, signed by the ${signedBy} key: ${url}`);
-	record(root, manifest, recorded.version, say);
+	say(`To install it: ${installCommand(repo, version)}`);
+	record(root, repo, manifest, recorded.version, say);
 
 	async function unlock(path: string, { say: tell }: Terminal): Promise<KeyObject> {
 		const sealed = readKey(path);
@@ -385,12 +387,12 @@ function signed(manifest: Buffer, key: KeyObject): Buffer<ArrayBuffer> {
 	return Buffer.from(`${sign(null, manifest, key).toString("base64")}\n`);
 }
 
-/** Notes the newest release for the Worker, which tells machines on an older one. A pre-release is not for them. */
-function record(root: string, { version, protocol, commit }: Manifest, last: string | null, say: Terminal["say"]): void {
+/** Notes the newest release for the Worker, which tells machines on an older one, and where it is, for new ones. A pre-release is not for them. */
+function record(root: string, repo: string, { version, protocol, commit }: Manifest, last: string | null, say: Terminal["say"]): void {
 	const mine = parseVersion(version)!;
 	if (mine.pre.length > 0) return say(`A pre-release: machines are not told of it, and ${RELEASE_JSON} stays.`);
 	if (last !== null && compareVersions(mine, parseVersion(last)!) <= 0) return;
-	writeFileSync(join(root, RELEASE_JSON), `${JSON.stringify({ version, protocol, commit }, null, "\t")}\n`);
+	writeFileSync(join(root, RELEASE_JSON), `${JSON.stringify({ version, protocol, commit, repo }, null, "\t")}\n`);
 	say(`Now commit ${RELEASE_JSON} and merge it: from then on PiTerm tells machines of ${version}.`);
 }
 
