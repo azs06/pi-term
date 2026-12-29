@@ -3,7 +3,6 @@ import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import { CLI_LOGIN_ENDED, CLI_MESSAGES, type CliLogin } from "./cli-auth.ts";
 import type { CloudAlert } from "./cloud/storage.ts";
-import type { MemoryAlert } from "./memory/memory.ts";
 import { type AgentEvent, type AgentEventStream, type SnapshotEvent, watchEvents } from "./conversations/events.ts";
 import type { AgentInput, AgentRecord } from "./agents/agents.ts";
 import type { ConversationSummary } from "./conversations/conversations.ts";
@@ -242,7 +241,6 @@ export type ServerToClient =
 	| { readonly type: "handoffs"; readonly list: readonly unknown[] }
 	/** What needs the user about the cloud machine's disk and saves (src/cloud/storage.ts), or nothing: on attach and as it changes. */
 	| { readonly type: "cloud_alert"; readonly alert: CloudAlert | null }
-	| { readonly type: "memory_alert"; readonly alert: MemoryAlert | null }
 	/** What memory's compactor has spent in all (dollars), outside the chat's own usage; on attach and as it grows. */
 	| { readonly type: "memory_spend"; readonly usd: number }
 	| { readonly type: "activity" }
@@ -933,14 +931,6 @@ export class ClientHub {
 	}
 
 	/** Set by the AgentDO. */
-	memoryAlert: () => MemoryAlert | undefined = () => undefined;
-
-	broadcastMemoryAlert(): void {
-		const alert = this.memoryAlert() ?? null;
-		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) send(socket, { type: "memory_alert", alert });
-	}
-
-	/** Set by the AgentDO. */
 	memorySpend: () => number = () => 0;
 
 	/** Something was recorded in the activity (src/activity/activity.ts): Today and its count ask for it again. */
@@ -1444,7 +1434,6 @@ export class ClientHub {
 				send(socket, { type: "approvals", pending: this.pendingApprovals() });
 				send(socket, { type: "handoffs", list: this.handoffs() });
 				send(socket, { type: "cloud_alert", alert: this.cloudAlert() ?? null });
-				send(socket, { type: "memory_alert", alert: this.memoryAlert() ?? null });
 				send(socket, { type: "memory_spend", usd: this.memorySpend() });
 				void this.conversations()
 					.then((list) => send(socket, { type: "conversations", list }))

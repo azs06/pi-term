@@ -12,7 +12,6 @@
  */
 import { subscribeWithSelector } from "zustand/middleware";
 import type { AlertLater, CloudAlert } from "./cloudAlert.ts";
-import type { MemoryAlert, MemoryAlertLater } from "./memoryAlert.ts";
 import type { ReadingPlace } from "./seen.ts";
 import { createStore } from "zustand/vanilla";
 import { emptyState, MAIN_CONVERSATION } from "../state.js";
@@ -125,9 +124,6 @@ export type UiSlice = {
 	/** The cloud machine's standing warning (store/cloudAlert.ts), and "Not now" pressed on this page. */
 	cloudAlert?: CloudAlert;
 	cloudAlertLater?: AlertLater;
-	/** A provider that refuses the account memory uses (store/memoryAlert.ts), and "Not now" pressed on this page. */
-	memoryAlert?: MemoryAlert;
-	memoryAlertLater?: MemoryAlertLater;
 };
 
 export type ComposerSlice = {

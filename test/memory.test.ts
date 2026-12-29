@@ -6,7 +6,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, expect, it, vi } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { MEMORY_HEAD_KIND, rewriteCompactedRequest, trimMainContext } from "../src/memory/extension.ts";
-import { accountRefusal, type Memory, type MemoryOptions, messageDate, recallMoment } from "../src/memory/memory.ts";
+import { accountRefusal, type MemoryOptions, messageDate, recallMoment } from "../src/memory/memory.ts";
 
 type Msg = { role: string; content: unknown; sections?: Record<string, string> };
 
@@ -247,10 +247,9 @@ function withSpare(text?: string) {
 	});
 	return { first, spare };
 }
-const alertOf = (stub: DurableObjectStub) => runInDurableObject(stub, (instance) => (instance as unknown as { memory: Memory }).memory.alert);
 const long = (what: string) => `${what}: ${"words ".repeat(200)}`;
 
-it("summarizes with the next model at once when the first is out of credit, passes the first over, and says so until it answers", async () => {
+it("summarizes with the next model at once when the first is out of credit, passes the first over, and goes back to it once it answers", async () => {
 	memoryOptions = { ...memoryOptions, refusedMs: 1_500 };
 	const { first, spare } = withSpare("user: sent a long message");
 	main.setResponses([reply("Ok."), reply("Still here."), reply("And here."), reply("Bye.")]);
@@ -262,17 +261,18 @@ it("summarizes with the next model at once when the first is out of credit, pass
 	expect((await ask(stub, "Three")).status).toBe("done");
 	expect(Date.now() - started).toBeLessThan(5_000); // not one retryMs
 	expect(first.state.callCount).toBeLessThan(spare.state.callCount + 1);
-	expect(await alertOf(stub)).toEqual({ provider: first.provider.id, reason: "credit", using: spare.provider.id });
 
-	// Topped up: the first is asked again once its time is over, and the warning goes.
+	// Topped up: the first is asked again once its time is over.
 	first.setResponses(Array.from({ length: 50 }, () => () => fauxAssistantMessage("user: from the first again")));
 	await new Promise((resolve) => setTimeout(resolve, 1_600));
+	const before = spare.state.callCount;
 	await ask(stub, long("Four"));
-	await vi.waitFor(async () => expect(await alertOf(stub)).toBeUndefined(), 3_000);
+	await vi.waitFor(async () => expect(((await (await stub.fetch("https://agent/memory?view")).json()) as { view: string }).view).toContain("from the first again"), 3_000);
+	expect(spare.state.callCount).toBe(before);
 });
 
 it("answers without waiting when every provider refuses the account", async () => {
-	const { first } = withSpare();
+	withSpare();
 	main.setResponses([reply("Ok."), reply("Still here.")]);
 	const stub = env.AGENT.get(env.AGENT.idFromName("memory-refused"));
 	const started = Date.now();
@@ -280,14 +280,13 @@ it("answers without waiting when every provider refuses the account", async () =
 	expect((await ask(stub, "Two")).status).toBe("done");
 	expect(Date.now() - started).toBeLessThan(5_000);
 	expect(viewOf(requests[1])).toContain("0+1|(not summarized yet: zoom it)");
-	expect(await alertOf(stub)).toEqual({ provider: first.provider.id, reason: "credit" });
 });
 
 it("tells an account's refusal from a passing failure", () => {
-	expect(accountRefusal('402: {"message":"Insufficient Balance"}')).toBe("credit");
-	expect(accountRefusal("You exceeded your current quota, please check your plan and billing details")).toBe("credit");
-	expect(accountRefusal("401 Unauthorized")).toBe("key");
-	for (const passing of ["429: rate limited", "500: internal error, request 402", "fetch failed"]) expect(accountRefusal(passing)).toBeUndefined();
+	expect(accountRefusal('402: {"message":"Insufficient Balance"}')).toBe(true);
+	expect(accountRefusal("You exceeded your current quota, please check your plan and billing details")).toBe(true);
+	expect(accountRefusal("401 Unauthorized")).toBe(true);
+	for (const passing of ["429: rate limited", "500: internal error, request 402", "fetch failed"]) expect(accountRefusal(passing)).toBe(false);
 });
 
 it("keeps answering when the transcript far exceeds the model's context window (compaction is off)", async () => {

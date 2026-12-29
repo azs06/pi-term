@@ -12,7 +12,6 @@ import { BarAgentNext } from "./agents/AgentNext.tsx";
 import { BarAgent } from "./agents/BarAgent.tsx";
 import { PublishedChip } from "./changes/PublishedChip.tsx";
 import { CloudAlertBanner } from "./machines/CloudAlertBanner.tsx";
-import { MemoryAlertBanner } from "./machines/MemoryAlertBanner.tsx";
 import { ChangesChip } from "./changes/ChangesChip.tsx";
 import { MachineChip } from "./machines/MachineChip.tsx";
 import { MachineSheet } from "./machines/MachineSheet.tsx";
@@ -213,7 +212,6 @@ export function App() {
 
 			<Guard name="the notices" quiet>
 				<CloudAlertBanner />
-				<MemoryAlertBanner />
 				<TempBanner />
 				<Tickers />
 			</Guard>

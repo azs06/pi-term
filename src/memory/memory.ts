@@ -8,14 +8,9 @@ import { MemoryStore } from "./store.ts";
 import { type CompactorFallback, CompactorError, LINE, summarize } from "./summarize.ts";
 import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, viewBefore } from "./view.ts";
 
-/** What the app warns of (the `memory_alert` frame): a provider that refuses the account, and the one used instead. */
-export type MemoryAlert = { readonly provider: string; readonly reason: "credit" | "key"; readonly using?: string };
-
-/** Why a provider refused, when it is the account's doing: trying again soon gives the same answer. */
-export function accountRefusal(error: string): MemoryAlert["reason"] | undefined {
-	if (/^\W*402\b|insufficient[ _](balance|credit|funds|quota)|credit balance|out of credit|exceeded your current quota/i.test(error)) return "credit";
-	if (/^\W*40[13]\b|invalid[ _]api[ _]key|api key not valid|unauthorized/i.test(error)) return "key";
-	return undefined;
+/** Whether a provider's error is the account's doing (no credit, a bad key): trying again soon gives the same answer. */
+export function accountRefusal(error: string): boolean {
+	return /^\W*40[123]\b|insufficient[ _](balance|credit|funds|quota)|credit balance|out of credit|exceeded your current quota|invalid[ _]api[ _]key|api key not valid|unauthorized/i.test(error);
 }
 
 export { cutBytes } from "./summarize.ts";
@@ -156,8 +151,6 @@ export class Memory {
 	private lastProgressAt = Date.now();
 	/** Models that failed, by `modelKey`, until they next answer. In memory only: a new instance tries each again. */
 	private readonly down = new Map<string, { readonly until: number; readonly refused: boolean }>();
-	/** The refusals the app was told of, kept so that a restart doesn't hide them. */
-	private refusals: Record<string, MemoryAlert["reason"]>;
 
 	constructor(
 		storage: DurableObjectStorage,
@@ -169,7 +162,6 @@ export class Memory {
 		this.store = new MemoryStore(storage);
 		this.view = this.store.view() ?? refold(this.store.total, this.store, options.view, options.floor);
 		this.spend = Number(this.store.meta("compactor_spend") ?? 0);
-		this.refusals = JSON.parse(this.store.meta("compactor_refusals") ?? "{}") as Record<string, MemoryAlert["reason"]>;
 	}
 
 	/**
@@ -353,7 +345,7 @@ export class Memory {
 			try {
 				put(
 					await summarize(this.models(), compactor, messages, this.options, (reply) => {
-						this.answered(compactor);
+						this.down.delete(modelKey(compactor));
 						this.addSpend(reply);
 					}),
 				);
@@ -385,37 +377,11 @@ export class Memory {
 
 	private failed(compactor: CompactorFallback, message: string): void {
 		const key = modelKey(compactor);
-		const reason = accountRefusal(message);
-		const wait = reason === undefined ? this.options.downMs : this.options.refusedMs;
+		const refused = accountRefusal(message);
+		const wait = refused ? this.options.refusedMs : this.options.downMs;
 		if (!this.down.has(key)) this.log(`${key} failed, passed over for ${wait / 1000}s: ${message}`);
-		this.down.set(key, { until: Date.now() + wait, refused: reason !== undefined });
-		if (reason !== undefined && this.refusals[key] !== reason) this.setRefusals({ ...this.refusals, [key]: reason });
+		this.down.set(key, { until: Date.now() + wait, refused });
 	}
-
-	private answered(compactor: CompactorFallback): void {
-		const key = modelKey(compactor);
-		this.down.delete(key);
-		if (this.refusals[key] === undefined) return;
-		const { [key]: _, ...rest } = this.refusals;
-		this.setRefusals(rest);
-	}
-
-	private setRefusals(refusals: Record<string, MemoryAlert["reason"]>): void {
-		this.refusals = refusals;
-		this.store.setMeta("compactor_refusals", JSON.stringify(refusals));
-		this.onAlert();
-	}
-
-	/** The first provider in the order that refuses the account, until it answers again. */
-	get alert(): MemoryAlert | undefined {
-		const refused = this.compactors.find((each) => this.refusals[modelKey(each)] !== undefined);
-		if (refused === undefined) return undefined;
-		const using = this.compactors.find((each) => this.refusals[modelKey(each)] === undefined)?.provider;
-		return { provider: refused.provider, reason: this.refusals[modelKey(refused)]!, ...(using !== undefined && { using }) };
-	}
-
-	/** Called when `alert` may have changed (the AgentDO tells the app). */
-	onAlert: () => void = () => {};
 
 	private addSpend(reply: AssistantMessage): void {
 		this.spend += reply.usage?.cost?.total ?? 0;

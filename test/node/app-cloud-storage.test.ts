@@ -8,7 +8,6 @@ import { app } from "../../public/app/store/app.ts";
 import { queryClient } from "../../public/app/store/queries.ts";
 import { confirming, confirmNow } from "../../public/app/ui/common/confirm.ts";
 import { alertDue } from "../../public/app/store/cloudAlert.ts";
-import { MemoryAlertBanner } from "../../public/app/ui/machines/MemoryAlertBanner.tsx";
 import { CloudAlertBanner } from "../../public/app/ui/machines/CloudAlertBanner.tsx";
 import { CloudStorageSection, formatStorageBytes } from "../../public/app/ui/settings/CloudStorage.tsx";
 import type { CloudCleanAnswer, CloudStorageAnswer, CloudStorageReport } from "../../public/app/ui/settings/types.ts";
@@ -202,22 +201,6 @@ describe("Settings → Sandbox → Storage", () => {
 		await act(async () => void (await confirmNow()));
 		expect(calls.at(-1)).toMatchObject({ path: "/sandbox/storage/clean", method: "POST" });
 		expect(JSON.parse(bodies.at(-1)!)).toEqual({ scope: "idle" });
-	});
-
-	it("says which account memory was refused by and what it uses, or that it is paused, until it is over or put off", () => {
-		const show = (ui: object) => act(() => app.setState((s) => ({ ui: { ...s.ui, ...ui } })));
-		const banner = () => host.querySelector<HTMLElement>("#memory-alert")!;
-		show({ memoryAlert: undefined, memoryAlertLater: undefined });
-		act(() => root.render(createElement(MemoryAlertBanner)));
-		expect(banner().hidden).toBe(true);
-		show({ memoryAlert: { provider: "deepseek", reason: "credit", using: "mistral" } });
-		expect(banner().textContent).toBe("DeepSeek is out of credit. Memory uses Mistral for now.");
-		act(() => banner().querySelector<HTMLButtonElement>(".cloud-alert-later")!.click());
-		expect(banner().hidden).toBe(true);
-		show({ memoryAlert: { provider: "deepseek", reason: "credit" } });
-		expect(banner().textContent).toBe("DeepSeek is out of credit. Memory is paused.");
-		show({ memoryAlert: undefined });
-		expect(banner().hidden).toBe(true);
 	});
 
 	it("keeps the warning until it is over, or for a day after Not now, by kind", async () => {
