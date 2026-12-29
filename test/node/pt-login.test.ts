@@ -187,6 +187,15 @@ describe("pt login", () => {
 		expect(run.out).toContain(`If you had just approved it, that login still stands. Revoke it in ${fake.url}/#settings → Devices`);
 	});
 
+	it("says nothing of one while it still asks for a code", async () => {
+		const fake = await worker({ "/cli/login": () => "hang" });
+		const run = start(["login", fake.url]);
+		await expect.poll(() => fake.paths().at(-1), { timeout: 10_000 }).toBe("POST /cli/login");
+		run.child.kill("SIGINT");
+		expect(await run.code).toBe(130);
+		expect(run.out).toBe("");
+	});
+
 	it("follows no redirect with the claim's secret", async () => {
 		const other = await worker();
 		const fake = await worker({ "/cli/login/poll": (_, count) => (count === 1 ? { status: 307, headers: { location: `${other.url}/cli/login/poll` }, body: "" } : { status: 404, body: { status: "gone" } }) });

@@ -6,9 +6,9 @@
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { askForCode, identity, readPaired, reasonOf, RUNNER_TOKEN } from "../runner/pair.ts";
 import { runnerOs } from "../runner/platform.ts";
+import { askHere, saidYes, SIGNALS } from "./ask.ts";
 import { askCli, deviceId, forgetLogin, type Login, loginAddress, LoginEnded, type NewLogin, notCli, readLogin, saveLogin, stateDirOf, TOKEN, workerAddress } from "./auth.ts";
 
 export const LOGIN_USAGE = "usage: pt login [address] [--label <name>] [--force] [--yes]";
@@ -88,7 +88,7 @@ export async function login(command: LoginCommand, { env, say, ask, sleep, inter
 		say("This machine is paired as Restricted. A CLI login on it can chat as you and approve what the agent asks to do, on your other machines too.");
 		if (command.yes) return;
 		if (ask === undefined) throw new Error("not logged in: pass --yes to log in on this machine anyway");
-		if (!/^y(es)?$/i.test((await ask("Log in here anyway? [y/N] ")).trim())) throw new Error("not logged in");
+		if (!saidYes(await ask("Log in here anyway? [y/N] "))) throw new Error("not logged in");
 	};
 	if (readPaired(stateDir).paired?.restricted) await mayGoOn();
 
@@ -102,6 +102,8 @@ export async function login(command: LoginCommand, { env, say, ask, sleep, inter
 		show: ({ code, approveAt, until }) => ["", `  Code:  ${code}`, "", `  Enter it in PiTerm: ${approveAt} → Devices → Sign in CLI`, `  It lasts until ${until}.`, ""],
 		stranger: (response) => notCli(url, response),
 		fetch: async (...request) => {
+			// Only an answer to the poll can hold a login: before it there is a code at most, which nobody has seen.
+			if (!String(request[0]).endsWith("/cli/login/poll")) return fetch(...request);
 			ifStopped?.(`If you had just approved it, that login still stands. ${revokeAt(url)}`);
 			try {
 				return await fetch(...request);
@@ -164,22 +166,6 @@ export async function logout(args: readonly string[], { env, say, interrupted }:
 	if (ended && kept !== undefined) throw new Error(`the login to ${login.url} has ended, but pt ${kept}`);
 	if (!ended) throw new Error(`${kept === undefined ? "logged out here, but pt" : `pt ${kept}, and`} could not end the login at ${login.url}, so it still stands. ${revokeAt(login.url)}`);
 	say(`Logged out of ${login.url}.`);
-}
-
-/** What stops pt, with its exit code then. */
-const SIGNALS = new Map([["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const);
-
-/** Ctrl-C, the end of the input or a closed terminal is no answer. */
-function askHere(question: string): Promise<string> {
-	const rl = createInterface({ input: process.stdin, output: process.stdout });
-	return new Promise<string>((resolve) => {
-		rl.once("SIGINT", () => rl.close());
-		rl.once("close", () => resolve(""));
-		// Linux: a terminal that closed can't be set back.
-		rl.on("error", () => resolve(""));
-		for (const signal of SIGNALS.keys()) process.once(signal, () => rl.close());
-		rl.question(question, resolve);
-	}).finally(() => rl.close());
 }
 
 export async function run([command, ...args]: readonly string[]): Promise<void> {
