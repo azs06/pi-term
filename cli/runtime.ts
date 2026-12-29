@@ -503,7 +503,7 @@ export async function status(host: Host & { readonly foreign?: string }): Promis
 		if (line !== undefined) say(`  Its log ends: ${line}`);
 	}
 
-	const self = identity({ ...service?.env, ...(typeof answer === "object" && { PI_TERM_RUNNER: answer.runnerId, PI_TERM_URL: answer.url }) }, stateDir, { macDefault: host.platform.os === "darwin" });
+	const self = identity({ ...saidBy(host, stateDir, service), ...(typeof answer === "object" && { PI_TERM_RUNNER: answer.runnerId, PI_TERM_URL: answer.url }) }, stateDir, { macDefault: host.platform.os === "darwin" });
 	if ("unpaired" in self) say(`Machine: ${self.unpaired}`);
 	else {
 		say(`Machine: ${self.name ?? self.runnerId}${self.name === undefined ? "" : ` (${self.runnerId})`} at ${self.url}`);
@@ -572,8 +572,8 @@ export async function run([command = "", ...args]: readonly string[]): Promise<v
 		install: async () => {
 			const { stateDir, old, path } = await checkInstall(host);
 			finishPairing(stateDir);
-			whoItIs(host, stateDir, old);
-			keepAccessAddress(stateDir, old?.env.PI_TERM_URL ?? host.env.PI_TERM_URL);
+			const { url } = whoItIs(host, stateDir, old);
+			keepAccessAddress(stateDir, old?.env.PI_TERM_URL, host.env.PI_TERM_URL, url);
 			await setUpDownloads(host, stateDir, path);
 			await install(host);
 		},

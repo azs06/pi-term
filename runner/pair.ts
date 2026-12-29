@@ -121,17 +121,27 @@ function readAccessToken(stateDir: string): AccessToken | undefined {
 	}
 }
 
-/** Its headers for `url`: only where the token says it is for that address, or PI_TERM_URL names it. */
+function originOf(address: string | undefined): string | undefined {
+	const url = URL.parse(address?.trim() ?? "");
+	return url !== null && /^https?:$/.test(url.protocol) ? url.origin : undefined;
+}
+
+/** Its headers for `url`: only where the token says it is for that address, or, for an older one that says nothing, PI_TERM_URL. */
 export function accessHeaders(env: Env, stateDir: string, url: string): Record<string, string> {
 	const { clientId, clientSecret, url: its } = readAccessToken(stateDir) ?? {};
-	if (!clientId || !clientSecret || ![its, env.PI_TERM_URL].some((each) => each && URL.parse(each)?.origin === URL.parse(url)?.origin)) return {};
+	const origin = originOf(its ?? env.PI_TERM_URL);
+	if (!clientId || !clientSecret || origin === undefined || origin !== originOf(url)) return {};
 	return { "cf-access-client-id": clientId, "cf-access-client-secret": clientSecret };
 }
 
-/** Saves with an older token the address PI_TERM_URL named for it, as pt's service has no such variable. */
-export function keepAccessAddress(stateDir: string, url: string | undefined): void {
+/**
+ * Saves with an older token the address it is for, as pt's service has no PI_TERM_URL: the one the service there had
+ * (`before`), else this shell's, where that is the PiTerm this machine is for (`url`).
+ */
+export function keepAccessAddress(stateDir: string, before: string | undefined, shell?: string, url?: string): void {
 	const saved = readAccessToken(stateDir);
-	if (url && saved?.clientId && saved.url === undefined) writePrivate(join(stateDir, ACCESS_TOKEN), `${JSON.stringify({ ...saved, url }, null, 2)}\n`);
+	const its = originOf(before) ?? (originOf(shell) === originOf(url) ? originOf(url) : undefined);
+	if (its !== undefined && saved?.clientId && saved.url === undefined) writePrivate(join(stateDir, ACCESS_TOKEN), `${JSON.stringify({ ...saved, url: its }, null, 2)}\n`);
 }
 
 /** `expiresIn` is in seconds; a Worker from before it sent only `expiresAt`, on its own clock. */

@@ -87,6 +87,8 @@ it("sends Access's service token only to the address saved with it, or PI_TERM_U
 	expect(headers({ ...token, url: "https://b.example/" })).toEqual(sent);
 	expect(headers(token, { PI_TERM_URL: "https://b.example/" })).toEqual(sent);
 	expect(headers(token, { PI_TERM_URL: "https://a.example" })).toEqual({});
+	// What the token says itself goes before what a shell happens to have.
+	expect(headers({ ...token, url: "https://a.example" }, { PI_TERM_URL: "https://b.example" })).toEqual({});
 });
 
 /** A stand-in for the Worker's pairing routes: a claim, then "pending" until `approveAfter` asks, then the credential. */

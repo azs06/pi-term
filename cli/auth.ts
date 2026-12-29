@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { readPaired, reasonOf, workerAddress, writePrivate } from "../runner/pair.ts";
+import { accessHeaders, readPaired, reasonOf, workerAddress, writePrivate } from "../runner/pair.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Headers = Record<string, string>;
@@ -133,20 +133,13 @@ export function authFor(env: Env, stateDir: string): Auth | undefined {
 	return {
 		url,
 		...(given === undefined && login !== undefined && login.url === URL.parse(url)?.origin && { login }),
-		headers: () => given ?? rootHeaders(url, stateDir, named !== undefined),
+		headers: () => given ?? rootHeaders(url, stateDir, env, named !== undefined),
 	};
 }
 
-function rootHeaders(url: string, stateDir: string, named: boolean): Headers {
-	if (named) {
-		try {
-			// Written by scripts/setup-access.ts.
-			const saved = JSON.parse(readFileSync(join(stateDir, "access-service-token.json"), "utf8"));
-			if (saved.clientId && saved.clientSecret) return { "cf-access-client-id": saved.clientId, "cf-access-client-secret": saved.clientSecret };
-		} catch {
-			// No saved service token.
-		}
-	}
+function rootHeaders(url: string, stateDir: string, env: Env, named: boolean): Headers {
+	const service = named ? accessHeaders(env, stateDir, url) : {};
+	if (Object.keys(service).length > 0) return service;
 	try {
 		const token = execFileSync("cloudflared", ["access", "token", `-app=${url}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 		if (token.startsWith("ey")) return { "cf-access-token": token };

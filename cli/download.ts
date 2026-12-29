@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, closeSync, createReadStream, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { reasonOf, writePrivate } from "../runner/pair.ts";
+import { reasonOf, RUNNER_TOKEN, writePrivate } from "../runner/pair.ts";
 import { RUNNER_SOCK } from "../runner/status.ts";
 import { DATA, dataProblem, type Host } from "./service.ts";
 
@@ -69,10 +69,11 @@ export async function staging<T>(home: string, name: string, use: (stage: string
 const CHANGED = "tools-changed";
 export const noteChange = (stateDir: string) => writePrivate(join(stateDir, CHANGED), "");
 
-/** Whether the runner that is up started before they last changed, so that it must start again. It makes its socket as it starts. */
+/** Whether the runner that is up started before they, or its credential, last changed, so that it must start again. It makes its socket as it starts. */
 export function runnerIsOlder(stateDir: string): boolean {
-	const [changed, started] = [CHANGED, RUNNER_SOCK].map((file) => statSync(join(stateDir, file), { throwIfNoEntry: false })?.mtimeMs);
-	return changed !== undefined && started !== undefined && changed >= started;
+	const since = (file: string) => statSync(join(stateDir, file), { throwIfNoEntry: false })?.mtimeMs;
+	const started = since(RUNNER_SOCK);
+	return started !== undefined && [CHANGED, RUNNER_TOKEN].some((file) => (since(file) ?? 0) >= started);
 }
 
 /** Deletes the folder `name` of pt's data folder. A symlink in its place goes itself, never what it leads to. False: none was there. */

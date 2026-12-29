@@ -24,6 +24,7 @@ const home = await vi.hoisted(async () => {
 	return at;
 });
 const { onboard, parseOnboard } = await import("../../cli/onboard.ts");
+const { status } = await import("../../cli/runtime.ts");
 const { askRunner } = await import("../../runner/status.ts");
 const { noteChange } = await import("../../cli/download.ts");
 const { Fake, data, endHome, LINUX, MAC, newHome, paired, state, WSL } = await import("./fixtures/service-manager.ts");
@@ -129,6 +130,13 @@ describe("pt onboard", () => {
 		await machine().run([piTerm.url, "--no-service"]);
 		expect(paired()).toEqual({ id: "old", url: piTerm.url });
 		expect(piTerm.asked).toEqual([]);
+		// Where that failed before the address was saved, what to run next has it.
+		writeFileSync(state("runner.json"), JSON.stringify({ id: "old" }));
+		const { fake, run } = machine();
+		fake.runs = () => 1;
+		await expect(run([piTerm.url])).rejects.toThrow(new RegExp(`To go on from here: pt onboard ${piTerm.url}$`));
+		expect(paired().url).toBeUndefined();
+		await machine().run([piTerm.url, "--no-service"]);
 		// It may have been mistyped.
 		await expect(machine().run(["https://right.example", "--no-service"])).rejects.toThrow(`If it never was, correct "url" in ${state("runner.json")}`);
 	});
@@ -369,6 +377,22 @@ describe("pt onboard --re-pair", () => {
 		expect(readdirSync(state()).filter((file) => file.startsWith("pairing"))).toEqual([]);
 	});
 
+	it("starts the service again with the new credential of the same machine, also when that run stopped before it did", async () => {
+		const { fake, run } = machine();
+		await run([]);
+		const { pid } = fake;
+		let stopped = false;
+		const { say } = fake.host;
+		Object.assign(fake.host, { interrupted: () => stopped, say: (line: string) => (say(line), (stopped ||= line.startsWith("paired as"))) });
+		const again = onboard(parseOnboard(["--re-pair", "--yes"]), fake.host, { machine: works });
+		await expect(again).rejects.toThrow(/This machine is paired, and stays so\. To go on from here: pt onboard$/);
+		expect(fake.pid).toBe(pid);
+		stopped = false;
+		await onboard(parseOnboard([]), fake.host, { machine: works });
+		expect(fake.pid).not.toBe(pid);
+		expect(piTerm.claims()).toBe(2);
+	});
+
 	it("starts the service again as the new machine, also where it was install.sh's and the first try stopped short", async () => {
 		const { fake, run } = machine();
 		await run([]);
@@ -388,6 +412,8 @@ describe("pt onboard --re-pair", () => {
 		// It no longer says who this machine is.
 		expect(readFileSync(file, "utf8")).toContain("PI_TERM_RUNNER=other");
 		expect(fake.pid).toBeUndefined();
+		await status(fake.host);
+		expect(fake.said).toContain(`Machine: Studio (studio) at ${piTerm.url}`);
 		fake.runs = runs;
 		const claims = piTerm.claims();
 		await run([]);
@@ -433,6 +459,9 @@ describe("what pt onboard trusts", () => {
 		writeFileSync(state("access-service-token.json"), JSON.stringify({ clientId: "id", clientSecret: "secret" }));
 		await machine(LINUX, { PI_TERM_URL: "https://pi.example.com" }).run([piTerm.url, "--no-service"]);
 		expect(piTerm.asked[0]!.headers).not.toHaveProperty("cf-access-client-secret");
+		await machine(LINUX, { PI_TERM_URL: "no address" }).run(["--no-service"]);
+		// Neither shell named the PiTerm this machine is for.
+		expect(JSON.parse(readFileSync(state("access-service-token.json"), "utf8"))).not.toHaveProperty("url");
 		await machine(LINUX, { PI_TERM_URL: piTerm.url }).run([piTerm.url, "--no-service", "--re-pair", "--yes"]);
 		expect(piTerm.asked.at(-1)!.headers).toMatchObject({ "cf-access-client-id": "id", "cf-access-client-secret": "secret" });
 	});

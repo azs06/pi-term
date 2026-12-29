@@ -421,6 +421,8 @@ describe("pt with a login", () => {
 			return [path, headers.authorization ?? headers["cf-access-client-secret"]];
 		};
 		expect(await signedInAs()).toEqual(["/runners", "saved"]);
+		writeFileSync(state("access-service-token.json"), JSON.stringify({ clientId: "id", clientSecret: "saved", url: "https://other.example" }));
+		expect(await signedInAs()).toEqual(["/runners", "Bearer old"]);
 		loggedIn(fake);
 		expect(await signedInAs()).toEqual(["/cli/runners", `Bearer ${TOKEN(9)}`]);
 		expect(await signedInAs({ CF_ACCESS_CLIENT_ID: "id", CF_ACCESS_CLIENT_SECRET: "env" })).toEqual(["/runners", "env"]);

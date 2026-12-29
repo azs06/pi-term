@@ -161,7 +161,7 @@ export async function onboard(command: OnboardCommand, host: Host & { readonly f
 	}
 	stopHere();
 
-	keepAccessAddress(stateDir, old?.env.PI_TERM_URL ?? host.env.PI_TERM_URL);
+	keepAccessAddress(stateDir, old?.env.PI_TERM_URL, host.env.PI_TERM_URL, url);
 	let isPaired = paired && !again;
 	try {
 		if (!isPaired) await pairHere(host, stateDir, url, again);
@@ -201,6 +201,7 @@ export async function onboard(command: OnboardCommand, host: Host & { readonly f
 		if (!isPaired && !pairingWaits(stateDir)) throw cause;
 		// What was asked for and isn't kept anywhere yet.
 		const left = [
+			...(isPaired && (saidBy(host, stateDir, readService(host))?.PI_TERM_URL ?? readPaired(stateDir).paired?.url) === undefined ? [inShell(url)] : []),
 			...wanted.flatMap(({ path, read }) => [read ? "--grant-read" : "--grant", inShell(path)]),
 			...(wanted.length > 0 && command.yes ? ["--yes"] : []),
 			...(browser !== undefined && browser !== browserAnswer(stateDir) ? [browser ? "--browser" : "--no-browser"] : []),
