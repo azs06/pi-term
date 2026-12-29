@@ -1,7 +1,7 @@
 /**
- * Where the runner's own code is, in either form it runs in: a checkout (or the cloud image's copy of one), whose
- * TypeScript node runs as it is, or a bundle, whose files all sit in one folder (docs/pt-cli/phase-1.md). Every path
- * to that code comes from here: `import.meta.dirname` elsewhere would name another folder once bundled.
+ * Where the runner's own code is, in either form it runs in: a checkout, whose TypeScript node runs as it is, or a
+ * bundle (a release's, or the cloud image's), whose files all sit in one folder (docs/pt-cli/phase-1.md). Every path to
+ * that code comes from here: `import.meta.dirname` elsewhere would name another folder once bundled.
  */
 import { join, resolve } from "node:path";
 

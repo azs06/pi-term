@@ -27,8 +27,8 @@ const OUT = join(ROOT, ".pt");
 /** The licences of all that is in a release. */
 const LICENSES = "LICENSES.txt";
 
-/** What release.json says. */
-export type Release = { readonly version: string; readonly commit: string; readonly protocol: number; readonly platform: string };
+/** What release.json says. The cloud machine's image names no commit: each would make it another image. */
+export type Release = { readonly version: string; readonly commit?: string; readonly protocol: number; readonly platform: string };
 
 /**
  * Packages others try and do without: `ws`'s native speed-ups, Kerberos sign-in to a proxy, and jiti, which loads pi's
@@ -66,14 +66,15 @@ exec "$here/node/bin/node" "$here/pt.js" "$@"
 `;
 
 /**
- * Everything in a release but Node, written into `folder`. `extra` is for tests: another entry, sharing the chunks
+ * Everything in a release but Node, written into `folder`. `runnerOnly` leaves pt itself out, for the cloud machine's
+ * image (scripts/runner-image.ts). The rest of `extra` is for tests: another entry, sharing the chunks
  * (runner/bundle.test.ts). Returns what esbuild says each file holds and imports.
  */
-export async function buildBundle(folder: string, release: Release, extra: { readonly entryPoints?: Record<string, string>; readonly plugins?: BuildOptions["plugins"] } = {}): Promise<Metafile> {
+export async function buildBundle(folder: string, release: Release, extra: { readonly runnerOnly?: boolean; readonly entryPoints?: Record<string, string>; readonly plugins?: BuildOptions["plugins"] } = {}): Promise<Metafile> {
 	mkdirSync(folder, { recursive: true });
 	const { metafile, warnings } = await build({
 		absWorkingDir: ROOT,
-		entryPoints: { pt: "cli/pt.ts", runtime: "runner/main.ts", "file-helper": "runner/file-helper.ts", ...extra.entryPoints },
+		entryPoints: { ...(!extra.runnerOnly && { pt: "cli/pt.ts" }), runtime: "runner/main.ts", "file-helper": "runner/file-helper.ts", ...extra.entryPoints },
 		plugins: [missing, ...(extra.plugins ?? [])],
 		outdir: folder,
 		bundle: true,
@@ -111,8 +112,10 @@ export async function buildBundle(folder: string, release: Release, extra: { rea
 	copyFileSync(join(ROOT, "runner/sandbox-tools.json"), join(folder, "sandbox-tools.json"));
 	writeFileSync(join(folder, "release.json"), `${JSON.stringify(release, null, "\t")}\n`);
 	writeFileSync(join(folder, LICENSES), section(`pi-term\n\n${readFileSync(join(ROOT, "LICENSE"), "utf8")}`) + licences(metafile, ROOT));
-	writeFileSync(join(folder, "pt"), ENTRY);
-	chmodSync(join(folder, "pt"), 0o755);
+	if (!extra.runnerOnly) {
+		writeFileSync(join(folder, "pt"), ENTRY);
+		chmodSync(join(folder, "pt"), 0o755);
+	}
 	return metafile;
 }
 

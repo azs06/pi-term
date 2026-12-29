@@ -1,6 +1,222 @@
-/** Whether anyone can pull the cloud machine's published image (scripts/runner-image.ts), as the sandbox providers will. */
-import { expect, it } from "vitest";
-import { pullable } from "../../scripts/runner-image.ts";
+/** The cloud machine's image (scripts/runner-image.ts): what docker is given, when a pushed one counts as stale, and whether anyone can pull it. */
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { buildBundle } from "../../scripts/build-pt.ts";
+import { checkImage } from "../../scripts/build.ts";
+import { checkPackages, hashOf, imageVersion, inputsHash, pullable, push, stage, staleReason } from "../../scripts/runner-image.ts";
+import { bootCommand } from "../../src/cloud/sandbox-http.ts";
+import { FRESH_ENTRYPOINT } from "../../src/cloud/snapshot.ts";
+import { PROTOCOL } from "../../src/runner/protocol.ts";
+
+const { WebSocketServer } = createRequire(import.meta.url)("ws");
+
+describe("what docker is given", () => {
+	let dir: string;
+	let context: string;
+	const version = imageVersion("0123456789abcdef".repeat(4));
+	const files = (folder: string) => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
+
+	beforeAll(async () => {
+		// Not in the temp folder: the runner is started from it below.
+		dir = mkdtempSync(join(homedir(), ".pi-term-image-test-"));
+		context = join(dir, "context");
+		mkdirSync(context);
+		const umask = process.umask(0o077);
+		try {
+			await stage(context, version);
+		} finally {
+			process.umask(umask);
+		}
+	}, 60_000);
+	afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+	it("is the Dockerfile and what it copies, nothing else, and the entry point starts a file that is there", () => {
+		const dockerfile = readFileSync(join(context, "Dockerfile"), "utf8");
+		const copied = [...dockerfile.matchAll(/^COPY (?!--from)(.+) (\S+)$/gm)].map(([, from, to]) => [from, to]);
+		expect(copied).toEqual([["pi-term", "./"], ["entrypoint.sh", "/usr/local/bin/pi-term-entrypoint"]]);
+		expect(readdirSync(context).sort()).toEqual(["Dockerfile", "entrypoint.sh", "pi-term"]);
+		expect(dockerfile).toContain("WORKDIR /opt/pi-term\n");
+		const started = /^exec node \/opt\/pi-term\/(\S+)$/m.exec(readFileSync(join(context, "entrypoint.sh"), "utf8"))![1]!;
+		expect(existsSync(join(context, "pi-term", started))).toBe(true);
+		// Fly.io, E2B, and Cloudflare from a snapshot start it by this path; Cloudflare from the image by ENTRYPOINT.
+		for (const command of [bootCommand(60), FRESH_ENTRYPOINT.at(-1)!]) expect(command).toMatch(/ \/usr\/local\/bin\/pi-term-entrypoint$/);
+		expect(dockerfile).toContain(`ENTRYPOINT ["/usr/local/bin/pi-term-entrypoint"]`);
+	});
+
+	it("can be read by the agent's user, who runs the file helper, and written by root alone, whatever the umask", () => {
+		const modes = Object.groupBy(files(context), (file) => (statSync(file).mode & 0o777).toString(8));
+		expect(Object.keys(modes).sort()).toEqual(["644", "755"]);
+		expect(modes["755"]).toEqual([join(context, "entrypoint.sh")]);
+		expect(statSync(join(context, "pi-term")).mode & 0o777).toBe(0o755);
+	});
+
+	it("holds the runner alone: no pt, which has no Node there, and only JavaScript, JSON and the licences", () => {
+		const names = readdirSync(join(context, "pi-term"));
+		expect(names).toEqual(expect.arrayContaining(["runtime.js", "file-helper.js", "sandbox-tools.json", "package.json", "LICENSES.txt"]));
+		expect(names.filter((name) => /^pt(\.js)?$/.test(name) || !/\.(js|json|txt)$/.test(name))).toEqual([]);
+		expect(JSON.parse(readFileSync(join(context, "pi-term/release.json"), "utf8"))).toEqual({ version, protocol: PROTOCOL, platform: "linux-x64" });
+	});
+
+	it("is the same bytes each time, and any change to it or to a mode is another hash", async () => {
+		const again = join(dir, "again");
+		mkdirSync(again);
+		await stage(again, version);
+		const hash = hashOf(context);
+		expect(hashOf(again)).toBe(hash);
+		for (const file of files(again)) {
+			const before = readFileSync(file);
+			appendFileSync(file, " ");
+			expect(hashOf(again), file).not.toBe(hash);
+			writeFileSync(file, before);
+		}
+		chmodSync(join(again, "entrypoint.sh"), 0o644);
+		expect(hashOf(again)).not.toBe(hash);
+		chmodSync(join(again, "entrypoint.sh"), 0o755);
+		writeFileSync(join(again, "another"), "");
+		expect(hashOf(again)).not.toBe(hash);
+	}, 60_000);
+
+	// As the cloud machine runs it. The user its commands run as, and setpriv, are the image's own.
+	it("connects as the cloud machine, says its version and protocol, and runs files and commands", async () => {
+		const state = join(dir, "state");
+		mkdirSync(join(dir, "cloud"));
+		mkdirSync(state, { mode: 0o700 });
+		const access = JSON.parse(/<<'ACCESS'\n([^]*?)\nACCESS/.exec(readFileSync(join(context, "entrypoint.sh"), "utf8"))![1]!);
+		expect(access).toMatchObject({ shell: "container", shellUser: "agent" });
+		writeFileSync(join(state, "access.jsonc"), JSON.stringify({ ...access, shellUser: undefined }));
+		const worker = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+		await once(worker, "listening");
+		const frames: any[] = [];
+		let socket: any;
+		let log = "";
+		let runner: ChildProcess | undefined;
+		worker.on("connection", (connection: any) => {
+			socket = connection;
+			connection.on("message", (data: Buffer) => (data.toString() === "ping" ? connection.send("pong") : frames.push(JSON.parse(data.toString()))));
+		});
+		const found = (wanted: (frame: any) => boolean) => vi.waitFor(() => frames.find(wanted) ?? expect.fail(log), { timeout: 15_000 });
+		try {
+			runner = spawn(process.execPath, [join(context, "pi-term/runtime.js")], {
+				cwd: "/",
+				env: { PATH: process.env.PATH, HOME: dir, PI_TERM_HOME: state, PI_TERM_URL: `http://127.0.0.1:${(worker.address() as AddressInfo).port}`, PI_TERM_RUNNER: "cloud", PI_TERM_RUNNER_TOKEN: "t", PI_TERM_RELAY: "", PI_TERM_NOTES_SYNC: "off" },
+				stdio: ["ignore", "pipe", "pipe"],
+			});
+			for (const stream of [runner.stdout!, runner.stderr!]) stream.on("data", (chunk) => (log += chunk));
+			// The Worker keeps no more of a version than this (sanitizeHello).
+			expect(version.length).toBeLessThanOrEqual(32);
+			expect(await found(({ type }) => type === "hello")).toMatchObject({ runnerId: "cloud", version, protocol: PROTOCOL, ...(process.platform === "linux" && { sandbox: "container" }) });
+			const call = (id: number, method: string, ...args: unknown[]) => {
+				socket.send(JSON.stringify({ type: "call", id, method, cwd: join(dir, "cloud"), args }));
+				return found((frame) => frame.type === "result" && frame.id === id);
+			};
+			expect(await call(1, "writeFile", "a.txt", "hello")).toMatchObject({ ok: true });
+			expect(await call(2, "exec", "cat a.txt", { streamOutput: true })).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			expect(frames.filter(({ type }) => type === "output").map(({ text }) => text).join("")).toBe("hello");
+			expect(await call(3, "writeFile", join(context, "pi-term/runtime.js"), "x")).toMatchObject({ ok: false });
+		} finally {
+			runner?.kill("SIGKILL");
+			worker.close();
+		}
+	}, 60_000);
+});
+
+describe("a package in the image", () => {
+	it("is the one package-lock.json has, and for every platform", () => {
+		const dir = mkdtempSync(join(tmpdir(), "pi-term-image-packages-"));
+		try {
+			const locked: Record<string, unknown> = {};
+			const add = (path: string, version: string, lock: object) => {
+				mkdirSync(join(dir, path), { recursive: true });
+				writeFileSync(join(dir, path, "package.json"), JSON.stringify({ version }));
+				locked[path] = lock;
+			};
+			add("node_modules/esbuild", "1.0.0", { version: "1.0.0" });
+			add("node_modules/@a/b", "1.0.0", { version: "1.0.0" });
+			add("node_modules/@a/b/node_modules/c", "2.0.0", { version: "2.0.0" });
+			add("node_modules/c", "1.0.0", { version: "1.0.1" });
+			add("node_modules/mac", "1.0.0", { version: "1.0.0", os: ["darwin"] });
+			const check = (...inputs: string[]) => checkPackages(["runner/main.ts", "missing:jiti", ...inputs], dir);
+			const lock = () => writeFileSync(join(dir, "package-lock.json"), JSON.stringify({ packages: locked }));
+			lock();
+			check("node_modules/@a/b/index.js", "node_modules/@a/b/node_modules/c/lib/index.js");
+			expect(() => check("node_modules/c/index.js")).toThrow("node_modules/c is 1.0.0, and package-lock.json has 1.0.1: run npm ci");
+			expect(() => check("node_modules/mac/index.js")).toThrow("some platforms only");
+			// It is in no bundle, and decides what is written into one.
+			locked["node_modules/esbuild"] = { version: "1.0.1" };
+			lock();
+			expect(() => check()).toThrow("node_modules/esbuild is 1.0.0");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("can't be a native module", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pi-term-image-native-"));
+		try {
+			writeFileSync(join(dir, "fast.node"), "");
+			writeFileSync(join(dir, "native.js"), `require("./fast.node");`);
+			await expect(buildBundle(join(dir, "out"), { version: "0.0.0", protocol: PROTOCOL, platform: "linux-x64" }, { runnerOnly: true, entryPoints: { native: join(dir, "native.js") } })).rejects.toThrow(/No loader is configured for "\.node" files/);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 60_000);
+});
+
+describe("npm run image, and a deploy", () => {
+	it("builds the runner first, for linux/amd64, and gives docker that folder alone", async () => {
+		const ran: string[][] = [];
+		// Stops where docker would start, so nothing is built, pushed or written down.
+		const stop = (program: string, args: string[]): string => {
+			ran.push([program, ...args]);
+			throw new Error("stopped");
+		};
+		await expect(push(true, undefined, stop)).rejects.toThrow("stopped");
+		const [docker, command, ...args] = ran[0]!;
+		const context = args.at(-1)!;
+		expect([docker, command]).toEqual(["docker", "build"]);
+		expect(args.join(" ")).toContain("--platform linux/amd64");
+		expect(args[args.indexOf("-f") + 1]).toBe(join(context, "Dockerfile"));
+		expect(readdirSync(context).sort()).toEqual(["Dockerfile", "entrypoint.sh", "pi-term"]);
+		// The version names the image: its tag has the same digits.
+		const tag = args[args.indexOf("-t") + 1]!.split(":")[1]!;
+		expect(tag).toBe((await inputsHash()).slice(0, 16));
+		expect(JSON.parse(readFileSync(join(context, "pi-term/release.json"), "utf8")).version).toBe(`0.0.0-dev+image.${tag}`);
+	}, 60_000);
+
+	it("stops a deploy with a stale image, and says what to do", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pi-term-image-stale-"));
+		try {
+			const image = `registry.cloudflare.com/me/pi-term-box-runner@sha256:${"a".repeat(64)}`;
+			const pushed = (inputs: string) => {
+				mkdirSync(join(dir, "cloud"), { recursive: true });
+				writeFileSync(join(dir, "cloud/runner-image.json"), JSON.stringify({ inputs, image }));
+			};
+			expect(await staleReason(dir)).toBe("cloud/runner-image.json is missing");
+			writeFileSync(join(dir, "wrangler.jsonc"), `{ "image": "${image}" }`);
+			pushed(await inputsHash());
+			expect(await staleReason(dir)).toBeUndefined();
+			writeFileSync(join(dir, "wrangler.jsonc"), `{ "image": "another" }`);
+			expect(await staleReason(dir)).toMatch(/wrangler\.jsonc doesn't name/);
+			pushed("0".repeat(64));
+			const stale = await staleReason(dir);
+			expect(stale).toMatch(/what is in it changed/);
+			expect(() => checkImage(stale, true)).toThrow(/out of date.*Run `npm run image` and commit wrangler\.jsonc and cloud\/runner-image\.json/);
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			checkImage(stale, false);
+			expect(warn).toHaveBeenCalledOnce();
+			warn.mockRestore();
+			checkImage(undefined, true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 60_000);
+});
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const IMAGE = `ghcr.io/me/pi-term-runner@${DIGEST}`;

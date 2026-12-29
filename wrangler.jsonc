@@ -27,7 +27,7 @@
 	},
 	// The cloud machine: pi-term's runner in a container, used when the Mac is asleep (docs/cloud-sandbox.md).
 	// Its image (cloud/Dockerfile) is pushed ahead of deploying, so deploys need no Docker: after changing the
-	// Dockerfile, runner/, src/runner/protocol.ts, cloud/entrypoint.sh or the npm packages, `npm run image` pushes a new
+	// Dockerfile, runner/, src/runner/protocol.ts, cloud/entrypoint.sh or an npm package the runner uses, `npm run image` pushes a new
 	// one and writes its digest here (scripts/runner-image.ts). Instance size is chosen at start in src/cloud/box.ts.
 	"containers": [
 		{
