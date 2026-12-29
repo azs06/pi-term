@@ -96,7 +96,7 @@ Tools run either in a Cloudflare Container or on a paired [machine](docs/machine
 **Prerequisites:**
 - A Cloudflare account with Workers, Durable Objects, Containers, R2, and Zero Trust (Access)
 - A domain on Cloudflare
-- Node 24 and Docker (to build the cloud container image)
+- Node 24, and Docker to build the cloud container image (`npm run image`)
 - A DeepSeek API key
 
 **1. Clone and install**
