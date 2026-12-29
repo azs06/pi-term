@@ -174,7 +174,7 @@ pt send "what's on today?"            # one message, then exit
 pt --chat Writer "draft the intro"    # talk to a dedicated agent
 ```
 
-`pt` has no default Worker: it goes to the one you logged in to, or `PI_TERM_URL`. The runner still falls back to the author's Worker, so set `PI_TERM_URL` when you pair it, as above. More in [docs/clients.md](docs/clients.md).
+Neither `pt` nor the runner has a default Worker: `pt` goes to the one you logged in to, or `PI_TERM_URL`, and the runner to the one its machine is paired with. More in [docs/clients.md](docs/clients.md).
 
 ## Security
 

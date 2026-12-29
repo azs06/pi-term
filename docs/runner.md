@@ -1,12 +1,16 @@
 # Runner
 
+From a checkout of this repo, which is the old way: an installed `pt` does the same ([below](#with-an-installed-pt)), but there is no installer for it yet.
+
 ```bash
+PI_TERM_URL=<address> ./runner/install.sh --pair   # pair this machine through the web first (prints a code to approve), then install
 ./runner/install.sh       # launchd agent: starts at login, restarts on crash; logs in ~/Library/Logs/pi-term-runner.log (see [Linux and WSL](runner-linux-wsl.md))
-./runner/install.sh --pair        # pair this machine through the web first (prints a code to approve), then install
 ./runner/install.sh --browser     # also install the screenshot browser (the pinned build); --no-browser removes it (macOS)
 ./runner/uninstall.sh
 npm run runner            # or run it in the foreground (exits if the launchd one is already running)
 ```
+
+The runner has no default address. `install.sh` takes it from `PI_TERM_URL`, else from `runner.json` (saved when the machine was paired), else from the service it is replacing; without one it stops and says so.
 
 The first time `install.sh` runs in a terminal, it offers a headless browser for the agent's `screenshot` tool: Google's `chrome-headless-shell` (Chrome for Testing, about 105 MB) into `~/.local/share/pi-term/browser`, a folder only the runner uses (`current` links to the version in use). It never opens a window, and it isn't your Chrome: none of your profile, logins or history is involved. Enter means no. The answer is kept in `~/.config/pi-term/screenshot-browser`, so later runs don't ask. The build is pinned in `install.sh` (`BROWSER_BUILD`), and the downloader, `@puppeteer/browsers`, comes with every package it needs from the lock file in `runner/browser-installer`, installed with `npm ci --ignore-scripts` for each download and deleted after. With yes, every run of `install.sh` installs the pinned build unless it is already there and runs, and removes other versions; nothing else updates it. A download goes to a staging folder beside the browser and replaces the version in use only once it runs, so a failed or interrupted one leaves that version as it was (and only warns: the runner is installed anyway). `--browser` turns it on (and installs the pinned build now if it is missing or doesn't run), `--no-browser` turns it off and deletes the folder, and `PI_TERM_BROWSER=yes|no` does the same as the flags. With no terminal to ask (a script, or piped input) and no answer kept, it is skipped, and asked next time. `uninstall.sh` deletes the folder and keeps the answer. Neither script installs or deletes through a symlink at or above the folder. The runner's sandbox lets commands run the browser and read its folder only while the answer is yes and the folder is a real one at its own path, never through a symlink; commands and the file methods can't write in `~/.local/share/pi-term`, whatever the grants (even `~`). The browser runs inside the same sandbox as any command, so it can open what the agent's commands could read and nothing more. The agent uses it only to take screenshots; it can't click or type with it.
 
@@ -17,19 +21,29 @@ The runner connects outbound only, so it needs no open ports. It sends a heartbe
 An installed `pt` brings the runner with it, and runs it as a service without this repo ([design](pt-cli/README.md); there is no installer for it yet, so until then use `install.sh`):
 
 ```bash
+pt onboard https://pi.example.com   # pair this machine, grant its folders, start its runner
 pt runtime install        # start at login, restart after a crash; again after an update or a new PATH
 pt runtime status         # is it up, connected, and which version; exit 1 if it isn't up
 pt runtime logs -f        # -n <lines> for more or fewer than 100
 pt runtime start | stop | restart
 pt runtime uninstall      # keeps ~/.config/pi-term: pairing and grants
 pt runtime run            # in the foreground
+pt runtime browser install | remove            # macOS: the browser for screenshots
+pt runtime sandbox [auto | system | bundled]   # Linux and WSL: bubblewrap and pasta
 ```
+
+- **`pt onboard`** first looks at everything that could stop it, and asks what it needs to; only then does it show a pairing code. `--grant <folder>` and `--grant-read <folder>` may be repeated. `--browser` or `--no-browser` (macOS), `--sandbox-tools=auto|system|bundled` (Linux, WSL), `--no-service`, and `--yes` for where it would ask. Without an address it takes the one this machine is paired with, then the last login's, then `PI_TERM_URL`.
+- **Run it again** after a Ctrl-C or a failure, or to add a grant: it goes on with what is missing, and pairs no second time. Another address than the one the machine is paired with is refused.
+- `--re-pair` gives the machine a new credential, or moves it to another PiTerm. The old pairing works until the new one is approved, and the machine stays listed at the old PiTerm until you remove it there.
+- It is no login: `pt login` is approved by itself, and a Restricted machine needs none.
+- **A machine paired long ago** may have no address in `runner.json`. Its service goes on working, as an `install.sh` service names it. Where nothing does, the runner stops and says what to run: `pt onboard --no-service https://pi.example.com`.
+- The browser is the build `install.sh` pins, from Google's own storage, checked against a sha256 in `cli/browser.ts` before it is unpacked. Google publishes none: it is of the file as downloaded, whose md5 was the one Google's storage gives.
 
 - The service runs `~/.local/share/pi-term/current/pt runtime run`. Its file names no repo, version or address: `runner.json` says which machine this is, and for which PiTerm.
 - **Over an `install.sh` service** it goes on as the same machine. Its id, address and agent go into `runner.json` where that lacks them; its `PATH` (with your shell's folders added) and other variables stay. The old file is kept beside the new one as `.bak`. If the new runner doesn't start, the old service comes back, and `pt` says so.
 - A `~/notes` from before `~/workspace` is moved, but only on a Mac whose grants still name `~/notes` and no `~/workspace`.
 - It won't replace a service file that isn't its own, install over a runner you started by hand, or touch the service with a `HOME` that isn't yours.
-- To start again with only your shell's `PATH`: `pt runtime uninstall`, then `install`. An `install.sh` service's id and address go into `runner.json` first. What `install.sh` downloaded (the screenshot browser; bubblewrap and pasta) stays, as `pt` can't download it again yet; `./runner/uninstall.sh` removes it.
+- To start again with only your shell's `PATH`: `pt runtime uninstall`, then `install`. An `install.sh` service's id and address go into `runner.json` first. The screenshot browser, or pi-term's bubblewrap and pasta, are deleted too, and `install` downloads them again.
 - To go back to a checkout: `./runner/install.sh`.
 
 ### Folder access
