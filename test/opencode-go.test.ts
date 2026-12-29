@@ -67,7 +67,7 @@ it("keeps memory's compactor on DeepSeek's own key while it is set, and on Go's 
 	for (const [env, compactor, session] of cases) {
 		const deps = workerDeps(env);
 		expect(compactorFrom(env, deps.models), JSON.stringify(env)).toEqual({ compactor, compactorReasoning: undefined, compactorSessionId: session });
-		expect(deps.memory, JSON.stringify(env)).toEqual({ compactor, compactorReasoning: undefined, compactorSessionId: session });
+		expect(deps.memory, JSON.stringify(env)).toEqual({ compactorFallbacks: expect.any(Array), compactor, compactorReasoning: undefined, compactorSessionId: session });
 	}
 	expect(error).toHaveBeenCalledTimes(2 * 3);
 	expect(error).toHaveBeenCalledWith("COMPACTOR_MODEL deepseek/deepseek-flash is not a model this Worker can use; memory is summarized by opencode-go/deepseek-v4.1-flash");

@@ -107,7 +107,7 @@ import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterM
 import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension, trimMainContext } from "./memory/extension.ts";
-import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
+import { type CompactorFallback, DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
 import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, protocolOf, RECOVERED_NOTES, RESTARTING, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, SKILLS_DIR, type SkillsSyncFrame, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { olderThan, supported, versions } from "./runner/versions.ts";
 import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
@@ -371,6 +371,21 @@ export function compactorFrom(
 		else console.error(`COMPACTOR_REASONING ${level} is not off or one of ${THINKING_LEVELS.join(", ")}; using ${compactorReasoning ?? "off"}`);
 	}
 	return { compactor, compactorReasoning, compactorSessionId: compactor.provider === "opencode-go" ? COMPACTOR_SESSION_ID : undefined };
+}
+
+/**
+ * What summarizes when the compactor's provider fails or refuses the account, of the models whose key is set. By speed,
+ * as a turn waits on it: Go's Flash is last, as it always thinks first. Only DeepSeek's Flash was evaluated
+ * (docs/compactor-eval.md), so it is used again as soon as it answers.
+ */
+export function compactorFallbacks(env: Pick<Env, "DEEPSEEK_API_KEY">, models: Pick<Models, "getModel">, compactor: ModelRef): CompactorFallback[] {
+	const order: CompactorFallback[] = [
+		...(env.DEEPSEEK_API_KEY?.trim() ? [DEFAULT_MEMORY_OPTIONS.compactor] : []),
+		{ provider: "mistral", modelId: "mistral-5-flash", reasoning: "low" },
+		{ provider: "google", modelId: "gemini-3.8-flash", reasoning: "low" },
+		{ ...GO_FALLBACK_MODEL, sessionId: COMPACTOR_SESSION_ID },
+	];
+	return order.filter((each) => (each.provider !== compactor.provider || each.modelId !== compactor.modelId) && models.getModel(each.provider, each.modelId) !== undefined);
 }
 
 /** The deployment's TIMEZONE if Intl knows it, else UTC (a bad name would make every scheduled time throw). */
@@ -1214,6 +1229,7 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	if (go) models.setProvider(opencodeGoClientProvider());
 	const flash = go ? [GO_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL];
 	const fallbacks = env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, ...flash] : flash;
+	const memory = compactorFrom(env, models);
 	return {
 		models,
 		// A new chat or agent starts on a model the Worker's own keys answer, with no machine awake (the owner's decision,
@@ -1223,7 +1239,7 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 		jobModel: env.ANTHROPIC_API_KEY ? JOB_MODEL : flash[0],
 		// Nothing stands in for Opus when the key is missing: an advisor is a stronger model or it isn't one (ADVISOR_MODEL alone).
 		advisorModel: env.ANTHROPIC_API_KEY ? ADVISOR_MODEL : undefined,
-		memory: compactorFrom(env, models),
+		memory: { ...memory, compactorFallbacks: compactorFallbacks(env, models, memory.compactor) },
 	};
 };
 
@@ -2503,10 +2519,14 @@ export class AgentDO extends DurableObject<Env> {
 			// One made before Main compacted its long runs (docs/threads.md §6).
 			if ((await this.harness.snapshot(AgentDoc, this.root.id, context))?.compaction?.enabled !== true) await this.root.configure({ compaction: AUTO_COMPACT }, context);
 			// One compactor session per agent (COMPACTOR_SESSION_ID).
-			const compactorSessionId = memoryOptions?.compactorSessionId === undefined ? undefined : `${memoryOptions.compactorSessionId}-${ctx.id.toString()}`;
-			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
+			const ownSession = (id: string | undefined) => (id === undefined ? undefined : `${id}-${ctx.id.toString()}`);
+			const compactorSessionId = ownSession(memoryOptions?.compactorSessionId);
+			const fallbackCompactors = memoryOptions?.compactorFallbacks?.map((each) => ({ ...each, sessionId: ownSession(each.sessionId) }));
+			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, compactorFallbacks: fallbackCompactors, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
 			this.clients.cloudAlert = () => this.cloudAlert();
 			this.clients.memorySpend = () => this.memory.compactorSpend;
+			this.clients.memoryAlert = () => this.memory.alert;
+			this.memory.onAlert = () => this.clients.broadcastMemoryAlert();
 			this.memory.onCall = (reply) => {
 				const call = callFrom(reply, "memory", Date.now(), viaMac);
 				if (call !== undefined) this.usage.record(call);

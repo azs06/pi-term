@@ -8,6 +8,7 @@ import { checkForUpdate } from "../lib/version.ts";
 import { acceptOpened, adoptPendingDraft, draftOnOpened, dropReaction, inFocus, keepAnswer, MAIN_CONVERSATION, resendOnOpen, resetConversation, settleEnd, urlFocus } from "../state.js";
 import { app, patch } from "./app.ts";
 import type { CloudAlert } from "./cloudAlert.ts";
+import type { MemoryAlert } from "./memoryAlert.ts";
 import { deviceId, deviceKind, onScreen } from "./device.ts";
 import { askEnd, carryDraft, discardTempDraft, keepAnswered, keepCutOff, opened, recallEnds, releaseHeld, returnHeld, settledEnd, swapDraft } from "./chat.ts";
 import { commit, current, receive } from "./conversation.ts";
@@ -303,6 +304,7 @@ function onFrame(message: Frame): void {
 	// A coding session renamed (maybe on another device): its project's lists of sessions, and the projects', again.
 	if (message.type === "renamed") refreshSessionLists();
 	if (message.type === "cloud_alert") patch("ui", { cloudAlert: (message.alert as CloudAlert | null | undefined) ?? undefined });
+	if (message.type === "memory_alert") patch("ui", { memoryAlert: (message.alert as MemoryAlert | null | undefined) ?? undefined });
 	// A chat still opening is working or not as its row says (chat.ts openChat), until its snapshot says so itself.
 	if (message.type === "summaries" && app.getState().session.loadedFocus !== current().focusId) {
 		const row = current().summaries.find((r) => r.id === current().focusId) as { busy?: boolean } | undefined;
