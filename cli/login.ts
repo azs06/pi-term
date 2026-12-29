@@ -6,10 +6,10 @@
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { askForCode, identity, readPaired, reasonOf, RUNNER_TOKEN } from "../runner/pair.ts";
+import { askForCode, identity, readPaired, reasonOf, RUNNER_TOKEN, workerAddress } from "../runner/pair.ts";
 import { runnerOs } from "../runner/platform.ts";
 import { askHere, saidYes, SIGNALS } from "./ask.ts";
-import { askCli, deviceId, forgetLogin, type Login, loginAddress, LoginEnded, type NewLogin, notCli, readLogin, saveLogin, stateDirOf, TOKEN, workerAddress } from "./auth.ts";
+import { askCli, deviceId, forgetLogin, type Login, loginAddress, LoginEnded, type NewLogin, notCli, readLogin, saveLogin, stateDirOf, TOKEN } from "./auth.ts";
 
 export const LOGIN_USAGE = "usage: pt login [address] [--label <name>] [--force] [--yes]";
 export const LOGOUT_USAGE = "usage: pt logout [--local]";

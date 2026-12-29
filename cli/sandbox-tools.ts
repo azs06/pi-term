@@ -9,9 +9,10 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { join } from "node:path";
 import { bundledRunFrom } from "../runner/access.ts";
 import { writePrivate } from "../runner/pair.ts";
+import { sandboxChoice } from "../runner/root.ts";
 import { sandboxReport } from "../runner/sandbox-report.ts";
 import { assetName, sandboxToolsManifest, type SandboxToolsManifest, toolArch, type ToolsChoice, toolsChoice } from "../runner/sandbox-tools.ts";
-import { download, removeDownloads, staging } from "./download.ts";
+import { download, noteChange, removeDownloads, staging } from "./download.ts";
 import type { Host } from "./service.ts";
 
 /** What this machine is, which tests make up. */
@@ -65,12 +66,14 @@ export async function setUpSandbox(host: Host, stateDir: string, choice: ToolsCh
 	if (chosen === "auto") rmSync(answer, { force: true });
 	else if (chosen !== kept) writePrivate(answer, `${chosen}\n`);
 	let changed = chosen !== kept;
+	if (changed) noteChange(stateDir);
+	let failed: string | undefined;
 	const fetchTools = async () => {
 		try {
-			changed = (await downloadTools(host, machine)) || changed;
+			changed = (await downloadTools(host, stateDir, machine)) || changed;
 		} catch (error) {
 			if (host.interrupted?.()) throw error;
-			host.say(`Warning: pi-term's sandbox tools are not installed: ${(error as Error).message}`);
+			failed = (error as Error).message;
 		}
 	};
 	if (chosen === "system") changed = removeTools(host, stateDir) || changed;
@@ -86,17 +89,22 @@ export async function setUpSandbox(host: Host, stateDir: string, choice: ToolsCh
 	if (bwrap !== undefined) host.say(`Sandbox: bubblewrap ${bwrap} (${whose(found.bwrap_from)}).`);
 	if (bwrap !== undefined && pasta !== undefined) {
 		host.say(`Network for commands: pasta ${pasta} (${whose(found.pasta_from)}).`);
+		if (failed !== undefined) host.say(`Warning: pi-term's sandbox tools are not installed: ${failed}`);
 		return { changed };
 	}
 	const [program, packaged] = bwrap === undefined ? ["bubblewrap", "bubblewrap"] : ["pasta", "passt"];
-	const help = machine.restricted
-		? await packageHelp(host, machine)
-		: chosen === "system"
-			? `Install it (sudo apt install ${packaged}, or sudo dnf install ${packaged}), or let pt download pi-term's: pt runtime sandbox auto`
-			: bwrap === undefined
-				? "It needs user namespaces: look at sysctl user.max_user_namespaces and kernel.unprivileged_userns_clone"
-				: "It needs /dev/net/tun and user namespaces";
-	const problem = `no ${program} here works${machine.restricted ? "" : ` (${(bwrap === undefined ? found.bwrap_error : found.pasta_error) ?? "no reason given"})`}. ${help}`;
+	const reason = (bwrap === undefined ? found.bwrap_error : found.pasta_error) ?? "no reason given";
+	const helps = async () => {
+		if (machine.restricted) return packageHelp(host, machine);
+		if (failed !== undefined) return `pi-term's copy is not there: ${failed}. To try again: pt runtime sandbox`;
+		if (chosen === "system") {
+			// The runner's reason may say it already.
+			return reason.includes(sandboxChoice("auto")) ? "" : `Install it (sudo apt install ${packaged}, or sudo dnf install ${packaged}), or let pt download pi-term's: pt runtime sandbox auto`;
+		}
+		return bwrap === undefined ? "It needs user namespaces: look at sysctl user.max_user_namespaces and kernel.unprivileged_userns_clone" : "It needs /dev/net/tun and user namespaces";
+	};
+	const help = await helps();
+	const problem = `no ${program} here works${machine.restricted ? "" : ` (${reason})`}.${help && `\n${help}`}`;
 	if (bwrap === undefined) return { changed, problem };
 	host.say(`Warning: the agent's commands have no network on this machine: ${problem}`);
 	return { changed };
@@ -111,7 +119,7 @@ function source({ env }: Host, file: string, url: string): string {
 const sha256 = (path: string) => (lstatSync(path, { throwIfNoEntry: false })?.isFile() ? createHash("sha256").update(readFileSync(path)).digest("hex") : undefined);
 
 /** pi-term's bwrap and pasta for this machine, where the runner looks for them. True: one was not there yet. */
-async function downloadTools(host: Host, { manifest, arch }: Machine): Promise<boolean> {
+async function downloadTools(host: Host, stateDir: string, { manifest, arch }: Machine): Promise<boolean> {
 	const cpu = toolArch(arch);
 	if (cpu === undefined) throw new Error(`there are none for this processor (${arch})`);
 	return staging(host.home, "sandbox-tools", async (stage, root) => {
@@ -132,6 +140,7 @@ async function downloadTools(host: Host, { manifest, arch }: Machine): Promise<b
 				chmodSync(join(stage, name), 0o755);
 				if (lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) rmSync(target, { recursive: true });
 				renameSync(join(stage, name), target);
+				noteChange(stateDir);
 				changed = true;
 			}
 			chmodSync(target, 0o755);
@@ -148,7 +157,10 @@ export function removeTools(host: Host, stateDir: string): boolean {
 	const removed = removeDownloads(host.home, "sandbox-tools");
 	const copies = ["bwrap", "pasta", "pasta.avx2"].map((name) => join(bundledRunFrom(stateDir), name)).filter((path) => lstatSync(path, { throwIfNoEntry: false }));
 	for (const copy of copies) rmSync(copy, { recursive: true, force: true });
-	if (removed || copies.length > 0) host.say("Removed pi-term's sandbox tools.");
+	if (removed || copies.length > 0) {
+		noteChange(stateDir);
+		host.say("Removed pi-term's sandbox tools.");
+	}
 	return removed || copies.length > 0;
 }
 

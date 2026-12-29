@@ -4,12 +4,14 @@
  * reach the user's own. The real Worker and sandbox are in pt-onboard-e2e.test.ts, the real systemd in Docker only.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Host } from "../../cli/service.ts";
+import type { Build } from "../../cli/browser.ts";
 import { sandboxToolsManifest } from "../../runner/sandbox-tools.ts";
 
 /** runner/access.ts reads the home folder as it loads, so all tests here share one path. Not in a temp folder, which every command may use. */
@@ -23,7 +25,8 @@ const home = await vi.hoisted(async () => {
 });
 const { onboard, parseOnboard } = await import("../../cli/onboard.ts");
 const { askRunner } = await import("../../runner/status.ts");
-const { Fake, data, endHome, LINUX, MAC, newHome, paired, state } = await import("./fixtures/service-manager.ts");
+const { noteChange } = await import("../../cli/download.ts");
+const { Fake, data, endHome, LINUX, MAC, newHome, paired, state, WSL } = await import("./fixtures/service-manager.ts");
 
 type Asked = { path: string; headers: Record<string, unknown> };
 type PiTerm = { url: string; asked: Asked[]; claims: () => number; poll: () => { status: number; body: unknown } | "hang" };
@@ -68,8 +71,8 @@ const access = () => readFileSync(state("access.jsonc"), "utf8");
 
 function machine(platform = LINUX, env: Record<string, string> = {}, over: Partial<Host> = {}) {
 	const fake = new Fake(platform, { PI_TERM_URL: "", ...env }, over);
-	const run = (args: string[] = [], { ask, sandbox: found = works }: { ask?: (question: string) => string; sandbox?: typeof works } = {}) =>
-		onboard(parseOnboard(args), fake.host, { machine: found, ...(ask && { ask: async (question: string) => ask(question) }) });
+	const run = (args: string[] = [], { ask, sandbox: found = works, build }: { ask?: (question: string) => string; sandbox?: typeof works; build?: Build } = {}) =>
+		onboard(parseOnboard(args), fake.host, { machine: found, ...(build && { build }), ...(ask && { ask: async (question: string) => ask(question) }) });
 	return { fake, run, said: fake.output };
 }
 
@@ -119,10 +122,15 @@ describe("pt onboard", () => {
 		mkdirSync(state(), { recursive: true });
 		writeFileSync(state("runner-token"), "ptr_old\n");
 		writeFileSync(state("runner.json"), JSON.stringify({ id: "old" }));
-		await expect(machine().run(["--no-service"])).rejects.toThrow("which PiTerm?");
+		// A login may be to another PiTerm, which must not get this machine's credential.
+		writeFileSync(state("cli.json"), JSON.stringify({ url: "https://second.example" }));
+		await expect(machine().run(["--no-service"])).rejects.toThrow("with which PiTerm isn't saved here. Give its address: pt onboard https://pi.example.com");
+		expect(paired().url).toBeUndefined();
 		await machine().run([piTerm.url, "--no-service"]);
 		expect(paired()).toEqual({ id: "old", url: piTerm.url });
 		expect(piTerm.asked).toEqual([]);
+		// It may have been mistyped.
+		await expect(machine().run(["https://right.example", "--no-service"])).rejects.toThrow(`If it never was, correct "url" in ${state("runner.json")}`);
 	});
 
 	it("asks for no code on a machine that couldn't run", async () => {
@@ -140,10 +148,27 @@ describe("pt onboard", () => {
 		await refuses("HOME is /x, not yours. Without the service: --no-service", foreign);
 		const noSystemd = machine();
 		noSystemd.fake.answers["systemctl --user show-environment"] = { code: 1, out: "" };
-		await refuses("no systemd user session", noSystemd);
+		await refuses(/no systemd user session.*Without the service: --no-service/, noSystemd);
+		const noWslSystemd = machine(WSL(2, { configured: false, running: false }));
+		noWslSystemd.fake.answers["systemctl --user show-environment"] = { code: 1, out: "" };
+		await refuses("Until then: pt onboard <address> --no-service, then pt runtime run", noWslSystemd);
 		await refuses(/--yes/, machine(), ["--grant", home]);
 		await refuses("nothing granted", machine(), ["--grant", home], { ask: () => "" });
 		await refuses(/pi-term/, machine(), ["--grant", state()]);
+		// What it would have to make later.
+		writeFileSync(join(home, "file"), "");
+		await refuses(/could not make .*file\/x \(.*file is not a folder\)/, machine(), ["--grant", "~/file/x"]);
+		mkdirSync(join(home, "closed"), { mode: 0o500 });
+		await refuses(/could not make .*closed\/x \(.*EACCES\)/, machine(), ["--grant", "~/closed/x"]);
+		writeFileSync(join(home, "workspace"), "");
+		await refuses(/needs the folder ~\/workspace: .*workspace is not a folder/, machine());
+		rmSync(join(home, "workspace"));
+		for (const [platform, folder] of [[LINUX, ".config/systemd"], [MAC, "Library/LaunchAgents"], [MAC, "Library/Logs"]] as const) {
+			mkdirSync(join(home, folder), { recursive: true });
+			chmodSync(join(home, folder), 0o500);
+			await refuses(/the service can't be installed: .*EACCES/, machine(platform));
+			chmodSync(join(home, folder), 0o700);
+		}
 		writeFileSync(state("access.jsonc"), "{ not json");
 		await refuses("the agent could use nothing here until this is fixed", machine());
 		rmSync(state("access.jsonc"));
@@ -162,6 +187,81 @@ describe("pt onboard", () => {
 		expect(asked).toEqual([expect.stringContaining("coding sessions"), expect.stringContaining("screenshots")]);
 		expect(access()).toContain("~/sessions");
 		expect(existsSync(data("browser"))).toBe(false);
+	});
+
+	it("takes no word that isn't a path for a folder to make", async () => {
+		for (const [answers, granted] of [[["n"], []], [["no"], []], [["skip", ""], []], [["y"], ["~/pi-term-sessions"]], [["skip", "~/mine"], ["~/mine"]]] as const) {
+			const left: string[] = [...answers];
+			const { run } = machine();
+			await run([piTerm.url, "--no-service"], { ask: () => left.shift()! });
+			expect([...access().matchAll(/"path": "([^"]+)"/g)].map(([, path]) => path)).toEqual(["~/workspace", ...granted]);
+			expect(readdirSync(home).filter((each) => !each.startsWith("."))).toEqual([...granted.map((path) => path.slice(2)), "workspace"].sort());
+			await endHome();
+			newHome(home);
+		}
+	});
+
+	it("only warns where a machine that is paired has no sandbox", async () => {
+		await machine().run([piTerm.url, "--no-service"]);
+		const { run, said } = machine();
+		await run(["--no-service"], { sandbox: sandbox("bwrap_error=no user namespaces") });
+		expect(said()).toMatch(/Warning: the agent can't run anything on this machine: .*no user namespaces/);
+	});
+
+	it("warns of a grant on a Windows drive without the service too", async () => {
+		writeFileSync(join(home, "none"), "");
+		mkdirSync(state(), { recursive: true });
+		writeFileSync(state("access.jsonc"), `{ "folders": [{ "path": "/mnt/c/code", "access": "read" }] }`);
+		const { run, said } = machine(WSL(2));
+		await run([piTerm.url, "--no-service"]);
+		expect(said()).toContain("/mnt/c/code is on a Windows drive");
+		expect(said()).toContain("doesn't grant ~/workspace");
+	});
+
+	it("says how to go on with what was asked for and isn't kept yet", async () => {
+		let stopped = false;
+		const { run } = machine(MAC, {}, { interrupted: () => stopped });
+		const { poll } = piTerm;
+		piTerm.poll = () => ((stopped = true), poll());
+		const error = await run([piTerm.url, "--grant", "~/my code", "--grant-read", "~/docs", "--browser", "--yes", "--no-service"]).catch(({ message }: Error) => message);
+		expect(error).toMatch(/interrupted\nThis machine is paired, and stays so\. To go on from here: pt onboard --grant '~\/my code' --grant-read ~\/docs --yes --browser --no-service$/);
+	});
+
+	it("starts the runner again for tools that changed in a run that stopped before that", async () => {
+		const { fake, run, said } = machine();
+		await run([piTerm.url]);
+		const { pid } = fake;
+		let stopped = false;
+		const stopping = machine(LINUX, {}, { interrupted: () => stopped });
+		const { say } = stopping.fake.host;
+		Object.assign(stopping.fake.host, { say: (line: string) => ((stopped ||= line.startsWith("Sandbox:")), say(line)), run: fake.host.run });
+		await expect(stopping.run(["--sandbox-tools=system"])).rejects.toThrow("interrupted");
+		expect(fake.pid).toBe(pid);
+		const without = machine(LINUX, {}, { run: fake.host.run });
+		await without.run(["--no-service"]);
+		expect(without.said()).toContain("until it starts again: pt runtime restart");
+		await run(["--sandbox-tools=system"]);
+		expect(fake.pid).not.toBe(pid);
+		const now = fake.pid;
+		await run(["--sandbox-tools=system"]);
+		expect([fake.pid, fake.said.includes("Already installed and running.")]).toEqual([now, true]);
+		noteChange(state());
+		await run();
+		expect(fake.pid).not.toBe(now);
+		expect(said()).toContain("Connected to");
+	});
+
+	// ditto, which unpacks it, is macOS's.
+	it.runIf(process.platform === "darwin")("--browser installs the browser", async () => {
+		const inside = "chrome-headless-shell-mac-arm64";
+		mkdirSync(join(home, "zip", inside), { recursive: true });
+		writeFileSync(join(home, "zip", inside, "chrome-headless-shell"), "#!/bin/sh\necho Headless 1.0\n", { mode: 0o755 });
+		spawnSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", join(home, "zip", inside), join(home, "b.zip")]);
+		const build = { version: "1.0", folder: "mac_arm-1.0", inside, url: join(home, "b.zip"), sha256: createHash("sha256").update(readFileSync(join(home, "b.zip"))).digest("hex") };
+		const { run, said } = machine(MAC);
+		await run([piTerm.url, "--browser", "--no-service"], { build });
+		expect(said()).toContain("Installed the screenshot browser: Headless 1.0.");
+		expect(existsSync(data("browser/current/chrome-headless-shell"))).toBe(true);
 	});
 
 	it("goes on after a stop at any point: one code approved, one machine, no grant lost", async () => {
@@ -279,19 +379,52 @@ describe("pt onboard --re-pair", () => {
 		expect(paired().id).toBe("other");
 
 		const file = join(home, ".config/systemd/user/pi-term-runner.service");
-		const past = new Date(Date.now() - 60_000);
 		writeFileSync(file, `[Service]\nExecStart="/opt/node/bin/node" "${home}/repo/runner/main.ts"\nEnvironment="PATH=/usr/bin"\nEnvironment="HOME=${home}"\nEnvironment="PI_TERM_URL=${other.url}"\nEnvironment="PI_TERM_RUNNER=other"\n`);
 		await expect(run([piTerm.url, "--re-pair", "--yes", "--no-service"])).rejects.toThrow("leave out --no-service");
 		const { runs } = fake;
 		fake.runs = (text) => (text.includes("current/pt") ? 1 : { version: "0.1.0", runnerId: "other", url: other.url, connected: true });
-		await expect(run([piTerm.url, "--re-pair", "--yes"])).rejects.toThrow(/stopped at once/);
+		await expect(run([piTerm.url, "--re-pair", "--yes"])).rejects.toThrow(/stopped at once.*The old service is back, but stopped: it is still the machine this was/);
 		expect(paired()).toMatchObject({ id: "studio", url: piTerm.url });
-		// The old service is back, from before the new pairing: it no longer says who this machine is.
-		utimesSync(file, past, past);
+		// It no longer says who this machine is.
+		expect(readFileSync(file, "utf8")).toContain("PI_TERM_RUNNER=other");
+		expect(fake.pid).toBeUndefined();
 		fake.runs = runs;
+		const claims = piTerm.claims();
 		await run([]);
+		expect(piTerm.claims()).toBe(claims);
 		expect(await askRunner(state())).toMatchObject({ runnerId: "studio", url: piTerm.url });
 	});
+});
+
+describe("a new pairing that can't be put in place", () => {
+	/** A folder where the credential would be written first. */
+	const inTheWay = () => state(`runner-token.${process.pid}.tmp`);
+
+	it("is kept, said to be, and put in place by the next run", async () => {
+		await machine().run([piTerm.url, "--no-service"]);
+		const other = await newPiTerm("other");
+		mkdirSync(inTheWay());
+		const error = await machine().run([other.url, "--no-service", "--re-pair", "--yes"]).catch(({ message }: Error) => message);
+		expect(error).toMatch(/^could not put the new pairing in place .*It is kept in .*pairing\.json[^]*To go on from here: pt onboard --no-service$/);
+		expect(error).not.toMatch(/lost|as it was/);
+		await expect(machine().run(["--no-service"])).rejects.toThrow("could not put the new pairing in place");
+		rmSync(inTheWay(), { recursive: true });
+		await machine().run(["--no-service"]);
+		expect([paired().id, readFileSync(state("runner-token"), "utf8"), other.claims()]).toEqual(["other", "ptr_other\n", 1]);
+	});
+
+	it("doesn't call the old one intact when the answer was lost: approved as the same machine, that has ended", async () => {
+		await machine().run([piTerm.url, "--no-service"]);
+		let stopped = false;
+		const stopping = new AbortController();
+		piTerm.poll = () => {
+			stopped = true;
+			stopping.abort();
+			return "hang";
+		};
+		const error = await machine(LINUX, {}, { interrupted: () => stopped, signal: stopping.signal }).run(["--no-service", "--re-pair", "--yes"]).catch(({ message }: Error) => message);
+		expect(error).toMatch(/its credential was lost on the way.*If it was approved as this same machine, its old pairing has ended too: pt onboard --re-pair\.$/);
+	}, 20_000);
 });
 
 describe("what pt onboard trusts", () => {
@@ -302,6 +435,19 @@ describe("what pt onboard trusts", () => {
 		expect(piTerm.asked[0]!.headers).not.toHaveProperty("cf-access-client-secret");
 		await machine(LINUX, { PI_TERM_URL: piTerm.url }).run([piTerm.url, "--no-service", "--re-pair", "--yes"]);
 		expect(piTerm.asked.at(-1)!.headers).toMatchObject({ "cf-access-client-id": "id", "cf-access-client-secret": "secret" });
+	});
+
+	it("keeps with the token the address the service there names, which pt's own doesn't", async () => {
+		mkdirSync(state(), { recursive: true });
+		mkdirSync(join(home, ".config/systemd/user"), { recursive: true });
+		writeFileSync(state("runner-token"), "ptr_x\n");
+		writeFileSync(state("access-service-token.json"), JSON.stringify({ clientId: "id", clientSecret: "secret" }));
+		writeFileSync(join(home, ".config/systemd/user/pi-term-runner.service"), `[Service]\nExecStart=/opt/node/bin/node ${home}/repo/runner/main.ts\nEnvironment=PI_TERM_URL=https://pi.example.com PI_TERM_RUNNER=box\n`);
+		const { run } = machine();
+		await run([]);
+		expect(JSON.parse(readFileSync(state("access-service-token.json"), "utf8"))).toEqual({ clientId: "id", clientSecret: "secret", url: "https://pi.example.com" });
+		await run([piTerm.url, "--re-pair", "--yes"]);
+		expect(piTerm.asked.at(-1)!.headers).not.toHaveProperty("cf-access-client-secret");
 	});
 
 	it("follows no symlink the agent could have made", async () => {

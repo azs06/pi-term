@@ -3,20 +3,21 @@
  * runner/install.sh and all of runner/uninstall.sh. The service's file and launchd and systemd are in cli/service.ts.
  */
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { canonical, expandHome, policyFrom } from "../runner/access.ts";
-import { identity, readPaired, RUNNER_JSON, writePrivate } from "../runner/pair.ts";
+import { unmakeable } from "../runner/grant.ts";
+import { finishPairing, identity, keepAccessAddress, readPaired, RUNNER_JSON, writePrivate } from "../runner/pair.ts";
 import { onWindowsDrive, withoutWindowsPath } from "../runner/platform.ts";
 import type { ToolsChoice } from "../runner/sandbox-tools.ts";
 import { type Answer, askRunner } from "../runner/status.ts";
 import { VERSION } from "../runner/version.ts";
 import { SIGNALS } from "./ask.ts";
 import { askCli, readLogin, stateDirOf } from "./auth.ts";
-import { browserAnswer, installBrowser, removeBrowser } from "./browser.ts";
-import { removeDownloads } from "./download.ts";
+import { type Build, browserAnswer, installBrowser, removeBrowser } from "./browser.ts";
+import { removeDownloads, runnerIsOlder } from "./download.ts";
 import { type MachineRow, machineLines } from "./machines.ts";
-import { removeTools, setUpSandbox } from "./sandbox-tools.ts";
+import { type Machine, removeTools, setUpSandbox } from "./sandbox-tools.ts";
 import { currentRelease, DATA, type Host, logFile, type Manager, managerFor, parseService, readService, type Release, releasePt, runtimeHome, type Service, serviceFile, type ServiceState, serviceText, thisHost, UNIT, type Variables } from "./service.ts";
 
 export const RUNTIME_USAGE = `usage: pt runtime run | install | uninstall | start | stop | restart | status | logs [-f] [-n <lines>]
@@ -79,7 +80,7 @@ async function startUp(host: Host, manager: Manager, stateDir: string, check: (a
 }
 
 /** Refuses a machine that can't run the runner, or its service, before anything is changed. */
-export async function checkMachine(host: Host, service = true): Promise<void> {
+export async function checkMachine(host: Host, service = true, onboarding = false): Promise<void> {
 	const { os, wsl } = host.platform;
 	if (os === "darwin") return;
 	if (os === "other") throw new Error("the runner installs on macOS and Linux only");
@@ -93,10 +94,11 @@ export async function checkMachine(host: Host, service = true): Promise<void> {
 	}
 	if (wsl !== undefined && !wsl.systemd.running) {
 		throw new Error(
-			"systemd is off in this WSL distro, and the service needs it. Turn it on in /etc/wsl.conf:\n  printf '[boot]\\nsystemd=true\\n' | sudo tee -a /etc/wsl.conf\n(or add systemd=true to its [boot] section if it has one), restart WSL (in Windows: wsl.exe --shutdown) and run this again. Until then: pt runtime run",
+			"systemd is off in this WSL distro, and the service needs it. Turn it on in /etc/wsl.conf:\n  printf '[boot]\\nsystemd=true\\n' | sudo tee -a /etc/wsl.conf\n(or add systemd=true to its [boot] section if it has one), restart WSL (in Windows: wsl.exe --shutdown) and run this again. Until then: " +
+				(onboarding ? "pt onboard <address> --no-service, then pt runtime run" : "pt runtime run"),
 		);
 	}
-	throw new Error("no systemd user session (systemctl --user fails): log in through a normal session or ssh, not su or sudo");
+	throw new Error(`no systemd user session (systemctl --user fails): log in through a normal session or ssh, not su or sudo${onboarding ? ". Without the service: --no-service" : ""}`);
 }
 
 export type Identity = { readonly id: string; readonly url: string; readonly agent: string };
@@ -171,7 +173,7 @@ function variables(host: Host, stateDir: string, old: Service | undefined): Vari
 }
 
 /** The access file and what it grants, as far as this needs to know. */
-function granted(stateDir: string): { readonly file: string; readonly text?: string; readonly paths: readonly string[]; readonly error?: string } {
+export function granted(stateDir: string): { readonly file: string; readonly text?: string; readonly paths: readonly string[]; readonly error?: string } {
 	const file = join(stateDir, "access.jsonc");
 	if (!existsSync(file)) return { file, paths: [] };
 	const text = readFileSync(file, "utf8");
@@ -220,6 +222,10 @@ export async function checkInstall(host: Host) {
 	if (old !== undefined && runtimeHome({ ...host, env: {} }, old) !== stateDir) {
 		throw new Error(`the service there now keeps its state in ${runtimeHome({ ...host, env: {} }, old)}, but PI_TERM_HOME is ${stateDir}. Unset it, or run pt runtime uninstall first`);
 	}
+	for (const folder of [dirname(file), ...(host.platform.os === "darwin" ? [dirname(logFile(host.home))] : [])]) {
+		const why = unmakeable(folder);
+		if (why !== undefined) throw new Error(`the service can't be installed: ${why}`);
+	}
 	const notes = notesMove(host, granted(stateDir));
 	const env = variables(host, stateDir, old);
 
@@ -234,7 +240,7 @@ export async function checkInstall(host: Host) {
 
 /**
  * Installs the service, or replaces the one there, and starts it. The old one goes on until the new is ready to take its
- * place, and comes back if the new one doesn't start. `restart`: also where nothing about the service changed.
+ * place, and comes back if the new one doesn't start. `restart`: also where nothing about it, or what it uses, changed.
  */
 export async function install(host: Host, restart = false): Promise<void> {
 	const { release, file, old, stateDir, notes, text, manager, before, running } = await checkInstall(host);
@@ -243,22 +249,28 @@ export async function install(host: Host, restart = false): Promise<void> {
 	const ours = (answer: Answer | undefined) => typeof answer === "object" && answer.root === release.root && answer.version === release.version;
 	const same = typeof running === "object" && ours(running) && running.runnerId === self.id && running.url === self.url;
 	warnOfAccess(host, notes === undefined ? access : { ...access, paths: ["~/workspace"] });
-	if (old?.text === text && same && !restart) {
+	if (old?.text === text && same && !restart && !runnerIsOlder(stateDir)) {
 		saveIdentity(stateDir, self);
 		if (!before.enabled) await manager.enable(true);
 		host.say("Already installed and running.");
 	} else {
-		await replace(host, manager, { file, text, old, before, stateDir, self, release, ours, notes });
+		await replace(host, manager, { file, text, old, former: isFormer(host, stateDir, old, self), before, stateDir, self, release, ours, notes });
 		host.say(`Installed. This machine runs pt ${release.version} as "${self.id}" for ${self.url}, from login on.`);
 		if (old?.kind === "checkout") host.say(`It ran from ${old.checkout} before. That service's file is kept as ${file}.bak.`);
 	}
 	if (host.platform.os !== "darwin") await keepRunning(host);
 }
 
+/** Whether install.sh's service is still the machine this was before it was paired again: PiTerm refuses that with the credential there is now. */
+function isFormer(host: Host, stateDir: string, old: Service | undefined, { id, url }: Identity): boolean {
+	return old?.kind === "checkout" && saidBy(host, stateDir, old) === undefined && (old.env.PI_TERM_RUNNER !== id || old.env.PI_TERM_URL?.replace(/\/$/, "") !== url);
+}
+
 type Swap = {
 	readonly file: string;
 	readonly text: string;
 	readonly old: Service | undefined;
+	readonly former: boolean;
 	readonly before: ServiceState;
 	readonly stateDir: string;
 	readonly self: Identity;
@@ -267,7 +279,7 @@ type Swap = {
 	readonly notes: ReturnType<typeof notesMove>;
 };
 
-async function replace(host: Host, manager: Manager, { file, text, old, before, stateDir, self, release, ours, notes }: Swap): Promise<void> {
+async function replace(host: Host, manager: Manager, { file, text, old, former, before, stateDir, self, release, ours, notes }: Swap): Promise<void> {
 	mkdirSync(dirname(file), { recursive: true });
 	if (host.platform.os === "darwin") mkdirSync(dirname(logFile(host.home)), { recursive: true });
 	const staged = `${file}.new`;
@@ -297,7 +309,13 @@ async function replace(host: Host, manager: Manager, { file, text, old, before, 
 			undo.push(notes.undo);
 			notes.move();
 		}
-		undo.push(() => (old === undefined ? rmSync(file, { force: true }) : writePrivate(file, old.text)));
+		const { atime, mtime } = old === undefined ? {} : statSync(file);
+		undo.push(() => {
+			if (old === undefined) return rmSync(file, { force: true });
+			writePrivate(file, old.text);
+			// Its age says whether it knows of the pairing there is now (saidBy).
+			utimesSync(file, atime!, mtime!);
+		});
 		renameSync(staged, file);
 		await startUp(host, manager, stateDir, (answer) => {
 			if (!ours(answer)) throw new Error(`the service runs ${typeof answer === "object" ? answer.root : "another runner"}, not ${release.root}`);
@@ -310,19 +328,19 @@ async function replace(host: Host, manager: Manager, { file, text, old, before, 
 			else await manager.stop().catch(() => {});
 			for (const step of undo.toReversed()) step();
 			if (old !== undefined) {
-				if (before.active) await startUp({ ...host, interrupted: undefined }, manager, stateDir);
+				if (before.active && !former) await startUp({ ...host, interrupted: undefined }, manager, stateDir);
 				// Starting turned that on, and systemd still has the new file if nothing started the old one.
-				if (!before.active || !before.enabled) await manager.enable(before.enabled);
+				if (!before.active || former || !before.enabled) await manager.enable(before.enabled);
 			}
 		} catch (again) {
 			throw new Error(`not installed: ${why}. The old service could not be started again either (${(again as Error).message}); its file is ${file}. Try: pt runtime restart`, { cause: again });
 		}
 		const lost = before.active ? " The service that was running had lost its file, so it is stopped." : "";
-		throw new Error(`not installed: ${why}.${old === undefined ? lost : before.active ? " The old service is back, and running." : " The old service is back as it was."}`, { cause: error });
+		throw new Error(`not installed: ${why}.${old === undefined ? lost : former ? " The old service is back, but stopped: it is still the machine this was." : before.active ? " The old service is back, and running." : " The old service is back as it was."}`, { cause: error });
 	}
 }
 
-function warnOfAccess(host: Host, { file, paths, error }: Pick<ReturnType<typeof granted>, "file" | "paths" | "error">): void {
+export function warnOfAccess(host: Host, { file, paths, error }: Pick<ReturnType<typeof granted>, "file" | "paths" | "error">): void {
 	const { wsl } = host.platform;
 	if (error !== undefined) host.say(`Warning: the agent can use nothing here until this is fixed: ${error}`);
 	else if (!paths.some((path) => path === "~/workspace" || path === join(host.home, "workspace"))) host.say(`Warning: ${file} doesn't grant ~/workspace, so the workspace won't sync here. To grant it: pt grant ~/workspace`);
@@ -364,24 +382,21 @@ function keepIdentity(host: Host, stateDir: string, { kind, env }: Service): voi
 	else if (paired === undefined || paired.id === id) saveIdentity(stateDir, { id, url, agent: env.PI_TERM_AGENT ?? "root" });
 }
 
-/** The screenshot browser, or the Linux sandbox's tools, as the answers kept have them. Returns whether a running runner must start again for them. */
-export async function setUpDownloads(host: Host, stateDir: string, path?: string): Promise<boolean> {
+/** The screenshot browser, or the Linux sandbox's tools, as the answers kept have them. */
+export async function setUpDownloads(host: Host, stateDir: string, path?: string, machine?: Machine): Promise<void> {
 	if (host.platform.os !== "darwin") {
-		const { changed, problem } = await setUpSandbox(host, stateDir, undefined, path);
+		const { problem } = await setUpSandbox(host, stateDir, undefined, path, machine);
 		if (problem !== undefined) host.say(`Warning: the agent can't run anything on this machine: ${problem}`);
-		return changed;
-	}
-	return browserAnswer(stateDir) === true && tryBrowser(host, stateDir);
+	} else if (browserAnswer(stateDir) === true) await tryBrowser(host, stateDir);
 }
 
 /** Installs the screenshot browser. The runner does without it, so a failure only warns. */
-export async function tryBrowser(host: Host, stateDir: string): Promise<boolean> {
+export async function tryBrowser(host: Host, stateDir: string, build?: Build): Promise<void> {
 	try {
-		return await installBrowser(host, stateDir);
+		await installBrowser(host, stateDir, build);
 	} catch (error) {
 		if (host.interrupted?.()) throw new Error("interrupted", { cause: error });
 		host.say(`Warning: no screenshot browser: ${(error as Error).message}. To try again: pt runtime browser install`);
-		return false;
 	}
 }
 
@@ -394,6 +409,7 @@ export async function uninstall(host: Host): Promise<void> {
 	const manager = managerFor(host);
 	const { active } = old === undefined ? await manager.state().catch(() => ({ active: false })) : { active: true };
 	if (old !== undefined) keepIdentity(host, stateDir, old);
+	keepAccessAddress(stateDir, old?.env.PI_TERM_URL);
 	if (active) {
 		await manager.remove();
 		host.say("Removed the service.");
@@ -555,8 +571,11 @@ export async function run([command = "", ...args]: readonly string[]): Promise<v
 	const changes: Record<string, () => Promise<void>> = {
 		install: async () => {
 			const { stateDir, old, path } = await checkInstall(host);
+			finishPairing(stateDir);
 			whoItIs(host, stateDir, old);
-			await install(host, await setUpDownloads(host, stateDir, path));
+			keepAccessAddress(stateDir, old?.env.PI_TERM_URL ?? host.env.PI_TERM_URL);
+			await setUpDownloads(host, stateDir, path);
+			await install(host);
 		},
 		uninstall: () => uninstall(host),
 		start: () => start(host, false),

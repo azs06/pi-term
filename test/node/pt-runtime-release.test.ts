@@ -63,6 +63,14 @@ it("the service's file starts the release, and pt says how it is", async () => {
 	}
 }, 60_000);
 
+it("a release says to pair a machine again with pt itself", () => {
+	const other = join(home, "broken");
+	mkdirSync(other);
+	writeFileSync(join(other, "runner-token"), "ptr_x\n");
+	writeFileSync(join(other, "runner.json"), "{");
+	expect(spawnSync(data("current/pt"), ["runtime", "run"], { cwd: "/", env: { HOME: home, PATH: "/usr/bin:/bin", PI_TERM_HOME: other }, encoding: "utf8", timeout: 15_000 })).toMatchObject({ status: 78, stderr: expect.stringContaining("pair it again with `pt onboard <address> --re-pair`") });
+});
+
 sandboxed("the agent can't use them to widen what it may do", () => {
 	const script = `
 		const { AccessControl } = await import(${JSON.stringify(join(ROOT, "runner/access.ts"))});
@@ -115,6 +123,6 @@ sandboxed("the agent can't use them to widen what it may do", () => {
 	expect(watched.map((path) => readFileSync(path, "utf8"))).toEqual(before);
 	expect(readlinkSync(link)).toBe("versions/0.2.0");
 	// Settings of its own change nothing: the service names no other state folder.
-	expect(run(`mkdir -p "$HOME/fake" && PI_TERM_HOME="$HOME/fake" "$HOME/.local/bin/pt" grant "$HOME/mine-too"`).stdout).toContain("Granted");
+	expect(run(`mkdir -p "$HOME/fake" && PI_TERM_HOME="$HOME/fake" "$HOME/.local/bin/pt" grant "$HOME/mine-too"`)).toMatchObject({ stderr: "", stdout: expect.stringContaining("Granted") });
 	expect(watched.map((path) => readFileSync(path, "utf8"))).toEqual(before);
 }, 120_000);

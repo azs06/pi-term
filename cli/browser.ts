@@ -8,7 +8,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { writePrivate } from "../runner/pair.ts";
-import { download, removeDownloads, staging } from "./download.ts";
+import { download, noteChange, removeDownloads, staging } from "./download.ts";
 import type { Host } from "./service.ts";
 
 const execute = promisify(execFile);
@@ -79,6 +79,7 @@ export async function installBrowser(host: Host, stateDir: string, build = brows
 		renameSync(unpacked, target);
 		symlinkSync(join("chrome-headless-shell", build.folder, build.inside), join(stage, "current"));
 		renameSync(join(stage, "current"), current);
+		noteChange(stateDir);
 		others();
 		host.say(`Installed the screenshot browser: ${version}.`);
 		return true;

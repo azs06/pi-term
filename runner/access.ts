@@ -1424,7 +1424,7 @@ const SANDBOX_PACKAGE =
 	`install the pi-term-sandbox package (${SANDBOX_SETUP} prints the command; it needs sudo once), which pulls in Debian's bubblewrap and passt and adds AppArmor profiles letting only /usr/bin/bwrap and /usr/bin/pasta create one, without giving what they run capabilities. ` +
 	"pi-term's bundled copies cannot help here: AppArmor allows only profiled programs, and a profile for a folder the user can write would lift the restriction for anything put there";
 
-const NO_PASTA = `no network for commands: install passt (sudo apt install passt, or sudo dnf install passt), or run ${SANDBOX_SETUP}, which downloads pi-term's bundled pasta`;
+const NO_PASTA = `no network for commands: install passt (sudo apt install passt, or sudo dnf install passt), or run ${sandboxChoice("auto")}, which downloads pi-term's bundled pasta`;
 /** `NO_PASTA`, or, when the machine has copies the runner does not take (`refused`, `findProgram`), which and why. */
 const noPasta = (refused: readonly string[]) =>
 	refused.length === 0 ? NO_PASTA : `no network for commands: the pasta on this machine is not used (${refused.join("; ")}); ${NO_PASTA.slice("no network for commands: ".length)}`;
@@ -1432,7 +1432,7 @@ const noPasta = (refused: readonly string[]) =>
 const noBwrap = (refused: readonly string[]) =>
 	refused.length === 0
 		? bwrapFailure(undefined, readSysctl)
-		: `the bubblewrap on this machine is not used (${refused.join("; ")}): run ${SANDBOX_SETUP}, which downloads pi-term's bundled copy, or install bubblewrap from the system's packages (sudo apt install bubblewrap, or sudo dnf install bubblewrap)`;
+		: `the bubblewrap on this machine is not used (${refused.join("; ")}): run ${sandboxChoice("auto")}, which downloads pi-term's bundled copy, or install bubblewrap from the system's packages (sudo apt install bubblewrap, or sudo dnf install bubblewrap)`;
 const NO_SETPRIV = "no network for commands: setpriv (util-linux) is missing, so pasta would outlive the runner; install util-linux";
 const NO_SETSID = "no network for commands: setsid (util-linux) is missing, needed to probe pasta safely; install util-linux";
 
@@ -1581,7 +1581,7 @@ const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
  */
 export function bwrapFailure(stderr: string | undefined, sysctl: (name: string) => string | undefined): string {
 	if (stderr === undefined) {
-		return `bubblewrap is not installed: run ${SANDBOX_SETUP}, which downloads pi-term's bundled copy (or sudo apt install bubblewrap, or sudo dnf install bubblewrap)`;
+		return `bubblewrap is not installed: run ${sandboxChoice("auto")}, which downloads pi-term's bundled copy (or sudo apt install bubblewrap, or sudo dnf install bubblewrap)`;
 	}
 	const first = stderr.trim().split("\n")[0] || "no error output";
 	if (/permission denied|operation not permitted|no permissions|namespace/i.test(stderr)) {

@@ -8,17 +8,18 @@ import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { plantedOn, policyFrom } from "../runner/access.ts";
-import { applyGrants } from "../runner/grant.ts";
-import { finishPairing, LOST_PAIRING, pair, readPaired, RUNNER_TOKEN } from "../runner/pair.ts";
+import { applyGrants, unmakeable } from "../runner/grant.ts";
+import { accessHeaders, finishPairing, keepAccessAddress, LOST_PAIRING, pair, pairingWaits, readPaired, RUNNER_JSON, RUNNER_TOKEN, workerAddress } from "../runner/pair.ts";
 import { runnerOs } from "../runner/platform.ts";
 import { CHECKOUT } from "../runner/root.ts";
 import type { ToolsChoice } from "../runner/sandbox-tools.ts";
 import { askRunner } from "../runner/status.ts";
 import { askHere, saidYes, SIGNALS } from "./ask.ts";
-import { readLogin, savedAddress, stateDirOf, workerAddress } from "./auth.ts";
-import { browserAnswer, browserBuild, removeBrowser } from "./browser.ts";
+import { readLogin, savedAddress, stateDirOf } from "./auth.ts";
+import { type Build, browserAnswer, browserBuild, removeBrowser } from "./browser.ts";
+import { runnerIsOlder } from "./download.ts";
 import { planGrant } from "./grant.ts";
-import { checkInstall, checkMachine, type Identity, install, saidBy, saveIdentity, tryBrowser, whoItIs } from "./runtime.ts";
+import { checkInstall, checkMachine, granted, type Identity, install, saidBy, saveIdentity, tryBrowser, warnOfAccess, whoItIs } from "./runtime.ts";
 import { type Machine, setUpSandbox } from "./sandbox-tools.ts";
 import { dataProblem, type Host, readService, runtimeHome, thisHost } from "./service.ts";
 
@@ -75,6 +76,8 @@ export type OnboardIo = {
 	readonly ask?: (question: string) => Promise<string>;
 	/** For tests: what a Linux machine is. */
 	readonly machine?: Machine;
+	/** Another browser than the pinned one. */
+	readonly build?: Build;
 };
 
 /** How long the closing words wait for the runner to connect. */
@@ -92,7 +95,7 @@ export async function onboard(command: OnboardCommand, host: Host & { readonly f
 	if (mac && command.tools !== undefined) throw new Error("--sandbox-tools is for Linux and WSL. macOS has a sandbox of its own");
 	if (mac && command.browser) browserBuild();
 	if (command.service && host.foreign !== undefined) throw new Error(`${host.foreign}. Without the service: --no-service`);
-	await checkMachine(host, command.service);
+	await checkMachine(host, command.service, true);
 	const problem = dataProblem(host.home);
 	if (problem !== undefined) throw new Error(problem);
 
@@ -130,9 +133,9 @@ export async function onboard(command: OnboardCommand, host: Host & { readonly f
 	}
 	const wanted = [...command.grants];
 	if (fresh && wanted.length === 0 && ask !== undefined) {
-		const path = (await ask("A folder for coding sessions, such as ~/pi-term-sessions? The agent may change what is in it. [Enter: none] ")).trim();
+		const path = await askFolder(ask, say);
 		stopHere();
-		if (path !== "") wanted.push({ path, read: false });
+		if (path !== undefined) wanted.push({ path, read: false });
 	}
 	const grants: (() => void)[] = [];
 	const { checkout = CHECKOUT } = old ?? {};
@@ -147,17 +150,22 @@ export async function onboard(command: OnboardCommand, host: Host & { readonly f
 		// Kept, so that it isn't asked again.
 		if (!browser) removeBrowser({ ...host, say: () => {} }, stateDir);
 	}
-	let changed = false;
+	if (fresh) {
+		const why = unmakeable(join(host.home, "workspace"));
+		if (why !== undefined) throw new Error(`the agent needs the folder ~/workspace: ${why}`);
+	}
 	if (!mac) {
 		const sandbox = await setUpSandbox(host, stateDir, command.tools, service?.path, io.machine);
 		if (sandbox.problem !== undefined && !(paired && !again)) throw new Error(`not paired: the agent couldn't run anything on this machine: ${sandbox.problem}`);
 		if (sandbox.problem !== undefined) say(`Warning: the agent can't run anything on this machine: ${sandbox.problem}`);
-		({ changed } = sandbox);
 	}
 	stopHere();
 
-	if (!paired || again) await pairHere(host, stateDir, url, again);
+	keepAccessAddress(stateDir, old?.env.PI_TERM_URL ?? host.env.PI_TERM_URL);
+	let isPaired = paired && !again;
 	try {
+		if (!isPaired) await pairHere(host, stateDir, url, again);
+		isPaired = true;
 		// pair() saves the address; a machine paired before it did, or by `pt runner-token`, lacks it.
 		const known = { ...host, env: { ...host.env, PI_TERM_URL: url } };
 		const now = whoItIs(known, stateDir, old);
@@ -169,23 +177,49 @@ export async function onboard(command: OnboardCommand, host: Host & { readonly f
 				say("Granted ~/workspace (read-write). For more: pt grant <folder>");
 			}
 		}
-		for (const grant of grants) grant();
-		if (browser) changed = (await tryBrowser(host, stateDir)) || changed;
+		while (grants.length > 0) {
+			grants[0]!();
+			grants.shift();
+			wanted.shift();
+		}
+		if (browser) await tryBrowser(host, stateDir, io.build);
 		else if (command.browser === false) removeBrowser(host, stateDir);
 		else if (mac && browser === undefined) say("The agent can't take screenshots of web pages. To let it: pt runtime browser install");
 		stopHere();
 		if (command.service) {
-			await install(known, again || changed);
+			await install(known, again);
 			await connected(host, stateDir, now.url);
 		} else {
 			saveIdentity(stateDir, now);
+			warnOfAccess(host, granted(stateDir));
 			say(`This machine is "${now.id}" at ${now.url}.`);
 			if ((await askRunner(stateDir)) === undefined) say("To start its runner: pt runtime run");
-			else if (again || changed) say(`Its runner goes on as it was until it starts again${old === undefined ? "" : ": pt runtime restart"}.`);
+			else if (again || runnerIsOlder(stateDir)) say(`Its runner goes on as it was until it starts again${old === undefined ? "" : ": pt runtime restart"}.`);
 		}
 		next(host, stateDir, now.url);
 	} catch (cause) {
-		throw new Error(`${(cause as Error).message}\nThis machine is paired, and stays so. To go on from here: pt onboard${command.service ? "" : " --no-service"}`, { cause });
+		if (!isPaired && !pairingWaits(stateDir)) throw cause;
+		// What was asked for and isn't kept anywhere yet.
+		const left = [
+			...wanted.flatMap(({ path, read }) => [read ? "--grant-read" : "--grant", inShell(path)]),
+			...(wanted.length > 0 && command.yes ? ["--yes"] : []),
+			...(browser !== undefined && browser !== browserAnswer(stateDir) ? [browser ? "--browser" : "--no-browser"] : []),
+			...(command.service ? [] : ["--no-service"]),
+		];
+		throw new Error(`${(cause as Error).message}\n${isPaired ? "This machine is paired, and stays so. " : ""}To go on from here: ${["pt onboard", ...left].join(" ")}`, { cause });
+	}
+}
+
+const inShell = (path: string) => (/^[\w~./@%+=:,-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`);
+
+/** The folder for coding sessions, if any. A word that is no path is no answer: it would name a folder to make. */
+async function askFolder(ask: NonNullable<OnboardIo["ask"]>, say: Host["say"]): Promise<string | undefined> {
+	for (;;) {
+		const answer = (await ask("A folder for coding sessions? The agent may change what is in it. [y: ~/pi-term-sessions, or a path; Enter: none] ")).trim();
+		if (/^(no?)?$/i.test(answer)) return undefined;
+		if (saidYes(answer)) return "~/pi-term-sessions";
+		if (/^~|\//.test(answer)) return answer;
+		say(`"${answer}" is no path: give one like ~/code.`);
 	}
 }
 
@@ -197,10 +231,13 @@ function whichPiTerm({ address, rePair }: OnboardCommand, host: Host, stateDir: 
 	if (error !== undefined && keep) throw new Error(`${error}. Correct it, or pair this machine again: pt onboard --re-pair`);
 	const saved = (saidBy(host, stateDir, old)?.PI_TERM_URL ?? paired?.url)?.replace(/\/$/, "");
 	if (keep && saved !== undefined && given !== undefined && given !== URL.parse(saved)?.origin) {
-		throw new Error(`this machine is paired with ${saved}, not ${given}. To move it there: pt onboard ${given} --re-pair`);
+		// One given for a machine paired before addresses were saved may have been mistyped.
+		const mend = paired?.url === undefined ? "" : `. If it never was, correct "url" in ${join(stateDir, RUNNER_JSON)}`;
+		throw new Error(`this machine is paired with ${saved}, not ${given}. To move it there: pt onboard ${given} --re-pair${mend}`);
 	}
-	const elsewhere = given ?? saved ?? savedAddress(stateDirOf(host.env)) ?? (host.env.PI_TERM_URL?.trim() || undefined);
-	if (elsewhere === undefined) throw new Error("which PiTerm? Give its address: pt onboard https://pi.example.com");
+	// Where pt is logged in may be another PiTerm, which must not get the credential of a machine that is paired.
+	const elsewhere = given ?? saved ?? (keep ? undefined : savedAddress(stateDirOf(host.env))) ?? (host.env.PI_TERM_URL?.trim() || undefined);
+	if (elsewhere === undefined) throw new Error(`${keep ? "this machine is paired, but with which PiTerm isn't saved here." : "which PiTerm?"} Give its address: pt onboard https://pi.example.com`);
 	const url = keep && saved !== undefined ? saved : workerAddress(elsewhere);
 	if (!keep && !rePair) return { url };
 	try {
@@ -224,7 +261,7 @@ async function pairHere(host: Host, stateDir: string, url: string, again: boolea
 			stateDir,
 			host: host.env.PI_TERM_HOSTNAME ?? hostname(),
 			os: runnerOs(),
-			headers: accessHeaders(host, stateDir, url),
+			headers: accessHeaders(host.env, stateDir, url),
 			// What is there without a credential pairs with nothing.
 			replace: true,
 			say: (line) => void (interrupted?.() || say(line)),
@@ -255,19 +292,12 @@ async function pairHere(host: Host, stateDir: string, url: string, again: boolea
 		});
 		if (before !== undefined && (before.id !== now.id || (before.url !== undefined && before.url !== now.url))) say(`"${before.name ?? before.id}" stays listed at ${before.url ?? "its PiTerm"}, in Settings → Machines. Remove it there.`);
 	} catch (cause) {
-		const why = interrupted?.() ? "interrupted" : (cause as Error).message;
-		throw new Error([`${again ? "not paired again" : "not paired"}: ${why}.`, ...(unanswered && interrupted?.() ? [`${LOST_PAIRING}.`] : []), ...(again ? ["The pairing there was is as it was."] : [])].join(" "), { cause });
-	}
-}
-
-/** The Access service token setup-access.ts saved, which says for no address: it goes only where PI_TERM_URL points. */
-function accessHeaders({ env }: Host, stateDir: string, url: string): Record<string, string> {
-	if (URL.parse(env.PI_TERM_URL ?? "")?.origin !== url) return {};
-	try {
-		const { clientId, clientSecret } = JSON.parse(readFileSync(join(stateDir, "access-service-token.json"), "utf8")) as Record<string, string>;
-		return clientId && clientSecret ? { "cf-access-client-id": clientId, "cf-access-client-secret": clientSecret } : {};
-	} catch {
-		return {};
+		const { message } = cause as Error;
+		if (pairingWaits(stateDir)) throw cause;
+		const cut = unanswered && interrupted?.() === true;
+		// Approved in this machine's place, its old credential ended as the new one was given out.
+		const theOld = cut || message.includes(LOST_PAIRING) ? "If it was approved as this same machine, its old pairing has ended too: pt onboard --re-pair." : "The pairing there was is as it was.";
+		throw new Error([`${again ? "not paired again" : "not paired"}: ${interrupted?.() ? "interrupted" : message}.`, ...(cut ? [`${LOST_PAIRING}.`] : []), ...(again ? [theOld] : [])].join(" "), { cause });
 	}
 }
 

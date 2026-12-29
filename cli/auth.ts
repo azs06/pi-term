@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { readPaired, reasonOf, writePrivate } from "../runner/pair.ts";
+import { readPaired, reasonOf, workerAddress, writePrivate } from "../runner/pair.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Headers = Record<string, string>;
@@ -35,14 +35,6 @@ export type NewLogin = { readonly tokenId: string; readonly token: string; reado
 export const TOKEN = /^ptc_[0-9a-f]{16}\.[0-9a-f]{64}$/;
 
 export const stateDirOf = (env: Env): string => env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
-
-/** The origin of an address a login may use: https, or this machine's own. */
-export function workerAddress(text: string): string {
-	const url = URL.parse(text.trim());
-	const local = url?.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-	if (url === null || !(url.protocol === "https:" || local) || url.username !== "" || url.password !== "") throw new Error("the address must be like https://pi.example.com");
-	return url.origin;
-}
 
 function addressIn(value: unknown): string | undefined {
 	try {

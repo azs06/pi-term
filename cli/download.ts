@@ -1,9 +1,10 @@
 /** What pt downloads after it is installed: the screenshot browser (cli/browser.ts) and the Linux sandbox's tools (cli/sandbox-tools.ts). */
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, createReadStream, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, createReadStream, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { reasonOf } from "../runner/pair.ts";
+import { reasonOf, writePrivate } from "../runner/pair.ts";
+import { RUNNER_SOCK } from "../runner/status.ts";
 import { DATA, dataProblem, type Host } from "./service.ts";
 
 /** Nothing arriving for this long: the network is gone. How long a whole download takes is up to the network. */
@@ -62,6 +63,16 @@ export async function staging<T>(home: string, name: string, use: (stage: string
 	} finally {
 		rmSync(stage, { recursive: true, force: true });
 	}
+}
+
+/** Touched as the browser or the sandbox's tools change. */
+const CHANGED = "tools-changed";
+export const noteChange = (stateDir: string) => writePrivate(join(stateDir, CHANGED), "");
+
+/** Whether the runner that is up started before they last changed, so that it must start again. It makes its socket as it starts. */
+export function runnerIsOlder(stateDir: string): boolean {
+	const [changed, started] = [CHANGED, RUNNER_SOCK].map((file) => statSync(join(stateDir, file), { throwIfNoEntry: false })?.mtimeMs);
+	return changed !== undefined && started !== undefined && changed >= started;
 }
 
 /** Deletes the folder `name` of pt's data folder. A symlink in its place goes itself, never what it leads to. False: none was there. */

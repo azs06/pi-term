@@ -32,11 +32,11 @@ pt runtime browser install | remove            # macOS: the browser for screensh
 pt runtime sandbox [auto | system | bundled]   # Linux and WSL: bubblewrap and pasta
 ```
 
-- **`pt onboard`** first looks at everything that could stop it, and asks what it needs to; only then does it show a pairing code. `--grant <folder>` and `--grant-read <folder>` may be repeated. `--browser` or `--no-browser` (macOS), `--sandbox-tools=auto|system|bundled` (Linux, WSL), `--no-service`, and `--yes` for where it would ask. Without an address it takes the one this machine is paired with, then the last login's, then `PI_TERM_URL`.
+- **`pt onboard`** first looks at everything that could stop it, and asks what it needs to; only then does it show a pairing code. `--grant <folder>` and `--grant-read <folder>` may be repeated. `--browser` or `--no-browser` (macOS), `--sandbox-tools=auto|system|bundled` (Linux, WSL), `--no-service`, and `--yes` for where it would ask. Without an address it takes the one this machine is paired with, then, for a machine that isn't paired yet, the last login's, then `PI_TERM_URL`.
 - **Run it again** after a Ctrl-C or a failure, or to add a grant: it goes on with what is missing, and pairs no second time. Another address than the one the machine is paired with is refused.
 - `--re-pair` gives the machine a new credential, or moves it to another PiTerm. The old pairing works until the new one is approved, and the machine stays listed at the old PiTerm until you remove it there.
 - It is no login: `pt login` is approved by itself, and a Restricted machine needs none.
-- **A machine paired long ago** may have no address in `runner.json`. Its service goes on working, as an `install.sh` service names it. Where nothing does, the runner stops and says what to run: `pt onboard --no-service https://pi.example.com`.
+- **A machine paired long ago** may have no address in `runner.json`. Its service goes on working, as an `install.sh` service names it. Where nothing does, the runner stops and says what to run: `pt onboard --no-service https://pi.example.com`. If you gave a wrong address there, correct `url` in `runner.json`.
 - The browser is the build `install.sh` pins, from Google's own storage, checked against a sha256 in `cli/browser.ts` before it is unpacked. Google publishes none: it is of the file as downloaded, whose md5 was the one Google's storage gives.
 
 - The service runs `~/.local/share/pi-term/current/pt runtime run`. Its file names no repo, version or address: `runner.json` says which machine this is, and for which PiTerm.

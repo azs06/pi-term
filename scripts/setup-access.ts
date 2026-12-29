@@ -151,7 +151,7 @@ async function main(): Promise<void> {
 			name: SERVICE_TOKEN_NAME,
 			duration: "8760h",
 		});
-		writeFileSync(serviceTokenPath, JSON.stringify({ clientId: created.client_id, clientSecret: created.client_secret }, null, 2), { mode: 0o600 });
+		writeFileSync(serviceTokenPath, JSON.stringify({ clientId: created.client_id, clientSecret: created.client_secret, url: `https://${hostname}` }, null, 2), { mode: 0o600 });
 		service = created;
 		console.log(`service token: created, saved to ${serviceTokenPath}`);
 	} else console.log("service token: exists");

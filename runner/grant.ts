@@ -8,7 +8,7 @@
  * granted read-write), validates the resulting policy with `policyFrom`, creates new directories, and writes
  * atomically (mode 0600), one writer at a time.
  */
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { canonical, type FolderAccess, parseJsonc, policyFrom, within } from "./access.ts";
@@ -351,6 +351,23 @@ function alone<T>(accessFile: string, change: () => T): T {
 	}
 }
 
+/** Why `folder` could not be made, or written in where it is there; undefined when it could. */
+export function unmakeable(folder: string): string | undefined {
+	for (let at = folder; ; at = dirname(at)) {
+		try {
+			if (!statSync(at).isDirectory()) return `${at} is not a folder`;
+			accessSync(at, constants.W_OK | constants.X_OK);
+			return undefined;
+		} catch (error) {
+			const { code } = error as NodeJS.ErrnoException;
+			// In macOS's sandbox (`pt grant` run by a command) this asks of the folder itself, where making one inside is allowed.
+			if (code === "EPERM") return undefined;
+			if (code !== "ENOENT" && code !== "ENOTDIR") return `${at}: ${code}`;
+			if (code === "ENOENT" && lstatSync(at, { throwIfNoEntry: false })) return `${at} is a symlink to nothing`;
+		}
+	}
+}
+
 /** `make`: folders to create once the config is known to be right, and before it grants them. */
 function writeValidatedConfig(accessFile: string, stateDir: string, existingText: string | undefined, doc: AccessFile, rawUpdates: ReadonlyMap<string, FolderUpdate>, added: readonly GrantSpec[], removals: ReadonlySet<string>, warnings: string[], make: readonly string[] = [], dryRun = false): void {
 	let nextText: string;
@@ -377,7 +394,13 @@ function writeValidatedConfig(accessFile: string, stateDir: string, existingText
 
 	const checked = policyFrom(nextText, accessFile, stateDir);
 	if (checked.summary.error !== undefined) throw new Error(checked.summary.error);
-	if (dryRun) return;
+	if (dryRun) {
+		for (const folder of make) {
+			const why = unmakeable(folder);
+			if (why !== undefined) throw new Error(`not granted: could not make ${folder} (${why})`);
+		}
+		return;
+	}
 
 	for (const folder of make) {
 		try {

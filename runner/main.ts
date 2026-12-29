@@ -18,7 +18,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { cleanupSessionResources } from "@earendil-works/pi-ai";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { connect as connectSocket, createServer } from "node:net";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
@@ -34,7 +34,7 @@ import { confinedFiles } from "./confined-files.ts";
 import { helperFiles, MediaSync, workerMedia } from "./media.ts";
 import { NotesSync } from "./notes.ts";
 import { RelayWatch } from "./relay.ts";
-import { finishPairing, identity, pair } from "./pair.ts";
+import { ACCESS_TOKEN, accessHeaders, finishPairing, identity, pair, workerAddress } from "./pair.ts";
 import { claudeCodeStatus } from "./claude-code.ts";
 import { type RelayStatus, RunnerServer, relayStatus, setShellEnv } from "./server.ts";
 import { CHECKOUT, CODE_ROOT } from "./root.ts";
@@ -57,15 +57,16 @@ const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
 // Pairing mode: get a credential through the web, then exit (install.sh --pair goes on to install the service).
 if (process.argv.includes("--pair")) {
 	try {
-		const url = process.env.PI_TERM_URL?.trim().replace(/\/$/, "");
-		if (!url) throw new Error("which PiTerm? Set its address: PI_TERM_URL=https://pi.example.com");
+		const named = process.env.PI_TERM_URL?.trim();
+		if (!named) throw new Error("which PiTerm? Set its address: PI_TERM_URL=https://pi.example.com");
+		const url = workerAddress(named);
 		await pair({
 			url,
 			agent: process.env.PI_TERM_AGENT ?? "root",
 			stateDir,
 			host: process.env.PI_TERM_HOSTNAME ?? hostname(),
 			os: runnerOs(),
-			headers: accessHeaders(),
+			headers: accessHeaders(process.env, stateDir, url),
 		});
 		console.log("start the runner with `node runner/main.ts`, or install it as a service with `./runner/install.sh`");
 		process.exit(0);
@@ -86,14 +87,10 @@ const { url: baseUrl, runnerId, agent, token } = self;
 const pairedName = self.name;
 const relayProviders = (process.env.PI_TERM_RELAY ?? "openai,openai-codex,zai").split(",").filter(Boolean);
 
-/** The Access service token, if setup-access saved one: lets the runner through Access even without a /runner bypass. */
-function accessHeaders(): Record<string, string> {
-	try {
-		const saved = JSON.parse(readFileSync(join(stateDir, "access-service-token.json"), "utf8"));
-		return saved.clientId && saved.clientSecret ? { "cf-access-client-id": saved.clientId, "cf-access-client-secret": saved.clientSecret } : {};
-	} catch {
-		return {};
-	}
+/** Lets the runner through Access even without a /runner bypass. */
+const throughAccess = () => accessHeaders(process.env, stateDir, baseUrl);
+if (existsSync(join(stateDir, ACCESS_TOKEN)) && Object.keys(throughAccess()).length === 0) {
+	console.warn(`${ACCESS_TOKEN} doesn't say it is for ${baseUrl}, so it isn't sent there. If Cloudflare Access needs it, add that address to the file as "url"`);
 }
 
 /** Whether PiTerm hears this runner now, and why not, for who asks at the lock's socket (runner/status.ts). */
@@ -113,7 +110,7 @@ const media = new MediaSync(
 	notesDir,
 	join(stateDir, "notes-media.json"),
 	helped,
-	workerMedia(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` })),
+	workerMedia(baseUrl, { agent, runner: runnerId }, () => ({ ...throughAccess(), authorization: `Bearer ${token}` })),
 	(path, mode) => access.check(path, mode),
 );
 /** This machine's name, as the app shows it and as workspace conflict copies name it. */
@@ -131,7 +128,7 @@ const skillsSync = new SkillsSync(
 	notesDir,
 	join(stateDir, "skills-sync.json"),
 	access,
-	workerSkills(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` })),
+	workerSkills(baseUrl, { agent, runner: runnerId }, () => ({ ...throughAccess(), authorization: `Bearer ${token}` })),
 	log,
 	() => {
 		notes.touched();
@@ -229,7 +226,7 @@ let updateLogged = false;
 
 function connect(): void {
 	log(`connecting to ${baseUrl}`);
-	const socket = new WebSocket(socketUrl, { headers: { ...accessHeaders(), authorization: `Bearer ${token}` } } as never);
+	const socket = new WebSocket(socketUrl, { headers: { ...throughAccess(), authorization: `Bearer ${token}` } } as never);
 	const send = (frame: FromRunner) => {
 		if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
 	};
@@ -414,7 +411,7 @@ if (platform() !== "darwin" && access.policy().shell !== "container") {
 	else log(access.sandboxDescription() ?? "sandbox: bubblewrap");
 }
 // git in the agent's shell reaches GitHub through the Worker, which holds the GitHub App's token.
-const gitProxy = new GitProxy(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` }), log);
+const gitProxy = new GitProxy(baseUrl, { agent, runner: runnerId }, () => ({ ...throughAccess(), authorization: `Bearer ${token}` }), log);
 await gitProxy.start();
 // On Linux each command has its own network namespace; the git proxy is the one host loopback port it may reach.
 access.forwardHostPorts([gitProxy.localPort]);

@@ -30,7 +30,10 @@ type Env = Readonly<Record<string, string | undefined>>;
 
 /** How pt is called from here. */
 const PT = CHECKOUT === undefined ? "pt" : "npm run pt --";
-const PAIR_HINT = `pair it with \`${CHECKOUT === undefined ? "pt onboard <address>" : "PI_TERM_URL=<address> ./runner/install.sh --pair"}\`, or mint a credential with \`pt runner-token <id>\``;
+const MINT_HINT = "or mint a credential with `pt runner-token <id>`";
+const PAIR_HINT = `pair it with \`${CHECKOUT === undefined ? "pt onboard <address>" : "PI_TERM_URL=<address> ./runner/install.sh --pair"}\`, ${MINT_HINT}`;
+/** Where something of a pairing is there, which only a new one that is asked to replaces. */
+const PAIR_AGAIN = `${CHECKOUT === undefined ? "pair it again with `pt onboard <address> --re-pair`" : `remove ${RUNNER_TOKEN} and ${RUNNER_JSON}, then ${PAIR_HINT.split(",")[0]}`}, ${MINT_HINT}`;
 /** For a machine paired when there was a default address, which runner.json then left out. */
 const NO_ADDRESS = `this machine is paired, but its PiTerm's address isn't saved here. Save it once: ${PT} onboard --no-service https://pi.example.com (with your address), then start the runner again`;
 
@@ -64,7 +67,7 @@ export function readPaired(stateDir: string): { paired?: Paired; error?: string 
  */
 export function identity(env: Env, stateDir: string, { macDefault = true }: { readonly macDefault?: boolean } = {}): Identity {
 	const { paired, error } = readPaired(stateDir);
-	if (error !== undefined) return { unpaired: `${error}; fix or remove it, then ${PAIR_HINT}` };
+	if (error !== undefined) return { unpaired: `${error}; fix it, or ${PAIR_AGAIN}` };
 	const tokenPath = join(stateDir, RUNNER_TOKEN);
 	const token = (env.PI_TERM_RUNNER_TOKEN ?? (existsSync(tokenPath) ? readFileSync(tokenPath, "utf8") : "")).trim();
 	if (token === "") {
@@ -72,7 +75,7 @@ export function identity(env: Env, stateDir: string, { macDefault = true }: { re
 	}
 	const runnerId = env.PI_TERM_RUNNER ?? paired?.id ?? (macDefault ? "mac" : undefined);
 	if (runnerId === undefined) {
-		return { unpaired: `${tokenPath} has no runner.json beside it and PI_TERM_RUNNER is not set, and off macOS there is no "mac" default; set PI_TERM_RUNNER to the id its credential was minted for, or ${PAIR_HINT}` };
+		return { unpaired: `${tokenPath} has no runner.json beside it and PI_TERM_RUNNER is not set, and off macOS there is no "mac" default; set PI_TERM_RUNNER to the id its credential was minted for, or ${PAIR_AGAIN}` };
 	}
 	const url = (env.PI_TERM_URL?.trim() || paired?.url)?.replace(/\/$/, "");
 	if (!url) return { unpaired: NO_ADDRESS };
@@ -96,6 +99,39 @@ export function writePrivate(path: string, text: string): void {
 		rmSync(temporary, { force: true });
 		throw error;
 	}
+}
+
+/** The origin of an address a credential may go to: https, or this machine's own. */
+export function workerAddress(text: string): string {
+	const url = URL.parse(text.trim());
+	const local = url?.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+	if (url === null || !(url.protocol === "https:" || local) || url.username !== "" || url.password !== "") throw new Error("the address must be like https://pi.example.com");
+	return url.origin;
+}
+
+/** The Access service token scripts/setup-access.ts saved, which from then on says what address it is for too. */
+export const ACCESS_TOKEN = "access-service-token.json";
+type AccessToken = { readonly clientId?: string; readonly clientSecret?: string; readonly url?: string };
+
+function readAccessToken(stateDir: string): AccessToken | undefined {
+	try {
+		return JSON.parse(readFileSync(join(stateDir, ACCESS_TOKEN), "utf8")) as AccessToken;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Its headers for `url`: only where the token says it is for that address, or PI_TERM_URL names it. */
+export function accessHeaders(env: Env, stateDir: string, url: string): Record<string, string> {
+	const { clientId, clientSecret, url: its } = readAccessToken(stateDir) ?? {};
+	if (!clientId || !clientSecret || ![its, env.PI_TERM_URL].some((each) => each && URL.parse(each)?.origin === URL.parse(url)?.origin)) return {};
+	return { "cf-access-client-id": clientId, "cf-access-client-secret": clientSecret };
+}
+
+/** Saves with an older token the address PI_TERM_URL named for it, as pt's service has no such variable. */
+export function keepAccessAddress(stateDir: string, url: string | undefined): void {
+	const saved = readAccessToken(stateDir);
+	if (url && saved?.clientId && saved.url === undefined) writePrivate(join(stateDir, ACCESS_TOKEN), `${JSON.stringify({ ...saved, url }, null, 2)}\n`);
 }
 
 /** `expiresIn` is in seconds; a Worker from before it sent only `expiresAt`, on its own clock. */
@@ -211,21 +247,22 @@ export type PairOptions = {
 /** A new pairing on its way into its two files. */
 const PAIRING = "pairing.json";
 
-/** Saves both files. One stopped between them is ended by `finishPairing`: old and new together would be neither machine. */
-function savePairing(stateDir: string, paired: Paired, token: string): void {
-	mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-	writePrivate(join(stateDir, PAIRING), JSON.stringify({ paired, token }));
-	finishPairing(stateDir);
-}
+/** Whether one is still to be put in place. */
+export const pairingWaits = (stateDir: string) => existsSync(join(stateDir, PAIRING));
 
+/** Puts a new pairing in place, also one that stopped halfway: old and new together would be neither machine. */
 export function finishPairing(stateDir: string): void {
 	const staged = join(stateDir, PAIRING);
 	if (!existsSync(staged)) return;
 	const { paired, token } = JSON.parse(readFileSync(staged, "utf8")) as { paired: Paired; token: string };
-	// The credential last: alone, it would read as the Mac's.
-	writePrivate(join(stateDir, RUNNER_JSON), `${JSON.stringify(paired, null, 2)}\n`);
-	writePrivate(join(stateDir, RUNNER_TOKEN), `${token}\n`);
-	rmSync(staged, { force: true });
+	try {
+		// The credential last: alone, it would read as the Mac's.
+		writePrivate(join(stateDir, RUNNER_JSON), `${JSON.stringify(paired, null, 2)}\n`);
+		writePrivate(join(stateDir, RUNNER_TOKEN), `${token}\n`);
+		rmSync(staged, { force: true });
+	} catch (error) {
+		throw new Error(`could not put the new pairing in place (${reasonOf(error)}). It is kept in ${staged}, and replaces the old one when the runner or pt onboard next starts`, { cause: error });
+	}
 }
 
 /** For an approval whose answer may not have come through: PiTerm gives a credential out once. */
@@ -241,6 +278,7 @@ type PollAnswer = { status: "gone" | "refused" | "approved"; runnerId?: string; 
 export async function pair(options: PairOptions): Promise<Paired> {
 	const say = options.say ?? ((line: string) => console.log(line));
 	const now = options.now ?? Date.now;
+	finishPairing(options.stateDir);
 	const files = [RUNNER_TOKEN, RUNNER_JSON].map((file) => join(options.stateDir, file));
 	const here = () => files.map((path) => (existsSync(path) ? readFileSync(path, "utf8") : undefined));
 	const before = here();
@@ -285,10 +323,12 @@ export async function pair(options: PairOptions): Promise<Paired> {
 	};
 	if (here().some((text, at) => text !== before[at])) throw new Error(`this machine was paired by another program meanwhile, which stays. Remove "${paired.name ?? paired.id}" in ${url}/#settings → Machines`);
 	try {
-		savePairing(options.stateDir, paired, body.token);
+		mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
+		writePrivate(join(options.stateDir, PAIRING), JSON.stringify({ paired, token: body.token }));
 	} catch (error) {
 		throw new Error(`could not save the pairing (${reasonOf(error)}). ${LOST_PAIRING}`, { cause: error });
 	}
+	finishPairing(options.stateDir);
 	say(`paired as ${body.name ?? body.runnerId} ("${body.runnerId}", ${body.preset === "restricted" ? "Restricted" : "Personal"}); saved ${join(options.stateDir, RUNNER_TOKEN)}`);
 	return paired;
 }

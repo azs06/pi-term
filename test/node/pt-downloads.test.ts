@@ -9,9 +9,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { browserBuild, type Build, installBrowser, removeBrowser } from "../../cli/browser.ts";
 import { download } from "../../cli/download.ts";
-import { parseDownloads } from "../../cli/runtime.ts";
+import { parseDownloads, setUpDownloads } from "../../cli/runtime.ts";
 import { type Machine, setUpSandbox } from "../../cli/sandbox-tools.ts";
 import type { Host } from "../../cli/service.ts";
+import { sandboxChoice } from "../../runner/root.ts";
 import { assetName, sandboxToolsManifest, type SandboxToolsManifest } from "../../runner/sandbox-tools.ts";
 
 let home: string;
@@ -175,12 +176,23 @@ describe("pt runtime sandbox", () => {
 		expect(readFileSync(state("sandbox-tools"), "utf8")).toBe("system\n");
 	});
 
+	it("comes back with install after uninstall removed it", async () => {
+		const { env, manifest } = pinned();
+		await setUpDownloads(host("linux", env), state(), undefined, machine(manifest));
+		expect(readFileSync(join(folder(manifest), "bwrap"), "utf8")).toBe("the bwrap");
+	});
+
+	it("gives one way out, once, where the runner's reason has it already", async () => {
+		const reason = `bubblewrap is not installed: run ${sandboxChoice("auto")}, which downloads pi-term's`;
+		const { problem } = await setUpSandbox(host("linux"), state(), "system", undefined, machine(sandboxToolsManifest(), { probe: () => [`bwrap_error=${reason}`] }));
+		expect(problem).toBe(`no bubblewrap here works (${reason}).`);
+	});
+
 	it("runs nothing that isn't the pinned file, and says so", async () => {
 		const { env, manifest } = pinned();
 		writeFileSync(join(env.PI_TERM_SANDBOX_TOOLS_URL!, assetName("bwrap", "x86_64")), "another");
 		const { problem } = await setUpSandbox(host("linux", env), state(), undefined, undefined, machine(manifest));
-		expect(problem).toContain("no bubblewrap here works (not installed)");
-		expect(said.join("\n")).toContain("not the pinned file");
+		expect(problem).toMatch(/^no bubblewrap here works \(not installed\)\.\npi-term's copy is not there: .*not the pinned file.*To try again: pt runtime sandbox$/);
 		expect(readdirSync(folder(manifest))).toEqual([]);
 	});
 
@@ -188,6 +200,8 @@ describe("pt runtime sandbox", () => {
 		const { env, manifest } = pinned();
 		const restricted = machine(manifest, { restricted: true, probe: () => ["bwrap_error=denied"] });
 		const { problem } = await setUpSandbox(host("linux", env), state(), undefined, undefined, restricted);
+		// The package alone: no tools that couldn't run.
+		expect(readdirSync(data("sandbox-tools"))).toEqual([manifest.deb.file]);
 		expect(problem).toMatch(/\n {2}sudo sh -c '/);
 		expect(problem).toContain(manifest.deb.sha256);
 		// The command, with sudo and apt played: it installs the file it checked, and nothing once that has changed.

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PROTOCOL } from "../src/runner/protocol.ts";
-import { finishPairing, identity, pair, readPaired } from "./pair.ts";
+import { accessHeaders, finishPairing, identity, pair, readPaired } from "./pair.ts";
 
 let dir: string;
 let children: ChildProcess[] = [];
@@ -69,8 +69,24 @@ describe("which machine this runner is", () => {
 			writeFileSync(join(dir, "runner.json"), broken);
 			expect(identity({}, dir), broken).toEqual({ unpaired: expect.stringContaining("runner.json") });
 		}
+		// Where something of a pairing is there, a new one has to replace it.
+		expect(identity({}, dir)).toEqual({ unpaired: expect.stringContaining("remove runner-token and runner.json, then pair it") });
 		expect(readPaired(join(dir, "nowhere"))).toEqual({});
 	});
+});
+
+it("sends Access's service token only to the address saved with it, or PI_TERM_URL's", () => {
+	const token = { clientId: "id", clientSecret: "secret" };
+	const sent = { "cf-access-client-id": "id", "cf-access-client-secret": "secret" };
+	const headers = (saved: object, env = {}) => {
+		writeFileSync(join(dir, "access-service-token.json"), JSON.stringify(saved));
+		return accessHeaders(env, dir, "https://b.example");
+	};
+	expect(headers(token)).toEqual({});
+	expect(headers({ ...token, url: "https://a.example" })).toEqual({});
+	expect(headers({ ...token, url: "https://b.example/" })).toEqual(sent);
+	expect(headers(token, { PI_TERM_URL: "https://b.example/" })).toEqual(sent);
+	expect(headers(token, { PI_TERM_URL: "https://a.example" })).toEqual({});
 });
 
 /** A stand-in for the Worker's pairing routes: a claim, then "pending" until `approveAfter` asks, then the credential. */
@@ -226,6 +242,8 @@ describe("runner/main.ts", () => {
 		expect(unpaired.out).toContain("isn't paired");
 		expect(worker.seen).toEqual([]);
 		expect(await runner(["--pair"], {})).toMatchObject({ code: 1, out: expect.stringContaining("Set its address: PI_TERM_URL=") });
+		// The credential would cross the network in the clear.
+		expect(await runner(["--pair"], { PI_TERM_URL: "http://pi.example.invalid" })).toMatchObject({ code: 1, out: expect.stringContaining("must be like https://") });
 
 		const paired = await runner(["--pair"], { PI_TERM_URL: worker.url, PI_TERM_HOSTNAME: "studio" });
 		expect(paired.code, paired.out).toBe(0);
@@ -236,16 +254,30 @@ describe("runner/main.ts", () => {
 
 	/** A Worker that records each runner's WebSocket upgrade, then drops it. */
 	async function upgradesServer() {
-		const upgrades: { url: string; authorization?: string }[] = [];
+		const upgrades: { url: string; authorization?: string; access?: unknown }[] = [];
 		const server = createServer();
 		server.on("upgrade", (request, socket) => {
-			upgrades.push({ url: request.url ?? "", authorization: request.headers.authorization });
+			upgrades.push({ url: request.url ?? "", authorization: request.headers.authorization, ...("cf-access-client-id" in request.headers && { access: request.headers["cf-access-client-id"] }) });
 			socket.destroy();
 		});
 		servers.push(server);
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
 		return { upgrades, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 	}
+
+	it("puts a pairing that stopped halfway in place, and keeps another address's Access token to itself", async () => {
+		const { upgrades, url } = await upgradesServer();
+		mkdirSync(join(dir, "state"), { recursive: true });
+		writeFileSync(join(dir, "state/runner-token"), "ptr_old\n");
+		writeFileSync(join(dir, "state/pairing.json"), JSON.stringify({ paired: { id: "new", url }, token: "ptr_new" }));
+		writeFileSync(join(dir, "state/access-service-token.json"), JSON.stringify({ clientId: "id", clientSecret: "secret" }));
+		const running = runner([], {}, 30_000);
+		for (let i = 0; i < 300 && upgrades.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+		for (const child of children) child.kill("SIGKILL");
+		const { out } = await running;
+		expect(upgrades[0], out).toEqual({ url: `/runner?agent=root&runner=new&protocol=${PROTOCOL}`, authorization: "Bearer ptr_new" });
+		expect(out).toContain("access-service-token.json doesn't say it is for");
+	}, 40_000);
 
 	it.runIf(process.platform === "darwin")("connects as mac, as before, with a runner-token and no runner.json", async () => {
 		const { upgrades, url } = await upgradesServer();
