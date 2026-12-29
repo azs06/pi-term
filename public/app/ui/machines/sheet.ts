@@ -41,7 +41,8 @@ export function requestMove(conversationId: number, machine: string, approved = 
 	return api<MoveAnswer>(machinePath(conversationId), { method: "POST", body: JSON.stringify({ machine, ...(approved && { approved: true }) }) });
 }
 
-export async function submitMove(name: (id: string) => string, asleep: (id: string) => boolean = () => false): Promise<void> {
+/** `once`: what a move there still waits for, for the machine's words after it (", once it is awake"), or nothing. */
+export async function submitMove(name: (id: string) => string, once: (id: string) => string): Promise<void> {
 	const { conversationId, picked, ask } = machineSheet.getState();
 	if (conversationId === undefined || picked === undefined) return;
 	machineSheet.setState({ busy: true, error: undefined });
@@ -50,7 +51,7 @@ export async function submitMove(name: (id: string) => string, asleep: (id: stri
 		if (answer.ask) return machineSheet.setState({ busy: false, ask: answer.ask });
 		closeMachineSheet();
 		if (answer.handoff) toast("info", `Asked the agent to move this chat to ${name(picked)}: its work on the cloud machine is copied first, once you approve its card.`);
-		else toast("info", `This chat uses ${name(picked)} from its next run${asleep(picked) ? ", once it is awake" : ""}.`);
+		else toast("info", `This chat uses ${name(picked)} from its next run${once(picked)}.`);
 	} catch (error) {
 		machineSheet.setState({ busy: false, error: error instanceof Error ? error.message : String(error) });
 	}

@@ -11,7 +11,7 @@ describe("the cloud wake card", () => {
 	it("says when and why the start failed, at the device's local time, and that the Mac is asleep", () => {
 		const view = cloudWakeView(card(), false, time);
 		expect(view.title).toBe("Wake the cloud machine again?");
-		expect(view.lines).toEqual(["It failed to start at 14:05: container failed to start.", "Your Mac is asleep, so tools can't run until it wakes or this works.", "A start bills about a minute of machine time."]);
+		expect(view.lines).toEqual(["It failed to start at 14:05: container failed to start.", "Your Mac isn't available, so tools can't run until it is or this works.", "A start bills about a minute of machine time."]);
 	});
 
 	it("says tasks run on the Mac while it is online", () => {

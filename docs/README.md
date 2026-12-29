@@ -22,6 +22,7 @@
 - [Call the HTTP API](http-api.md)
 - [Develop locally and run evaluations](development.md)
 - [Deploy and configure self-deployment](deployment.md)
+- [Release `pt`](releases.md)
 
 ## Design notes & evaluations
 

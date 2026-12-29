@@ -122,6 +122,7 @@ function machine(name: string, deny: string[] = [], readOnly = false, withMedia 
 	sync.configure(frame);
 	return {
 		dir,
+		notes: sync,
 		media,
 		cloud,
 		reports,
@@ -2214,6 +2215,24 @@ it("lets go of a held file in a skipped folder once the other machine deletes it
 	expect(report).toMatchObject({ ok: true });
 	expect(report?.skipped).toBeUndefined();
 	expect(mac.read("node_modules/x.js")).toBe("the Mac's own\n");
+});
+
+it("lets a sync that runs end while it is paused, and starts what was asked for meanwhile once it goes on", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a\n");
+	const running = mac.notes.sync();
+	mac.notes.pause();
+	void mac.notes.sync();
+	expect(mac.notes.busy).toBe(true);
+	await running;
+	expect([mac.notes.busy, mac.reports.length]).toEqual([false, 1]);
+	mac.write("b.md", "b\n");
+	await mac.notes.sync("local");
+	expect([mac.notes.busy, tree()]).toEqual([false, ["a.md"]]);
+	expect(await mac.flush(7)).toMatchObject({ ok: false, error: "the runner is restarting for an update" });
+	mac.notes.resume();
+	await expect.poll(tree).toEqual(["a.md", "b.md"]);
+	await expect.poll(() => mac.notes.busy).toBe(false);
 });
 
 it("writes plain commit messages", () => {

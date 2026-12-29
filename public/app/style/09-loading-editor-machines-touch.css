@@ -876,6 +876,13 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	border-radius: var(--radius-md);
 	background: var(--color-warning-bg);
 }
+/* Over .settings-card's line between rows */
+.settings .settings-card > .pair-warning {
+	border-top: 1px solid var(--color-warning-border-hover);
+}
+.settings .settings-card > .pair-actions {
+	border-top: 0;
+}
 .add-machine .pair-presets {
 	margin: 0;
 	padding-top: var(--space-3);

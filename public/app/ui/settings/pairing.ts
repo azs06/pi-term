@@ -4,12 +4,16 @@
  * Worker's program): POST /pairing/check shows what a waiting machine said of itself, /pairing/approve names it and
  * gives it a preset, /pairing/refuse ends its claim. The browser never sees the machine's credential.
  */
+import published from "../../../../cli/release.json";
+import { installCommand } from "../../../../cli/release-address.ts";
 import { ago, machineLabel, ownMachines } from "../../state.js";
 import type { Runner } from "../../store/types.ts";
-import { platformLabel } from "../machines/machines.ts";
+import { machineState, platformLabel, versionLabel } from "../machines/machines.ts";
 
 export type PairClaim = {
 	code: string;
+	/** A CLI login's name for itself. */
+	label?: string;
 	host?: string;
 	os?: string;
 	address?: string;
@@ -28,7 +32,13 @@ export const PRESETS: { value: Preset; label: string; about: string }[] = [
 	{ value: "restricted", label: "Restricted", about: "Tools only, in the folders its access.jsonc grants: no GitHub, workspace, Artifacts, USER.md or relay" },
 ];
 
-export const PAIR_COMMAND = "./runner/install.sh --pair";
+export type Published = { version: string | null; repo?: string };
+
+/** What to run on the new machine: a release's two commands, or, while there is none, the checkout's one. `address`: this PiTerm's, which the machine can't know. */
+export function pairCommands({ version, repo }: Published = published, address = location.origin): { install?: string; pair: string } {
+	if (version === null || repo === undefined) return { pair: `PI_TERM_URL=${address} ./runner/install.sh --pair` };
+	return { install: installCommand(repo, version), pair: `pt onboard ${address}` };
+}
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -47,7 +57,8 @@ const place = (at: { address?: string; country?: string } | undefined) => [at?.a
  */
 export function claimWords(claim: PairClaim, now = Date.now()): { said: string; from: string; you?: string; same: boolean } {
 	const platform = platformLabel(claim.os);
-	const said = claim.host ? `${claim.host}${platform ? ` · ${platform}` : ""}` : (platform ?? "It didn't say");
+	const itself = claim.host ? `${claim.host}${platform ? ` · ${platform}` : ""}` : (platform ?? "It didn't say");
+	const said = claim.label && claim.label !== claim.host ? `${claim.label} (${itself})` : itself;
 	const same = claim.you?.address !== undefined && claim.you.address === claim.address;
 	return { said, from: `Asked ${ago(claim.createdAt, now)} from ${place(claim)}`, ...(claim.you && { you: same ? "The same address as you" : `You are at ${place(claim.you)}` }), same };
 }
@@ -68,7 +79,7 @@ export function machineRows(runners: readonly Runner[]): { id: string; name: str
 		return {
 			id: runner.runnerId,
 			name: machineLabel([...runners], runner.runnerId),
-			about: [runner.primary && "Primary", runner.restricted ? "Restricted" : "Personal", platformLabel(runner.os), runner.online ? "online" : runner.state === "never" ? "never connected" : "asleep"].filter(Boolean).join(" · "),
+			about: [runner.primary && "Primary", runner.restricted ? "Restricted" : "Personal", platformLabel(runner.os), machineState(runner), versionLabel(runner) && `${versionLabel(runner)}${runner.newVersion ? ": pt update" : ""}`].filter(Boolean).join(" · "),
 			...(folders !== undefined && { folders }),
 			...(sessionHint !== undefined && { sessionHint }),
 		};

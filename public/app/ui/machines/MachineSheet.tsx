@@ -25,7 +25,10 @@ export function MachineSheet() {
 	const leavingCloud = machine?.handoff === true && picked !== undefined && picked !== "cloud";
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
-		void submitMove(name, (id) => id !== "cloud" && id !== AUTO_MACHINE && !runners.some((r) => r.runnerId === id && r.online));
+		void submitMove(name, (id) => {
+			const runner = runners.find((r) => r.runnerId === id && r.runnerId !== "cloud");
+			return runner === undefined || runner.online ? "" : runner.needsUpdate ? ", once it is updated" : ", once it is awake";
+		});
 	};
 	return (
 		<Dialog id="machine-sheet" className="token machine-sheet" aria-labelledby="machine-sheet-title" open={shown} closeOnBackdrop onClose={() => closeMachineSheet()}>
@@ -74,7 +77,7 @@ export function MachineSheet() {
 											{option.restricted && <span className="machine-tag machine-tag-restricted">Restricted</span>}
 											{option.current && <span className="machine-tag machine-tag-current">This chat</span>}
 										</span>
-										<span className="machine-option-meta">{option.disabled ?? option.state}</span>
+										<span className="machine-option-meta">{[option.disabled ?? option.state, option.version].filter(Boolean).join(" · ")}</span>
 									</span>
 								</label>
 								{option.id !== "cloud" && option.id !== AUTO_MACHINE && !option.primary && !option.restricted && (

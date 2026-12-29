@@ -8,3 +8,4 @@ dist
 .wrangler.eval.json
 evals/results
 /.sandbox-tools
+/.pt

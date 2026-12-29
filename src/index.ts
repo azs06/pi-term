@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
-import { accessConfigured, authorizeClient, forUser, type Identity } from "./auth.ts";
+import { accessConfigured, authorizeClient, forUser, type Identity, otherOrigin } from "./auth.ts";
 import { PLUGIN_CALLBACK } from "./plugins/routes.ts";
+import { cliRefusal } from "./cli-auth.ts";
 import type { Box } from "./cloud/box.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
 import { deleteSharedFile, sharedFileId } from "./files/shares.ts";
@@ -164,7 +165,7 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/sandbox", "/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/models", "/advisor-model", "/cloud-usage"]);
+const AGENT_PATHS = new Set(["/sandbox", "/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/cli-logins", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/models", "/advisor-model", "/cloud-usage"]);
 
 /**
  * The AgentDO a request names with `?agent=` (default "root"). Before any credential check (`checked` false: the paths
@@ -206,6 +207,18 @@ export default {
 			const stub = agentStub(env, url, false);
 			if (stub === undefined) return noAgent();
 			return stub.fetch(forUser(new Request(request, { method: "POST", body }), undefined));
+		}
+
+		// pt with a CLI login (src/cli-auth.ts). Access bypasses /cli: the login's own token is the credential, checked by the
+		// AgentDO, and these are the few routes it reaches. What isn't pt's is refused here without waking the object.
+		if (url.pathname === "/cli" || url.pathname.startsWith("/cli/")) {
+			const checked = cliRefusal(request, url);
+			if ("error" in checked) return Response.json({ error: checked.error }, { status: checked.status });
+			const body = request.method === "POST" ? await readCapped(request) : null;
+			if (body === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
+			const identity: Identity | undefined = checked.tokenId === undefined ? undefined : { kind: "cli", tokenId: checked.tokenId };
+			const sent = forUser(body === null ? request : new Request(request, { method: "POST", body }), identity);
+			return agentStub(env, url, false)?.fetch(sent) ?? noAgent();
 		}
 
 		// The agent's git traffic to GitHub, forwarded by its runner (Access bypasses /runner): the AgentDO checks the
@@ -329,17 +342,18 @@ export default {
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
-			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/") || url.pathname.startsWith("/sandbox/");
+			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/cli-logins/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/") || url.pathname.startsWith("/sandbox/");
 		if (!isData && !accessConfigured(env)) return shellResponse(await env.ASSETS.fetch(request), url);
 
 		const identity = await authorizeClient(request, env);
 		if (identity === undefined) return new Response("unauthorized", { status: 401 });
+		if (url.pathname === "/client" && otherOrigin(request)) return new Response("a page of another origin can't connect", { status: 403 });
 		if (url.pathname === "/files/upload" && request.method === "POST") {
 			if (env.FILES === undefined) return Response.json({ error: "file storage is not configured" }, { status: 404 });
 			return receiveAttachment(request, env.FILES);
 		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null, formerUrls: formerUrls(env) });
-		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/") || url.pathname.startsWith("/sandbox/")) return agent(identity);
+		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/cli-logins/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/") || url.pathname.startsWith("/sandbox/")) return agent(identity);
 		if (url.pathname.startsWith("/files/") && request.method === "DELETE") {
 			const id = sharedFileId(url.pathname);
 			if (id === undefined || env.FILES === undefined) return Response.json({ error: "not found" }, { status: 404 });

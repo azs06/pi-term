@@ -96,7 +96,7 @@ Tools run either in a Cloudflare Container or on a paired [machine](docs/machine
 **Prerequisites:**
 - A Cloudflare account with Workers, Durable Objects, Containers, R2, and Zero Trust (Access)
 - A domain on Cloudflare
-- Node 24 and Docker (to build the cloud container image)
+- Node 24, and Docker to build the cloud container image (`npm run image`)
 - A DeepSeek API key
 
 **1. Clone and install**
@@ -148,6 +148,8 @@ Run this on the Mac, Linux, or WSL machine you want the agent to use:
 PI_TERM_URL=https://<your domain> ./runner/install.sh --pair
 ```
 
+This needs a checkout of this repo there. Once `pt` has a release, **Add machine** shows two commands that need none.
+
 It prints a pairing code. Approve it in **Settings → Machines → Add machine**, give the machine a name, and choose Personal or Restricted. The runner starts automatically at login (`launchd` on macOS, a `systemd` user unit on Linux/WSL).
 
 The agent can only access folders listed in `~/.config/pi-term/access.jsonc` on that machine.
@@ -168,13 +170,13 @@ Secrets, the two app-hosting Workers, and day-to-day deploys are covered in [doc
 
 ```bash
 npm link                              # once, for a global `pt`
-export PI_TERM_URL=https://<your domain>
+pt login https://<your domain>        # once: approve the code in Settings → Devices
 pt                                    # attach to the main chat
 pt send "what's on today?"            # one message, then exit
 pt --chat Writer "draft the intro"    # talk to a dedicated agent
 ```
 
-`pt` has no default Worker: it stops with a message until `PI_TERM_URL` is set. The runner still falls back to the author's Worker, so set `PI_TERM_URL` when you pair it, as above. More in [docs/clients.md](docs/clients.md).
+Neither `pt` nor the runner has a default Worker: `pt` goes to the one you logged in to, or `PI_TERM_URL`, and the runner to the one its machine is paired with. More in [docs/clients.md](docs/clients.md).
 
 ## Security
 

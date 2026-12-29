@@ -132,6 +132,8 @@ export type JobsDeps = {
 	/** A job's conversation was reset for a run: what an earlier run read is gone from it. */
 	readonly reset?: (conversationId: ConversationId, job: Job) => void;
 	readonly online: (runnerId: string) => boolean;
+	/** Whether a machine is not online because its runner is too old: waking it wouldn't help. */
+	readonly needsUpdate: (runnerId: string) => boolean;
 	/** Whether a machine with this runner id is paired: a job for a removed one waits, saying why. */
 	readonly paired: (runnerId: string) => boolean;
 	readonly gate: GateDeps;
@@ -345,20 +347,17 @@ export class Jobs {
 	 * proposal waits; returns the confirmed job, or undefined.
 	 */
 	async confirm(text: string, github: GateDeps["github"], requestId?: string): Promise<{ job?: Job; error?: string } | undefined> {
-		const trimmed = text.trim();
 		// A message resent with the same request ID (a lost ack) was answered already; it must not answer another proposal.
 		const answered = this.deps.kv.get<string[]>("job-answered") ?? [];
 		if (requestId !== undefined && answered.includes(requestId)) return undefined;
-		const proposals = this.proposals();
-		const coded = trimmed.match(/^confirm schedule ([a-z0-9]{6})$/i)?.[1]?.toLowerCase();
-		const bare = /^(approve|approved|confirm)\.?$/i.test(trimmed);
+		const { coded, bare, given } = this.approval(text);
 		// Any approval is considered once per request ID, whether it confirmed anything or not: a bare "approve" sent while
 		// none or several waited, resent later (a client replays what it never heard acknowledged, a reload later too),
 		// would otherwise approve whichever single proposal waits by then, one the user never saw. Only messages shaped
 		// as approvals are recorded, so the last ANSWERED_KEPT of those, not of every message, are remembered.
 		if ((coded !== undefined || bare) && requestId !== undefined) this.deps.kv.put("job-answered", [...answered, requestId].slice(-ANSWERED_KEPT));
-		const given = coded ?? (bare && proposals.length === 1 ? proposals[0]?.code : undefined);
 		if (given === undefined) return undefined;
+		const proposals = this.proposals();
 		const proposal = proposals.find((p) => p.code === given);
 		this.deps.kv.put("job-proposals", proposals.filter((p) => p !== proposal));
 		this.deps.onProposals?.();
@@ -368,6 +367,19 @@ export class Jobs {
 		} catch (error) {
 			return { error: error instanceof Error ? error.message : String(error) };
 		}
+	}
+
+	/** Whether `confirm` would take `text` as the approval of a proposal. */
+	approves(text: string): boolean {
+		return this.approval(text).given !== undefined;
+	}
+
+	/** `text` read as an approval: with a code, or bare; `given` is the code of the proposal it approves. */
+	private approval(text: string): { coded?: string; bare: boolean; given?: string } {
+		const coded = text.trim().match(/^confirm schedule ([a-z0-9]{6})$/i)?.[1]?.toLowerCase();
+		const bare = /^(approve|approved|confirm)\.?$/i.test(text.trim());
+		const proposals = this.proposals();
+		return { coded, bare, given: coded ?? (bare && proposals.length === 1 ? proposals[0]?.code : undefined) };
 	}
 
 	/** Create a job, or replace an existing one's settings (its history stays). Throws on a bad draft. */
@@ -516,9 +528,10 @@ export class Jobs {
 	}
 
 	private waitingFor(machine: string): { waiting: string; skipped: string } {
-		if (machine === "mac") return { waiting: "waiting for the Mac", skipped: "the Mac stayed asleep" };
 		if (this.removed(machine)) return { waiting: `waiting: the machine "${machine}" was removed; change the job's machine`, skipped: `the machine "${machine}" was removed` };
-		return { waiting: `waiting for the machine "${machine}"`, skipped: `the machine "${machine}" stayed asleep` };
+		const name = machine === "mac" ? "the Mac" : `the machine "${machine}"`;
+		if (this.deps.needsUpdate(machine)) return { waiting: `waiting for ${name}: it needs an update`, skipped: `${name} needs an update (run \`pt update\` on it)` };
+		return { waiting: `waiting for ${name}`, skipped: `${name} stayed asleep` };
 	}
 
 	/** Start every job that is due, after its gate. Never throws: one job's trouble must not hold up the others. */
@@ -547,7 +560,7 @@ export class Jobs {
 					checks.push(this.check(job.id));
 				} else if (now - job.waitingSince >= jobTiming.macWaitMs) {
 					const { skipped } = this.waitingFor(job.machine);
-					const text = !this.removed(job.machine) ? `${skipped} for ${jobTiming.macWaitMs / 3_600_000} h` : skipped;
+					const text = !this.removed(job.machine) && !this.deps.needsUpdate(job.machine) ? `${skipped} for ${jobTiming.macWaitMs / 3_600_000} h` : skipped;
 					this.put({ ...job, waitingSince: undefined, last: { at: now, outcome: "skipped", cost: 0, text: skipped } });
 					checks.push(this.post(job, `Skipped this run: ${text}, and this job runs only there.`, `skip:${job.id}:${job.runs}:${job.waitingSince}`));
 				}

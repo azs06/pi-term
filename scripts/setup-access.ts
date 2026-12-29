@@ -7,12 +7,13 @@
  *   3. creates the Access app for the Worker's hostname: only ALLOW_EMAIL may sign in; the `pt` service token may too
  *   4. creates a bypass app for /runner (runners authenticate with their own per-runner credential)
  *   5. creates a bypass app for /s (public links to files the user chose to share; anyone with the link)
- *   6. stores ACCESS_TEAM_DOMAIN and ACCESS_AUD as Worker secrets, which switches the Worker to Access mode
+ *   6. creates a bypass app for /cli (`pt login`: each login has its own token, checked by the Worker)
+ *   7. stores ACCESS_TEAM_DOMAIN and ACCESS_AUD as Worker secrets, which switches the Worker to Access mode
  *
  * Needs an API token with Account permissions: Access: Apps and Policies (Edit), Access: Service Tokens (Edit),
  * Access: Organizations, Identity Providers, and Groups (Edit). Read from ~/.config/pi-term/cf-api-token.
  *
- *   ALLOW_EMAIL=you@example.com node scripts/setup-access.ts
+ *   PI_TERM_HOST=pi.example.com ALLOW_EMAIL=you@example.com node scripts/setup-access.ts
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -22,13 +23,15 @@ import { join } from "node:path";
 const stateDir = join(homedir(), ".config/pi-term");
 const apiToken = readFileSync(join(stateDir, "cf-api-token"), "utf8").trim();
 const accountId = process.env.CF_ACCOUNT_ID ?? "7eb1725719fe2a0929ed794b456cb480";
-const hostname = process.env.PI_TERM_HOST ?? "pi.soikat.dev";
+const hostname = process.env.PI_TERM_HOST ?? "";
+if (hostname === "") throw new Error("set PI_TERM_HOST to your PiTerm's hostname, such as pi.example.com");
 const allowEmail = process.env.ALLOW_EMAIL;
 if (!allowEmail) throw new Error("set ALLOW_EMAIL to the address allowed to sign in");
 
 const APP_NAME = "pi-term";
 const BYPASS_NAME = "pi-term runners";
 const SHARED_NAME = "pi-term shared files";
+const CLI_NAME = "pi-term CLI logins";
 const SERVICE_TOKEN_NAME = "pi-term cli";
 const serviceTokenPath = join(stateDir, "access-service-token.json");
 
@@ -148,7 +151,7 @@ async function main(): Promise<void> {
 			name: SERVICE_TOKEN_NAME,
 			duration: "8760h",
 		});
-		writeFileSync(serviceTokenPath, JSON.stringify({ clientId: created.client_id, clientSecret: created.client_secret }, null, 2), { mode: 0o600 });
+		writeFileSync(serviceTokenPath, JSON.stringify({ clientId: created.client_id, clientSecret: created.client_secret, url: `https://${hostname}` }, null, 2), { mode: 0o600 });
 		service = created;
 		console.log(`service token: created, saved to ${serviceTokenPath}`);
 	} else console.log("service token: exists");
@@ -186,6 +189,15 @@ async function main(): Promise<void> {
 		console.log(`public file links: ${shared.domain}`);
 	} catch (error) {
 		console.log(`public file links: bypass not created (${error instanceof Error ? error.message : error}); public links will ask for sign-in`);
+	}
+
+	// pt with a CLI login (src/cli-auth.ts). A path covers what is below it, not /client or /cli-logins, which stay behind Access.
+	try {
+		const everyone = await ensurePolicy("pi-term runners bypass", { decision: "bypass", include: [{ everyone: {} }] });
+		const cliLogins = await ensureApp(CLI_NAME, `${hostname}/cli`, { session_duration: "24h", policies: [{ id: everyone, precedence: 1 }] });
+		console.log(`CLI logins: ${cliLogins.domain}`);
+	} catch (error) {
+		console.log(`CLI logins: bypass not created (${error instanceof Error ? error.message : error}); pt login won't work until it is`);
 	}
 
 	for (const [name, value] of [

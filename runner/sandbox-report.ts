@@ -12,11 +12,11 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type ProbeRunners, policyFrom, probeForPolicy, sandboxRuledOut } from "./access.ts";
+import { policyFrom, probeForPolicy, sandboxRuledOut } from "./access.ts";
 import { detectPlatform } from "./platform.ts";
 
-/** The report's lines for the runner's state folder `stateDir`; `extra` is for tests (probe runners, owners). */
-export function sandboxReport(stateDir: string, extra: { readonly run?: ProbeRunners; readonly owners?: readonly number[] } = {}): string[] {
+/** The report's lines for the runner's state folder `stateDir`; `extra`: as `probeForPolicy` takes it. */
+export function sandboxReport(stateDir: string, extra: Parameters<typeof probeForPolicy>[2] = {}): string[] {
 	const file = join(stateDir, "access.jsonc");
 	let text: string | undefined;
 	try {

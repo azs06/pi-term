@@ -49,6 +49,22 @@ it("reaches no object for an agent name the runner paths don't know, before any 
 	expect(seen).toEqual(["known", "other", "root"]);
 });
 
+it("connects a client from the app's own origin or with none (pt), and never wakes the agent for another page's", async () => {
+	const seen: string[] = [];
+	const AGENT = { idFromName: (name: string) => name, get: () => ({ fetch: async (request: Request) => (seen.push(request.url), new Response("reached")) }) };
+	const open = async (origin?: string, path = "/client") => {
+		const headers = { upgrade: "websocket", authorization: "Bearer test-token", ...(origin !== undefined && { origin }) };
+		return (await worker.fetch(new Request(`https://pi.example.com${path}`, { headers }), { ...env, PI_TERM_TOKEN: "test-token", AGENT } as unknown as Env)).status;
+	};
+	for (const origin of [undefined, "https://pi.example.com"]) expect(await open(origin), origin).toBe(200);
+	expect(seen).toHaveLength(2);
+	// A sibling (the apps host is one), a sandboxed frame, another port or scheme.
+	for (const origin of ["https://apps.example.com", "https://evil.example", "null", "https://pi.example.com:8443", "http://pi.example.com", ""]) expect(await open(origin), origin).toBe(403);
+	expect(seen).toHaveLength(2);
+	// Runners go through their own credential's check, not this one.
+	expect(await open("https://apps.example.com", "/runner?runner=mac")).toBe(200);
+});
+
 it("answers a Telegram update the agent failed 500, so Telegram sends it again; one that isn't JSON 200", async () => {
 	const update = (body: string) =>
 		worker.fetch(new Request("https://agent/telegram/webhook", { method: "POST", headers: { "x-telegram-bot-api-secret-token": "s3cret" }, body }), { ...env, TELEGRAM_WEBHOOK_SECRET: "s3cret", AGENT: failing } as unknown as Env);

@@ -228,6 +228,9 @@ describe("policy", () => {
 			expect(p.readOnly).toEqual([share, ...startsOutside()]);
 			expect(denial(p, join(share, "browser/current"), "write", "cfg")).toContain("read-only");
 			expect(denial(p, join(share, "browser/current"), "read", "cfg")).toBeUndefined();
+			// In a temp folder too, which is otherwise the agent's to write.
+			expect(denial({ ...p, scratch: [homedir()] }, join(share, "browser/current"), "write", "cfg")).toContain("read-only");
+			expect(denial({ ...p, scratch: [homedir()] }, join(homedir(), "x"), "write", "cfg")).toBeUndefined();
 			// Without the deny paths, which on Linux hold ~/.local/share/keyrings too.
 			expect(protectedInside({ ...p, deny: [] }, join(homedir(), ".local"))).toBe(share);
 			const profile = seatbeltProfile(p);

@@ -1,7 +1,7 @@
 /**
  * `pt pair <code>` (docs/multi-device.md, PR5): approve a machine's pairing code from a terminal, as Settings → Add
  * machine does. The code is checked first (POST /pairing/check), so the user sees what the machine said of itself and
- * where it asked from before approving it (POST /pairing/approve). Kept apart from pt.ts, which signs in and connects
+ * where it asked from before approving it (POST /pairing/approve). Kept apart from client.ts, which signs in and connects
  * as soon as it loads, so tests can import it.
  */
 
@@ -75,7 +75,7 @@ export function claimLines(claim: ClaimSeen, now = Date.now()): string[] {
 
 /**
  * The runner id the Worker gives a machine's name: src/runner/tokens.ts cleanRunnerName, then src/runner/pairing.ts
- * runnerIdFor. Written out, not imported, since pt.ts runs under Node's type stripping, which those files' classes
+ * runnerIdFor. Written out, not imported, since pt runs under Node's type stripping, which those files' classes
  * don't pass; a test checks the two agree.
  */
 export function runnerIdOf(name: string): string {

@@ -5,7 +5,7 @@
  * @typedef {{ type: string, text?: string, thinking?: string, id?: string, name?: string, arguments?: any }} Block
  * @typedef {{ id: number, kind: string, model?: any[], data?: any, conversationId?: number, head?: number }} Entry
  * @typedef {{ callId: string, name: string, args?: any, output: string, status: string }} LiveTool
- * @typedef {{ runnerId: string, hostname: string, online: boolean, models: string[], name?: string, primary?: boolean, state?: "online" | "asleep" | "never", os?: string, lastSeenAt?: number, restricted?: boolean, folders?: { path: string, access: "read" | "read-write", note?: string }[], canHostSessions?: boolean }} Runner
+ * @typedef {{ runnerId: string, hostname: string, online: boolean, models: string[], name?: string, primary?: boolean, state?: "online" | "asleep" | "never", os?: string, lastSeenAt?: number, restricted?: boolean, folders?: { path: string, access: "read" | "read-write", note?: string }[], canHostSessions?: boolean, version?: string, newVersion?: string, needsUpdate?: true }} Runner
  * @typedef {{ machine: string, home: string, work: string, cloud?: true, why: string, stage?: "machine" | "files" | "checkout", pref: "pin" | "fallback" | "pending" | "primary", locked?: "project" | "helper" | "tools", session?: true, unfit?: string[], handoff?: true, relay: Record<string, string | null> }} ChatMachine
  * @typedef {{
  *   entries: Entry[],
@@ -1720,13 +1720,14 @@ export function answerPath(state) {
 		if (personal.length === 0) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your machines are all Restricted, and a Restricted machine doesn't relay", state: "not relayed" };
 		if (personal.length === 1) {
 			const name = machineLabel(runners, personal[0].runnerId);
-			return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: `your ${name} is asleep`, state: `${name} asleep` };
+			return { kind: "fallback", label, standIn: choice.fallbacks?.[0], ...(personal[0].needsUpdate ? { why: `your ${name} needs an update`, state: `${name} needs update` } : { why: `your ${name} is asleep`, state: `${name} asleep` }) };
 		}
+		if (personal.every((runner) => runner.needsUpdate)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your machines need an update", state: "machines need update" };
 		return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your machines are asleep", state: "machines asleep" };
 	}
 	return mac?.online
 		? { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your Mac isn't relaying it (is its login current?)", state: "not on Mac" }
-		: { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your Mac is asleep", state: "Mac asleep" };
+		: { kind: "fallback", label, standIn: choice.fallbacks?.[0], ...(mac?.needsUpdate ? { why: "your Mac needs an update", state: "Mac needs update" } : { why: "your Mac is asleep", state: "Mac asleep" }) };
 }
 
 /**
@@ -4160,7 +4161,7 @@ export function cloudWakeView(approval, macOnline, time = (at) => new Date(at).t
 		title: "Wake the cloud machine again?",
 		lines: [
 			reason ? `${failed}: ${reason}${stop}` : `${failed}.`,
-			macOnline ? "Tasks run on your Mac meanwhile." : "Your Mac is asleep, so tools can't run until it wakes or this works.",
+			macOnline ? "Tasks run on your Mac meanwhile." : "Your Mac isn't available, so tools can't run until it is or this works.",
 			"A start bills about a minute of machine time.",
 		],
 		buttons: [

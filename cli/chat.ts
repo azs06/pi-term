@@ -1,7 +1,7 @@
 /**
  * Which chat `pt` talks to (docs/threads.md §10): the `--chat` flag and `PI_TERM_CHAT`, an agent found by its name in
  * GET /agents, the prompt that names the chat, and the gate that holds a message back until the server streams the chat
- * asked for. Kept apart from pt.ts, which signs in and connects as soon as it loads, so tests can import it.
+ * asked for. Kept apart from client.ts, which signs in and connects as soon as it loads, so tests can import it.
  */
 import type { Interface } from "node:readline";
 
@@ -9,7 +9,7 @@ import type { Interface } from "node:readline";
 export const MAIN_CHAT = 1;
 
 /** The commands `pt` knows; with `--chat`, any other first word is the start of a message to send. */
-const COMMANDS = new Set(["attach", "send", "status", "machines", "pair", "runner-token", "revoke-runner"]);
+const COMMANDS = new Set(["attach", "send", "status", "machines", "login", "logout", "pair", "runner-token", "revoke-runner"]);
 
 export type Args = {
 	readonly command: string;

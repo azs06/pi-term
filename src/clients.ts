@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { type Conversation, type ConversationId, type Harness, type ModelRef, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { CLI_LOGIN_ENDED, CLI_MESSAGES, type CliLogin } from "./cli-auth.ts";
 import type { CloudAlert } from "./cloud/storage.ts";
 import { type AgentEvent, type AgentEventStream, type SnapshotEvent, watchEvents } from "./conversations/events.ts";
 import type { AgentInput, AgentRecord } from "./agents/agents.ts";
@@ -10,7 +11,8 @@ import { isSizeId, type SizeId } from "./cloud/providers.ts";
 import { cleanDraft, type DraftContent, type DraftRecord, Drafts, isEmptyDraft } from "./drafts.ts";
 import { type Photo, validPhotos } from "./photos.ts";
 import { cleanLabel, deviceId, type DeviceKind, deviceKind, labelFromUserAgent } from "./push/devices.ts";
-import type { RunnerOs } from "./runner/protocol.ts";
+import { type RunnerOs, UPDATE_REQUIRED } from "./runner/protocol.ts";
+import { olderThan, versions } from "./runner/versions.ts";
 import { userReaction } from "./reactions.ts";
 import type { SignIn } from "./runner/protocol.ts";
 
@@ -39,6 +41,9 @@ import type { SignIn } from "./runner/protocol.ts";
  *
  * A client that hands drafts between devices says so (`?drafts=1`): it sends a chat's draft as the user types (`draft`),
  * and hears the draft of the chat it shows, on attach and whenever another socket writes it (src/drafts.ts).
+ *
+ * A socket opened with a CLI login (`/cli/client`, src/cli-auth.ts) carries the login's id in its attachment: only the
+ * messages CLI_MESSAGES lists are taken from it, and it is closed once the login ends.
  */
 
 export type SandboxResult = { readonly moved?: boolean; readonly error?: string };
@@ -134,6 +139,12 @@ export type RunnerStatus = {
 	readonly folders?: readonly { readonly path: string; readonly access: "read" | "read-write"; readonly note?: string }[];
 	/** Whether the machine can host coding-session checkouts (Personal and grants a read-write folder outside ~/workspace). */
 	readonly canHostSessions?: boolean;
+	/** Its runner's version, as it last said hello. */
+	readonly version?: string;
+	/** The newest release, when the machine runs an older one. */
+	readonly newVersion?: string;
+	/** Its runner is too old for this Worker (src/runner/versions.ts): it counts as offline, connected or not, until it is updated. */
+	readonly needsUpdate?: true;
 };
 
 export type ModelChoice = {
@@ -321,6 +332,8 @@ type ClientAttachment = {
 	readonly drafts?: true;
 	/** The last draft this socket wrote: a message it sends next empties it even before the client hears it was kept. */
 	readonly drafted?: { readonly conversationId: number; readonly at: number };
+	/** Opened with this CLI login (its token's id). */
+	readonly cliLogin?: string;
 };
 
 const attachmentOf = (socket: WebSocket) => socket.deserializeAttachment() as ClientAttachment | null;
@@ -564,6 +577,18 @@ export function snapshotParts(snapshot: AgentEvent & { type: "snapshot" }, limit
 	return [{ snapshot: { ...snapshot, entries: entries.slice(from) }, partial: true, left: from }, whole];
 }
 
+/** Opened and closed again with why: a WebSocket client is never shown the status of an upgrade that was refused. */
+function refusedSocket(code: number, reason: string): Response {
+	const [client, server] = Object.values(new WebSocketPair());
+	server.accept();
+	server.close(code, reason);
+	return new Response(null, { status: 101, webSocket: client });
+}
+
+const LOGIN_ENDED_REASON = "this login has ended; run: pt login";
+/** The answer to a CLI that connects with a login that ended while it was away. */
+export const loginEndedSocket = () => refusedSocket(CLI_LOGIN_ENDED, LOGIN_ENDED_REASON);
+
 export class ClientHub {
 	private readonly streams = new Map<WebSocket, AgentEventStream>();
 	/** Sockets not yet sent what isn't any one conversation's (approvals, the chat list, notices). */
@@ -589,21 +614,26 @@ export class ClientHub {
 		this.drafts = new Drafts(ctx.storage.kv);
 	}
 
-	accept(request: Request): Response {
+	/** `login`: the CLI login it was opened with, which says whose device it is. */
+	accept(request: Request, login?: CliLogin): Response {
+		const params = new URL(request.url).searchParams;
+		// A `pt` too old for this Worker is told so and shown nothing. One that doesn't say its version is the oldest.
+		if ((login !== undefined || params.get("kind") === "pt") && olderThan(params.get("version") ?? "0.0.0", versions.minPt)) {
+			return refusedSocket(UPDATE_REQUIRED, "this pt is too old for your PiTerm; run: pt update");
+		}
 		const [client, server] = Object.values(new WebSocketPair());
 		// The chat to show first (`?c=<id>`), so a client opening a thread isn't sent the main chat's snapshot before it.
-		const params = new URL(request.url).searchParams;
 		const asked = Number(params.get("c") ?? "");
 		const focus = Number.isSafeInteger(asked) && asked > 0 && asked !== (ROOT_CONVERSATION_ID as unknown as number) ? asked : undefined;
-		const watches: ClientAttachment = { ...(focus === undefined ? {} : { focus: focus as ConversationId }), ...(params.get("parts") === "1" ? { parts: true as const } : {}), ...(params.get("drafts") === "1" ? { drafts: true as const } : {}) };
-		const id = deviceId(params.get("device"));
+		const watches: ClientAttachment = { ...(focus === undefined ? {} : { focus: focus as ConversationId }), ...(params.get("parts") === "1" ? { parts: true as const } : {}), ...(params.get("drafts") === "1" && login === undefined ? { drafts: true as const } : {}), ...(login !== undefined && { cliLogin: login.tokenId }) };
+		const id = login?.deviceId ?? deviceId(params.get("device"));
 		if (id === undefined) {
 			this.ctx.acceptWebSocket(server, [CLIENT_TAG]);
 			server.serializeAttachment({ ...watches, visible: true, heardAt: Date.now() } satisfies ClientAttachment);
 		} else {
-			const kind = deviceKind(params.get("kind"));
+			const kind = login === undefined ? deviceKind(params.get("kind")) : "pt";
 			// pt names its host; a browser is known by its user agent.
-			const autoLabel = cleanLabel(params.get("label"), 80) || labelFromUserAgent(request.headers.get("user-agent") ?? "");
+			const autoLabel = cleanLabel(params.get("label"), 80) || (login && `pt on ${login.host ?? login.label}`) || labelFromUserAgent(request.headers.get("user-agent") ?? "");
 			this.ctx.acceptWebSocket(server, [CLIENT_TAG, deviceTag(id)]);
 			// Visible until it says otherwise: the app reports presence as soon as it connects.
 			server.serializeAttachment({ ...watches, deviceId: id, kind, autoLabel, visible: true, heardAt: Date.now() } satisfies ClientAttachment);
@@ -619,7 +649,32 @@ export class ClientHub {
 	/** Give every open client socket a fresh stream; call after the object wakes. */
 	reattach(): void {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
-			if (!this.streams.has(socket)) void this.attach(socket);
+			const login = attachmentOf(socket)?.cliLogin;
+			if (login !== undefined && !this.cliLive(login)) this.endCli(login);
+			else if (!this.streams.has(socket)) void this.attach(socket);
+		}
+	}
+
+	/** Set by the AgentDO: whether a CLI login still stands, and the same with its use noted. */
+	cliLive: (tokenId: string) => boolean = () => false;
+	cliUsed: (tokenId: string) => boolean = () => false;
+
+	/** The CLI logins with a socket open. */
+	cliOpen(): Set<string | undefined> {
+		return new Set(this.ctx.getWebSockets(CLIENT_TAG).map((socket) => attachmentOf(socket)?.cliLogin));
+	}
+
+	/** A CLI login ended: its sockets hear nothing more. */
+	endCli(tokenId: string): void {
+		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
+			if (attachmentOf(socket)?.cliLogin !== tokenId) continue;
+			this.unwatch(socket);
+			this.attaching.delete(socket);
+			try {
+				socket.close(CLI_LOGIN_ENDED, LOGIN_ENDED_REASON);
+			} catch {
+				// Closing already.
+			}
 		}
 	}
 
@@ -990,11 +1045,17 @@ export class ClientHub {
 
 	async message(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
 		let message: ClientToServer;
+		const login = attachmentOf(socket)?.cliLogin;
+		if (login !== undefined && !this.cliUsed(login)) return this.endCli(login);
 		try {
 			message = JSON.parse(typeof data === "string" ? data : new TextDecoder().decode(data));
 		} catch {
 			this.heard(socket);
 			return send(socket, { type: "error", message: "malformed message" });
+		}
+		if (login !== undefined && !CLI_MESSAGES.has(message?.type)) {
+			const requestId = (message as { requestId?: unknown } | null)?.requestId;
+			return send(socket, { type: "error", ...(typeof requestId === "string" && { requestId }), message: "a CLI login can't do that; use the app" });
 		}
 		if (message?.type === "presence") return this.heard(socket, message.visible === true);
 		this.heard(socket);
@@ -1021,12 +1082,16 @@ export class ClientHub {
 			const conversation = () => this.resolve(target);
 			const conversationId = target as unknown as number;
 			if (message.type === "submit") {
-				if (typeof message.clearsDraft === "number") draftOf = conversationId;
+				// A CLI login has no drafts, so none of its messages uses one up.
+				const clears = login === undefined && typeof message.clearsDraft === "number" ? message.clearsDraft : undefined;
+				if (clears !== undefined) draftOf = conversationId;
 				const photos = validPhotos(message.images);
 				if (typeof message.text !== "string" || (message.text.trim() === "" && photos.length === 0)) throw new Error("empty message");
+				// A schedule runs on after the login is revoked, and what is forgotten doesn't come back: both are confirmed in the app.
+				if (login !== undefined && target === ROOT_CONVERSATION_ID && this.confirms(message.text)) throw new Error("a CLI login can't confirm a schedule or a forget; do it in the app");
 				// Read before the message's own awaits (a message naming its chat, as the app's do, has had none): a draft the
 				// same socket sends after this message is kept after it is emptied.
-				const used = typeof message.clearsDraft === "number" ? this.draftUsed(socket, conversationId, message.clearsDraft) : undefined;
+				const used = clears !== undefined ? this.draftUsed(socket, conversationId, clears) : undefined;
 				let into = await conversation();
 				await this.beforeInput(into.id, message.text, photos);
 				const content = photos.length > 0 ? await this.prepareInput(message.text, photos, into) : message.text;
@@ -1048,7 +1113,7 @@ export class ClientHub {
 					for (const why of refused) send(socket, { type: "error", message: why });
 				}
 				// Proposals (a forget, a scheduled job) come from the main chat's tools, so only its messages confirm them.
-				if (target === ROOT_CONVERSATION_ID) await this.afterSubmit(message.text, requestId);
+				if (target === ROOT_CONVERSATION_ID) await this.afterSubmit(message.text, requestId, login === undefined);
 				// What became of it, read now: a replayed submit the server already had gets no events to say so.
 				const record = await submission.status(context).catch(() => undefined);
 				const placed = record?.entry === undefined ? {} : { entry: record.entry as unknown as number };
@@ -1146,8 +1211,11 @@ export class ClientHub {
 		};
 	}
 
-	/** Set by the AgentDO: sees each message the user sent to the main chat, once admitted (a forget confirmation). */
-	afterSubmit: (text: string, requestId?: string) => Promise<unknown> | undefined = () => undefined;
+	/** Set by the AgentDO: sees each message the user sent to the main chat, once admitted (a confirmation, unless it came from a CLI login). */
+	afterSubmit: (text: string, requestId: string | undefined, confirms: boolean) => Promise<unknown> | undefined = () => undefined;
+
+	/** Set by the AgentDO: whether a message would confirm a proposed schedule or forget. */
+	confirms: (text: string) => boolean = () => false;
 
 	/** Set by the AgentDO: notices waiting for the next client to attach (a forget's outcome, after the restart). */
 	takeNotices: () => string[] = () => [];

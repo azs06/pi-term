@@ -1,6 +1,6 @@
 # The cloud machine: pi-term's own runner, connecting back to the Worker as runner "cloud" when the Mac is asleep.
-# Built with the repo root as context and pushed to Cloudflare's registry by `npm run image` (scripts/runner-image.ts),
-# which writes its digest into wrangler.jsonc.
+# Built and pushed to Cloudflare's registry by `npm run image` (scripts/runner-image.ts), which writes its digest into
+# wrangler.jsonc. The build context is a folder it makes: this file, entrypoint.sh, and pi-term/, the built runner.
 # One image for any project: native builds, Node, Python, Go, and the usual command-line tools. Heavy layers that
 # rarely change come first, so a change to the runner rebuilds only the last few.
 FROM node:24-bookworm-slim
@@ -50,10 +50,7 @@ ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
 COPY --from=ghcr.io/astral-sh/uv:0.12.18 /uv /uvx /usr/local/bin/
 
 WORKDIR /opt/pi-term
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
-COPY runner ./runner
-COPY src/runner ./src/runner
-COPY cloud/entrypoint.sh /usr/local/bin/pi-term-entrypoint
+COPY pi-term ./
+COPY entrypoint.sh /usr/local/bin/pi-term-entrypoint
 
 ENTRYPOINT ["/usr/local/bin/pi-term-entrypoint"]

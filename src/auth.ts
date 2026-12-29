@@ -13,7 +13,9 @@ export type AccessConfig = {
 	readonly aud: string;
 };
 
-export type Identity = { readonly kind: "user"; readonly email: string } | { readonly kind: "service"; readonly name: string } | { readonly kind: "bearer" };
+export type Identity = { readonly kind: "user"; readonly email: string } | { readonly kind: "service"; readonly name: string } | { readonly kind: "bearer" } | CliIdentity;
+/** A CLI login's request (src/cli-auth.ts): which login it presents. The AgentDO checks its token, and allows it only what /cli has. */
+export type CliIdentity = { readonly kind: "cli"; readonly tokenId: string };
 
 type Jwk = JsonWebKey & { kid?: string };
 export type JwksFetcher = (url: string) => Promise<{ keys: Jwk[] }>;
@@ -132,16 +134,29 @@ export async function authorizeClient(request: Request, env: AuthEnv, fetcher?: 
 	return undefined;
 }
 
+/**
+ * Whether a page of another origin opened this WebSocket. No CORS check guards one, and a browser sends the Access cookie
+ * (SameSite=Lax) with one from any page of the same site, such as an app the agent published on the apps host. A browser
+ * always says the page's Origin; `pt` and other programs send none.
+ */
+export function otherOrigin(request: Request): boolean {
+	const origin = request.headers.get("origin");
+	return origin !== null && origin !== new URL(request.url).origin;
+}
+
 export const USER_EMAIL_HEADER = "x-pi-user-email";
+export const CLI_LOGIN_HEADER = "x-pi-cli-login";
 
 /**
- * The request as the AgentDO should get it: never with a client's own USER_EMAIL_HEADER (it could claim to be anyone),
- * and with the user's Access address when that is who signed in.
+ * The request as the AgentDO should get it: never with a client's own USER_EMAIL_HEADER (it could claim to be anyone) or
+ * CLI_LOGIN_HEADER, and with the user's Access address, or the CLI login, when that is who asks.
  */
 export function forUser(request: Request, identity?: Identity): Request {
 	const headers = new Headers(request.headers);
 	headers.delete(USER_EMAIL_HEADER);
+	headers.delete(CLI_LOGIN_HEADER);
 	if (identity?.kind === "user") headers.set(USER_EMAIL_HEADER, identity.email);
+	if (identity?.kind === "cli") headers.set(CLI_LOGIN_HEADER, identity.tokenId);
 	return new Request(request, { headers });
 }
 

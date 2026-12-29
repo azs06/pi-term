@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -6,13 +6,14 @@ import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { PROTOCOL } from "../../src/runner/protocol.ts";
 
 /**
  * A stand-in for the Worker's /client socket, just enough WebSocket (RFC 6455) for `pt`: text frames out, the client's
  * masked text frames in, and a clean close.
  */
-type Fake = { url: string; received: any[]; server: Server; listeners: Map<Client, (message: any) => void> };
-type Client = { send: (message: unknown) => void; close: () => void };
+type Fake = { url: string; paths: string[]; received: any[]; server: Server; listeners: Map<Client, (message: any) => void> };
+type Client = { send: (message: unknown) => void; close: (code?: number, reason?: string) => void };
 
 function frame(opcode: number, payload: Buffer): Buffer {
 	const head = payload.length < 126 ? Buffer.from([0x80 | opcode, payload.length]) : Buffer.from([0x80 | opcode, 126, payload.length >> 8, payload.length & 0xff]);
@@ -21,15 +22,16 @@ function frame(opcode: number, payload: Buffer): Buffer {
 
 function fakeServer(onClient: (client: Client, fake: Fake) => void, refuse = false): Promise<Fake> {
 	const server = createServer();
-	const fake: Fake = { url: "", received: [], server, listeners: new Map() };
+	const fake: Fake = { url: "", paths: [], received: [], server, listeners: new Map() };
 	server.on("upgrade", (request, socket: Socket) => {
+		fake.paths.push(request.url ?? "");
 		// As Access answers a request not signed in.
 		if (refuse) return void socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
 		const accept = createHash("sha1").update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
 		socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
 		const client: Client = {
 			send: (message) => socket.write(frame(0x1, Buffer.from(JSON.stringify(message)))),
-			close: () => socket.end(frame(0x8, Buffer.from([0x03, 0xe8]))),
+			close: (code = 1000, reason = "") => socket.end(frame(0x8, Buffer.concat([Buffer.from([code >> 8, code & 0xff]), Buffer.from(reason)]))),
 		};
 		let buffered = Buffer.alloc(0);
 		socket.on("data", (chunk) => {
@@ -169,6 +171,57 @@ describe("pt attached", () => {
 	});
 });
 
+describe("pt too old for the Worker", () => {
+	const reason = "this pt is too old for your PiTerm; run: pt update";
+	for (const [name, args] of [["attached", []], ["sending", ["send", "hi"]]] as const) {
+		it(`${name}: says its version as it connects, prints the reason and exits 1, without connecting again`, async () => {
+			const fake = await fakeServer((client) => client.close(4004, reason));
+			const result = await pt(fake, [...args]).exited;
+			expect(result).toMatchObject({ code: 1, err: `${reason}\n` });
+			expect(result.out).not.toContain("disconnected");
+			expect(fake.paths).toHaveLength(1);
+			expect(new URL(fake.paths[0]!, fake.url).searchParams.get("version")).toBe("0.0.0-dev");
+		});
+	}
+});
+
+it("pt status says which machine needs an update", async () => {
+	const server = createServer((_request, response) => response.setHeader("content-type", "application/json").end(JSON.stringify([{ runnerId: "mac", hostname: "studio", state: "asleep", needsUpdate: true, primary: true, models: [] }])));
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const result = await pt({ url, paths: [], received: [], server, listeners: new Map() }, ["status"]).exited;
+	expect(result, result.err).toMatchObject({ code: 0, out: expect.stringContaining("mac  needs update, primary  studio") });
+});
+
+describe("a runner too old for the Worker", () => {
+	it("says so once, and asks again every 15 minutes only", async () => {
+		let hellos = 0;
+		const fake = await fakeServer((client, server) =>
+			onMessage(server, client, (message) => {
+				if (message.type !== "hello") return;
+				hellos++;
+				client.close(4004, "update required");
+			}),
+		);
+		servers.push(fake.server);
+		const home = mkdtempSync(join(tmpdir(), "pt-cli-test-"));
+		// The 15 minutes pass in 10 ms here; a reconnect's own wait (half a second or more) never ends.
+		const clock = "const wait = setTimeout; globalThis.setTimeout = (run, ms, ...args) => wait(run, ms === 900000 ? 10 : ms < 400 ? ms : 2 ** 30, ...args);";
+		const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(clock)}`, join(import.meta.dirname, "../../cli/pt.ts"), "runtime", "run"], {
+			env: { HOME: home, PATH: "/usr/bin:/bin", PI_TERM_HOME: home, PI_TERM_URL: fake.url, PI_TERM_RUNNER: "test", PI_TERM_RUNNER_TOKEN: "none", PI_TERM_RELAY: "", PI_TERM_NOTES_SYNC: "off" },
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		children.push(child);
+		let log = "";
+		for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (log += chunk));
+		await expect.poll(() => hellos, { timeout: 15_000, message: log }).toBeGreaterThanOrEqual(3);
+		expect(fake.received.find((message) => message.type === "hello")).toMatchObject({ version: "0.0.0-dev", protocol: PROTOCOL });
+		expect(log.match(/too old/g)).toHaveLength(1);
+		expect(log).toMatch(/this runner \(0\.0\.0-dev\) is too old for http:\S+; run: pt update\. Until then it tries again every 15 minutes/);
+		expect(log).not.toContain("disconnected");
+	});
+});
+
 describe("pt without PI_TERM_URL", () => {
 	for (const value of [undefined, "   "]) {
 		it(`exits 1 and says to set it when it is ${value === undefined ? "unset" : "blank"}`, async () => {
@@ -190,4 +243,20 @@ describe("pt without PI_TERM_URL", () => {
 			expect(err).toContain("PI_TERM_URL is not set");
 		});
 	}
+});
+
+describe("pt in a checkout, with nothing set up", () => {
+	const run = (...args: string[]) => {
+		const env: NodeJS.ProcessEnv = { ...process.env, PI_TERM_HOME: mkdtempSync(join(tmpdir(), "pt-cli-test-")) };
+		for (const key of ["PI_TERM_URL", "PI_TERM_RUNNER_TOKEN"]) delete env[key];
+		return spawnSync(process.execPath, [join(import.meta.dirname, "../../cli/pt.ts"), ...args], { env, encoding: "utf8", timeout: 10_000 });
+	};
+
+	it("prints its version", () => expect(run("--version")).toMatchObject({ status: 0, stdout: "0.0.0-dev\n" }));
+
+	it("starts the runner, and only for `runtime run` exactly", () => {
+		expect(run("runtime", "run")).toMatchObject({ status: 78, stderr: expect.stringContaining("isn't paired") });
+		// `--pair` is an option of the runner's own: `pt` must not pass it on.
+		expect(run("runtime", "run", "--pair")).toMatchObject({ status: 1, stderr: expect.stringMatching(/^usage: pt runtime run \|/) });
+	});
 });

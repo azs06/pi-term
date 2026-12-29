@@ -5,10 +5,10 @@
  *
  * Preserves user comments in JSONC, skips writes on no-op, guards against protected paths and the runner's own checkout
  * (automatically keeping the runner's checkout read-only under most-specific-grant-wins when a parent working folder is
- * granted read-write), validates the resulting policy with `policyFrom`, and writes atomically (mode 0600) before
- * creating new directories.
+ * granted read-write), validates the resulting policy with `policyFrom`, creates new directories, and writes
+ * atomically (mode 0600), one writer at a time.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { canonical, type FolderAccess, parseJsonc, policyFrom, within } from "./access.ts";
@@ -19,15 +19,18 @@ export type GrantResult = { readonly added: GrantSpec[]; readonly updated: Grant
 export type RemoveGrantResult = { readonly removed: string | undefined; readonly warnings: string[] };
 
 type FolderEntry = { path: string; access: FolderAccess; note?: string };
+/** What changes in an entry that is there. */
+type FolderUpdate = { readonly access: FolderAccess; readonly note?: string };
 type AccessFile = { folders?: FolderEntry[]; [key: string]: unknown };
 
-function expandWithHome(path: string, home: string): string {
+export function expandWithHome(path: string, home: string): string {
 	if (path === "~") return home;
 	if (path.startsWith("~/")) return join(home, path.slice(2));
 	return path;
 }
 
-function tildePath(absPath: string, home: string): string {
+/** `absPath` as access.jsonc spells it: `~/...` inside the home folder. */
+export function tildePath(absPath: string, home: string): string {
 	const cleanHome = canonical(home).replace(/\/+$/, "");
 	const cleanPath = canonical(absPath).replace(/\/+$/, "");
 	if (cleanPath === cleanHome) return "~";
@@ -112,12 +115,12 @@ function formatEntry(grant: GrantSpec): string {
 }
 
 /**
- * Surgically update existing `"folders"` entries' `"access"` strings, remove named entries, and/or append new entries
+ * Surgically update existing `"folders"` entries' `"access"` and `"note"` strings, remove named entries, and/or append new entries
  * inside the top-level `"folders"` array while preserving all surrounding JSONC comments, formatting, and keys.
  */
 function patchFoldersJsonc(
 	source: string,
-	updates: ReadonlyMap<string, FolderAccess>,
+	updates: ReadonlyMap<string, FolderUpdate>,
 	additions: readonly GrantSpec[],
 	removals: ReadonlySet<string> = new Set(),
 ): string | undefined {
@@ -160,6 +163,7 @@ function patchFoldersJsonc(
 		readonly commaAfter?: Token;
 		readonly pathValue?: string;
 		readonly accessToken?: Token;
+		readonly noteToken?: Token;
 	};
 	const elements: ElementSpan[] = [];
 	let idx = openBracket + 1;
@@ -186,6 +190,7 @@ function patchFoldersJsonc(
 
 		let pathValue: string | undefined;
 		let accessToken: Token | undefined;
+		let noteToken: Token | undefined;
 		let propDepth = 0;
 		for (let j = objStart + 1; j < objEnd; j++) {
 			const t = tokens[j]!;
@@ -201,10 +206,11 @@ function patchFoldersJsonc(
 				const key = JSON.parse(t.text) as string;
 				if (key === "path") pathValue = JSON.parse(tokens[j + 2]!.text) as string;
 				else if (key === "access") accessToken = tokens[j + 2];
+				else if (key === "note") noteToken = tokens[j + 2];
 			}
 		}
 		const commaAfter = tokens[objEnd + 1]?.text === "," && objEnd + 1 < closeBracket ? tokens[objEnd + 1] : undefined;
-		elements.push({ objStart, objEnd, commaAfter, pathValue, accessToken });
+		elements.push({ objStart, objEnd, commaAfter, pathValue, accessToken, noteToken });
 		idx = commaAfter ? objEnd + 2 : objEnd + 1;
 	}
 
@@ -224,9 +230,11 @@ function patchFoldersJsonc(
 			continue;
 		}
 		if (el.pathValue !== undefined && el.accessToken !== undefined) {
-			const nextAccess = updates.get(el.pathValue);
-			if (nextAccess !== undefined) {
-				edits.push({ start: el.accessToken.start, end: el.accessToken.end, replacement: JSON.stringify(nextAccess) });
+			const next = updates.get(el.pathValue);
+			if (next !== undefined) {
+				const added = next.note !== undefined && el.noteToken === undefined ? `, "note": ${JSON.stringify(next.note)}` : "";
+				edits.push({ start: el.accessToken.start, end: el.accessToken.end, replacement: JSON.stringify(next.access) + added });
+				if (next.note !== undefined && el.noteToken !== undefined) edits.push({ start: el.noteToken.start, end: el.noteToken.end, replacement: JSON.stringify(next.note) });
 			}
 		}
 	}
@@ -279,7 +287,89 @@ function patchFoldersJsonc(
 	return result;
 }
 
-function writeValidatedConfig(accessFile: string, stateDir: string, existingText: string | undefined, doc: AccessFile, rawUpdates: ReadonlyMap<string, FolderAccess>, added: readonly GrantSpec[], removals: ReadonlySet<string>, warnings: string[]): void {
+/** The config as it is, or an error that names the file. */
+function readAccess(accessFile: string, text: string): AccessFile & { folders: FolderEntry[] } {
+	let parsed: unknown;
+	try {
+		parsed = parseJsonc(text);
+	} catch (error) {
+		throw new Error(`${accessFile} is not valid JSON: ${(error as Error).message}`, { cause: error });
+	}
+	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${accessFile} must be a JSON object`);
+	const { folders } = parsed as AccessFile;
+	if (!Array.isArray(folders)) throw new Error(`${accessFile}: "folders" must be a list`);
+	return { ...parsed, folders };
+}
+
+/** A change takes milliseconds: a lock this old is a crash's. */
+const LOCK_STALE_MS = 5_000;
+
+function stale(lock: string): boolean {
+	const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+	return since !== undefined && Date.now() - since > LOCK_STALE_MS;
+}
+
+/** One at a time, and looking again: another that found it stale too may have replaced it with its own by now. */
+function clearStale(lock: string): void {
+	const clearing = `${lock}.stale`;
+	try {
+		closeSync(openSync(clearing, "wx", 0o600));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		// Left by a crash in turn, it goes the same way; two at that at once is as unlikely as it gets.
+		if (stale(clearing)) rmSync(clearing, { force: true });
+		return;
+	}
+	try {
+		if (stale(lock)) rmSync(lock, { force: true });
+	} finally {
+		rmSync(clearing, { force: true });
+	}
+}
+
+/** Runs `change` with no other writer between its reading the file and its writing it: `pt grant`, the runner, install.sh. */
+function alone<T>(accessFile: string, change: () => T): T {
+	const file = canonical(accessFile);
+	mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+	const lock = `${file}.lock`;
+	const giveUp = Date.now() + 3 * LOCK_STALE_MS;
+	for (;;) {
+		try {
+			closeSync(openSync(lock, "wx", 0o600));
+			break;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			if (Date.now() > giveUp) throw new Error(`${accessFile} is being changed by another program. If not, delete ${lock}`, { cause: error });
+		}
+		if (stale(lock)) clearStale(lock);
+		else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+	}
+	try {
+		return change();
+	} finally {
+		rmSync(lock, { force: true });
+	}
+}
+
+/** Why `folder` could not be made, or written in where it is there; undefined when it could. */
+export function unmakeable(folder: string): string | undefined {
+	for (let at = folder; ; at = dirname(at)) {
+		try {
+			if (!statSync(at).isDirectory()) return `${at} is not a folder`;
+			accessSync(at, constants.W_OK | constants.X_OK);
+			return undefined;
+		} catch (error) {
+			const { code } = error as NodeJS.ErrnoException;
+			// In macOS's sandbox (`pt grant` run by a command) this asks of the folder itself, where making one inside is allowed.
+			if (code === "EPERM") return undefined;
+			if (code !== "ENOENT" && code !== "ENOTDIR") return `${at}: ${code}`;
+			if (code === "ENOENT" && lstatSync(at, { throwIfNoEntry: false })) return `${at} is a symlink to nothing`;
+		}
+	}
+}
+
+/** `make`: folders to create once the config is known to be right, and before it grants them. */
+function writeValidatedConfig(accessFile: string, stateDir: string, existingText: string | undefined, doc: AccessFile, rawUpdates: ReadonlyMap<string, FolderUpdate>, added: readonly GrantSpec[], removals: ReadonlySet<string>, warnings: string[], make: readonly string[] = [], dryRun = false): void {
 	let nextText: string;
 	if (existingText !== undefined) {
 		const patched = patchFoldersJsonc(existingText, rawUpdates, added, removals);
@@ -291,7 +381,7 @@ function writeValidatedConfig(accessFile: string, stateDir: string, existingText
 				'// "note" (optional) tells the agent what a folder is, e.g. "note": "your own source code".',
 			].join("\n");
 			nextText = `${header}\n${JSON.stringify(doc, null, 2)}\n`;
-			writeFileSync(`${accessFile}.bak`, existingText, { mode: 0o600 });
+			if (!dryRun) writeFileSync(`${accessFile}.bak`, existingText, { mode: 0o600 });
 			warnings.push(`warning: could not patch ${accessFile} in place; saved a backup at ${accessFile}.bak`);
 		}
 	} else {
@@ -304,24 +394,47 @@ function writeValidatedConfig(accessFile: string, stateDir: string, existingText
 
 	const checked = policyFrom(nextText, accessFile, stateDir);
 	if (checked.summary.error !== undefined) throw new Error(checked.summary.error);
+	if (dryRun) {
+		for (const folder of make) {
+			const why = unmakeable(folder);
+			if (why !== undefined) throw new Error(`not granted: could not make ${folder} (${why})`);
+		}
+		return;
+	}
 
-	mkdirSync(dirname(accessFile), { recursive: true, mode: 0o700 });
-	const temp = join(dirname(accessFile), `.access.${process.pid}.tmp`);
+	for (const folder of make) {
+		try {
+			mkdirSync(folder, { recursive: true });
+		} catch (error) {
+			throw new Error(`not granted: could not make ${folder} (${(error as NodeJS.ErrnoException).code})`, { cause: error });
+		}
+	}
+	// A symlink (to a dotfiles folder, say) stays one.
+	const file = canonical(accessFile);
+	const temp = join(dirname(file), `.access.${process.pid}.tmp`);
 	writeFileSync(temp, nextText, { mode: 0o600 });
-	renameSync(temp, accessFile);
-	chmodSync(accessFile, 0o600);
+	renameSync(temp, file);
+	chmodSync(file, 0o600);
 }
 
 export type ApplyGrantOptions = {
 	/** Refuse granting `/`, `$HOME`, or ancestors of `$HOME` (used for web-originated `access-grant` frames). */
 	readonly restrictHomeAndAbove?: boolean;
+	/** Only throw what would be wrong with them; change nothing. */
+	readonly dryRun?: boolean;
 };
 
 /**
  * Apply `grants` to `accessFile` (creating it with `~/workspace` read-write if absent), validate via `policyFrom`, and
  * write atomically (mode 0600). Returns the paths added/updated and any safety warnings.
  */
-export function applyGrants(
+export function applyGrants(accessFile: string, ...rest: ApplyArguments): GrantResult {
+	return alone(accessFile, () => applyGrantsNow(accessFile, ...rest));
+}
+
+type ApplyArguments = [grants: readonly GrantSpec[], stateDir?: string, home?: string, runnerDir?: string, options?: ApplyGrantOptions];
+
+function applyGrantsNow(
 	accessFile: string,
 	grants: readonly GrantSpec[],
 	stateDir = dirname(accessFile),
@@ -338,13 +451,8 @@ export function applyGrants(
 	const existingText = existsSync(accessFile) ? readFileSync(accessFile, "utf8") : undefined;
 	let doc: AccessFile;
 	if (existingText !== undefined) {
-		const parsed = parseJsonc(existingText);
-		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-			throw new Error(`${accessFile} must be a JSON object`);
-		}
-		doc = { ...(parsed as AccessFile) };
-		if (!Array.isArray(doc.folders)) throw new Error(`${accessFile}: "folders" must be a list`);
-		doc.folders = doc.folders.map((entry) => ({ ...entry }));
+		doc = readAccess(accessFile, existingText);
+		doc.folders = doc.folders!.map((entry) => ({ ...entry }));
 	} else {
 		doc = { folders: [{ path: "~/workspace", access: "read-write" }] };
 	}
@@ -367,11 +475,13 @@ export function applyGrants(
 		if (denied !== undefined) {
 			throw new Error(`refusing to grant ${grant.path}: inside protected path ${denied}`);
 		}
+		const kept = grant.access === "read-write" ? baseline.readOnly.find((root) => within(target, root)) : undefined;
+		if (kept !== undefined) throw new Error(`refusing read-write grant on ${grant.path}: ${kept} is always read-only for the agent`);
 		if (grant.access === "read-write" && runnerCanon !== undefined) {
 			// Direct read-write on the runner's own checkout (or inside it) is always refused.
 			if (within(target, runnerCanon)) {
 				throw new Error(
-					`refusing read-write grant on ${grant.path}: it is inside the runner's own checkout (${runnerCanon}), which runs unsandboxed. Use --grant ~/pi-term-sessions for coding sessions.`,
+					`refusing read-write grant on ${grant.path}: it is inside the runner's own checkout (${runnerCanon}), which runs unsandboxed. Grant ~/pi-term-sessions for coding sessions.`,
 				);
 			}
 			// Granting a parent working folder (e.g. ~/code) that contains the runner's checkout is safe under
@@ -390,22 +500,23 @@ export function applyGrants(
 
 	const added: GrantSpec[] = [];
 	const updated: GrantSpec[] = [];
-	const rawUpdates = new Map<string, FolderAccess>();
+	const rawUpdates = new Map<string, FolderUpdate>();
 	for (const grant of effectiveQueue) {
 		const target = canonical(expandWithHome(grant.path, home));
 		const matching = doc.folders!.filter((entry) => typeof entry?.path === "string" && canonical(expandWithHome(entry.path, home)) === target);
 		if (matching.length > 0) {
 			let changed = false;
 			for (const existing of matching) {
-				if (existing.access !== grant.access) {
-					if (!changed && target === workspaceCanon && grant.access === "read") {
+				if (existing.access !== grant.access || (grant.note !== undefined && existing.note !== grant.note)) {
+					if (!changed && existing.access !== grant.access && target === workspaceCanon && grant.access === "read") {
 						warnings.push("warning: downgrading ~/workspace to read-only will stop workspace sync on this machine");
 					}
-					if (existing.access === "read" && grant.access === "read-write" && typeof existing.note === "string" && /read-?only/i.test(existing.note)) {
+					if (existing.access === "read" && grant.access === "read-write" && grant.note === undefined && typeof existing.note === "string" && /read-?only/i.test(existing.note)) {
 						warnings.push(`warning: ${existing.path} was upgraded to read-write, but its note still says "${existing.note}"`);
 					}
 					existing.access = grant.access;
-					rawUpdates.set(existing.path, grant.access);
+					if (grant.note !== undefined) existing.note = grant.note;
+					rawUpdates.set(existing.path, grant);
 					changed = true;
 				}
 			}
@@ -429,15 +540,8 @@ export function applyGrants(
 		return { added, updated, warnings };
 	}
 
-	writeValidatedConfig(accessFile, stateDir, existingText, doc, rawUpdates, added, new Set(), warnings);
-
-	// Create newly granted read-write folders only after the config is validated and written.
-	for (const grant of [...added, ...updated]) {
-		if (grant.access === "read-write") {
-			const expanded = expandWithHome(grant.path, home);
-			if (!existsSync(expanded)) mkdirSync(expanded, { recursive: true });
-		}
-	}
+	const make = [...added, ...updated].filter((grant) => grant.access === "read-write").map((grant) => expandWithHome(grant.path, home));
+	writeValidatedConfig(accessFile, stateDir, existingText, doc, rawUpdates, added, new Set(), warnings, make.filter((folder) => !existsSync(folder)), options?.dryRun);
 	return { added, updated, warnings };
 }
 
@@ -445,7 +549,14 @@ export function applyGrants(
  * Remove a granted folder from `accessFile` (preserving comments and other entries). Refuses removing `~/workspace`
  * or removing a read-only entry that protects the runner's own checkout inside a writable parent.
  */
-export function removeGrant(
+export function removeGrant(accessFile: string, ...rest: RemoveArguments): RemoveGrantResult {
+	if (!existsSync(accessFile)) return { removed: undefined, warnings: [] };
+	return alone(accessFile, () => removeGrantNow(accessFile, ...rest));
+}
+
+type RemoveArguments = [rawPath: string, stateDir?: string, home?: string, runnerDir?: string];
+
+function removeGrantNow(
 	accessFile: string,
 	rawPath: string,
 	stateDir = dirname(accessFile),
@@ -458,23 +569,16 @@ export function removeGrant(
 	if (target === workspaceCanon) {
 		throw new Error("cannot remove ~/workspace: it is required for workspace sync");
 	}
-	if (!existsSync(accessFile)) return { removed: undefined, warnings: [] };
 	const existingText = readFileSync(accessFile, "utf8");
-	const parsed = parseJsonc(existingText);
-	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-		throw new Error(`${accessFile} must be a JSON object`);
-	}
-	const doc: AccessFile = { ...(parsed as AccessFile) };
-	if (!Array.isArray(doc.folders)) throw new Error(`${accessFile}: "folders" must be a list`);
+	const doc = readAccess(accessFile, existingText);
 	const matches = doc.folders.filter((entry) => typeof entry?.path === "string" && canonical(expandWithHome(entry.path, home)) === target);
 	if (matches.length === 0) return { removed: undefined, warnings: [] };
 
 	const matchSet = new Set(matches);
 	const remaining = doc.folders.filter((entry) => !matchSet.has(entry));
 	const hadReadOnly = matches.some((entry) => entry.access === "read");
-	const writableParent = remaining.find(
-		(entry) => typeof entry?.path === "string" && entry.access === "read-write" && within(target, canonical(expandWithHome(entry.path, home))),
-	);
+	const parents = remaining.filter((entry) => typeof entry?.path === "string" && within(target, canonical(expandWithHome(entry.path, home))));
+	const writableParent = parents.find((entry) => entry.access === "read-write");
 	const runnerCanon = runnerDir ? canonical(runnerDir) : undefined;
 	if (runnerCanon !== undefined && target === runnerCanon && hadReadOnly && writableParent !== undefined) {
 		throw new Error(`cannot remove read-only grant on ${matches[0]!.path} while a parent folder is read-write (the runner runs from it)`);
@@ -483,6 +587,9 @@ export function removeGrant(
 	const warnings: string[] = [];
 	if (hadReadOnly && writableParent !== undefined) {
 		warnings.push(`warning: removing read-only grant on ${matches[0]!.path} makes it writable via ${writableParent.path}`);
+	} else if (parents.length > 0) {
+		const parent = writableParent ?? parents[0]!;
+		warnings.push(`warning: the agent can still ${parent === writableParent ? "read and write" : "read"} ${matches[0]!.path}, through ${parent.path}`);
 	}
 	doc.folders = remaining;
 	writeValidatedConfig(accessFile, stateDir, existingText, doc, new Map(), [], new Set(matches.map((m) => m.path)), warnings);

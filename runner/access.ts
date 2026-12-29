@@ -19,7 +19,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
-import { CHECKOUT, CODE_READS, CODE_ROOT } from "./root.ts";
+import { CHECKOUT, CODE_READS, CODE_ROOT, SANDBOX_SETUP, sandboxChoice } from "./root.ts";
 import { detectPlatform, type HostPlatform, hostFacts, letterFolders, onWindowsDrive, windowsDriveOf, windowsDrives, type WslInfo } from "./platform.ts";
 import {
 	type BundledTool,
@@ -213,7 +213,7 @@ const DEFAULT_TOOL_PATHS = [
 ];
 
 /**
- * The runner's own data folder, where runner/install.sh keeps the screenshot browser. No command or file method may
+ * The runner's own data folder, where pt and runner/install.sh keep the screenshot browser. No command or file method may
  * write in it (see `readOnly`); canonical up to its parent, the folder itself not followed.
  */
 function runnerData(): string {
@@ -345,6 +345,18 @@ function rememberReach(policy: AccessPolicy, stateDir: string): void {
 	const temp = `${file}.${process.pid}.tmp`;
 	writeFileSync(temp, `${JSON.stringify([...past, reach])}\n`, { mode: 0o600 });
 	renameSync(temp, file);
+}
+
+/**
+ * A symlink on the way to `path` that commands may have made, by the grants kept in `stateDir`, now or before. For the
+ * places pt goes by that the policy doesn't guard by itself (`cli/onboard.ts`).
+ */
+export function plantedOn(path: string, stateDir: string): string | undefined {
+	const file = join(stateDir, "access.jsonc");
+	const links = linksTo(path);
+	if (links.length === 0) return undefined;
+	const reaches = [reachOf(policyFrom(readText(file), file, stateDir)), ...pastReaches(stateDir)];
+	return links.find((link) => plantable(link, reaches));
 }
 
 /** A path the policy opens, as named and as found. `optional`: one the config doesn't name, left out rather than refused. */
@@ -668,6 +680,8 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 	const real = canonical(path);
 	const shown = path === real ? path : `${path} (${real})`;
 	if (policy.deny.some((root) => within(real, root))) return `${shown} is protected; the agent cannot access it`;
+	// Before the temp folders, which these may be in.
+	if (mode === "write" && policy.readOnly.some((root) => within(real, root))) return `${shown} is read-only for the agent (the runner's own files, or programs the user's session starts outside its sandbox)`;
 	if (policy.scratch.some((root) => within(real, root))) return undefined;
 	const drives = driveRoots(policy.wsl);
 	const grants = policy.grants.filter((grant) => within(real, grant.path) && reaches(grant.path, real, drives));
@@ -686,7 +700,6 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 	const maxLen = Math.max(...grants.map((grant) => grant.path.length));
 	const specific = grants.filter((grant) => grant.path.length === maxLen);
 	if (mode === "write" && !specific.some((grant) => grant.write)) return `${shown} is read-only for the agent (granted "read" in ${file})`;
-	if (mode === "write" && policy.readOnly.some((root) => within(real, root))) return `${shown} is read-only for the agent (the runner's own files, or programs the user's session starts outside its sandbox)`;
 	return undefined;
 }
 
@@ -1313,7 +1326,7 @@ export function toolCandidates(
 	const found = findIn(sources)(tool, refused);
 	const system: SandboxTool[] = found === undefined ? [] : [{ path: found, origin: "system" }];
 	const choice = sources.choice ?? "auto";
-	if (choice === "system") return { candidates: system, skipped: "not used (runner/install.sh --sandbox-tools=system)", refused };
+	if (choice === "system") return { candidates: system, skipped: `not used (${sandboxChoice("system")})`, refused };
 	const runFrom = sources.runFrom;
 	const fromState = (name: ToolName): BundledTool =>
 		runFrom === undefined ? { reason: "not used without the runner's state folder to run it from", missing: true } : bundledTool(name, runFrom, { wsl: sources.wsl });
@@ -1409,10 +1422,10 @@ export type SandboxProbe =
 
 /** The AppArmor fix where it restricts user namespaces: the package runner/install.sh offers (packaging/pi-term-sandbox). */
 const SANDBOX_PACKAGE =
-	"install the pi-term-sandbox package (runner/install.sh prints the command; it needs sudo once), which pulls in Debian's bubblewrap and passt and adds AppArmor profiles letting only /usr/bin/bwrap and /usr/bin/pasta create one, without giving what they run capabilities. " +
+	`install the pi-term-sandbox package (${SANDBOX_SETUP} prints the command; it needs sudo once), which pulls in Debian's bubblewrap and passt and adds AppArmor profiles letting only /usr/bin/bwrap and /usr/bin/pasta create one, without giving what they run capabilities. ` +
 	"pi-term's bundled copies cannot help here: AppArmor allows only profiled programs, and a profile for a folder the user can write would lift the restriction for anything put there";
 
-const NO_PASTA = "no network for commands: install passt (sudo apt install passt, or sudo dnf install passt), or run runner/install.sh, which downloads pi-term's bundled pasta";
+const NO_PASTA = `no network for commands: install passt (sudo apt install passt, or sudo dnf install passt), or run ${sandboxChoice("auto")}, which downloads pi-term's bundled pasta`;
 /** `NO_PASTA`, or, when the machine has copies the runner does not take (`refused`, `findProgram`), which and why. */
 const noPasta = (refused: readonly string[]) =>
 	refused.length === 0 ? NO_PASTA : `no network for commands: the pasta on this machine is not used (${refused.join("; ")}); ${NO_PASTA.slice("no network for commands: ".length)}`;
@@ -1420,7 +1433,7 @@ const noPasta = (refused: readonly string[]) =>
 const noBwrap = (refused: readonly string[]) =>
 	refused.length === 0
 		? bwrapFailure(undefined, readSysctl)
-		: `the bubblewrap on this machine is not used (${refused.join("; ")}): run runner/install.sh, which downloads pi-term's bundled copy, or install bubblewrap from the system's packages (sudo apt install bubblewrap, or sudo dnf install bubblewrap)`;
+		: `the bubblewrap on this machine is not used (${refused.join("; ")}): run ${sandboxChoice("auto")}, which downloads pi-term's bundled copy, or install bubblewrap from the system's packages (sudo apt install bubblewrap, or sudo dnf install bubblewrap)`;
 const NO_SETPRIV = "no network for commands: setpriv (util-linux) is missing, so pasta would outlive the runner; install util-linux";
 const NO_SETSID = "no network for commands: setsid (util-linux) is missing, needed to probe pasta safely; install util-linux";
 
@@ -1569,7 +1582,7 @@ const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
  */
 export function bwrapFailure(stderr: string | undefined, sysctl: (name: string) => string | undefined): string {
 	if (stderr === undefined) {
-		return "bubblewrap is not installed: run runner/install.sh, which downloads pi-term's bundled copy (or sudo apt install bubblewrap, or sudo dnf install bubblewrap)";
+		return `bubblewrap is not installed: run ${sandboxChoice("auto")}, which downloads pi-term's bundled copy (or sudo apt install bubblewrap, or sudo dnf install bubblewrap)`;
 	}
 	const first = stderr.trim().split("\n")[0] || "no error output";
 	if (/permission denied|operation not permitted|no permissions|namespace/i.test(stderr)) {
@@ -1649,7 +1662,7 @@ const bundledWhy = (
 		tried.length > 0
 			? `as ${failures(tried).join("; ")}`
 			: choice === "bundled"
-				? "as runner/install.sh --sandbox-tools=bundled tries it first"
+				? `as ${sandboxChoice("bundled")} tries it first`
 				: refused.length > 0
 					? `as the machine's is not used (${refused.join("; ")})`
 					: "as there is none on the PATH"
@@ -1727,16 +1740,17 @@ export function probeBubblewrap(bwrap?: string, seccomp?: Buffer, wsl?: Pick<Wsl
  * The probe the runner runs for `policy`, and install.sh before it starts the runner (runner/sandbox-probe.ts), so both
  * choose alike: the copies install.sh's --sandbox-tools allows (`toolsChoice`, from `stateDir`), none from a folder
  * commands may write (`commandWritable`) or on a Windows drive, pi-term's run from the state folder (`bundledRunFrom`),
- * and on WSL 2 under the vsock filter. `extra` is for tests: probe runners and who may own a system copy.
+ * and on WSL 2 under the vsock filter. `readOnly` tries pi-term's where they were downloaded to, and writes nothing
+ * (`pt doctor`). The rest of `extra` is for tests: probe runners and who may own a system copy.
  */
 export function probeForPolicy(
 	policy: AccessPolicy,
 	stateDir: string | undefined,
-	extra: { readonly run?: ProbeRunners; readonly owners?: readonly number[] } = {},
+	extra: { readonly run?: ProbeRunners; readonly owners?: readonly number[]; readonly readOnly?: boolean } = {},
 ): SandboxProbe {
 	const choice = stateDir === undefined ? "auto" : toolsChoice(stateDir);
 	const runFrom = stateDir === undefined ? undefined : bundledRunFrom(stateDir);
-	const sources: ToolSources = { wsl: policy.wsl, choice, writable: commandWritable(policy), runFrom, ...(extra.owners !== undefined && { owners: extra.owners }) };
+	const sources: ToolSources = { wsl: policy.wsl, choice, writable: commandWritable(policy), runFrom, ...(extra.owners !== undefined && { owners: extra.owners }), ...(extra.readOnly && { bundled: (tool: ToolName) => bundledTool(tool, undefined, { wsl: policy.wsl }) }) };
 	return probeSandbox({ seccomp: policy.wsl !== undefined ? vsockFilter() : undefined, sources, run: extra.run });
 }
 

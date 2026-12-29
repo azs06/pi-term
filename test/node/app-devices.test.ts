@@ -3,7 +3,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Device } from "../../public/app/ui/settings/types.ts";
+import type { CliLogin, Device } from "../../public/app/ui/settings/types.ts";
 
 // This browser's device id is read once, as the app loads (store/device.ts).
 localStorage.setItem("pi-term-device", "laptop-0001");
@@ -47,12 +47,21 @@ beforeAll(() => {
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-function server(devices: Device[] | "fail") {
+const signedIn: CliLogin = { tokenId: "0123456789abcdef", label: "studio", deviceId: "pt-host-01", host: "studio", os: "darwin", createdAt: now, lastUsedAt: now - 2 * 3_600_000, expiresAt: now + 1, online: false };
+const waiting = { code: "ABCD-2345", host: "studio", os: "darwin", address: "198.51.100.9", country: "NL", createdAt: now, expiresAt: now + 600_000, approved: false, you: { address: "203.0.113.7", country: "DE" } };
+
+/** Past the frame that moves focus. */
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+function server(devices: Device[] | "fail", logins: CliLogin[] = []) {
 	const asked: { method: string; url: string; body?: unknown }[] = [];
 	const fetch = vi.fn(async (url: string, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
 		if (method === "GET" && url === "/devices") return devices === "fail" ? json({ error: "down" }, 500) : json({ devices });
+		if (method === "GET" && url === "/cli-logins") return json({ logins });
 		asked.push({ method, url, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+		if (url === "/cli-logins/check") return json(waiting);
+		if (url.startsWith("/cli-logins/") && method === "POST") return url.endsWith("approve") ? json({ approved: true, label: "studio" }) : json({ refused: true });
 		if (method === "DELETE") return json({ deleted: true });
 		if (method === "PATCH") return json({ id: "phone-0001", name: "My phone" });
 		return json({ sent: 1, dropped: 0, failed: 0 });
@@ -181,7 +190,7 @@ describe("Settings → Devices", () => {
 		expect(confirm.open).toBe(true);
 		expect(confirm.querySelector("#confirm-title")!.textContent).toBe("Remove Studio?");
 		expect(confirm.querySelector("#confirm-text")!.textContent).toContain("its open pages disconnect");
-		expect(confirm.querySelector("#confirm-text")!.textContent).toContain("It isn't signed out");
+		expect(confirm.querySelector("#confirm-text")!.textContent).toContain("Any CLI login there is revoked too.");
 		expect(asked).toEqual([]);
 		const before = listed();
 		await act(async () => confirm.querySelector<HTMLButtonElement>(".danger-button")!.click());
@@ -191,6 +200,59 @@ describe("Settings → Devices", () => {
 		expect(sheet().open).toBe(false);
 		expect(app.getState().ui.toast).toMatchObject({ text: "Studio removed." });
 		expect(listed()).toBe(before + 1);
+	});
+
+	it("lists the CLI logins with their last use, and revokes one after asking", async () => {
+		const { asked } = server([laptop], [signedIn]);
+		await render();
+		const row = host.querySelector<HTMLElement>("[data-login]")!;
+		expect(row.querySelector("small")!.textContent).toBe("CLI login · macOS · Used 2h ago");
+		act(() => row.querySelector("button")!.click());
+		expect(asked).toEqual([]);
+		await act(async () => host.querySelector<HTMLButtonElement>("#confirm .danger-button")!.click());
+		await flush();
+		expect(asked).toEqual([{ method: "DELETE", url: "/cli-logins/0123456789abcdef", body: {} }]);
+	});
+
+	it.each([
+		["approve", "button[type=submit]"],
+		["refuse", "button.danger"],
+	])("shows what a code asks for and from where, and sends the user's answer: %s", async (action, button) => {
+		const { asked } = server([laptop]);
+		await render();
+		act(() => host.querySelector<HTMLButtonElement>("#cli-login-add")!.click());
+		await frame();
+		const form = host.querySelector<HTMLFormElement>("#cli-login-code")!;
+		act(() => form.requestSubmit());
+		expect(form.querySelector(".connector-error")!.textContent).toContain("eight letters and digits");
+		act(() => type(form.querySelector("input")!, "abcd 2345"));
+		await act(async () => form.requestSubmit());
+		await flush();
+		const review = host.querySelector<HTMLFormElement>("#cli-login-review")!;
+		expect([...review.querySelectorAll("dd")].map((dd) => dd.textContent)).toEqual(["ABCD-2345", "studio · macOS", "Asked just now from 198.51.100.9 (NL)You are at 203.0.113.7 (DE)"]);
+		expect(review.querySelector(".pair-warning")!.textContent).toContain("chat and approve requests");
+		expect(review.querySelector(".pair-warning")!.textContent).toContain("Only approve a code your own terminal is showing");
+		expect(asked.map((a) => a.url)).toEqual(["/cli-logins/check"]);
+		// Focus goes to the review, named and described by what asks and the warning, not past them; Back, to the code.
+		expect(document.activeElement).toBe(review);
+		expect(["aria-labelledby", "aria-describedby"].flatMap((name) => review.getAttribute(name)!.split(" ")).map((id) => host.querySelector(`#${id}`)?.textContent)).toEqual(["Approve this login?", expect.stringContaining("studio · macOS"), expect.stringContaining("chat and approve requests")]);
+		await act(async () => review.querySelector<HTMLButtonElement>(button)!.click());
+		await flush();
+		expect(asked.at(-1)).toEqual({ method: "POST", url: `/cli-logins/${action}`, body: { code: "ABCD-2345" } });
+		expect(host.querySelector<HTMLDialogElement>("#cli-login")!.open).toBe(false);
+	});
+
+	it("puts focus back in the code field on Back", async () => {
+		server([laptop]);
+		await render();
+		act(() => host.querySelector<HTMLButtonElement>("#cli-login-add")!.click());
+		await frame();
+		const form = host.querySelector<HTMLFormElement>("#cli-login-code")!;
+		act(() => type(form.querySelector("input")!, "abcd 2345"));
+		await act(async () => form.requestSubmit());
+		await flush();
+		act(() => host.querySelector<HTMLButtonElement>("#cli-login-back")!.click());
+		expect(document.activeElement).toBe(form.querySelector("input"));
 	});
 
 	it("closes the sheet when Settings goes", async () => {

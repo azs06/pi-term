@@ -10,6 +10,8 @@ import { Agents } from "../src/agents/agents.ts";
 import { AGENT_NOTICE_KIND, capsTiming } from "../src/agents/caps.ts";
 import { REMINDERS_KEY } from "../src/reminders/reminders.ts";
 import { relayProvider, WAITS_FOR_MAC } from "../src/runner/relay-provider.ts";
+import { versions } from "../src/runner/versions.ts";
+import { hello } from "./helpers.ts";
 
 /** The chat's model. Its answers cost nothing: a test's spend is written into the usage ledger as the usage hook would. */
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
@@ -354,6 +356,23 @@ describe("when the Mac sleeps", () => {
 		expect(await notices(stub, conversationId)).toEqual(["Skipped: Reddit scout waited 6 h for the Mac, which stayed asleep, so report 1 didn't start a run."]);
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get("agent-held:background-report:test-1"))).toBeUndefined();
 		expect(await inside(stub, (instance) => instance.agentCaps.nextDue())).toBeUndefined();
+	});
+
+	it("says the Mac needs an update when that is why the work waited", async () => {
+		const stub = agent("caps-wait-old");
+		const { id, conversationId } = await make(stub, { model: CODEX, whenMacSleeps: "wait" });
+		await inside(stub, (_instance, state) => state.storage.kv.put("runner-hello:mac", hello("mac")));
+		versions.minProtocol = 1;
+		try {
+			expect(await deliver(stub, id, 1)).toBe("held");
+			await inside(stub, (instance) => {
+				instance.agentCaps.deps.now = () => Date.now() + 6 * 60 * 60_000;
+			});
+			await inside(stub, (instance) => instance.agentCaps.sweep());
+			expect(await notices(stub, conversationId)).toEqual(["Skipped: Reddit scout waited 6 h for the Mac, which needs an update (run `pt update` on it), so report 1 didn't start a run."]);
+		} finally {
+			versions.minProtocol = 0;
+		}
 	});
 
 	it("never falls back in an unattended run of an agent that waits: the run fails as the Mac's, not the agent's", async () => {

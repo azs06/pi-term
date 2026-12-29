@@ -4,7 +4,7 @@
  *
  *   node runner/main.ts           run (as launchd does); `--pair` pairs this machine first (runner/pair.ts)
  *
- *   PI_TERM_URL     Worker URL (default: runner.json's, else https://pi.soikat.dev)
+ *   PI_TERM_URL     Worker URL (default: runner.json's; `--pair` needs it)
  *   PI_TERM_RUNNER  runner id (default: runner.json's, else "mac" on macOS for a credential paired before runner.json
  *                   existed; required elsewhere)
  *   PI_TERM_AGENT   agent name (default: runner.json's, else "root")
@@ -18,11 +18,11 @@
  */
 import { execFileSync } from "node:child_process";
 import { cleanupSessionResources } from "@earendil-works/pi-ai";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { connect as connectSocket, createServer } from "node:net";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
-import { type FromRunner, type GitIdentity, parseFrame, type RunnerHello, type RunnerOs, type RunnerSandbox, type ToRunner, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
+import { type FromRunner, type GitIdentity, parseFrame, PROTOCOL, type RunnerHello, type RunnerOs, type RunnerSandbox, type ToRunner, UPDATE_REQUIRED, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
 import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
 import { applyGrants, removeGrant } from "./grant.ts";
 import { describeWsl, hostPlatform, runnerOs, runnerSandbox } from "./platform.ts";
@@ -34,11 +34,13 @@ import { confinedFiles } from "./confined-files.ts";
 import { helperFiles, MediaSync, workerMedia } from "./media.ts";
 import { NotesSync } from "./notes.ts";
 import { RelayWatch } from "./relay.ts";
-import { DEFAULT_URL, identity, pair } from "./pair.ts";
+import { ACCESS_TOKEN, accessHeaders, finishPairing, identity, pair, workerAddress, writePrivate } from "./pair.ts";
 import { claudeCodeStatus } from "./claude-code.ts";
 import { type RelayStatus, RunnerServer, relayStatus, setShellEnv } from "./server.ts";
+import { CHECKOUT, CODE_ROOT } from "./root.ts";
+import { answerPeer, newSecret, RUNNER_SECRET, RUNNER_SOCK, type RunnerStatus } from "./status.ts";
+import { VERSION } from "./version.ts";
 
-const VERSION = "0.1.0";
 const HEARTBEAT_MS = 25_000;
 /** No pong for this long means the socket is dead (typically after the Mac slept); reconnect. */
 const DEAD_AFTER_MS = 70_000;
@@ -48,18 +50,23 @@ const BACKOFF_MIN_MS = 1_000;
 const BACKOFF_MAX_MS = 30_000;
 /** Another live process holds this runner id (close code 4000): wait long, or the two would evict each other forever. */
 const REPLACED_RETRY_MS = 5 * 60_000;
+/** The Worker no longer works with this runner (UPDATE_REQUIRED): only an update, or an older Worker again, changes that. */
+const UPDATE_RETRY_MS = 15 * 60_000;
 
 const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
 // Pairing mode: get a credential through the web, then exit (install.sh --pair goes on to install the service).
 if (process.argv.includes("--pair")) {
 	try {
+		const named = process.env.PI_TERM_URL?.trim();
+		if (!named) throw new Error("which PiTerm? Set its address: PI_TERM_URL=https://pi.example.com");
+		const url = workerAddress(named);
 		await pair({
-			url: (process.env.PI_TERM_URL ?? DEFAULT_URL).replace(/\/$/, ""),
+			url,
 			agent: process.env.PI_TERM_AGENT ?? "root",
 			stateDir,
 			host: process.env.PI_TERM_HOSTNAME ?? hostname(),
 			os: runnerOs(),
-			headers: accessHeaders(),
+			headers: accessHeaders(process.env, stateDir, url),
 		});
 		console.log("start the runner with `node runner/main.ts`, or install it as a service with `./runner/install.sh`");
 		process.exit(0);
@@ -68,6 +75,7 @@ if (process.argv.includes("--pair")) {
 		process.exit(1);
 	}
 }
+finishPairing(stateDir);
 const self = identity(process.env, stateDir, { macDefault: platform() === "darwin" });
 if ("unpaired" in self) {
 	console.error(self.unpaired);
@@ -79,19 +87,44 @@ const { url: baseUrl, runnerId, agent, token } = self;
 const pairedName = self.name;
 const relayProviders = (process.env.PI_TERM_RELAY ?? "openai,openai-codex,zai").split(",").filter(Boolean);
 
-/** The Access service token, if setup-access saved one: lets the runner through Access even without a /runner bypass. */
-function accessHeaders(): Record<string, string> {
-	try {
-		const saved = JSON.parse(readFileSync(join(stateDir, "access-service-token.json"), "utf8"));
-		return saved.clientId && saved.clientSecret ? { "cf-access-client-id": saved.clientId, "cf-access-client-secret": saved.clientSecret } : {};
-	} catch {
-		return {};
+/** Lets the runner through Access even without a /runner bypass. */
+const throughAccess = () => accessHeaders(process.env, stateDir, baseUrl);
+if (existsSync(join(stateDir, ACCESS_TOKEN)) && Object.keys(throughAccess()).length === 0) {
+	console.warn(`${ACCESS_TOKEN} doesn't say it is for ${baseUrl}, so it isn't sent there. If Cloudflare Access needs it, add that address to the file as "url"`);
+}
+
+/** Whether PiTerm hears this runner now, and why not, for who asks at the lock's socket (runner/status.ts). */
+let link: Pick<RunnerStatus, "connected" | "trouble"> = { connected: false };
+/** What it last found of the relay's sign-ins; nothing until the relay is there. */
+let offers = (): Pick<RunnerStatus, "signIns" | "claudeCode"> => ({});
+/** The connection there is now, or none. */
+let serving: { readonly server: RunnerServer; readonly unsent: () => boolean } | undefined;
+/** What still runs, and what holds back the runner's own work; nothing until it is there. */
+let busy = (): string[] => [];
+let pause = (_on: boolean) => {};
+/** How many hold the runner drained (runner/status.ts): new work is refused, as it is about to be restarted. */
+let drains = 0;
+function drain(): () => void {
+	if (drains++ === 0) {
+		log("taking no new work: pt is about to restart this runner");
+		pause(true);
 	}
+	return () => {
+		if (--drains > 0) return;
+		log("taking work again");
+		pause(false);
+	};
+}
+
+/** Ends the runner, and what `pt update --now` didn't wait for: on macOS its commands would go on, with nobody to tell. */
+function stop(): void {
+	serving?.server.close();
+	process.exit(0);
 }
 
 // Before anything writes the sandbox files: on Linux the shell wrapper names this process's git proxy port, so a second
 // runner started by mistake must exit before it replaces the live one's.
-await acquireLock(join(stateDir, "runner.sock"));
+await acquireLock(join(stateDir, RUNNER_SOCK));
 const access = new AccessControl(join(stateDir, "access.jsonc"), stateDir);
 
 /** Frames go to whichever connection is current. */
@@ -103,7 +136,7 @@ const media = new MediaSync(
 	notesDir,
 	join(stateDir, "notes-media.json"),
 	helped,
-	workerMedia(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` })),
+	workerMedia(baseUrl, { agent, runner: runnerId }, () => ({ ...throughAccess(), authorization: `Bearer ${token}` })),
 	(path, mode) => access.check(path, mode),
 );
 /** This machine's name, as the app shows it and as workspace conflict copies name it. */
@@ -121,7 +154,7 @@ const skillsSync = new SkillsSync(
 	notesDir,
 	join(stateDir, "skills-sync.json"),
 	access,
-	workerSkills(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` })),
+	workerSkills(baseUrl, { agent, runner: runnerId }, () => ({ ...throughAccess(), authorization: `Bearer ${token}` })),
 	log,
 	() => {
 		notes.touched();
@@ -147,6 +180,21 @@ const relay = new RelayWatch(
 	},
 	log,
 );
+busy = () => [
+	...(serving?.server.busy() ?? []),
+	...(serving?.unsent() ? ["an answer on its way"] : []),
+	...(notes.busy ? ["the workspace sync"] : []),
+	...(skillsSync.busy ? ["the skills sync"] : []),
+	...(relay.busy ? ["a check of the sign-ins"] : []),
+];
+pause = (on) => {
+	for (const sync of [notes, skillsSync]) {
+		if (on) sync.pause();
+		else sync.resume();
+	}
+	relay.pause(on, sendCurrent);
+};
+offers = () => ({ signIns: relay.current.signIns, claudeCode: relay.current.claudeCode });
 
 /** The user's git identity, so notes commits are theirs on every machine (the cloud machine has none of its own). */
 function gitIdentity(): GitIdentity | undefined {
@@ -181,7 +229,7 @@ function logAccess(summary: AccessSummary): void {
 	for (const warning of access.warnings()) log(`warning: ${warning}`);
 }
 
-const socketUrl = `${baseUrl.replace(/^http/, "ws")}/runner?agent=${encodeURIComponent(agent)}&runner=${encodeURIComponent(runnerId)}`;
+const socketUrl = `${baseUrl.replace(/^http/, "ws")}/runner?agent=${encodeURIComponent(agent)}&runner=${encodeURIComponent(runnerId)}&protocol=${PROTOCOL}`;
 
 function log(message: string): void {
 	console.log(`${new Date().toISOString()} ${message}`);
@@ -189,11 +237,24 @@ function log(message: string): void {
 
 /**
  * One runner per machine: a Unix socket acts as the lock. A stale socket file left by a crash is detected (nothing
- * accepts on it) and replaced. Exits 0 when another runner is live, which launchd's KeepAlive does not restart.
+ * accepts on it) and replaced. Exits 0 when another runner is live, which launchd's KeepAlive does not restart. Whoever
+ * connects is told this runner's status, and pt may ask it for more (runner/status.ts).
  */
 function acquireLock(path: string): Promise<void> {
-	return new Promise((resolve) => {
-		const server = createServer((peer) => peer.end());
+	const control = { secret: newSecret(), drain, busy: () => busy(), stop };
+	return new Promise((done) => {
+		const resolve = () => {
+			// Only now: the one there belongs to the runner that has the lock.
+			try {
+				writePrivate(join(stateDir, RUNNER_SECRET), `${control.secret}\n`);
+			} catch (error) {
+				log(`warning: pt update can't wait for this runner's work: ${error}`);
+			}
+			done();
+		};
+		const server = createServer({ allowHalfOpen: true }, (peer) => {
+			answerPeer(peer, () => ({ pid: process.pid, version: VERSION, root: CODE_ROOT, runnerId, url: baseUrl, ...link, ...offers() }), control);
+		});
 		server.once("error", () => {
 			const probe = connectSocket(path);
 			probe.once("connect", () => {
@@ -211,10 +272,12 @@ function acquireLock(path: string): Promise<void> {
 }
 
 let backoff = BACKOFF_MIN_MS;
+/** The log has said that an update is required; it is said once, not at every retry. */
+let updateLogged = false;
 
 function connect(): void {
 	log(`connecting to ${baseUrl}`);
-	const socket = new WebSocket(socketUrl, { headers: { ...accessHeaders(), authorization: `Bearer ${token}` } } as never);
+	const socket = new WebSocket(socketUrl, { headers: { ...throughAccess(), authorization: `Bearer ${token}` } } as never);
 	const send = (frame: FromRunner) => {
 		if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
 	};
@@ -226,7 +289,9 @@ function connect(): void {
 			instructions.check(send);
 			if (skills.check(send)) void skillsSync.sync();
 		},
+		draining: () => drains > 0,
 	});
+	serving = { server, unsent: () => socket.bufferedAmount > 0 };
 	let lastPong = Date.now();
 	let heartbeat: ReturnType<typeof setInterval> | undefined;
 	let ended = false;
@@ -237,6 +302,7 @@ function connect(): void {
 		clearTimeout(connectTimer);
 		if (heartbeat !== undefined) clearInterval(heartbeat);
 		server.close();
+		serving = undefined;
 		notes.disconnected();
 		skillsSync.disconnected();
 		relay.disconnected();
@@ -249,6 +315,7 @@ function connect(): void {
 	 */
 	const abandon = (reason: string) => {
 		const delay = Math.round(backoff * (0.5 + Math.random() / 2));
+		link = { connected: false, trouble: reason };
 		log(`${reason}; reconnecting in ${delay}ms`);
 		try {
 			socket.close(4001, reason);
@@ -278,6 +345,7 @@ function connect(): void {
 				sandbox: sandbox(),
 				home: homedir(),
 				version: VERSION,
+				protocol: PROTOCOL,
 				models,
 				signIns,
 				...(accounts !== undefined && { relayAccounts: accounts }),
@@ -293,6 +361,7 @@ function connect(): void {
 		};
 		notes.connected();
 		send(hello(access.summary));
+		link = { connected: true };
 		instructions.reset();
 		instructions.check(send);
 		skills.reset();
@@ -363,12 +432,20 @@ function connect(): void {
 	socket.addEventListener("close", (event) => {
 		if (ended) return; // an abandoned socket closing late: its replacement is already on the way
 		if (event.code === 4003) {
-			log("this runner's credential was revoked; pair it again (`node runner/main.ts --pair`) or mint a new one with `pt runner-token`, and restart");
+			log(`this runner's credential was revoked; ${CHECKOUT === undefined ? "run: pt onboard --re-pair" : "remove its runner-token and runner.json and pair it again (`node runner/main.ts --pair`), or mint a new one with `pt runner-token`, and restart"}`);
 			process.exit(0); // a clean exit, so launchd does not restart it into the same refusal
+		}
+		if (event.code === UPDATE_REQUIRED) {
+			if (!updateLogged) log(`this runner (${VERSION}) is too old for ${baseUrl}; run: pt update. Until then it tries again every ${UPDATE_RETRY_MS / 60_000} minutes`);
+			updateLogged = true;
+			link = { connected: false, trouble: "it is too old, and needs an update" };
+			return end(UPDATE_RETRY_MS);
 		}
 		const replaced = event.code === 4000;
 		const delay = replaced ? REPLACED_RETRY_MS : Math.round(backoff * (0.5 + Math.random() / 2));
-		log(`disconnected (${event.code}${event.reason ? ` ${event.reason}` : ""}); retrying in ${delay}ms`);
+		const why = `disconnected (${event.code}${event.reason ? ` ${event.reason}` : ""})`;
+		link = { connected: false, trouble: replaced ? `another machine connected as "${runnerId}"` : why };
+		log(`${why}; retrying in ${delay}ms`);
 		if (replaced) log(`another machine connected as "${runnerId}"; give each machine its own PI_TERM_RUNNER`);
 		end(delay);
 	});
@@ -388,7 +465,7 @@ if (platform() !== "darwin" && access.policy().shell !== "container") {
 	else log(access.sandboxDescription() ?? "sandbox: bubblewrap");
 }
 // git in the agent's shell reaches GitHub through the Worker, which holds the GitHub App's token.
-const gitProxy = new GitProxy(baseUrl, { agent, runner: runnerId }, () => ({ ...accessHeaders(), authorization: `Bearer ${token}` }), log);
+const gitProxy = new GitProxy(baseUrl, { agent, runner: runnerId }, () => ({ ...throughAccess(), authorization: `Bearer ${token}` }), log);
 await gitProxy.start();
 // On Linux each command has its own network namespace; the git proxy is the one host loopback port it may reach.
 access.forwardHostPorts([gitProxy.localPort]);
@@ -400,6 +477,6 @@ setInterval(() => {
 	instructions.check(sendCurrent);
 	if (skills.check(sendCurrent)) void skillsSync.sync();
 	// A login with `pi` (or a broken one) reaches the picker without a restart; at least every five minutes regardless.
-	void relay.poll(sendCurrent);
+	if (drains === 0) void relay.poll(sendCurrent);
 }, 15_000).unref();
 connect();

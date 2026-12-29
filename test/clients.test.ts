@@ -151,7 +151,7 @@ it("rebuilds the same transcript from live events as from a late joiner's snapsh
 	expect(items[1].result).toContain("from-mac");
 	expect(items[2].text).toContain("The Mac said hi.");
 	expect(fromSnapshot.runners).toEqual([
-		{ runnerId: "mac", hostname: "test-mac", online: true, models: [], primary: true, state: "online", restricted: false, canHostSessions: false, lastSeenAt: expect.any(Number) },
+		{ runnerId: "mac", hostname: "test-mac", online: true, models: [], primary: true, state: "online", restricted: false, canHostSessions: false, version: "test", lastSeenAt: expect.any(Number) },
 	]);
 });
 
@@ -270,6 +270,11 @@ it("predicts who answers next: the Mac, or a fallback while the Mac is asleep or
 	const mac = (online: boolean, models: string[]) => ({ runnerId: "mac", hostname: "m", online, models });
 	expect(answerPath(state([mac(true, ["openai/gpt-6.1-sol"])]))).toEqual({ kind: "mac", label: "GPT-6.1 Sol" });
 	expect(answerPath(state([]))).toEqual({ kind: "fallback", label: "GPT-6.1 Sol", standIn: "Claude Sonnet 5.5", why: "your Mac is asleep", state: "Mac asleep" });
+	expect(answerPath(state([{ ...mac(false, []), needsUpdate: true }]))).toMatchObject({ why: "your Mac needs an update", state: "Mac needs update" });
+	const two = (first: object, second: object) => state([{ ...mac(false, []), name: "Studio", primary: true, ...first }, { ...mac(false, []), runnerId: "linux", name: "Linux", ...second }]);
+	expect(answerPath(two({ needsUpdate: true }, { restricted: true }))).toMatchObject({ why: "your Studio needs an update", state: "Studio needs update" });
+	expect(answerPath(two({ needsUpdate: true }, { needsUpdate: true }))).toMatchObject({ why: "your machines need an update" });
+	expect(answerPath(two({ needsUpdate: true }, {}))).toMatchObject({ why: "your machines are asleep" });
 	expect(answerPath(state([mac(true, [])]))).toMatchObject({ kind: "fallback", why: expect.stringContaining("isn't relaying it"), state: "not on Mac" });
 	expect(answerPath(state([{ runnerId: "cloud", hostname: "c", online: true, models: ["openai/gpt-6.1-sol"] }]))).toMatchObject({ kind: "fallback" });
 	expect(answerPath(state([], { provider: "anthropic", modelId: "claude-sonnet-5-5" }))).toEqual({ kind: "direct", label: "Claude Sonnet 5.5" });

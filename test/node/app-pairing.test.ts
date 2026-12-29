@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claimWords, machineRows, PRESETS, typedCode } from "../../public/app/ui/settings/pairing.ts";
+import { claimWords, machineRows, pairCommands, PRESETS, typedCode } from "../../public/app/ui/settings/pairing.ts";
 import type { Runner } from "../../public/app/store/types.ts";
 
 describe("Settings → Add machine", () => {
@@ -105,5 +105,14 @@ describe("Settings → Add machine", () => {
 			},
 		]);
 		expect(overlapping[0]!.folders).toBe("Folders: ~/code (read-write), ~/code/pi-term (read)");
+	});
+});
+
+it("gives a release's own install command and pt onboard, and until there is one the checkout's command", () => {
+	const address = "https://pi.example.com";
+	expect(pairCommands({ version: null }, address)).toEqual({ pair: "PI_TERM_URL=https://pi.example.com ./runner/install.sh --pair" });
+	expect(pairCommands({ version: "0.2.0", repo: "example/pt" }, address)).toEqual({
+		install: "curl -fsSL https://github.com/example/pt/releases/download/pt-v0.2.0/install.sh | sh",
+		pair: "pt onboard https://pi.example.com",
 	});
 });

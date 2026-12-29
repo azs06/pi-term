@@ -183,6 +183,8 @@ export type CapsDeps = {
 	 */
 	readonly relayed: (model: ModelRef) => boolean;
 	readonly relayServes: (model: ModelRef) => boolean;
+	/** Whether the user's primary machine is too old to be used, awake or not. */
+	readonly macNeedsUpdate: () => boolean;
 	/** A run was started in an agent's chat: follow it (push, index, and these caps' watch). */
 	readonly started: (conversationId: ConversationId) => Promise<void>;
 	/** An agent's pause or day changed: the sidebar's rows. */
@@ -347,7 +349,7 @@ export class AgentCaps {
 			// Held past its wait: skipped, even if the Mac is back now (an alarm late, or cut short, didn't skip it in time).
 			const held = heldAt ?? kv.get<Held>(heldKey)?.heldAt;
 			if (held !== undefined && this.now() - held >= capsTiming.macWaitMs) {
-				const why = `Skipped: ${agent.name} waited ${capsTiming.macWaitMs / 3_600_000} h for the Mac, which stayed asleep, so ${work.what} didn't start a run.`;
+				const why = `Skipped: ${agent.name} waited ${capsTiming.macWaitMs / 3_600_000} h for the Mac, which ${this.deps.macNeedsUpdate() ? "needs an update (run `pt update` on it)" : "stayed asleep"}, so ${work.what} didn't start a run.`;
 				await this.writtenDown(agent, outcomeKey, why, `agent-skipped:${work.requestId}`, work.content);
 				kv.delete(heldKey);
 				this.deps.outcome?.(work.requestId, { delivered: "refused", reached: true, why });

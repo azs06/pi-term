@@ -3,13 +3,13 @@ import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openS
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { onWindowsDrive, type WslInfo } from "./platform.ts";
-import { SANDBOX_TOOLS_MANIFEST } from "./root.ts";
+import { SANDBOX_SETUP, SANDBOX_TOOLS_MANIFEST } from "./root.ts";
 
 /**
  * pi-term's own static bwrap and pasta for Linux and WSL machines that have neither, or whose copies cannot make a
  * sandbox. runner/sandbox-tools.json pins them: the upstream versions, their source tarballs by sha256, and each
  * binary's sha256 and download URL (a GitHub release of this repo, built by scripts/build-sandbox-tools.sh).
- * runner/install.sh downloads them into `SANDBOX_TOOLS_DIR/<version>`, inside the runner's own data folder, which no
+ * `pt runtime sandbox` and runner/install.sh download them into `SANDBOX_TOOLS_DIR/<version>`, inside the runner's own data folder, which no
  * command or file method may write (access.ts `readOnly`). The runner uses one only after `bundledTool` passes, and
  * runs the bytes it checked from its own state folder.
  */
@@ -231,9 +231,11 @@ export function realOf(path: string): string {
  * who can write a folder above it, say) changes nothing the runner runs. pasta on x86_64 runs `<itself>.avx2` when
  * there is one, so none is left beside that copy.
  *
+ * With no `runFrom` nothing is written, and the path is the downloaded copy's: for `pt doctor`, which only tries it.
+ *
  * Never throws: a manifest it cannot read, or anything it cannot read or write, makes the copy unusable, with the reason.
  */
-export function bundledTool(tool: ToolName, runFrom: string, options: TrustOptions = {}): BundledTool {
+export function bundledTool(tool: ToolName, runFrom: string | undefined, options: TrustOptions = {}): BundledTool {
 	let manifest: SandboxToolsManifest;
 	try {
 		manifest = typeof options.manifest === "function" ? options.manifest() : (options.manifest ?? sandboxToolsManifest());
@@ -257,10 +259,10 @@ export function bundledTool(tool: ToolName, runFrom: string, options: TrustOptio
 	try {
 		// The home folder, .local and .local/share are the user's to arrange; pi-term, sandbox-tools and the version are install.sh's.
 		const problem = folderProblem(folder, owners, 3);
-		if (problem?.missing) return { reason: `not downloaded (runner/install.sh downloads it to ${path})`, missing: true };
+		if (problem?.missing) return { reason: `not downloaded (${SANDBOX_SETUP} downloads it to ${path})`, missing: true };
 		if (problem !== undefined) return { reason: problem.reason };
 		const stat = lstatSync(path, { throwIfNoEntry: false });
-		if (stat === undefined) return { reason: `not downloaded (runner/install.sh downloads it to ${path})`, missing: true };
+		if (stat === undefined) return { reason: `not downloaded (${SANDBOX_SETUP} downloads it to ${path})`, missing: true };
 		if (stat.isSymbolicLink()) return { reason: `${path} is a symlink` };
 		if (!stat.isFile()) return { reason: `${path} is not a regular file` };
 		if (stat.uid !== owners.uid) return { reason: `${path} is not owned by this user` };
@@ -279,6 +281,7 @@ export function bundledTool(tool: ToolName, runFrom: string, options: TrustOptio
 	}
 	const actual = createHash("sha256").update(data).digest("hex");
 	if (actual !== expected) return { reason: `${path} is not the pinned build (sha256 ${actual}, expected ${expected})` };
+	if (runFrom === undefined) return { path };
 	try {
 		return { path: stage(tool, data, runFrom, owners) };
 	} catch (error) {

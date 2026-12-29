@@ -399,7 +399,7 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 								<span key={runner.runnerId} className="files-alone-machine">
 									<Icon path={isCloud ? CLOUD_ICON : DEVICE_ICON} size={14} />
 									<span>{label}</span>
-									<span className="files-alone-state">{runner.online ? "Online" : isCloud ? "Asleep" : "Offline"}</span>
+									<span className="files-alone-state">{runner.online ? "Online" : isCloud ? "Asleep" : runner.needsUpdate ? "Needs update" : "Offline"}</span>
 								</span>
 							);
 						})}

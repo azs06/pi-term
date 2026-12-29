@@ -14,6 +14,16 @@ export function platformLabel(os: string | undefined): string | undefined {
 	return os || undefined;
 }
 
+/** A machine's version in words, with the newest release when it runs an older one. */
+export function versionLabel(runner: Runner): string | undefined {
+	return runner.version && [runner.version, runner.newVersion && `${runner.newVersion} available`].filter(Boolean).join(" · ");
+}
+
+/** The state of one of the user's machines in words, for a list that shows it. */
+export function machineState(runner: Runner): string {
+	return runner.needsUpdate ? "Needs update" : runner.online ? "online" : runner.state === "never" ? "never connected" : "asleep";
+}
+
 export type MachineEntry = {
 	id: string;
 	name: string;
@@ -24,7 +34,7 @@ export type MachineEntry = {
 	primary?: boolean;
 	restricted?: boolean;
 	platform?: string;
-	/** "last seen 3h ago", for one of several machines that is disconnected and has been seen. */
+	/** "Needs update", or "last seen 3h ago" for one of several machines that is disconnected and has been seen. */
 	seen?: string;
 };
 
@@ -46,15 +56,15 @@ export function deriveMachines(runners: readonly Runner[], connected: boolean, n
 	return listed.map((runner) => {
 		const id = runner.runnerId;
 		const state = !connected ? "unknown" : runner.online ? "online" : "offline";
-		const label = !connected ? "checking" : runner.online ? "online" : id === "cloud" ? "stopped" : "disconnected";
-		const entry: MachineEntry = { id, name: machineLabel([...runners], id), hostname: runner.hostname, state, label };
+		const label = !connected ? "checking" : runner.online ? "online" : id === "cloud" ? "stopped" : runner.needsUpdate ? machineState(runner) : "disconnected";
+		const entry: MachineEntry = { id, name: machineLabel([...runners], id), hostname: runner.hostname, state, label, ...(state === "offline" && runner.needsUpdate && { seen: label }) };
 		if (!several || id === "cloud") return entry;
 		return {
 			...entry,
 			...(runner.primary && { primary: true }),
 			...(runner.restricted && { restricted: true }),
 			...(platformLabel(runner.os) && { platform: platformLabel(runner.os) }),
-			...(state === "offline" && runner.lastSeenAt !== undefined && { seen: `last seen ${ago(runner.lastSeenAt, now)}` }),
+			...(state === "offline" && !runner.needsUpdate && runner.lastSeenAt !== undefined && { seen: `last seen ${ago(runner.lastSeenAt, now)}` }),
 		};
 	});
 }
@@ -82,11 +92,12 @@ export function chipText(runners: readonly Runner[], machine: ChatMachine): { na
 	const online = machine.machine === "cloud" || runners.some((r) => r.runnerId === machine.machine && r.online);
 	const home = machineLabel([...runners], machine.home);
 	const homeAwake = runners.some((r) => r.runnerId === machine.home && r.online);
+	const old = (id: string) => runners.some((r) => r.runnerId === id && r.needsUpdate);
 	const note =
 		machine.why === "asleep" || (machine.why === "fallback" && machine.home !== machine.machine)
 			? machine.why === "fallback" && homeAwake
 				? `instead of ${home}`
-				: `${home} asleep`
+				: `${home} ${old(machine.home) ? "needs update" : "asleep"}`
 			: machine.why === "unfit"
 				? machine.home !== machine.machine
 					? `${home} has no checkout folder`
@@ -94,7 +105,9 @@ export function chipText(runners: readonly Runner[], machine: ChatMachine): { na
 				: machine.why === "project"
 					? "project open"
 					: machine.why === "offline"
-						? "asleep"
+						? old(machine.machine)
+							? "needs update"
+							: "asleep"
 						: undefined;
 	return { name, ...(note && { note }), state: online ? "online" : "offline" };
 }
@@ -112,6 +125,8 @@ export type SheetOption = {
 	primary: boolean;
 	restricted: boolean;
 	state: string;
+	/** Its runner's version (`versionLabel`). */
+	version?: string;
 	/** Picking it asks the user first (a move the agent would need a card for): not the primary, not the cloud machine. */
 	asks: boolean;
 };
@@ -139,7 +154,9 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 			: machine.session && (machine.unfit !== undefined ? machine.unfit.includes(runner.runnerId) : runner.canHostSessions === false)
 				? "No writable folder outside ~/workspace for coding sessions"
 				: machine.handoff && !runner.online
-					? "Asleep: the cloud machine's work is copied to it first"
+					? runner.needsUpdate
+						? machineState(runner)
+						: "Asleep: the cloud machine's work is copied to it first"
 					: undefined;
 	// The chat has no machine of its own: it follows the primary ("Automatic" is where it is).
 	const follows = machine.pref === "primary" && primary !== undefined && !machine.session;
@@ -150,7 +167,8 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 		current: runner.runnerId === where && !follows,
 		primary: runner.runnerId === primary,
 		restricted: runner.restricted === true,
-		state: runner.online ? "online" : runner.state === "never" ? "never connected" : "asleep",
+		state: machineState(runner),
+		...(versionLabel(runner) && { version: versionLabel(runner) }),
 		asks: runner.runnerId !== primary,
 	}));
 	if (primary !== undefined && !machine.session) {
@@ -162,7 +180,7 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 	}
 	if (machine.cloud) {
 		const cloud = runners.find((r) => r.runnerId === "cloud");
-		options.push({ id: "cloud", name: "Cloud", ...(locked && { disabled: locked }), current: where === "cloud", primary: false, restricted: false, state: cloud?.online ? "online" : "stopped", asks: false });
+		options.push({ id: "cloud", name: "Cloud", ...(locked && { disabled: locked }), current: where === "cloud", primary: false, restricted: false, state: cloud?.online ? "online" : "stopped", ...(cloud?.version && { version: versionLabel(cloud) }), asks: false });
 	}
 	return options;
 }

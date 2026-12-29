@@ -311,6 +311,7 @@ export class SkillsSync {
 	private readonly machine: string;
 	private running: Promise<void> | undefined;
 	private again = false;
+	private paused = false;
 	private retryTimer: ReturnType<typeof setTimeout> | undefined;
 	private retryMs = RETRY_MIN_MS;
 
@@ -340,14 +341,34 @@ export class SkillsSync {
 			this.again = true;
 			return this.running;
 		}
+		if (this.paused) {
+			this.again = true;
+			return Promise.resolve();
+		}
 		this.running = this.runOnce().finally(() => {
 			this.running = undefined;
-			if (this.again) {
+			if (this.again && !this.paused) {
 				this.again = false;
 				void this.sync();
 			}
 		});
 		return this.running;
+	}
+
+	/** Start no sync until `resume`: the runner is about to be restarted, and syncs as it connects again. */
+	pause(): void {
+		this.paused = true;
+	}
+
+	resume(): void {
+		this.paused = false;
+		if (!this.again || this.running !== undefined) return;
+		this.again = false;
+		void this.sync();
+	}
+
+	get busy(): boolean {
+		return this.running !== undefined;
 	}
 
 	disconnected(): void {

@@ -8,9 +8,9 @@ export async function mintRunnerToken(stub: DurableObjectStub, runnerId = "mac",
 	return minted.token;
 }
 
-export async function openRunnerSocket(stub: DurableObjectStub, runnerId = "mac", token?: string): Promise<WebSocket> {
+export async function openRunnerSocket(stub: DurableObjectStub, runnerId = "mac", token?: string, protocol?: number): Promise<WebSocket> {
 	const credential = token ?? (await mintRunnerToken(stub, runnerId));
-	const response = await stub.fetch(`https://agent/runner?runner=${runnerId}`, {
+	const response = await stub.fetch(`https://agent/runner?runner=${runnerId}${protocol === undefined ? "" : `&protocol=${protocol}`}`, {
 		headers: { upgrade: "websocket", authorization: `Bearer ${credential}` },
 	});
 	const socket = response.webSocket;

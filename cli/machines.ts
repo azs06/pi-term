@@ -1,6 +1,6 @@
 /**
  * `pt machines` and the attached `/machine` (docs/multi-device.md, PR4): the user's machines as GET /runners lists them,
- * a chat's machine (GET /conversations/<id>/machine), and the words for a move or a new primary. Kept apart from pt.ts,
+ * a chat's machine (GET /conversations/<id>/machine), and the words for a move or a new primary. Kept apart from client.ts,
  * which signs in and connects as soon as it loads, so tests can import it.
  */
 
@@ -15,6 +15,9 @@ export type MachineRow = {
 	readonly os?: string;
 	readonly lastSeenAt?: number;
 	readonly restricted?: boolean;
+	readonly version?: string;
+	readonly newVersion?: string;
+	readonly needsUpdate?: true;
 };
 
 /** Where a chat runs, as the server says it (src/clients.ts ChatMachine); only what `pt` reads. */
@@ -65,8 +68,8 @@ export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView
 	if (rows.length === 0) return ["no machines paired (pt runner-token <id> pairs one)"];
 	return rows.map((row) => {
 		const id = row.runnerId === machineName(row) ? "" : ` (${row.runnerId})`;
-		const state = row.online ? "online" : row.runnerId === "cloud" ? "stopped" : row.state === "never" ? "never connected" : "asleep";
-		const marks = [row.primary ? "primary" : "", row.restricted ? "restricted" : "", row.os ? (PLATFORMS[row.os] ?? row.os) : "", !row.online && row.lastSeenAt !== undefined && row.state !== "never" ? `last seen ${ago(row.lastSeenAt, now)}` : ""].filter(Boolean);
+		const state = row.online ? "online" : row.needsUpdate ? "needs update" : row.runnerId === "cloud" ? "stopped" : row.state === "never" ? "never connected" : "asleep";
+		const marks = [row.primary ? "primary" : "", row.restricted ? "restricted" : "", row.os ? (PLATFORMS[row.os] ?? row.os) : "", row.version ? `${row.version}${row.newVersion ? ` (${row.newVersion} available: pt update)` : ""}` : "", !row.online && !row.needsUpdate && row.lastSeenAt !== undefined && row.state !== "never" ? `last seen ${ago(row.lastSeenAt, now)}` : ""].filter(Boolean);
 		// An agent without files and shell (locked "tools") has no machine of its own to mark.
 		const here = chat?.work === row.runnerId && chat.locked !== "tools" ? "*" : " ";
 		return `${here} ${machineName(row)}${id}  ${state}${marks.length > 0 ? `  ${marks.join(", ")}` : ""}`;
@@ -80,6 +83,7 @@ export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView
 export function chatMachineLine(rows: readonly MachineRow[], chat: ChatMachineView): string {
 	if (chat.locked === "tools") return "this agent has no files and shell tools, so it isn't moved between machines";
 	const named = (id: string) => (id === "cloud" ? "the cloud machine" : machineName(rows.find((row) => row.runnerId === id) ?? { runnerId: id }));
+	const old = rows.some((row) => row.runnerId === chat.home && row.needsUpdate);
 	const awake = rows.some((row) => row.runnerId === chat.home && row.online);
 	const standIn =
 		chat.why === "project"
@@ -91,7 +95,7 @@ export function chatMachineLine(rows: readonly MachineRow[], chat: ChatMachineVi
 				: chat.machine !== chat.home && (chat.why === "asleep" || chat.why === "fallback")
 					? chat.why === "fallback" && awake
 						? ` (instead of ${named(chat.home)})`
-						: ` (${named(chat.home)} is asleep)`
+						: ` (${named(chat.home)} ${old ? "needs an update" : "is asleep"})`
 					: "";
 	return `this chat's tools run on ${named(chat.machine)}${standIn}`;
 }

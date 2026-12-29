@@ -36,4 +36,4 @@ export PATH="$tools/bin:/usr/local/go/bin:$PATH"
 export AGENT_BROWSER_SOCKET_DIR=/tmp/agent-browser
 
 umask 002
-exec node /opt/pi-term/runner/main.ts
+exec node /opt/pi-term/runtime.js
