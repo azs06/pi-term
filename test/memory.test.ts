@@ -220,25 +220,32 @@ it("zooms a line back to the whole message", async () => {
 	expect(textOf(toolResult)).toContain("END");
 });
 
-it("goes ahead with placeholders when the compactor cannot keep up, instead of waiting forever", async () => {
-	memoryOptions = { ...memoryOptions, settleMs: 300 };
-	compactor.setResponses(Array.from({ length: 50 }, () => () => fauxAssistantMessage("", { stopReason: "error", errorMessage: "compactor down" })));
-	main.setResponses([reply("Ok."), reply("Still here.")]);
+it("goes ahead with the messages' own starts when the compactor cannot keep up, the newest first, instead of waiting for it", async () => {
+	memoryOptions = { ...memoryOptions, settleMs: 50 };
+	compactor.setResponses(Array.from({ length: 500 }, () => () => fauxAssistantMessage("", { stopReason: "error", errorMessage: "compactor down" })));
+	main.setResponses(Array.from({ length: 40 }, () => reply("Ok.")));
 	const stub = env.AGENT.get(env.AGENT.idFromName("memory-settle"));
 	await ask(stub, `A long message: ${"words ".repeat(200)}`);
 	const started = Date.now();
 	expect((await ask(stub, "Are you there?")).status).toBe("done");
 	expect(Date.now() - started).toBeLessThan(4_000);
-	expect(viewOf(requests[1])).toContain("0+1|(not summarized yet: zoom it)");
+	expect(viewOf(requests[1])).toContain("0+1|user: A long message: words words");
+	expect(viewOf(requests[1])).toContain("… (cut: zoom it)");
+	// Too many for the view: the newest are shown, the oldest only named.
+	for (let k = 0; k < 30; k++) await ask(stub, `Message ${k}: ${"words ".repeat(200)}`);
+	const last = viewOf(requests.at(-1)!);
+	expect(last).toContain("user: Message 28: words");
+	expect(last).toContain("0+1|(not summarized yet: zoom it)");
+	expect(last.length).toBeLessThan(40_000);
 });
 
-/** `compactor` refuses for want of credit; `spare` answers `text`, or refuses too. */
-function withSpare(text?: string) {
+/** `compactor` refuses for want of credit; `spare` answers `text`. */
+function withSpare(text: string) {
 	const spare = fauxProvider({ provider: `fauxs-${compactorCount}`, models: [{ id: "s" }] });
 	const first = compactor;
 	const refuse = () => fauxAssistantMessage("", { stopReason: "error", errorMessage: '402: {"message":"Insufficient Balance"}' });
 	first.setResponses(Array.from({ length: 50 }, () => refuse));
-	spare.setResponses(Array.from({ length: 50 }, () => (text === undefined ? refuse : () => fauxAssistantMessage(text))));
+	spare.setResponses(Array.from({ length: 50 }, () => () => fauxAssistantMessage(text)));
 	memoryOptions = { ...memoryOptions, retryMs: 10_000, settleMs: 60_000, compactorFallbacks: [{ provider: spare.provider.id, modelId: "s" }] };
 	setAgentDepsFactory(() => {
 		const models = createModels();
@@ -269,17 +276,6 @@ it("summarizes with the next model at once when the first is out of credit, pass
 	await ask(stub, long("Four"));
 	await vi.waitFor(async () => expect(((await (await stub.fetch("https://agent/memory?view")).json()) as { view: string }).view).toContain("from the first again"), 3_000);
 	expect(spare.state.callCount).toBe(before);
-});
-
-it("answers without waiting when every provider refuses the account", async () => {
-	withSpare();
-	main.setResponses([reply("Ok."), reply("Still here.")]);
-	const stub = env.AGENT.get(env.AGENT.idFromName("memory-refused"));
-	const started = Date.now();
-	await ask(stub, long("One"));
-	expect((await ask(stub, "Two")).status).toBe("done");
-	expect(Date.now() - started).toBeLessThan(5_000);
-	expect(viewOf(requests[1])).toContain("0+1|(not summarized yet: zoom it)");
 });
 
 it("tells an account's refusal from a passing failure", () => {

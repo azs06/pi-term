@@ -8,6 +8,8 @@
 export type Part = { readonly l: number; readonly i: number };
 
 export const PLACEHOLDER = "(not summarized yet: zoom it)";
+/** After the start of a message that has no summary yet. */
+export const CUT = "(cut: zoom it)";
 
 export const span = (p: Part) => 2 ** p.l;
 export const start = (p: Part) => p.i * span(p);

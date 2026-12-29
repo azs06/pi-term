@@ -5,8 +5,8 @@ import { entryToMessages, type LogKind } from "./log.ts";
 import { compactRequest } from "./prompts.ts";
 import { localIso, localTime, zonedTime } from "../jobs/schedule.ts";
 import { MemoryStore } from "./store.ts";
-import { type CompactorFallback, CompactorError, LINE, summarize } from "./summarize.ts";
-import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, viewBefore } from "./view.ts";
+import { type CompactorFallback, CompactorError, cutBytes, LINE, summarize } from "./summarize.ts";
+import { allBuilt, append, bytes, CUT, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, type TreeReader, viewBefore } from "./view.ts";
 
 /** Whether a provider's error is the account's doing (no credit, a bad key): trying again soon gives the same answer. */
 export function accountRefusal(error: string): boolean {
@@ -34,7 +34,7 @@ export type MemoryOptions = {
 	readonly tries: number;
 	/** Wait before retrying a failed node (spec RETRY). Fixed, never exponential: the next turn waits on it. */
 	readonly retryMs: number;
-	/** Longest a turn waits for its view to be summarized before going ahead with placeholders. */
+	/** Longest a turn waits for its view to be summarized before going ahead with the messages themselves, cut (`unsummarized`). */
 	readonly settleMs: number;
 	/** A compactor that has only failed for this long stops retrying (and keeping the object awake) until new activity. */
 	readonly stallMs: number;
@@ -72,7 +72,9 @@ export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
 	floor: 24_000,
 	jobs: 8,
 	retryMs: 10_000,
-	settleMs: 90_000,
+	// A summary takes a few seconds and each waits for those before it: a longer wait held up every reply of a chat that
+	// was behind (2026-12-28 to 30), for lines the raw text stands in for well enough.
+	settleMs: 2_000,
 	stallMs: 10 * 60_000,
 	downMs: 60_000,
 	refusedMs: 10 * 60_000,
@@ -134,6 +136,10 @@ export function snippet(text: string, words: readonly string[]): string {
 	return `${from > 0 ? "…" : ""}${flat.slice(from, to)}${to < flat.length ? "…" : ""}`;
 }
 
+/** Bytes of a message shown before it has a summary, and of all of those in one view. */
+const RAW_LINE = 1_000;
+const RAW_TOTAL = 24_000;
+
 const context = BACKGROUND_CONTEXT;
 const nodeKey = (l: number, i: number) => `${l}:${i}`;
 const modelKey = ({ provider, modelId }: ModelRef) => `${provider}/${modelId}`;
@@ -150,7 +156,7 @@ export class Memory {
 	private spend = 0;
 	private lastProgressAt = Date.now();
 	/** Models that failed, by `modelKey`, until they next answer. In memory only: a new instance tries each again. */
-	private readonly down = new Map<string, { readonly until: number; readonly refused: boolean }>();
+	private readonly down = new Map<string, number>();
 
 	constructor(
 		storage: DurableObjectStorage,
@@ -304,7 +310,6 @@ export class Memory {
 							this.reported.add(k);
 							this.log(`node ${l}:${i} failed (retrying every ${this.options.retryMs / 1000}s): ${String(error)}`);
 						}
-						if (this.allRefused) this.notify(); // a turn waiting on its view goes ahead
 						if (this.stalled) {
 							this.busy.delete(k); // no timer: a stalled compactor waits for activity
 							this.notify();
@@ -366,21 +371,15 @@ export class Memory {
 
 	/** Those not passed over just now; all of them when that leaves none. */
 	private compactorsToTry(): readonly CompactorFallback[] {
-		const up = this.compactors.filter((each) => (this.down.get(modelKey(each))?.until ?? 0) <= Date.now());
+		const up = this.compactors.filter((each) => (this.down.get(modelKey(each)) ?? 0) <= Date.now());
 		return up.length > 0 ? up : this.compactors;
-	}
-
-	/** Every provider refused the account when last asked: waiting for a summary is no use. */
-	private get allRefused(): boolean {
-		return this.compactors.every((each) => this.down.get(modelKey(each))?.refused === true);
 	}
 
 	private failed(compactor: CompactorFallback, message: string): void {
 		const key = modelKey(compactor);
-		const refused = accountRefusal(message);
-		const wait = refused ? this.options.refusedMs : this.options.downMs;
+		const wait = accountRefusal(message) ? this.options.refusedMs : this.options.downMs;
 		if (!this.down.has(key)) this.log(`${key} failed, passed over for ${wait / 1000}s: ${message}`);
-		this.down.set(key, { until: Date.now() + wait, refused });
+		this.down.set(key, Date.now() + wait);
 	}
 
 	private addSpend(reply: AssistantMessage): void {
@@ -437,9 +436,26 @@ export class Memory {
 		this.resume();
 		const settled = await this.settle(cut, signal);
 		if (!settled) this.log(`run ${run}: view not fully summarized; going ahead`);
-		const view = renderSplit(viewBefore(this.view, cut), this.store, this.store.settled());
+		const parts = viewBefore(this.view, cut);
+		const view = renderSplit(parts, this.unsummarized(parts), this.store.settled());
 		this.store.setRunView(run, view);
 		return view;
+	}
+
+	/** The tree, with the newest messages that have no summary yet as they are: each cut to RAW_LINE, RAW_TOTAL in all. */
+	private unsummarized(parts: readonly Part[]): TreeReader {
+		const raw = new Map<number, string>();
+		let room = RAW_TOTAL;
+		for (const part of [...parts].reverse()) {
+			if (part.l !== 0 || this.store.has(0, part.i)) continue;
+			const { kind, text } = this.store.message(part.i)!;
+			const whole = `${kind}: ${text}`;
+			const line = bytes(whole) <= RAW_LINE ? whole : `${cutBytes(whole, RAW_LINE)}… ${CUT}`;
+			room -= bytes(line);
+			if (room < 0) break;
+			raw.set(part.i, line);
+		}
+		return { text: (l, i) => this.store.text(l, i) ?? (l === 0 ? raw.get(i) : undefined) };
 	}
 
 	/** Resolve true once every line of the view before `cut` is a summary, false on timeout or abort. */
@@ -447,7 +463,6 @@ export class Memory {
 		const done = () => allBuilt(viewBefore(this.view, cut), this.store);
 		if (done()) return Promise.resolve(true);
 		this.pump();
-		if (this.allRefused) return Promise.resolve(false);
 		return new Promise((resolve) => {
 			const finish = (result: boolean) => {
 				clearTimeout(timer);
@@ -455,10 +470,7 @@ export class Memory {
 				signal?.removeEventListener("abort", aborted);
 				resolve(result);
 			};
-			const check = () => {
-				if (done()) finish(true);
-				else if (this.allRefused) finish(false);
-			};
+			const check = () => done() && finish(true);
 			const aborted = () => finish(false);
 			const timer = setTimeout(() => finish(false), this.options.settleMs);
 			this.waiters.add(check);
