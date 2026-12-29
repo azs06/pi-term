@@ -202,6 +202,16 @@ describe("bubblewrap arguments", () => {
 		expect(denyPlaceholders(p, [], HOME, kind)).toContainEqual({ path: `${HOME}/locked-missing`, file: false });
 	});
 
+	it("binds no missing read-write path inside a folder commands write, which could be a symlink by the next command", () => {
+		const [code, ref] = [`${HOME}/code`, `${HOME}/ref`];
+		const p = policy({ grants: [{ path: code, write: true }, { path: `${code}/x/gone`, write: true }, { path: `${ref}/out`, write: true }], toolWritePaths: [`${code}/state`] });
+		const list = mounts(args(p)).filter(([flag]) => flag === "--bind-try").map(([, source]) => source);
+		expect(list).toContain(code);
+		// Where commands can't make it, it is bound once it is there.
+		expect(list).toContain(`${ref}/out`);
+		expect(list.filter((path) => path.startsWith(`${code}/`))).toEqual([]);
+	});
+
 	it("opens tool paths to commands, read-only or read-write", () => {
 		const m = mounts(args(policy({ toolPaths: [`${HOME}/.cargo`], toolWritePaths: [`${HOME}/.codex`] })));
 		expect(m).toContainEqual(["--ro-bind-try", `${HOME}/.cargo`, `${HOME}/.cargo`]);
