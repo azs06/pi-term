@@ -680,6 +680,8 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 	const real = canonical(path);
 	const shown = path === real ? path : `${path} (${real})`;
 	if (policy.deny.some((root) => within(real, root))) return `${shown} is protected; the agent cannot access it`;
+	// Before the temp folders, which these may be in.
+	if (mode === "write" && policy.readOnly.some((root) => within(real, root))) return `${shown} is read-only for the agent (the runner's own files, or programs the user's session starts outside its sandbox)`;
 	if (policy.scratch.some((root) => within(real, root))) return undefined;
 	const drives = driveRoots(policy.wsl);
 	const grants = policy.grants.filter((grant) => within(real, grant.path) && reaches(grant.path, real, drives));
@@ -698,7 +700,6 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 	const maxLen = Math.max(...grants.map((grant) => grant.path.length));
 	const specific = grants.filter((grant) => grant.path.length === maxLen);
 	if (mode === "write" && !specific.some((grant) => grant.write)) return `${shown} is read-only for the agent (granted "read" in ${file})`;
-	if (mode === "write" && policy.readOnly.some((root) => within(real, root))) return `${shown} is read-only for the agent (the runner's own files, or programs the user's session starts outside its sandbox)`;
 	return undefined;
 }
 
