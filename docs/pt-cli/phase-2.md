@@ -22,7 +22,7 @@ Only the thin pre-Node bootstrap stays in POSIX `sh` (~100 lines, generated/stam
 - **The same version again** is downloaded, checked and compared. If the copy there is the same, it stays. If not, it is left as it is, since a runner may run from it, and the new one goes to `versions/<version>.2`.
 - **An older version** is refused without `--downgrade`. Old versions are left for `pt update` to remove.
 - **Root is refused:** the runner would run the agent's commands as root, and under sudo the files would not be yours. So are musl, 32-bit systems and Intel Macs; a shell under Rosetta on Apple silicon is not.
-- **A `~/.local/bin/pt` that isn't pt's** stops it before the download.
+- **A `~/.local/bin/pt` that isn't pt's**, or was changed, stops it before the download. pt's own is written before `current` switches, so nothing can fail after that, and is made in the staging folder: commands may write in `~/.local/bin`, and could put a symlink in its way.
 - WSL 1 is told by the kernel's version alone, as in `runner/platform.ts`, without `/run/WSL`.
 - `cli/release.json` also has the repo that published the release. Add machine makes the install command from it (`cli/release-address.ts`), so a fork's PiTerm points at the fork's release.
 
@@ -133,6 +133,8 @@ Read-only checks (exit 0 healthy, 1 on blocking errors): (1) install layout & `f
 - Lines start with `ok`, `note`, `warning` or `problem`; only a problem exits 1. A broken part doesn't stop the others. Network steps end after 10 seconds, programs after 4, the sandbox's trial after 25.
 - What it says of the runner, the grants and the sandbox comes from the code of `pt runtime status`, `pt onboard` and the runner. The sandbox is tried in a process of its own, with pi-term's copies where they were downloaded to, since the runner makes a second copy to run and a check writes nothing. The one thing written is a temporary file while pasta is tried.
 - The model sign-ins and `claude_code` are those the running runner last found, which it now tells at its socket. Asking `pi` or `claude` could renew a login.
+- A runner that has just started gets 6 seconds to connect. One that doesn't answer is a problem only when PiTerm lists the machine as offline too, which takes a login.
+- It ends by running `/bin/sh` in its own place: `process.exit` waits for a name lookup, up to a minute where no name server answers.
 - It never runs `cloudflared`, and says that this wasn't checked.
 - The runner's credential isn't tried: only the runner may connect with it. Whether PiTerm knows the machine comes from `/cli/runners`, with a login.
 

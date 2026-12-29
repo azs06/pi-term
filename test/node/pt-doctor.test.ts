@@ -2,7 +2,7 @@
  * `pt doctor` (cli/doctor.ts) on made-up machines: launchd and systemd are fixtures/service-manager.ts's, and PiTerm is
  * a `fetch` that notes what it was sent.
  */
-import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostPlatform } from "../../runner/platform.ts";
@@ -16,7 +16,7 @@ const home = await vi.hoisted(async () => {
 	delete process.env.PI_TERM_HOME;
 	return at;
 });
-const { doctor } = await import("../../cli/doctor.ts");
+const { clean, doctor } = await import("../../cli/doctor.ts");
 const { saveLogin } = await import("../../cli/auth.ts");
 const { install } = await import("../../cli/runtime.ts");
 const { serviceFile } = await import("../../cli/service.ts");
@@ -25,7 +25,7 @@ const { Fake, data, endHome, LINUX, MAC, newHome, release, state, URL: PITERM, W
 
 const TOKEN_ID = "a".repeat(16);
 const LOGIN = `ptc_${TOKEN_ID}.${"b".repeat(64)}`;
-const RUNNER = `ptr_${"c".repeat(43)}`;
+const RUNNER = `ptr_${"c".repeat(64)}`;
 const DAY = 86_400_000;
 const WORKS = ["bwrap=/usr/bin/bwrap", "pasta=/usr/bin/pasta"];
 
@@ -43,7 +43,7 @@ beforeEach(() => {
 	asked = [];
 	answers = {
 		[`${PITERM}/cli/whoami`]: () => json({ expiresAt: Date.now() + 300 * DAY }),
-		[`${PITERM}/cli/runners`]: () => json([{ runnerId: "studio", connected: true }]),
+		[`${PITERM}/cli/runners`]: () => json([{ runnerId: "studio", online: true }]),
 		[`${PITERM}/runner`]: upgrade,
 	};
 	vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
@@ -55,15 +55,16 @@ beforeEach(() => {
 });
 afterEach(async () => {
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 	await endHome();
 });
 
 const env = (more: Record<string, string> = {}) => ({ PATH: `${join(home, ".local/bin")}:/usr/bin:/bin`, SHELL: "/bin/zsh", ...more });
 
-type On = { platform?: HostPlatform; env?: Record<string, string>; sandbox?: readonly string[] | (() => Promise<readonly string[]>); fake?: InstanceType<typeof Fake>; foreign?: string; checkout?: string };
-async function run({ platform = LINUX, env: more, sandbox = WORKS, fake = new Fake(platform), foreign, checkout }: On = {}) {
+type On = { platform?: HostPlatform; env?: Record<string, string>; sandbox?: readonly string[] | (() => Promise<readonly string[]>); fake?: InstanceType<typeof Fake>; foreign?: string; checkout?: string; host?: Partial<InstanceType<typeof Fake>["host"]> };
+async function run({ platform = LINUX, env: more, sandbox = WORKS, fake = new Fake(platform), foreign, checkout, host: over }: On = {}) {
 	fake.said.length = 0;
-	const host = { ...fake.host, env: { ...env(), ...more } as Record<string, string>, ...(foreign !== undefined && { foreign }) };
+	const host = { ...fake.host, env: { ...env(), ...more } as Record<string, string>, ...(foreign !== undefined && { foreign }), ...over };
 	const calls = fake.calls.length;
 	const healthy = await doctor(host, { sandbox: typeof sandbox === "function" ? sandbox : async () => sandbox, checkout });
 	expect(fake.calls.slice(calls).filter((call) => !/show-environment$|^loginctl show-user/.test(call)), "nothing started or stopped").toEqual([]);
@@ -147,7 +148,14 @@ describe("the install", () => {
 		expect((await run()).text).toContain("is no regular file, so the sandbox can't protect it");
 		rmSync(launcher);
 		writeFileSync(launcher, "#!/bin/sh\necho mine\n", { mode: 0o755 });
-		expect((await run()).text).toContain("is another program");
+		const another = (await run()).text;
+		expect(another).toContain("is another program");
+		expect(another).not.toContain("your PATH");
+		writeFileSync(launcher, `#!/bin/sh\nexec '${data("current/pt")}' "$@"\n`);
+		chmodSync(launcher, 0o644);
+		const { text } = await run();
+		expect(text).toContain(`can't be run: chmod 755 ${launcher}`);
+		expect(text).not.toContain("your PATH");
 
 		rmSync(data(`versions/${VERSION}`), { recursive: true });
 		expect(await run()).toMatchObject({ healthy: false, bad: expect.arrayContaining([expect.stringMatching(/^problem .*Run the install script again/)]) });
@@ -173,9 +181,23 @@ describe("the install", () => {
 		expect(text).toContain("fish_add_path --move ~/.local/bin");
 		expect(healthy).toBe(true);
 	});
+
+	it("names the file that bash on macOS reads", async () => {
+		const on = { platform: MAC, env: { PATH: "/usr/bin", SHELL: "/bin/bash" } };
+		expect((await run(on)).text).toContain("last line of ~/.bash_profile");
+		// A new ~/.bash_profile would switch it off.
+		writeFileSync(join(home, ".profile"), "");
+		expect((await run(on)).text).toContain("last line of ~/.profile");
+	});
 });
 
 describe("the login", () => {
+	it("can't be used with a PI_TERM_URL that is no address", async () => {
+		login();
+		for (const PI_TERM_URL of ["pi.example.com", "localhost:8787"]) expect(await run({ env: { PI_TERM_URL } })).toMatchObject({ healthy: false, bad: [expect.stringContaining("PI_TERM_URL is no address like https://pi.example.com")] });
+		expect(asked).toEqual([]);
+	});
+
 	it.each([
 		["has ended", () => json({ error: "no" }, 401), "problem", "has ended. Run: pt login"],
 		["ends soon", () => json({ expiresAt: Date.now() + 3.5 * DAY }), "warning", "ends in 3 days. To renew it: pt login --force"],
@@ -193,7 +215,7 @@ describe("the login", () => {
 		chmodSync(state("cli-token"), 0o644);
 		const { healthy, text } = await run();
 		expect(healthy).toBe(false);
-		expect(text).toMatch(/holds no login pt can read\. Run: pt login <address>[^]*Others on this machine may read .*cli-token: chmod 600/);
+		expect(text).toMatch(/Others on this machine may read .*cli-token: chmod 600[^]*holds no login pt can read\. Run: pt login <address>/);
 	});
 
 	it("goes to its own PiTerm only, and a service token to its own", async () => {
@@ -211,16 +233,28 @@ describe("the login", () => {
 });
 
 describe("the runner", () => {
-	it.each([
-		["busy", "warning"],
-		["silent", "warning"],
-	] as const)("is there and %s", async (answer, level) => {
+	it.each(["busy", "silent"] as const)("is there and %s: a problem when PiTerm doesn't hear it", async (answer) => {
 		const fake = await whole();
 		await fake.end();
 		await fake.listen(answer);
-		const { bad } = await run({ fake });
-		expect(bad).toContainEqual(expect.stringMatching(new RegExp(`^${level} +Runner: `)));
-	}, 20_000);
+		expect((await run({ fake })).bad).toContainEqual(expect.stringMatching(/^warning +Runner: running/));
+		answers[`${PITERM}/cli/runners`] = () => json([{ runnerId: "studio", online: false, state: "asleep" }]);
+		expect(await run({ fake })).toMatchObject({ healthy: false, bad: expect.arrayContaining([expect.stringMatching(/^problem +Runner: running.*PiTerm doesn't hear it. If that lasts: pt runtime restart/)]) });
+	}, 30_000);
+
+	it("has just started, and is given a moment", async () => {
+		const fake = await whole();
+		await fake.end();
+		await fake.listen({ ...fake.current(), connected: false }, 101);
+		expect(await run({ fake })).toMatchObject({ healthy: false, bad: [expect.stringMatching(/not connected .*may still be connecting. If that lasts: pt runtime restart/)] });
+		let asks = 0;
+		const host = { sleep: async () => {
+			if (++asks !== 2) return;
+			await fake.end();
+			await fake.listen(fake.current(), 101);
+		} };
+		expect(await run({ fake, host })).toMatchObject({ healthy: true, text: expect.stringContaining("Runner: running, connected") });
+	});
 
 	it("isn't connected: says why, and what is in the way", async () => {
 		const fake = await whole();
@@ -241,14 +275,70 @@ describe("the runner", () => {
 		fake.loaded = false;
 		expect(await run({ fake })).toMatchObject({ healthy: false, text: expect.stringMatching(/problem +Runner: .*Run: pt runtime start/) });
 		rmSync(serviceFile(fake.host));
-		expect(await run({ fake })).toMatchObject({ healthy: false, text: expect.stringMatching(/problem +Runner: .*Run: pt runtime install/) });
+		expect(await run({ fake })).toMatchObject({ healthy: false, text: expect.stringMatching(/problem +Runner: .*To start it: pt runtime run, or from login on: pt runtime install/) });
+		// Without a session of systemd's there can be no service.
+		vi.spyOn(fake, "run").mockRejectedValue(new Error("no session"));
+		expect((await run({ fake })).text).toMatch(/Runner: .*To start it: pt runtime run$/m);
+	});
+
+	it("stopped as it wasn't paired, which it is now", async () => {
+		const fake = await whole();
+		await fake.end();
+		fake.ended = 78;
+		expect(await run({ fake })).toMatchObject({ healthy: false, bad: [expect.stringMatching(/wasn't paired when it last started\. Run: pt runtime start/)] });
+		rmSync(state("runner-token"));
+		const { text } = await run({ fake });
+		expect(text).toMatch(/This machine was paired as "studio" but .*runner-token is missing/);
+		expect(text).not.toContain("pt runtime start");
+	});
+
+	it("warns of what will stop it, or needs it started again", async () => {
+		const fake = await whole();
+		fake.enabled = false;
+		fake.answers = {};
+		writeFileSync(state("pairing.json"), "{}");
+		const { healthy, bad } = await run({ fake });
+		expect(healthy).toBe(true);
+		expect(bad).toEqual([expect.stringContaining("doesn't start at login"), expect.stringContaining("enable-linger"), expect.stringContaining("A new pairing waits")]);
+		rmSync(state("pairing.json"));
+		const later = new Date(Date.now() + 60_000);
+		utimesSync(state("runner-token"), later, later);
+		expect((await run({ fake })).text).toContain("started before its tools or its credential last changed: pt runtime restart");
+	});
+
+	it("runs from a checkout, which may be gone", async () => {
+		const fake = await whole();
+		const root = join(home, "src/pi-term");
+		mkdirSync(join(root, "runner"), { recursive: true });
+		writeFileSync(join(root, "runner/main.ts"), "");
+		writeFileSync(serviceFile(fake.host), `[Service]\nExecStart=/usr/bin/node ${root}/runner/main.ts\n`);
+		expect((await run({ fake })).text).toContain(`note     Its service runs from the checkout ${root}`);
+		rmSync(root, { recursive: true });
+		expect(await run({ fake })).toMatchObject({ healthy: false, text: expect.stringContaining(`runs from ${root}, which is gone. Run: pt runtime install`) });
+	});
+
+	it("is for an address that is none, or that another site answers at", async () => {
+		pair();
+		answers[`${PITERM}/runner`] = () => new Response("hello", { status: 200 });
+		expect((await run()).text).toContain(`${PITERM}/runner answered 200, not PiTerm`);
+		pair({ url: "pi.example.com" });
+		expect((await run()).text).toContain(`Correct it: "url" in ${state("runner.json")}`);
+	});
+
+	it("is another agent's, whose machines a login doesn't see", async () => {
+		login();
+		pair({ agent: "work" });
+		const fake = new Fake(MAC);
+		await install(fake.host);
+		answers[`${PITERM}/cli/runners`] = () => json([]);
+		expect(await run({ fake })).toMatchObject({ healthy: true, bad: [] });
 	});
 
 	it("is no longer known to PiTerm, or too old for it", async () => {
 		const fake = await whole();
 		answers[`${PITERM}/cli/runners`] = () => json([]);
 		expect(await run({ fake })).toMatchObject({ healthy: false, bad: [expect.stringContaining("doesn't know this machine. Its credential may have been revoked. Run: pt onboard --re-pair")] });
-		answers[`${PITERM}/cli/runners`] = () => json([{ runnerId: "studio", connected: true, needsUpdate: true, version: "0.1.0" }]);
+		answers[`${PITERM}/cli/runners`] = () => json([{ runnerId: "studio", online: false, needsUpdate: true, version: "0.1.0" }]);
 		expect(await run({ fake })).toMatchObject({ healthy: false, bad: [expect.stringContaining("no longer works with pt 0.1.0")] });
 	});
 
@@ -269,6 +359,8 @@ describe("the runner", () => {
 		const { healthy, text } = await run();
 		expect(healthy).toBe(false);
 		expect(text).toMatch(/problem .*runner\.json/);
+		expect(clean(`a ${RUNNER} b ${LOGIN} c ptlc_${"d".repeat(64)} d ptp_${"e".repeat(64)}`)).toBe("a … b … c … d …");
+		expect(clean("~/ptolemy_api, /home/pt_user, ~/ptr_tools")).toBe("~/ptolemy_api, /home/pt_user, ~/ptr_tools");
 	});
 
 	it("is on WSL 1", async () => {
@@ -282,6 +374,16 @@ describe("what the agent can use", () => {
 		const fake = await whole();
 		writeFileSync(state("access.jsonc"), `{ "folders": [{ "path": "~/gone", "access": "read" }] }`, { mode: 0o600 });
 		expect(await run({ fake })).toMatchObject({ healthy: true, bad: [expect.stringContaining("doesn't grant ~/workspace"), expect.stringContaining("may use ~/gone, which isn't there. To take it off the list: pt grant remove ")] });
+		writeFileSync(state("access.jsonc"), `{ "folders": [{ "path": "~/workspace", "access": "read-write" }, { "path": "~/dots", "access": "read-write" }] }`, { mode: 0o600 });
+		rmSync(join(home, "workspace"), { recursive: true });
+		// A tool of the user's behind a symlink that commands may change.
+		mkdirSync(join(home, "dots"));
+		mkdirSync(join(home, "real"));
+		symlinkSync(join(home, "real"), join(home, "dots/gitconfig"));
+		symlinkSync(join(home, "dots/gitconfig"), join(home, ".gitconfig"));
+		const { text } = await run({ fake });
+		expect(text).toMatch(/may use ~\/workspace, which isn't there\. To make it again: mkdir /);
+		expect(text).toContain(`In ${state("access.jsonc")}, `);
 		writeFileSync(state("access.jsonc"), `${LOGIN}`, { mode: 0o600 });
 		expect(await run({ fake })).toMatchObject({ healthy: false, text: expect.stringMatching(/problem .*access\.jsonc/) });
 		rmSync(state("access.jsonc"));
@@ -293,6 +395,12 @@ describe("what the agent can use", () => {
 		expect(await run({ fake, sandbox: ["bwrap_error=no user namespaces"] })).toMatchObject({ healthy: false, bad: [expect.stringMatching(/no user namespaces\n.*pt runtime sandbox/)] });
 		expect(await run({ fake, sandbox: [WORKS[0], "pasta_error=it isn't installed"] })).toMatchObject({ healthy: true, bad: [expect.stringContaining("commands have no network: it isn't installed")] });
 		expect(await run({ fake, sandbox: () => Promise.reject(new Error("it took more than 25 seconds")) })).toMatchObject({ healthy: false, bad: ["problem  Could not check the sandbox: it took more than 25 seconds"] });
+	});
+
+	it("everything, in a container that is the sandbox", async () => {
+		pair();
+		writeFileSync(state("access.jsonc"), `{ "shell": "container", "folders": [{ "path": "~/workspace", "access": "read-write" }] }`, { mode: 0o600 });
+		expect((await run({ sandbox: ["bwrap_error=none"] })).text).toContain("ok       Commands run in this container, without a sandbox of their own");
 	});
 
 	it.runIf(process.platform === "darwin")("macOS's own sandbox, for real", async () => {
@@ -309,15 +417,41 @@ it.runIf(process.getuid?.() !== 0)("goes on when files can't be read", async () 
 	chmodSync(state("runner.json"), 0);
 	chmodSync(state("access.jsonc"), 0);
 	chmodSync(state("cli-token"), 0);
-	const { healthy, text } = await run({ fake });
+	const mine = { uid: process.getuid!() };
+	const { healthy, text } = await run({ fake, host: mine });
 	expect(healthy).toBe(false);
-	for (const file of ["runner.json", "access.jsonc", "cli-token"]) expect(text).toContain(`You can't read ${state(file)}. Was it made with sudo?`);
+	for (const file of ["runner.json", "access.jsonc", "cli-token"]) expect(text).toContain(`You can't read ${state(file)}. Run: chmod u+rwX ${state(file)}`);
 	expect(text).toContain("Runner: running, connected");
+	// It isn't damaged, as far as can be told.
+	expect(text).not.toContain("pt login");
 
-	chmodSync(state(), 0);
-	try {
-		expect((await run({ fake })).healthy).toBe(false);
-	} finally {
-		chmodSync(state(), 0o700);
+	for (const [folder, mode] of [[state(), 0], [state(), 0o600], [join(home, ".config"), 0o600]] as const) {
+		chmodSync(folder, mode);
+		try {
+			const here = folder.replace(/\/$/, "");
+			// Nothing of a file it can't see, such as that this machine isn't paired.
+			expect(await run({ fake, host: mine })).toMatchObject({ healthy: false, bad: expect.arrayContaining([`problem  You can't read ${here}. Run: chmod u+rwX ${here}`]), text: expect.not.stringMatching(/paired|Not logged in|access\.jsonc|bubblewrap/) });
+		} finally {
+			chmodSync(folder, 0o700);
+		}
 	}
+	chmodSync(state("runner.json"), 0);
+	expect((await run({ fake, host: { uid: -1 } })).text).toContain(`Run: sudo chown someone ${state("runner.json")}`);
+});
+
+it("ends in time when nothing answers", async () => {
+	const fake = await whole();
+	await fake.end();
+	await fake.listen({ ...fake.current(), connected: false, trouble: "disconnected (1006)" }, 101);
+	// A hundredth of each limit, as pt sets it.
+	const [limit, timer] = [AbortSignal.timeout.bind(AbortSignal), setTimeout];
+	vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => limit(ms / 100));
+	vi.stubGlobal("setTimeout", (done: () => void, ms: number) => timer(done, ms / 100));
+	vi.stubGlobal("fetch", (_: string, { signal }: RequestInit) => new Promise((_done, fail) => signal!.addEventListener("abort", () => fail(signal!.reason))));
+	const began = Date.now();
+	const { healthy, text } = await run({ fake, sandbox: () => new Promise(() => {}) });
+	expect(Date.now() - began).toBeLessThan(3_000);
+	expect(healthy).toBe(false);
+	expect(text).toContain(`Could not reach ${PITERM}`);
+	expect(text).toContain("Could not check the sandbox: nothing after 30 seconds");
 });

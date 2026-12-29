@@ -42,13 +42,13 @@ let home: string;
 const at = (path: string) => join(home, path);
 const data = (path: string) => at(join(".local/share/pi-term", path));
 
-type Options = { shell?: string; args?: string[]; env?: Record<string, string | undefined>; onStart?: (group: number) => void };
+type Options = { shell?: string; args?: string[]; env?: Record<string, string | undefined>; cwd?: string; onStart?: (group: number) => void };
 
 /** As `curl … | sh` runs it. Only what is named here is in its environment. */
-async function run(script: string, { shell = "/bin/sh", args = [], env = {}, onStart }: Options = {}): Promise<{ code: number | null; out: string; err: string }> {
+async function run(script: string, { shell = "/bin/sh", args = [], env = {}, cwd = top, onStart }: Options = {}): Promise<{ code: number | null; out: string; err: string }> {
 	// Never the real one.
 	if (!home.startsWith(`${top}/`)) throw new Error("no home for the test");
-	const child = spawn(shell, args.length > 0 ? ["-s", "--", ...args] : [], { env: { HOME: home, PATH: process.env.PATH, SHELL: "/bin/zsh", ...env }, cwd: top, detached: true, stdio: "pipe" });
+	const child = spawn(shell, args.length > 0 ? ["-s", "--", ...args] : [], { env: { HOME: home, PATH: process.env.PATH, SHELL: "/bin/zsh", ...env }, cwd, detached: true, stdio: "pipe" });
 	let [out, err] = ["", ""];
 	child.stdout.on("data", (chunk) => (out += chunk));
 	child.stderr.on("data", (chunk) => (err += chunk));
@@ -112,7 +112,24 @@ describe.each(shells)("in %s", (shell) => {
 		for (let length = 0; length < script.trimEnd().length - 'main "$@"'.length + 4; length += 97) await run(script.slice(0, length), { shell });
 		await run(script.slice(0, script.lastIndexOf('main "$@"') + 3), { shell });
 		expect(readdirSync(home)).toEqual([]);
+
+		// Nor what a cut-off name is the name of, as `make` of make_folders.
+		const names = [...script.matchAll(/^([a-z_]+)\(\) \{$/gm)];
+		expect(names.length).toBeGreaterThan(5);
+		const tools = mkdtempSync(join(top, "tools-"));
+		const mark = join(tools, "mark");
+		for (const [, name] of names) for (let length = 1; length <= name.length; length++) writeFileSync(join(tools, name.slice(0, length)), `#!/bin/sh\n: >"$MARK"\n`, { mode: 0o755 });
+		for (const { 1: name, index } of names) for (let length = 1; length <= name.length; length++) await run(script.slice(0, index + length), { shell, env: { PATH: `${tools}:${process.env.PATH}`, MARK: mark } });
+		expect(existsSync(mark)).toBe(false);
 	}, 60_000);
+
+	it("isn't put off by a folder that is gone, or a locale that isn't there", async () => {
+		const cwd = mkdtempSync(join(top, "gone-"));
+		const script = `rmdir '${cwd}'\n${release("0.2.0")}`;
+		expect(await run(script, { shell, cwd, env: { LC_ALL: "xx_XX.UTF-8" } })).toMatchObject({ code: 0, out: expect.stringContaining("Installed pt 0.2.0.") });
+		// Whatever the shell of the machine says, pt's own says this.
+		expect((await run(release("0.3.0", "", "0.3.0'; echo warning >&2; echo '"), { shell })).err).toBe("");
+	});
 });
 
 it.each(["curl", "tar", "pt", "node", "rename1", "rename2", "rename3"])("stopped at %s, leaves what works and can run again", async (step) => {
@@ -133,7 +150,7 @@ it.each(["curl", "tar", "pt", "node", "rename1", "rename2", "rename3"])("stopped
 		const { code } = await running;
 		expect(code, signal).toBe({ SIGINT: 130, SIGTERM: 143, SIGKILL: null }[signal]);
 		if (signal !== "SIGKILL") expect(staged(), signal).toEqual([]);
-		expect(pt(), signal).toBe(["rename2", "rename3"].includes(step) ? "0.2.0" : "0.1.0");
+		expect(pt(), signal).toBe(step === "rename3" ? "0.2.0" : "0.1.0");
 		expect((await run(script)).code, signal).toBe(0);
 		expect(pt()).toBe("0.2.0");
 		expect(staged()).toEqual([]);
@@ -150,6 +167,13 @@ it("stops soon after a SIGTERM to it alone, also while it downloads", async () =
 	expect(Date.now() - began).toBeLessThan(8_000);
 	expect(staged()).toEqual([]);
 }, 20_000);
+
+it("clears away what killed runs left, and not the folder of one that still runs", async () => {
+	const ended = spawnSync("true").pid;
+	for (const pid of [process.pid, ended]) mkdirSync(data(`.staging.${pid}`), { recursive: true });
+	expect((await run(release("0.2.0"))).code).toBe(0);
+	expect(staged()).toEqual([`.staging.${process.pid}`]);
+});
 
 it("several at once all end well", async () => {
 	const script = release("0.2.0");
@@ -209,6 +233,44 @@ it("keeps a changed copy of the same version, which may be running, and goes bes
 	expect(readdirSync(data("versions")).sort()).toEqual(["0.2.0", "0.2.0.2"]);
 });
 
+it("sees a changed mode too", async () => {
+	const script = release("0.2.0");
+	await run(script);
+	chmodSync(data("versions/0.2.0/extra"), 0o600);
+	await run(script);
+	expect(readlinkSync(data("current"))).toBe("versions/0.2.0.2");
+});
+
+it("isn't bothered by what is set for another Node", async () => {
+	expect(await run(release("0.2.0"), { env: { NODE_OPTIONS: "--no-such-option" } })).toMatchObject({ code: 0, err: "" });
+});
+
+it("switches nothing when it can't write ~/.local/bin/pt", async () => {
+	await run(release("0.1.0"));
+	const script = release("0.2.0");
+	chmodSync(at(".local/bin"), 0o555);
+	try {
+		expect(await run(script)).toMatchObject({ code: 1, out: "", err: expect.stringContaining(`you can't write in ${at(".local/bin")}`) });
+	} finally {
+		chmodSync(at(".local/bin"), 0o755);
+	}
+	// It can't be told before: the rename itself fails.
+	rmSync(at(".local/bin/pt"));
+	const late = await run(script.replace("fs.renameSync(starter, launcher);", 'throw new Error("EROFS");'));
+	expect(late).toMatchObject({ code: 1, err: "Not installed: EROFS\n" });
+	expect(readlinkSync(data("current"))).toBe("versions/0.1.0");
+});
+
+it("writes through no symlink that a command put into ~/.local/bin", async () => {
+	mkdirSync(at(".local/bin"), { recursive: true });
+	writeFileSync(at("secret"), "secret");
+	// Whatever name it takes there: one is planted for each process it could be.
+	await run(`for name in pt.new.$$ pt.$$ .pt.$$ pt.new pt.tmp; do ln -s "$HOME/secret" "$HOME/.local/bin/$name"; done\n${release("0.2.0")}`);
+	expect(readFileSync(at("secret"), "utf8")).toBe("secret");
+	expect(lstatSync(at(".local/bin/pt")).isFile()).toBe(true);
+	expect(pt()).toBe("0.2.0");
+});
+
 it("goes through no symlink, and over no program that isn't pt's", async () => {
 	const script = release("0.2.0");
 	const elsewhere = mkdtempSync(join(top, "elsewhere-"));
@@ -223,12 +285,20 @@ it("goes through no symlink, and over no program that isn't pt's", async () => {
 	rmSync(at(".local"), { recursive: true });
 	mkdirSync(at(".local/bin"), { recursive: true });
 	writeFileSync(at(".local/bin/pt"), "#!/bin/sh\necho mine\n", { mode: 0o755 });
-	expect(await run(script)).toMatchObject({ code: 1, err: expect.stringContaining("is another program: move it away") });
+	expect(await run(script)).toMatchObject({ code: 1, err: expect.stringContaining("is another program, or was changed: move it away") });
 	expect(pt()).toBe("mine");
+	// One of the user's own that starts it, or its own with a line added.
+	writeFileSync(at(".local/bin/pt"), `#!/bin/sh\nexport HTTPS_PROXY=http://proxy:1\nexec '${data("current/pt")}' "$@"\n`, { mode: 0o755 });
+	expect(await run(script)).toMatchObject({ code: 1, err: expect.stringContaining("was changed: move it away") });
+	expect(readFileSync(at(".local/bin/pt"), "utf8")).toContain("HTTPS_PROXY");
 	rmSync(at(".local/bin/pt"));
 	symlinkSync(process.execPath, at(".local/bin/pt"));
 	expect((await run(script)).code).toBe(1);
 	expect(existsSync(data("current"))).toBe(false);
+
+	rmSync(at(".local/bin/pt"));
+	mkdirSync(data("current"));
+	expect(await run(script)).toMatchObject({ code: 1, err: expect.stringContaining("current is no symlink") });
 });
 
 it("lets nobody else write there, whatever the umask", async () => {
@@ -247,18 +317,29 @@ it("refuses a HOME that is none", async () => {
 	}
 });
 
+const need = { "curl or wget": ["curl", "wget"], "sha256sum or shasum": ["sha256sum", "shasum"], tar: ["tar"], gzip: ["gzip"] };
+const which = (tool: string) => [...(process.env.PATH ?? "").split(":"), "/usr/sbin"].map((folder) => join(folder, tool)).find((each) => existsSync(each));
+/** A PATH with all it uses but these. */
+function without(...missing: string[]): string {
+	const tools = mkdtempSync(join(top, "tools-"));
+	for (const tool of ["uname", "sysctl", "id", "grep", "ldd", "mkdir", "chmod", "rm", "cat", "sed", "dirname", "sleep", ...Object.values(need).flat()]) {
+		const path = which(tool);
+		if (path !== undefined && !missing.includes(tool)) symlinkSync(path, join(tools, tool));
+	}
+	return tools;
+}
+
 it("says which tool is missing", async () => {
 	const script = release("0.2.0");
-	const need = { "curl or wget": ["curl", "wget"], "sha256sum or shasum": ["sha256sum", "shasum"], tar: ["tar"], gzip: ["gzip"] };
-	const all = ["uname", "sysctl", "id", "grep", "ldd", "mkdir", "chmod", "rm", "cat", ...Object.values(need).flat()];
-	for (const [what, without] of Object.entries(need)) {
-		const tools = mkdtempSync(join(top, "tools-"));
-		for (const tool of all.filter((each) => !without.includes(each))) {
-			const path = [...(process.env.PATH ?? "").split(":"), "/usr/sbin"].map((folder) => join(folder, tool)).find((each) => existsSync(each));
-			if (path !== undefined) symlinkSync(path, join(tools, tool));
-		}
-		expect(await run(script, { env: { PATH: tools } }), what).toMatchObject({ code: 1, err: expect.stringContaining(`it needs ${what}: install`) });
-	}
+	for (const [what, tools] of Object.entries(need)) expect(await run(script, { env: { PATH: without(...tools) } }), what).toMatchObject({ code: 1, err: expect.stringContaining(`it needs ${what}: install`) });
+});
+
+it.runIf(which("wget") !== undefined)("does with wget what it does with curl, and says why that failed", async () => {
+	const env = { PATH: without("curl") };
+	const script = release("0.2.0");
+	expect(await run(script.replace(/^\turl='.*'$/m, `\turl='${base}/none'`), { env })).toMatchObject({ code: 1, err: expect.stringMatching(/404[^]*Not installed: it could not download/) });
+	expect(await run(script, { env })).toMatchObject({ code: 0, err: "" });
+	expect(pt()).toBe("0.2.0");
 });
 
 /** Machines this one isn't, as their `uname` and the like have them. */
@@ -274,6 +355,8 @@ it("refuses a machine it has nothing for, and root", async () => {
 	expect(await on({ uname: uname("Linux", "armv7l") })).toContain("none for this processor (armv7l)");
 	expect(await on({ uname: uname("Linux", "x86_64"), ldd: "echo 'musl libc (x86_64)' >&2; exit 1" })).toContain("glibc");
 	expect(await on({ uname: uname("FreeBSD", "amd64") })).toContain("not FreeBSD");
+	const real = which("grep");
+	expect(await on({ uname: uname("Linux", "x86_64"), grep: `case "$*" in *-Microsoft*) exit 0 ;; *WSL2*) exit 1 ;; esac; exec '${real}' "$@"` })).toContain("this is WSL 1");
 	expect(await on({ id: "echo 0" })).toContain("without sudo");
 	expect(readdirSync(home)).toEqual([]);
 	// A shell under Rosetta.
@@ -285,15 +368,19 @@ it("names the line that puts pt on the PATH, for the user's shell, and the pt th
 	const others = mkdtempSync(join(top, "tools-"));
 	writeFileSync(join(others, "pt"), "#!/bin/sh\n", { mode: 0o755 });
 	const mac = process.platform === "darwin";
+	// A new ~/.bash_profile would switch it off.
+	writeFileSync(at(".profile"), "");
 	for (const [SHELL, file, line] of [
-		["/bin/bash", mac ? "~/.bash_profile" : "~/.bashrc", 'export PATH="$HOME/.local/bin:$PATH"'],
+		["/bin/bash", mac ? "~/.profile" : "~/.bashrc", 'export PATH="$HOME/.local/bin:$PATH"'],
 		["/usr/bin/fish", "~/.config/fish/config.fish", "fish_add_path --move ~/.local/bin"],
 		["", "your shell's startup file", 'export PATH="$HOME/.local/bin:$PATH"'],
 	]) {
 		const { out } = await run(script, { env: { SHELL, PATH: `${others}:${process.env.PATH}:${at(".local/bin")}` } });
 		expect(out).toContain(`Another pt comes first on your PATH: ${others}/pt. Make this the last line of ${file}, then open a new terminal:\n  ${line}\n`);
 	}
-	expect(readdirSync(home)).toEqual([".local"]);
+	expect(readdirSync(home)).toEqual([".local", ".profile"]);
+	rmSync(at(".profile"));
+	if (mac) expect((await run(script, { env: { SHELL: "/bin/bash" } })).out).toContain("last line of ~/.bash_profile");
 });
 
 it("says when a runner goes on with the version it started with", async () => {

@@ -2,14 +2,16 @@
 # Installs pt for you alone, without sudo. From this release's own address:
 #
 #   curl -fsSL <address>/install.sh | sh
+#   wget -qO- <address>/install.sh | sh                        without curl
 #   curl -fsSL <address>/install.sh | sh -s -- --downgrade     over a newer version
 #
 # It goes into ~/.local/share/pi-term/versions, with ~/.local/bin/pt to start it. It changes no dotfile, signs in
 # nowhere and starts nothing. Stopped at any point, or run twice at once, it can be run again.
 #
 # scripts/release-sign.ts fills in the version, where its archives are and their sha256 (scripts/install-template.ts).
-# Everything is in functions, and the last line calls them: a download that was cut off runs nothing.
+# All of it is between { and }, which sh reads to the end before it runs any: a download that was cut off runs nothing.
 # shellcheck disable=SC2016,SC2088 # '$HOME', '~' and '${...}' are for the user, their shell and Node to read.
+{
 
 fail() {
 	printf 'Not installed: %s\n' "$1" >&2
@@ -75,15 +77,25 @@ make_folders() {
 	done
 	# The runner runs what is in there, so nobody else may write to it.
 	chmod go-w "$data" "$data/versions" || fail "$data is not yours"
+	[ -w "$HOME/.local/bin" ] || fail "you can't write in $HOME/.local/bin. Was it made with sudo?"
 	if [ -e "$data/current" ] && [ ! -L "$data/current" ]; then fail "$data/current is no symlink: move it away, and run this again"; fi
-	if [ -L "$launcher" ] || { [ -e "$launcher" ] && ! grep -qs '/\.local/share/pi-term/current/pt' "$launcher"; }; then
-		fail "$launcher is another program: move it away, and run this again"
+	quoted=$(printf '%s' "$data/current/pt" | LC_ALL=C sed "s/'/'\\\\''/g")
+	starts="#!/bin/sh
+# Starts the pt that is installed. Written by its install.sh.
+exec '$quoted' \"\$@\""
+	if [ -L "$launcher" ] || { [ -e "$launcher" ] && ! is_ours; }; then
+		fail "$launcher is another program, or was changed: move it away, and run this again"
 	fi
+}
+
+# Whether the launcher that is there has no line of anybody else's.
+is_ours() {
+	[ -f "$launcher" ] && [ -r "$launcher" ] && ! LC_ALL=C grep -qvxF -e "$starts" "$launcher"
 }
 
 clean_up() {
 	[ -z "$child" ] || kill "$child" 2>/dev/null
-	rm -rf "$stage" "$launcher.new.$$"
+	rm -rf "$stage"
 }
 
 make_stage() {
@@ -107,10 +119,14 @@ download() {
 	if has curl; then
 		curl -fsSL --connect-timeout 30 --speed-limit 1 --speed-time 60 -o "$stage/$1" "$url/$1" &
 	else
-		wget -q -T 60 -t 3 -O "$stage/$1" "$url/$1" &
+		# Without -q, which hides errors too. What it says when all is well is kept back.
+		wget -nv -T 60 -t 3 -O "$stage/$1" "$url/$1" 2>"$stage/said" &
 	fi
 	child=$!
-	wait "$child" || fail "it could not download $url/$1"
+	wait "$child" || {
+		[ ! -e "$stage/said" ] || cat "$stage/said" >&2
+		fail "it could not download $url/$1"
+	}
 	child=
 	if has sha256sum; then actual=$(sha256sum <"$stage/$1"); else actual=$(shasum -a 256 <"$stage/$1"); fi
 	[ "${actual%% *}" = "$sum" ] || fail "$url/$1 is not the file of this release (sha256 ${actual%% *}, expected $sum)"
@@ -120,8 +136,8 @@ download() {
 PLACE='
 const fs = require("node:fs");
 const { join, basename } = require("node:path");
-process.on("uncaughtException", (error) => (console.error(error.message), process.exit(1)));
-const [, staged, data, launcher, temporary, version, downgrade] = process.argv;
+process.on("uncaughtException", (error) => (console.error(`Not installed: ${error.message}`), process.exit(1)));
+const [, staged, data, starter, launcher, version, downgrade] = process.argv;
 
 // As cli/semver.ts orders them.
 const compare = (a, b) => {
@@ -178,6 +194,10 @@ for (let count = 1; ; count++) {
 	}
 }
 
+// Before `current`, so that nothing can fail once that has switched. Made in the staging folder: in ~/.local/bin, a command
+// could have put a symlink in its way. A regular file: bubblewrap could not keep commands from replacing a symlink.
+fs.renameSync(starter, launcher);
+
 const target = `versions/${basename(folder)}`;
 let before;
 try {
@@ -191,20 +211,17 @@ if (before !== target) {
 	fs.renameSync(link, current);
 	console.log("new");
 }
-// A regular file, never a symlink: bubblewrap could not keep commands from replacing one.
-const quoted = "\u0027" + join(current, "pt").replaceAll("\u0027", "\u0027\\\u0027\u0027") + "\u0027";
-fs.writeFileSync(temporary, `#!/bin/sh\n# Starts the pt that is installed. Written by its install.sh.\nexec ${quoted} "$@"\n`);
-fs.chmodSync(temporary, 0o755);
-fs.renameSync(temporary, launcher);
 '
 
 place() {
 	tar -xzf "$stage/$1" -C "$stage" || fail "it could not unpack $1. Is the disk full?"
 	# Meant for another Node.
 	unset NODE_OPTIONS NODE_PATH NODE_V8_COVERAGE
-	said=$("$stage/pt/pt" --version 2>&1) || fail "it doesn't run on this machine: $said"
+	# Apart: a shell may warn of its locale each time it starts.
+	said=$("$stage/pt/pt" --version 2>"$stage/said") || fail "it doesn't run on this machine: $said$(cat "$stage/said")"
 	[ "$said" = "$version" ] || fail "it says it is $said, not $version"
-	changed=$("$stage/pt/node/bin/node" -e "$PLACE" -- "$stage/pt" "$data" "$launcher" "$launcher.new.$$" "$version" "$downgrade") || exit 1
+	{ printf '%s\n' "$starts" >"$stage/starter" && chmod 755 "$stage/starter"; } || fail "it could not write in $stage"
+	changed=$("$stage/pt/node/bin/node" -e "$PLACE" -- "$stage/pt" "$data" "$stage/starter" "$launcher" "$version" "$downgrade") || exit 1
 }
 
 # Whether `pt` in the user's shell is this one, and else the line that makes it so.
@@ -214,7 +231,14 @@ check_path() {
 	line='export PATH="$HOME/.local/bin:$PATH"'
 	case "${SHELL##*/}" in
 		zsh) file='~/.zshrc' ;;
-		bash) if [ "$platform" = darwin-arm64 ]; then file='~/.bash_profile'; else file='~/.bashrc'; fi ;;
+		bash)
+			file='~/.bashrc'
+			if [ "$platform" = darwin-arm64 ]; then
+				# A login shell, as Terminal opens, reads only the first of these. A new one would switch off the next.
+				file='~/.bash_profile'
+				for name in .profile .bash_login .bash_profile; do [ ! -e "$HOME/$name" ] || file="~/$name"; done
+			fi
+			;;
 		fish) file='~/.config/fish/config.fish' line='fish_add_path --move ~/.local/bin' ;;
 		*) file="your shell's startup file" ;;
 	esac
@@ -242,6 +266,8 @@ main() {
 	data="$HOME/.local/share/pi-term"
 	launcher="$HOME/.local/bin/pt"
 	check_tools
+	# The folder it was started in may be gone, which each program would complain about.
+	cd / || exit 1
 	make_folders
 	make_stage
 	archive="pt-$version-$platform.tar.gz"
@@ -257,3 +283,4 @@ main() {
 }
 
 main "$@"
+}

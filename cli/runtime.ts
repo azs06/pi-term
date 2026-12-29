@@ -520,7 +520,7 @@ export async function runnerLines(host: Host, { service, release, answer, known 
 			else if (answer.version !== VERSION) say(`  This pt is ${VERSION}`);
 		}
 	} else if (known === undefined) say("Runner: not running");
-	else if (known.ended === "exit 78") say("Runner: not running: this machine isn't paired");
+	else if (known.ended === "exit 78") say("Runner: not running: this machine wasn't paired when it last started");
 	else if (known.ended !== undefined && known.ended !== "exit 0") say(known.active ? `Runner: failing (${known.ended}). ${nameOf(host)} starts it again every 10 seconds` : `Runner: failed (${known.ended}), and isn't started again`);
 	else if (known.pid !== undefined) say("Runner: starting");
 	else say(`Runner: stopped${known.ended === undefined ? "" : " by itself"}`);
@@ -534,9 +534,10 @@ export async function runnerLines(host: Host, { service, release, answer, known 
 export const UNKNOWN_MACHINE = "doesn't know this machine. Its credential may have been revoked";
 
 /** What PiTerm says of this machine, when pt is logged in to the one it is for. */
-async function seenBy({ env, say }: Host, self: { readonly runnerId: string; readonly url: string }): Promise<void> {
+async function seenBy({ env, say }: Host, self: { readonly runnerId: string; readonly url: string; readonly agent: string }): Promise<void> {
 	const login = readLogin(stateDirOf(env));
-	if (login === undefined || login.url !== URL.parse(self.url)?.origin) return;
+	// A login is at the agent "root", which knows only its own machines.
+	if (login === undefined || self.agent !== "root" || login.url !== URL.parse(self.url)?.origin) return;
 	try {
 		const rows = await askCli<MachineRow[]>(login, "/runners", { signal: AbortSignal.timeout(10_000) });
 		const row = rows.find(({ runnerId }) => runnerId === self.runnerId);

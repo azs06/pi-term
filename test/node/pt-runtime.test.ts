@@ -552,7 +552,7 @@ describe("pt runtime status", () => {
 		appendFileSync(logFile(home), "first\nTypeError: it broke\n");
 		for (const [code, words] of [
 			[1, "Runner: failing (exit 1). launchd starts it again every 10 seconds\n  Its log ends: TypeError: it broke"],
-			[78, "Runner: not running: this machine isn't paired"],
+			[78, "Runner: not running: this machine wasn't paired when it last started"],
 			[0, "Runner: stopped by itself"],
 		] as const) {
 			fake.runs = () => code;
@@ -577,7 +577,7 @@ describe("pt runtime status", () => {
 		for (const [out, words] of [
 			["ActiveState=activating\nSubState=auto-restart\nMainPID=0\nExecMainCode=1\nExecMainStatus=1", "failing (exit 1). systemd"],
 			["ActiveState=activating\nSubState=auto-restart\nMainPID=0\nExecMainCode=2\nExecMainStatus=9", "failing (signal 9)"],
-			["ActiveState=failed\nSubState=failed\nMainPID=0\nExecMainCode=1\nExecMainStatus=78", "isn't paired"],
+			["ActiveState=failed\nSubState=failed\nMainPID=0\nExecMainCode=1\nExecMainStatus=78", "wasn't paired"],
 			["ActiveState=failed\nSubState=failed\nMainPID=0\nExecMainCode=1\nExecMainStatus=1", "failed (exit 1), and isn't started again"],
 			["ActiveState=inactive\nSubState=dead\nMainPID=0\nExecMainCode=2\nExecMainStatus=15", "Runner: stopped\n"],
 			["ActiveState=inactive\nSubState=dead\nMainPID=0\nExecMainCode=1\nExecMainStatus=1", "Runner: stopped\n"],
