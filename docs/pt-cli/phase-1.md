@@ -120,6 +120,21 @@ nothing: a hacked repo would build the backdoor, and hashes do not show it. CI n
   first install trusts, over HTTPS from GitHub.
 - Release immutability is off for the repo today. Turning it on is worthwhile, but it is not a replacement for signing.
 
+**As built (PR 1.4;** [releases.md](../releases.md) is the owner's guide**):**
+
+- **Tags** are `pt-v<version>`, published with `make_latest: false`: GitHub's "latest" belongs to the `deploy-*` releases, and nothing here relies on it.
+- **The manifest** (`cli/releases.ts`) has one spelling, and `pt` refuses any other, though it is signed. A new field therefore needs a new way for old versions to update. The signature is `manifest.json.sig`. `install.sh` is not in the manifest.
+- **An equal version** is refused too, as "already installed".
+- **The clean copy** is a clone in the state folder, not the temp folder, which commands share. Packages come from the lock file with `--ignore-scripts`: the build needs none of their install scripts, and gives the same bytes without. Every package must have a hash there and come from npm's registry. The command that signs loads no npm package itself.
+- **The checkout must be out of the agent's reach.** `release:sign` refuses one inside a read-write grant: else the Worker could change the command that signs.
+- **CI holds no token for the draft.** One that can read a draft can also change releases and push code. `release:sign` passes in each file's temporary address instead, so a compromised run can only lie about the result.
+- **A signing key must be known to the last release as well as to the new one**, or no machine would take it.
+- **A pre-release** is not written to `cli/release.json`.
+- **`install.sh`:** only the stamping is here (`scripts/install-template.ts` has the contract). Until PR 2.4 writes `scripts/install.sh`, `release:sign` publishes nothing.
+- **Licences** are in the archive's `LICENSES.txt`. Code that a package copied into itself shows only in that package's own licence file. bubblewrap and pasta are not in the archive.
+- **Repeatable:** the same commit gave the same archives, byte for byte, in two folders on macOS arm64, on Linux arm64, and on Linux x64 under emulation, all with Node 24.24.0. Another Node version may compress them differently; the tar inside stays the same.
+- **The keys are in `pt` only once something in it imports `cli/releases.ts`**, which `pt update` (PR 1.5) will be the first to do.
+
 ## 5. Updating
 
 `pt update` is manual at first. `pt` and Settings only say that a new version exists.
