@@ -6,6 +6,7 @@
  *   pt --chat <chat> …     the same in another chat: an agent by name, a chat's id, main, new (a thread) or temp;
  *                          `pt --chat Writer "…"` sends. PI_TERM_CHAT sets it too (the flag wins).
  *   pt login [address]     sign in: approve the code it shows in the app (cli/login.ts); `pt logout` signs out
+ *   pt grant, pt runtime   this machine's folders for the agent, and its runner (cli/grant.ts, cli/runtime.ts)
  *   pt status              paired runners and the current model
  *   pt machines            your machines (a * on the chat's), its state, primary and Restricted, platform, version, last seen;
  *                          `machines primary <machine>` makes one the primary, `machines move <machine> [--yes]` moves
@@ -574,7 +575,7 @@ async function main(): Promise<void> {
 			writeFileSync(pairedPath, `${JSON.stringify({ ...before, id: runnerId, ...(before.id !== runnerId && { name: undefined }), restricted: restricted || undefined }, null, 2)}\n`, { mode: 0o600 });
 		}
 		console.log(`minted a ${restricted ? "restricted " : ""}credential for runner "${runnerId}" and saved it to ${path}`);
-		console.log("restart the runner to use it: launchctl kickstart -k gui/$(id -u)/com.pi-term.runner");
+		console.log("restart the runner to use it: pt runtime restart");
 		return;
 	}
 	if (command === "revoke-runner") {
@@ -583,7 +584,7 @@ async function main(): Promise<void> {
 		console.log(JSON.stringify(await api(`/runner-tokens?runner=${encodeURIComponent(args[0])}`, { method: "DELETE" })));
 		return;
 	}
-	throw new Error(`unknown command "${command}" (attach, send, status, machines, login, logout, pair, runner-token, revoke-runner)`);
+	throw new Error(`unknown command "${command}" (attach, send, status, machines, login, logout, grant, runtime, pair, runner-token, revoke-runner)`);
 }
 
 main().catch((error) => {

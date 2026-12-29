@@ -1,0 +1,43 @@
+/**
+ * What a running runner says of itself. Whoever connects to its socket, which is also its lock (runner/main.ts), is told
+ * at once and disconnected: so `pt runtime` (cli/runtime.ts) knows that a runner is up, which, and whether PiTerm hears
+ * it, whatever launchd or systemd say. It takes no requests and holds no secret.
+ */
+import { connect } from "node:net";
+import { join } from "node:path";
+
+export const RUNNER_SOCK = "runner.sock";
+
+export type RunnerStatus = {
+	readonly pid: number;
+	readonly version: string;
+	/** The folder its code is in: a release's, or a checkout. */
+	readonly root: string;
+	readonly runnerId: string;
+	readonly url: string;
+	readonly connected: boolean;
+	/** Why it isn't connected, as its log has it. */
+	readonly trouble?: string;
+};
+
+/** The runner whose state is in `stateDir`; "silent" for one from before it said anything; undefined when none is up. */
+export function askRunner(stateDir: string): Promise<RunnerStatus | "silent" | undefined> {
+	return new Promise((resolve) => {
+		const socket = connect(join(stateDir, RUNNER_SOCK));
+		let up = false;
+		let text = "";
+		socket.setTimeout(2_000, () => socket.destroy());
+		socket.once("connect", () => (up = true));
+		socket.on("data", (chunk) => (text += chunk));
+		// "close" follows.
+		socket.on("error", () => {});
+		socket.once("close", () => {
+			if (!up) return resolve(undefined);
+			try {
+				resolve(JSON.parse(text) as RunnerStatus);
+			} catch {
+				resolve("silent");
+			}
+		});
+	});
+}

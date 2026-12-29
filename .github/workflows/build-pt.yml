@@ -51,6 +51,6 @@ jobs:
         run: |
           release="$(echo .pt/release/*/)"
           env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin "${release}node/bin/node" scripts/smoke-pt.ts "${release%/}.tar.gz"
-      # The file helper's confinement, asked past the runner's own checks. checks.yml runs it on Linux.
+      # The file helper's confinement, asked past the runner's own checks, and the service's file. checks.yml runs them on Linux.
       - if: runner.os == 'macOS'
-        run: npx vitest run -c vitest.node.config.ts runner/bundle.test.ts
+        run: npx vitest run -c vitest.node.config.ts runner/bundle.test.ts test/node/pt-runtime.test.ts test/node/pt-runtime-release.test.ts

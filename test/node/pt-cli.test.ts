@@ -257,6 +257,6 @@ describe("pt in a checkout, with nothing set up", () => {
 	it("starts the runner, and only for `runtime run` exactly", () => {
 		expect(run("runtime", "run")).toMatchObject({ status: 78, stderr: expect.stringContaining("isn't paired") });
 		// `--pair` is an option of the runner's own: `pt` must not pass it on.
-		expect(run("runtime", "run", "--pair")).toMatchObject({ status: 1, stderr: "usage: pt runtime run\n" });
+		expect(run("runtime", "run", "--pair")).toMatchObject({ status: 1, stderr: expect.stringMatching(/^usage: pt runtime run \|/) });
 	});
 });

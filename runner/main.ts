@@ -37,6 +37,8 @@ import { RelayWatch } from "./relay.ts";
 import { DEFAULT_URL, identity, pair } from "./pair.ts";
 import { claudeCodeStatus } from "./claude-code.ts";
 import { type RelayStatus, RunnerServer, relayStatus, setShellEnv } from "./server.ts";
+import { CODE_ROOT } from "./root.ts";
+import { RUNNER_SOCK, type RunnerStatus } from "./status.ts";
 import { VERSION } from "./version.ts";
 
 const HEARTBEAT_MS = 25_000;
@@ -91,9 +93,12 @@ function accessHeaders(): Record<string, string> {
 	}
 }
 
+/** Whether PiTerm hears this runner now, and why not, for who asks at the lock's socket (runner/status.ts). */
+let link: Pick<RunnerStatus, "connected" | "trouble"> = { connected: false };
+
 // Before anything writes the sandbox files: on Linux the shell wrapper names this process's git proxy port, so a second
 // runner started by mistake must exit before it replaces the live one's.
-await acquireLock(join(stateDir, "runner.sock"));
+await acquireLock(join(stateDir, RUNNER_SOCK));
 const access = new AccessControl(join(stateDir, "access.jsonc"), stateDir);
 
 /** Frames go to whichever connection is current. */
@@ -191,11 +196,16 @@ function log(message: string): void {
 
 /**
  * One runner per machine: a Unix socket acts as the lock. A stale socket file left by a crash is detected (nothing
- * accepts on it) and replaced. Exits 0 when another runner is live, which launchd's KeepAlive does not restart.
+ * accepts on it) and replaced. Exits 0 when another runner is live, which launchd's KeepAlive does not restart. Whoever
+ * connects is told this runner's status (runner/status.ts).
  */
 function acquireLock(path: string): Promise<void> {
 	return new Promise((resolve) => {
-		const server = createServer((peer) => peer.end());
+		const server = createServer((peer) => {
+			// One that only looked whether anything answers is gone before it is told.
+			peer.on("error", () => {});
+			peer.end(JSON.stringify({ pid: process.pid, version: VERSION, root: CODE_ROOT, runnerId, url: baseUrl, ...link } satisfies RunnerStatus));
+		});
 		server.once("error", () => {
 			const probe = connectSocket(path);
 			probe.once("connect", () => {
@@ -253,6 +263,7 @@ function connect(): void {
 	 */
 	const abandon = (reason: string) => {
 		const delay = Math.round(backoff * (0.5 + Math.random() / 2));
+		link = { connected: false, trouble: reason };
 		log(`${reason}; reconnecting in ${delay}ms`);
 		try {
 			socket.close(4001, reason);
@@ -298,6 +309,7 @@ function connect(): void {
 		};
 		notes.connected();
 		send(hello(access.summary));
+		link = { connected: true };
 		instructions.reset();
 		instructions.check(send);
 		skills.reset();
@@ -374,11 +386,14 @@ function connect(): void {
 		if (event.code === UPDATE_REQUIRED) {
 			if (!updateLogged) log(`this runner (${VERSION}) is too old for ${baseUrl}; run: pt update. Until then it tries again every ${UPDATE_RETRY_MS / 60_000} minutes`);
 			updateLogged = true;
+			link = { connected: false, trouble: "it is too old, and needs an update" };
 			return end(UPDATE_RETRY_MS);
 		}
 		const replaced = event.code === 4000;
 		const delay = replaced ? REPLACED_RETRY_MS : Math.round(backoff * (0.5 + Math.random() / 2));
-		log(`disconnected (${event.code}${event.reason ? ` ${event.reason}` : ""}); retrying in ${delay}ms`);
+		const why = `disconnected (${event.code}${event.reason ? ` ${event.reason}` : ""})`;
+		link = { connected: false, trouble: replaced ? `another machine connected as "${runnerId}"` : why };
+		log(`${why}; retrying in ${delay}ms`);
 		if (replaced) log(`another machine connected as "${runnerId}"; give each machine its own PI_TERM_RUNNER`);
 		end(delay);
 	});

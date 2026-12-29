@@ -92,6 +92,14 @@ Thin CLI over `runner/grant.ts` (preserving JSONC comments, `policyFrom` validat
 - `logs [-f] [-n <N>]` — `~/Library/Logs/pi-term-runner.log` on macOS; `journalctl --user -u pi-term-runner` on Linux/WSL.
 - `browser install|remove` (macOS) / `sandbox [auto|system|bundled]` (Linux/WSL).
 
+**As built (PR 2.3a: `pt grant`, `pt runtime`; how they behave is in docs/runner.md):**
+- The runner tells whoever connects to `runner.sock` its pid, version, folder and whether it is connected (`runner/status.ts`), and `pt runtime` goes by that before launchd or systemd. This is the status request of phase 1, section 5; drain and stop are still to come.
+- `PI_TERM_HOME` can't be in `runner.json`, which is inside it. It stays in the service file, where `pt` finds it when the variable isn't set.
+- `runner.json` always gets the address, also the default one, so `DEFAULT_URL` can go for every machine this installed.
+- `~/.local/share/pi-term` is not passed to `applyGrants` as the runtime's folder: the policy keeps it read-only already. What is passed is the checkout an old service still runs from, which a released `pt` would otherwise let a grant cover.
+- `pt runtime` refuses a `HOME` that isn't the user's: launchd and systemd go by the user.
+- For `pt onboard`: `install()` in `cli/runtime.ts` throws with the reason and leaves things as they were. Still in `install.sh` alone: pairing, the first `access.jsonc` and its questions, the screenshot browser, and bubblewrap, pasta and the AppArmor package. `pt runtime browser` and `sandbox` come with them.
+
 ### `pt doctor`
 Read-only checks (exit 0 healthy, 1 on blocking errors): (1) install layout & `folders_are_real`; (2) `PATH` & `pt` shadowing (flags `/opt/homebrew/bin/pt`); (3) `cli.json`/`cli-token` perms, `/cli/whoami`, Access `/cli` bypass check, token expiry, info note if obsolete `access-service-token.json` still sits alongside `cli-token`; (4) `runner.json`/`runner-token` perms, service unit pointing at `current/pt`, `runner.sock` live, `loginctl` linger (Linux), WSL 2 systemd/idle warnings; (5) `access.jsonc` parse, `~/workspace` grant, WSL `windowsDriveWarnings`, real sandbox probe (`sandbox-exec` / `bwrap`+`pasta`+AppArmor); (6) optional screenshot browser, `pi` relay & `claude_code` status.
 

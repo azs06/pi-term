@@ -4,6 +4,7 @@
 - **`pt` CLI** (`npm run pt --`, or `npm link` for a global `pt`). Sign in once with `pt login https://pi.example.com`, your PiTerm's address; pt has no address of its own.
   - `pt login [address] [--label <name>] [--force] [--yes]`: prints a code to enter in **Settings → Devices → Sign in CLI**, and signs in once you approve it. Without an address it uses the last login's, then the one this machine is paired with, then `PI_TERM_URL`. `--force` replaces a login that still stands. On a machine paired as Restricted it warns and asks first; `--yes` goes on without asking. What a login can do, and where it is kept: [auth.md](auth.md).
   - `pt logout [--local]`: ends the login and deletes its token here. If PiTerm can't be reached, the login still stands, and pt says so: revoke it in **Settings → Devices**. `--local` only deletes the token.
+  - `pt grant` (the folders the agent may use on this machine) and `pt runtime` (its runner as a service): [runner.md](runner.md). Neither needs a login.
   - `PI_TERM_URL` (`export PI_TERM_URL=https://pi.example.com`) still sets the address, and wins over the login's. A login is used only at the address that gave it.
   - `pt`: attach. Prints recent history, streams new activity as plain append-only text (scrollback stays usable), and sends what you type. Plain lines steer while the agent works. Also `/queue`, `/stop`, `/model <provider/id>`, `/status`, `/quit`. The prompt names the chat a line goes to (`Main ›`, `Writer ›`).
   - `pt send <message>`: one message; streams the run, exits when it ends.

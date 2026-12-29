@@ -61,6 +61,16 @@ export async function smoke(release: string, home: string, say: (line: string) =
 	writeFileSync(join(home, "private/secret"), "the secret");
 	writeFileSync(join(home, ".config/pi-term/access.jsonc"), JSON.stringify({ folders: [{ path: "~/granted", access: "read-write" }] }));
 
+	mkdirSync(join(home, "more"));
+	const listed = [run("grant", join(home, "more"), "--read"), run("grant", "list"), run("grant", "remove", join(home, "more")), run("grant")].map((ran) => ran.stdout);
+	deepEqual(listed, ["Granted ~/more (read).\n", "~/granted  read-write\n~/more     read\n", "Removed ~/more.\n", "~/granted  read-write\n"]);
+	// The service is the user's, whatever this home is: `status` alone may be tried, and doesn't ask launchd or systemd here.
+	const status = run("runtime", "status");
+	match(status.stdout, /^Service: not installed\n[^]*Runner: not running\n/, status.stderr);
+	equal(status.status, 1);
+	match(run("runtime", "install").stderr, /^HOME is /);
+	say("pt grant adds, lists and removes a folder, and pt runtime status finds no runner");
+
 	const provider = await fakeProvider();
 	const model = { id: "smoke-model", input: ["text", "image"] };
 	const providers = {
@@ -121,6 +131,11 @@ export async function smoke(release: string, home: string, say: (line: string) =
 		// The probe's own words (runner/access.ts probeSandbox): commands have a network only once pasta's passed too.
 		if (process.platform === "linux") match(log, /sandbox: bubblewrap .*; each command in its own network namespace through pasta/);
 		say(`the runner connects, with its sandbox (${hello.sandbox}${process.platform === "linux" ? " and pasta" : ""}) working, and offers the models of an API key and of a ChatGPT sign-in`);
+
+		const up = await client(["runtime", "status"]);
+		match(up.output, new RegExp(`Runner: running, connected \\(pt ${version.replaceAll(/[.+]/g, "\\$&")}, process ${runner.pid}\\)`));
+		equal(up.code, 0);
+		say("pt runtime status sees it connected");
 
 		let id = 0;
 		const ask = (frame: Record<string, unknown>) => {

@@ -141,8 +141,8 @@ switches, and asks the user to start it again.
 command cannot either; the docs give the one-line fix: `ln -sfn versions/<previous> ~/.local/share/pi-term/current`.
 `pt update --check` changes nothing.
 
-**The local socket.** `runner.sock` is only a lock today (`runner/main.ts` `acquireLock`). It gains three requests: status,
-drain and stop. Drain and stop need a secret made at each start and kept in the state folder,
+**The local socket.** `runner.sock` is a lock (`runner/main.ts` `acquireLock`) that also tells whoever connects the runner's status
+(`runner/status.ts`, since PR 2.3). It gains two requests: drain and stop. They need a secret made at each start and kept in the state folder,
 which the agent cannot read: Seatbelt starts from "allow", so a file rule alone may not stop a command from *connecting*. PR 5
 tests that too. It must never be a TCP port, which commands on a Mac may be able to reach.
 

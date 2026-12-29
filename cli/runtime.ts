@@ -1,0 +1,487 @@
+/**
+ * `pt runtime`: this machine's runner as a service (docs/pt-cli/phase-2.md, section 5). It took over the service part of
+ * runner/install.sh and all of runner/uninstall.sh. The service's file and launchd and systemd are in cli/service.ts.
+ */
+import { spawn } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { canonical, expandHome, policyFrom } from "../runner/access.ts";
+import { identity, readPaired, RUNNER_JSON, writePrivate } from "../runner/pair.ts";
+import { onWindowsDrive, withoutWindowsPath } from "../runner/platform.ts";
+import { askRunner, type RunnerStatus } from "../runner/status.ts";
+import { VERSION } from "../runner/version.ts";
+import { SIGNALS } from "./ask.ts";
+import { askCli, readLogin, stateDirOf } from "./auth.ts";
+import { type MachineRow, machineLines } from "./machines.ts";
+import { currentRelease, DATA, dataProblem, type Host, logFile, type Manager, managerFor, parseService, readService, type Release, releasePt, runtimeHome, type Service, serviceFile, type ServiceState, serviceText, thisHost, UNIT, type Variables } from "./service.ts";
+
+export const RUNTIME_USAGE = "usage: pt runtime run | install | uninstall | start | stop | restart | status | logs [-f] [-n <lines>]";
+
+const UP_MS = 30_000;
+/** A runner that answers may still fail as it goes on starting. */
+const SETTLE_MS = 1_500;
+
+const nameOf = ({ platform }: Host) => (platform.os === "darwin" ? "launchd" : "systemd");
+
+/** The last line the service's runner logged, which says why it stopped. */
+async function lastLine(host: Host): Promise<string | undefined> {
+	try {
+		const text = host.platform.os === "darwin" ? readFileSync(logFile(host.home), "utf8") : (await host.run("journalctl", ["--user", `_SYSTEMD_USER_UNIT=${UNIT}`, "-n", "1", "-o", "cat", "--no-pager", "-q"])).out;
+		return text.trimEnd().split("\n").at(-1) || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Start the service, and wait until its runner is up and stays up. Being offline is no failure: it only has to start. */
+async function startUp(host: Host, manager: Manager, stateDir: string, check: (answer: RunnerStatus | "silent") => void = () => {}): Promise<void> {
+	const before = await lastLine(host);
+	await manager.start();
+	for (let waited = 0; waited < UP_MS; waited += 250) {
+		if (host.interrupted?.()) throw new Error("interrupted");
+		const answer = await askRunner(stateDir);
+		if (answer !== undefined) {
+			check(answer);
+			await host.sleep(SETTLE_MS);
+			const later = await askRunner(stateDir);
+			if (later === "silent" ? answer === "silent" : later !== undefined && answer !== "silent" && later.pid === answer.pid) return;
+		}
+		const { pid, ended } = await manager.state();
+		if (pid === undefined && ended !== undefined && (await askRunner(stateDir)) === undefined) {
+			const line = await lastLine(host);
+			// The last word of the runner before it says nothing of this one.
+			throw new Error(`the runner stopped at once (${ended})${line === undefined || line === before ? "" : `: ${line}`}`);
+		}
+		await host.sleep(250);
+	}
+	throw new Error(`the runner did not come up in ${UP_MS / 1000} seconds`);
+}
+
+/** Refuses a machine that can't run the service, before anything is changed. */
+async function checkMachine(host: Host): Promise<void> {
+	const { os, wsl } = host.platform;
+	if (os === "darwin") return;
+	if (os === "other") throw new Error("the runner installs on macOS and Linux only");
+	const distro = wsl?.distro ?? "<distro>";
+	if (wsl?.version === 1) {
+		throw new Error(`this is WSL 1, where the runner's sandbox can't run. Convert it to WSL 2, in Windows: wsl.exe --set-version ${distro} 2 (wsl.exe -l -v lists them)`);
+	}
+	if ((await host.run("systemctl", ["--user", "show-environment"]).catch(() => ({ code: 1 }))).code === 0) return;
+	if (wsl?.systemd.configured && !wsl.systemd.running) {
+		throw new Error("systemd is turned on in /etc/wsl.conf but not running yet: restart WSL (in Windows: wsl.exe --shutdown) and run this again");
+	}
+	if (wsl !== undefined && !wsl.systemd.running) {
+		throw new Error(
+			"systemd is off in this WSL distro, and the service needs it. Turn it on in /etc/wsl.conf:\n  printf '[boot]\\nsystemd=true\\n' | sudo tee -a /etc/wsl.conf\n(or add systemd=true to its [boot] section if it has one), restart WSL (in Windows: wsl.exe --shutdown) and run this again. Until then: pt runtime run",
+		);
+	}
+	throw new Error("no systemd user session (systemctl --user fails): log in through a normal session or ssh, not su or sudo");
+}
+
+const PLAIN_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const PLAIN_URL = /^https?:\/\/[A-Za-z0-9.:[\]-]+(\/[A-Za-z0-9._~/-]*)?$/;
+
+/**
+ * Who the service will be, for runner.json, which is where the runner reads it once the service no longer says it: what
+ * the service there now is, else what runner.json has, with this shell's variables only for what neither says.
+ */
+function whoItIs(host: Host, stateDir: string, old: Service | undefined): { readonly id: string; readonly url: string; readonly agent: string } {
+	const { paired } = readPaired(stateDir);
+	const from = old?.env ?? {
+		PI_TERM_RUNNER: paired?.id ?? host.env.PI_TERM_RUNNER,
+		PI_TERM_URL: paired?.url ?? host.env.PI_TERM_URL?.trim(),
+		PI_TERM_AGENT: paired?.agent ?? host.env.PI_TERM_AGENT,
+	};
+	const self = identity(from, stateDir, { macDefault: host.platform.os === "darwin" });
+	if ("unpaired" in self) throw new Error(self.unpaired);
+	const { runnerId: id, url, agent } = self;
+	if (!PLAIN_ID.test(id)) throw new Error(`runner id "${id}": use lowercase letters, digits and '-'`);
+	if (!PLAIN_URL.test(url)) throw new Error(`"${url}" is not a plain http(s) address`);
+	for (const [now, saved] of [
+		[id, paired?.id],
+		[url, paired?.url?.replace(/\/$/, "")],
+		[agent, paired?.agent],
+	]) {
+		if (saved !== undefined && saved !== now) {
+			throw new Error(`the service there now uses "${now}", but ${join(stateDir, RUNNER_JSON)} says "${saved}". If that file is right: pt runtime uninstall, then install. Else correct it`);
+		}
+	}
+	return { id, url, agent };
+}
+
+/** Adds what runner.json doesn't say yet, and changes nothing it does. */
+function saveIdentity(stateDir: string, { id, url, agent }: { readonly id: string; readonly url: string; readonly agent: string }): void {
+	const path = join(stateDir, RUNNER_JSON);
+	const before = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>) : {};
+	const after = { id, url, ...(agent !== "root" && { agent }), ...before };
+	if (Object.keys(after).length > Object.keys(before).length) writePrivate(path, `${JSON.stringify(after, null, 2)}\n`);
+}
+
+/** Now runner.json's. */
+const IDENTITY = new Set(["PI_TERM_RUNNER", "PI_TERM_URL", "PI_TERM_AGENT"]);
+
+/** The service's environment: what the old one had, but for who it is, with this shell's PATH added to its own. */
+function variables(host: Host, stateDir: string, old: Service | undefined): Variables {
+	const kept = Object.fromEntries(Object.entries(old?.env ?? {}).filter(([name]) => !IDENTITY.has(name) && name !== "PATH" && name !== "HOME" && name !== "PI_TERM_HOME"));
+	const both = [...new Set([...(old?.env.PATH ?? "").split(":"), ...(host.env.PATH ?? "").split(":")])].filter((folder) => folder !== "").join(":");
+	const env = {
+		PATH: host.platform.wsl === undefined ? both : withoutWindowsPath(both, host.platform.wsl),
+		HOME: host.home,
+		...(stateDir !== join(host.home, ".config/pi-term") && { PI_TERM_HOME: stateDir }),
+		...kept,
+	};
+	for (const [name, value] of Object.entries(env)) if (/[\0-\x1f\x7f]/.test(name + value)) throw new Error(`${name} has a line break or another control character, which a service can't be given`);
+	return env;
+}
+
+/** The access file and what it grants, as far as this needs to know. */
+function granted(stateDir: string): { readonly file: string; readonly text?: string; readonly paths: readonly string[]; readonly error?: string } {
+	const file = join(stateDir, "access.jsonc");
+	if (!existsSync(file)) return { file, paths: [] };
+	const text = readFileSync(file, "utf8");
+	const { folders, error } = policyFrom(text, file, stateDir).summary;
+	return { file, text, paths: folders.map(({ path }) => path), error };
+}
+
+/**
+ * The synced folder was ~/notes on the first Macs; it is ~/workspace now. Returns what moves it, and undoes that; or
+ * nothing where there is nothing to move: elsewhere ~/notes is the user's own, so only a Mac whose grants still name it,
+ * and no ~/workspace, has it moved.
+ */
+function notesMove(host: Host, access: ReturnType<typeof granted>): { readonly move: () => void; readonly undo: () => void } | undefined {
+	const [from, to] = [join(host.home, "notes"), join(host.home, "workspace")];
+	const names = (folder: string) => access.paths.some((path) => path.replace(/\/$/, "") === `~/${folder}` || path.replace(/\/$/, "") === join(host.home, folder));
+	if (host.platform.os !== "darwin" || access.text === undefined || !names("notes") || names("workspace")) return undefined;
+	if (!lstatSync(from, { throwIfNoEntry: false })?.isDirectory()) return undefined;
+	if (existsSync(to)) throw new Error("both ~/notes and ~/workspace exist: move what you want to keep into ~/workspace, remove ~/notes, and run this again");
+	const { file, text } = access;
+	const moved = text.replaceAll(/"~\/notes(?=[/"])/g, '"~/workspace').replaceAll(`"${from}"`, `"${to}"`).replaceAll(`"${from}/`, `"${to}/`);
+	return {
+		move: () => {
+			renameSync(from, to);
+			writePrivate(`${file}.bak`, text);
+			writePrivate(file, moved);
+			host.say(`Moved ~/notes to ~/workspace, and its grants with it (the old ones are in ${file}.bak).`);
+		},
+		undo: () => {
+			writePrivate(file, text);
+			if (!existsSync(from)) renameSync(to, from);
+		},
+	};
+}
+
+/**
+ * Installs the service, or replaces the one there, and starts it. The old one goes on until the new is ready to take its
+ * place, and comes back if the new one doesn't start.
+ */
+export async function install(host: Host): Promise<void> {
+	await checkMachine(host);
+	const release = currentRelease(host.home);
+	const tried = await host.run(releasePt(host.home), ["--version"]).catch((error: Error) => ({ code: 1, out: error.message }));
+	if (tried.code !== 0 || tried.out.trim() !== release.version) throw new Error(`${releasePt(host.home)} doesn't run: ${tried.out.trim() || `exit ${tried.code}`}`);
+
+	const file = serviceFile(host);
+	const old = readService(host);
+	if (old?.kind === "other") throw new Error(`${file} is no service of pt's, or was changed by hand: move it away, and run this again`);
+	const stateDir = runtimeHome(host, old);
+	if (old !== undefined && runtimeHome({ ...host, env: {} }, old) !== stateDir) {
+		throw new Error(`the service there now keeps its state in ${runtimeHome({ ...host, env: {} }, old)}, but PI_TERM_HOME is ${stateDir}. Unset it, or run pt runtime uninstall first`);
+	}
+	const self = whoItIs(host, stateDir, old);
+	const access = granted(stateDir);
+	const notes = notesMove(host, access);
+	const text = serviceText(host, variables(host, stateDir, old));
+
+	const manager = managerFor(host);
+	const before = await manager.state();
+	const running = await askRunner(stateDir);
+	const ours = (answer: RunnerStatus | "silent" | undefined) => typeof answer === "object" && answer.root === release.root && answer.version === release.version;
+	if (running !== undefined && (typeof running === "object" ? running.pid !== before.pid : before.pid === undefined)) {
+		throw new Error(`a runner is running already, not as the service${typeof running === "object" ? ` (process ${running.pid})` : ""}: stop it, and run this again`);
+	}
+	saveIdentity(stateDir, self);
+	warnOfAccess(host, notes === undefined ? access : { ...access, paths: ["~/workspace"] });
+	if (old?.text === text && ours(running)) {
+		host.say("Already installed and running.");
+	} else {
+		await replace(host, manager, { file, text, old, before, stateDir, release, ours, notes });
+		host.say(`Installed. This machine runs pt ${release.version} as "${self.id}" for ${self.url}, from login on.`);
+		if (old?.kind === "checkout") host.say(`It ran from ${old.checkout} before. That service's file is kept as ${file}.bak.`);
+	}
+	if (host.platform.os !== "darwin") await keepRunning(host);
+}
+
+type Swap = {
+	readonly file: string;
+	readonly text: string;
+	readonly old: Service | undefined;
+	readonly before: ServiceState;
+	readonly stateDir: string;
+	readonly release: Release;
+	readonly ours: (answer: RunnerStatus | "silent") => boolean;
+	readonly notes: ReturnType<typeof notesMove>;
+};
+
+async function replace(host: Host, manager: Manager, { file, text, old, before, stateDir, release, ours, notes }: Swap): Promise<void> {
+	mkdirSync(dirname(file), { recursive: true });
+	if (host.platform.os === "darwin") mkdirSync(dirname(logFile(host.home)), { recursive: true });
+	const staged = `${file}.new`;
+	const backup = `${file}.bak`;
+	const undo: (() => void)[] = [() => rmSync(staged, { force: true })];
+	try {
+		writePrivate(staged, text);
+		if (parseService(host, readFileSync(staged, "utf8")).kind !== "release") throw new Error("the service file made for this machine can't be read back");
+		if (host.platform.os === "darwin") {
+			const { code, out } = await host.run("/usr/bin/plutil", ["-lint", staged]);
+			if (code !== 0) throw new Error(`launchd couldn't read the service file made for this machine: ${out.trim()}`);
+		}
+		// The way back to a checkout is worth more than one between two of pt's own.
+		if (old !== undefined && (old.kind === "checkout" || !existsSync(backup))) {
+			if (!existsSync(backup)) undo.push(() => rmSync(backup, { force: true }));
+			writePrivate(backup, old.text);
+		}
+	} catch (error) {
+		for (const step of undo) step();
+		throw error;
+	}
+	try {
+		if (before.active) await manager.stop();
+		if ((await askRunner(stateDir)) !== undefined) throw new Error("another runner is running, not as the service");
+		if (notes !== undefined) {
+			undo.push(notes.undo);
+			notes.move();
+		}
+		undo.push(() => (old === undefined ? rmSync(file, { force: true }) : writePrivate(file, old.text)));
+		renameSync(staged, file);
+		await startUp(host, manager, stateDir, (answer) => {
+			if (!ours(answer)) throw new Error(`the service runs ${typeof answer === "object" ? answer.root : "another runner"}, not ${release.root}`);
+		});
+	} catch (error) {
+		const why = (error as Error).message;
+		try {
+			// Nothing of the new one may stay running, or start at the next login.
+			if (old === undefined) await manager.remove();
+			else await manager.stop().catch(() => {});
+			for (const step of undo.toReversed()) step();
+			if (before.active && old !== undefined) {
+				await startUp({ ...host, interrupted: undefined }, manager, stateDir);
+			}
+		} catch (again) {
+			throw new Error(`not installed: ${why}. The old service could not be started again either (${(again as Error).message}); its file is ${file}. Try: pt runtime restart`, { cause: again });
+		}
+		const lost = before.active ? " The service that was running had lost its file, so it is stopped." : "";
+		throw new Error(`not installed: ${why}.${old === undefined ? lost : before.active ? " The old service is back, and running." : " The old service is back as it was."}`, { cause: error });
+	}
+}
+
+function warnOfAccess(host: Host, { file, paths, error }: Pick<ReturnType<typeof granted>, "file" | "paths" | "error">): void {
+	const { wsl } = host.platform;
+	if (error !== undefined) host.say(`Warning: the agent can use nothing here until this is fixed: ${error}`);
+	else if (!paths.some((path) => path === "~/workspace" || path === join(host.home, "workspace"))) host.say(`Warning: ${file} doesn't grant ~/workspace, so the workspace won't sync here. To grant it: pt grant ~/workspace`);
+	for (const path of paths) {
+		if (wsl !== undefined && onWindowsDrive(canonical(expandHome(path)), wsl)) host.say(`Warning: ${path} is on a Windows drive: slow, and its file permissions are not real. Use a folder such as ~/code instead.`);
+	}
+}
+
+/** Linux: without lingering, systemd stops the runner at logout; WSL stops an idle distro, and only Windows can change that. */
+async function keepRunning(host: Host): Promise<void> {
+	const { code } = await host.run("loginctl", ["enable-linger", host.user]).catch(() => ({ code: 1 }));
+	// Turning it on may need root, also when it is on already.
+	const lingers = code === 0 || (await host.run("loginctl", ["show-user", host.user, "--property=Linger", "--value"]).catch(() => ({ out: "" }))).out.trim() === "yes";
+	if (!lingers) host.say(`Warning: it stops when you log out. To keep it running: sudo loginctl enable-linger ${host.user}`);
+	const { wsl } = host.platform;
+	if (wsl === undefined) return;
+	host.say(`
+WSL stops this distro soon after its last terminal closes, and the runner with it. To keep it running, on Windows
+(pt changes nothing there):
+  - in %UserProfile%\\.wslconfig, then run wsl.exe --shutdown once:
+      [general]
+      instanceIdleTimeout=-1
+      [wsl2]
+      vmIdleTimeout=-1
+  - to start it at login, a Task Scheduler task "At log on" that runs:
+      wsl.exe -d ${wsl.distro ?? "<distro>"} --exec sleep infinity`);
+}
+
+/** Removes the service, and what the runner downloaded. Pairing and grants stay, as pt itself does. */
+export async function uninstall(host: Host): Promise<void> {
+	const file = serviceFile(host);
+	const old = readService(host);
+	if (old?.kind === "other") throw new Error(`${file} is no service of pt's, or was changed by hand: remove it yourself`);
+	const stateDir = runtimeHome(host, old);
+	const manager = managerFor(host);
+	const { active } = old === undefined ? await manager.state().catch(() => ({ active: false })) : { active: true };
+	if (active) {
+		await manager.remove();
+		host.say("Removed the service.");
+	} else host.say("No service is installed.");
+	rmSync(`${file}.bak`, { force: true });
+
+	const linux = host.platform.os !== "darwin";
+	const downloads = join(host.home, DATA, linux ? "sandbox-tools" : "browser");
+	// Never through a symlink above it; one in its place is removed itself.
+	if (dataProblem(host.home) === undefined && lstatSync(downloads, { throwIfNoEntry: false }) !== undefined) {
+		rmSync(downloads, { recursive: true, force: true });
+		try {
+			rmdirSync(dirname(downloads));
+		} catch {
+			// pt's own releases are in it.
+		}
+		host.say(linux ? "Removed the sandbox tools it downloaded." : "Removed the screenshot browser.");
+	}
+	if (linux) {
+		// The checked copies it ran them from (runner/access.ts), by name: nothing else there is known to be pt's.
+		for (const name of ["bwrap", "pasta", "pasta.avx2"]) rmSync(join(stateDir, "sandbox/tools", name), { force: true });
+		const { out } = await host.run("dpkg-query", ["-W", "-f", "${Status}", "pi-term-sandbox"]).catch(() => ({ out: "" }));
+		if (out === "install ok installed") host.say("The pi-term-sandbox package is still installed. To remove it: sudo apt remove pi-term-sandbox");
+	}
+	const left = await askRunner(stateDir);
+	if (left !== undefined) host.say(`A runner is still running, not as the service${typeof left === "object" ? ` (process ${left.pid})` : ""}.`);
+	host.say(`Kept ${stateDir}: this machine's pairing and grants.`);
+}
+
+/** The service there, for a command that needs one. */
+function installed(host: Host): Service {
+	const service = readService(host);
+	if (service === undefined) throw new Error("no service is installed. To install it: pt runtime install");
+	return service;
+}
+
+export async function start(host: Host, again: boolean): Promise<void> {
+	const stateDir = runtimeHome(host, installed(host));
+	const manager = managerFor(host);
+	const [running, { pid }] = [await askRunner(stateDir), await manager.state()];
+	if (running !== undefined && (typeof running === "object" ? running.pid !== pid : pid === undefined)) {
+		throw new Error(`a runner is running already, not as the service${typeof running === "object" ? ` (process ${running.pid})` : ""}`);
+	}
+	if (running !== undefined && !again) return host.say("Already running.");
+	await startUp(host, manager, stateDir);
+	host.say(again ? "Restarted." : "Started.");
+}
+
+export async function stop(host: Host): Promise<void> {
+	const stateDir = runtimeHome(host, installed(host));
+	await managerFor(host).stop();
+	const left = await askRunner(stateDir);
+	if (left !== undefined) throw new Error(`the service is stopped, but another runner is running${typeof left === "object" ? ` (process ${left.pid})` : ""}`);
+	host.say("Stopped, until you next log in or run: pt runtime start");
+}
+
+/** Says how the runner is; true when it is up. `foreign`: why launchd or systemd can't be asked (cli/service.ts thisHost). */
+export async function status(host: Host & { readonly foreign?: string }): Promise<boolean> {
+	const { say } = host;
+	const service = readService(host);
+	const stateDir = runtimeHome(host, service);
+	const answer = await askRunner(stateDir);
+	const state = host.foreign === undefined ? await managerFor(host).state().catch((error: Error) => error) : new Error(host.foreign);
+	const known = state instanceof Error ? undefined : state;
+
+	let release: Release | undefined;
+	let broken: string | undefined;
+	try {
+		release = currentRelease(host.home);
+	} catch (error) {
+		broken = (error as Error).message;
+	}
+	if (service === undefined) say(known?.active ? `Service: its file is gone, but ${nameOf(host)} still has it. To install it again: pt runtime install` : "Service: not installed");
+	else if (service.kind === "checkout") say(`Service: installed, from the checkout ${service.checkout}. To run pt's own copy instead: pt runtime install`);
+	else if (service.kind === "other") say(`Service: ${serviceFile(host)} is no service of pt's, or was changed by hand`);
+	else say(release === undefined ? `Service: broken: ${broken}` : `Service: installed, pt ${release.version}`);
+	if (state instanceof Error) say(`  ${nameOf(host)} can't be asked: ${state.message}`);
+
+	if (answer !== undefined) {
+		const asService = known === undefined || (typeof answer === "object" ? answer.pid === known.pid : known.pid !== undefined);
+		if (answer === "silent") say(`Runner: running${asService ? "" : ", not as the service"}. It is from before runners said more`);
+		else {
+			say(`Runner: running, ${answer.connected ? "connected" : `not connected${answer.trouble === undefined ? "" : `: ${answer.trouble}`}`} (pt ${answer.version}, process ${answer.pid}${asService ? "" : ", not as the service"})`);
+			if (service?.kind === "release" && release !== undefined && answer.root !== release.root) say(`  The service is for pt ${release.version}, and this one runs from ${answer.root}. To switch: pt runtime restart`);
+			else if (answer.version !== VERSION) say(`  This pt is ${VERSION}`);
+		}
+	} else if (known === undefined) say("Runner: not running");
+	else if (known.ended === "exit 78") say("Runner: not running: this machine isn't paired");
+	else if (known.ended !== undefined && known.ended !== "exit 0") say(`Runner: failing (${known.ended}). ${nameOf(host)} starts it again every 10 seconds`);
+	else if (known.pid !== undefined) say("Runner: starting");
+	else say(`Runner: stopped${known.ended === undefined ? "" : " by itself"}`);
+	if (answer === undefined && known?.ended !== undefined) {
+		const line = await lastLine(host);
+		if (line !== undefined) say(`  Its log ends: ${line}`);
+	}
+
+	const self = identity({ ...service?.env, ...(typeof answer === "object" && { PI_TERM_RUNNER: answer.runnerId, PI_TERM_URL: answer.url }) }, stateDir, { macDefault: host.platform.os === "darwin" });
+	if ("unpaired" in self) say(`Machine: ${self.unpaired}`);
+	else {
+		say(`Machine: ${self.name ?? self.runnerId}${self.name === undefined ? "" : ` (${self.runnerId})`} at ${self.url}`);
+		await seenBy(host, self);
+	}
+	const access = granted(stateDir);
+	say(`Access: ${access.error ?? (access.paths.join(", ") || "no folders")}`);
+	return answer !== undefined;
+}
+
+/** What PiTerm says of this machine, when pt is logged in to the one it is for. */
+async function seenBy({ env, say }: Host, self: { readonly runnerId: string; readonly url: string }): Promise<void> {
+	const login = readLogin(stateDirOf(env));
+	if (login === undefined || login.url !== URL.parse(self.url)?.origin) return;
+	try {
+		const rows = await askCli<MachineRow[]>(login, "/runners", { signal: AbortSignal.timeout(10_000) });
+		const row = rows.find(({ runnerId }) => runnerId === self.runnerId);
+		say(row === undefined ? "PiTerm: doesn't know this machine. Its credential may have been revoked" : `PiTerm: ${machineLines([row])[0]?.trim()}`);
+	} catch (error) {
+		say(`PiTerm: ${(error as Error).message}`);
+	}
+}
+
+export function parseLogs(args: readonly string[]): { readonly follow: boolean; readonly lines: string } {
+	let follow = false;
+	let lines = "100";
+	for (let at = 0; at < args.length; at++) {
+		if (args[at] === "-f") follow = true;
+		else if (args[at] === "-n" && /^\d+$/.test(args[at + 1] ?? "")) lines = args[++at];
+		else throw new Error("usage: pt runtime logs [-f] [-n <lines>]");
+	}
+	return { follow, lines };
+}
+
+export function logsCommand(host: Pick<Host, "platform" | "home">, args: readonly string[]): readonly [string, ...string[]] {
+	const { follow, lines } = parseLogs(args);
+	if (host.platform.os !== "darwin") return ["journalctl", "--user", "-u", UNIT, "-n", lines, ...(follow ? ["-f"] : ["--no-pager"])];
+	if (!existsSync(logFile(host.home))) throw new Error(`no log yet (${logFile(host.home)})`);
+	return ["tail", "-n", lines, ...(follow ? ["-F"] : []), logFile(host.home)];
+}
+
+export async function run([command = "", ...args]: readonly string[]): Promise<void> {
+	let stopped: number | undefined;
+	const host = thisHost((line) => console.log(line), () => stopped !== undefined);
+	const changes: Record<string, () => Promise<void>> = {
+		install: () => install(host),
+		uninstall: () => uninstall(host),
+		start: () => start(host, false),
+		stop: () => stop(host),
+		restart: () => start(host, true),
+	};
+	try {
+		if (command === "logs") {
+			const [program, ...rest] = logsCommand(host, args);
+			const child = spawn(program, rest, { stdio: "inherit" });
+			// Ctrl-C reaches it too, and it ends by itself.
+			process.on("SIGINT", () => {});
+			process.exitCode = await new Promise<number>((done, fail) => child.once("error", fail).once("close", (code) => done(code ?? 0)));
+			return;
+		}
+		if (args.length > 0 || (command !== "status" && !Object.hasOwn(changes, command))) throw new Error(RUNTIME_USAGE);
+		if (command === "status") {
+			if (!(await status(host))) process.exitCode = 1;
+			return;
+		}
+		if (host.foreign !== undefined) throw new Error(host.foreign);
+		// Nor may writing to a terminal that closed end pt halfway.
+		for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+		// Stopped halfway, the machine could be left with no runner: what is under way ends, or is undone, first.
+		for (const [signal, code] of SIGNALS) process.on(signal, () => (stopped = code));
+		await changes[command]!();
+		if (stopped !== undefined) process.exitCode = stopped;
+	} catch (error) {
+		console.error((error as Error).message);
+		process.exitCode = stopped ?? 1;
+	}
+}

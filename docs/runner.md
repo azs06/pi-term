@@ -12,9 +12,37 @@ The first time `install.sh` runs in a terminal, it offers a headless browser for
 
 The runner connects outbound only, so it needs no open ports. It sends a heartbeat every 25s. If the cloud hears nothing for 70s (typically because the Mac went to sleep), it treats the Mac as offline: in-flight tool calls fail with a clear error, and the system prompt tells the model the Mac is offline. On wake, the runner notices the dead socket and reconnects.
 
+### With an installed `pt`
+
+An installed `pt` brings the runner with it, and runs it as a service without this repo ([design](pt-cli/README.md); there is no installer for it yet, so until then use `install.sh`):
+
+```bash
+pt runtime install        # start at login, restart after a crash; again after an update or a new PATH
+pt runtime status         # is it up, connected, and which version; exit 1 if it isn't up
+pt runtime logs -f        # -n <lines> for more or fewer than 100
+pt runtime start | stop | restart
+pt runtime uninstall      # keeps ~/.config/pi-term: pairing and grants
+pt runtime run            # in the foreground
+```
+
+- The service runs `~/.local/share/pi-term/current/pt runtime run`. Its file names no repo, version or address: `runner.json` says which machine this is, and for which PiTerm.
+- **Over an `install.sh` service** it goes on as the same machine. Its id, address and agent go into `runner.json` where that lacks them; its `PATH` (with your shell's folders added) and other variables stay. The old file is kept beside the new one as `.bak`. If the new runner doesn't start, the old service comes back, and `pt` says so.
+- A `~/notes` from before `~/workspace` is moved, but only on a Mac whose grants still name `~/notes` and no `~/workspace`.
+- It won't replace a service file that isn't its own, install over a runner you started by hand, or touch the service with a `HOME` that isn't yours.
+- To start again with only your shell's `PATH`: `pt runtime uninstall`, then `install`.
+- To go back to a checkout: `./runner/install.sh`.
+
 ### Folder access
 
-The agent may use only the folders listed in `~/.config/pi-term/access.jsonc` on the Mac; everything else is denied. The cloud cannot change this file, and edits apply to the next tool call (no restart).
+The agent may use only the folders listed in `~/.config/pi-term/access.jsonc` on the Mac; everything else is denied. The cloud cannot change this file, and edits apply to the next tool call (no restart). Edit it, or use `pt grant`, which keeps your comments:
+
+```bash
+pt grant                          # list
+pt grant ~/code/app               # read-write; --read, --note "<text>"
+pt grant remove ~/code/app        # or rm
+```
+
+A folder named like a command: `pt grant ./list`. A grant that holds your shell's startup files (`~`, `/`, a dotfiles folder) leaves the sandbox no protection, so `pt` warns and asks first; without a terminal it needs `--yes`.
 
 ```jsonc
 {

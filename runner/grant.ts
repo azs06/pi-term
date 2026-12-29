@@ -19,6 +19,8 @@ export type GrantResult = { readonly added: GrantSpec[]; readonly updated: Grant
 export type RemoveGrantResult = { readonly removed: string | undefined; readonly warnings: string[] };
 
 type FolderEntry = { path: string; access: FolderAccess; note?: string };
+/** What changes in an entry that is there. */
+type FolderUpdate = { readonly access: FolderAccess; readonly note?: string };
 type AccessFile = { folders?: FolderEntry[]; [key: string]: unknown };
 
 function expandWithHome(path: string, home: string): string {
@@ -27,7 +29,8 @@ function expandWithHome(path: string, home: string): string {
 	return path;
 }
 
-function tildePath(absPath: string, home: string): string {
+/** `absPath` as access.jsonc spells it: `~/...` inside the home folder. */
+export function tildePath(absPath: string, home: string): string {
 	const cleanHome = canonical(home).replace(/\/+$/, "");
 	const cleanPath = canonical(absPath).replace(/\/+$/, "");
 	if (cleanPath === cleanHome) return "~";
@@ -112,12 +115,12 @@ function formatEntry(grant: GrantSpec): string {
 }
 
 /**
- * Surgically update existing `"folders"` entries' `"access"` strings, remove named entries, and/or append new entries
+ * Surgically update existing `"folders"` entries' `"access"` and `"note"` strings, remove named entries, and/or append new entries
  * inside the top-level `"folders"` array while preserving all surrounding JSONC comments, formatting, and keys.
  */
 function patchFoldersJsonc(
 	source: string,
-	updates: ReadonlyMap<string, FolderAccess>,
+	updates: ReadonlyMap<string, FolderUpdate>,
 	additions: readonly GrantSpec[],
 	removals: ReadonlySet<string> = new Set(),
 ): string | undefined {
@@ -160,6 +163,7 @@ function patchFoldersJsonc(
 		readonly commaAfter?: Token;
 		readonly pathValue?: string;
 		readonly accessToken?: Token;
+		readonly noteToken?: Token;
 	};
 	const elements: ElementSpan[] = [];
 	let idx = openBracket + 1;
@@ -186,6 +190,7 @@ function patchFoldersJsonc(
 
 		let pathValue: string | undefined;
 		let accessToken: Token | undefined;
+		let noteToken: Token | undefined;
 		let propDepth = 0;
 		for (let j = objStart + 1; j < objEnd; j++) {
 			const t = tokens[j]!;
@@ -201,10 +206,11 @@ function patchFoldersJsonc(
 				const key = JSON.parse(t.text) as string;
 				if (key === "path") pathValue = JSON.parse(tokens[j + 2]!.text) as string;
 				else if (key === "access") accessToken = tokens[j + 2];
+				else if (key === "note") noteToken = tokens[j + 2];
 			}
 		}
 		const commaAfter = tokens[objEnd + 1]?.text === "," && objEnd + 1 < closeBracket ? tokens[objEnd + 1] : undefined;
-		elements.push({ objStart, objEnd, commaAfter, pathValue, accessToken });
+		elements.push({ objStart, objEnd, commaAfter, pathValue, accessToken, noteToken });
 		idx = commaAfter ? objEnd + 2 : objEnd + 1;
 	}
 
@@ -224,9 +230,11 @@ function patchFoldersJsonc(
 			continue;
 		}
 		if (el.pathValue !== undefined && el.accessToken !== undefined) {
-			const nextAccess = updates.get(el.pathValue);
-			if (nextAccess !== undefined) {
-				edits.push({ start: el.accessToken.start, end: el.accessToken.end, replacement: JSON.stringify(nextAccess) });
+			const next = updates.get(el.pathValue);
+			if (next !== undefined) {
+				const added = next.note !== undefined && el.noteToken === undefined ? `, "note": ${JSON.stringify(next.note)}` : "";
+				edits.push({ start: el.accessToken.start, end: el.accessToken.end, replacement: JSON.stringify(next.access) + added });
+				if (next.note !== undefined && el.noteToken !== undefined) edits.push({ start: el.noteToken.start, end: el.noteToken.end, replacement: JSON.stringify(next.note) });
 			}
 		}
 	}
@@ -279,7 +287,7 @@ function patchFoldersJsonc(
 	return result;
 }
 
-function writeValidatedConfig(accessFile: string, stateDir: string, existingText: string | undefined, doc: AccessFile, rawUpdates: ReadonlyMap<string, FolderAccess>, added: readonly GrantSpec[], removals: ReadonlySet<string>, warnings: string[]): void {
+function writeValidatedConfig(accessFile: string, stateDir: string, existingText: string | undefined, doc: AccessFile, rawUpdates: ReadonlyMap<string, FolderUpdate>, added: readonly GrantSpec[], removals: ReadonlySet<string>, warnings: string[]): void {
 	let nextText: string;
 	if (existingText !== undefined) {
 		const patched = patchFoldersJsonc(existingText, rawUpdates, added, removals);
@@ -373,7 +381,7 @@ export function applyGrants(
 			// Direct read-write on the runner's own checkout (or inside it) is always refused.
 			if (within(target, runnerCanon)) {
 				throw new Error(
-					`refusing read-write grant on ${grant.path}: it is inside the runner's own checkout (${runnerCanon}), which runs unsandboxed. Use --grant ~/pi-term-sessions for coding sessions.`,
+					`refusing read-write grant on ${grant.path}: it is inside the runner's own checkout (${runnerCanon}), which runs unsandboxed. Grant ~/pi-term-sessions for coding sessions.`,
 				);
 			}
 			// Granting a parent working folder (e.g. ~/code) that contains the runner's checkout is safe under
@@ -392,22 +400,23 @@ export function applyGrants(
 
 	const added: GrantSpec[] = [];
 	const updated: GrantSpec[] = [];
-	const rawUpdates = new Map<string, FolderAccess>();
+	const rawUpdates = new Map<string, FolderUpdate>();
 	for (const grant of effectiveQueue) {
 		const target = canonical(expandWithHome(grant.path, home));
 		const matching = doc.folders!.filter((entry) => typeof entry?.path === "string" && canonical(expandWithHome(entry.path, home)) === target);
 		if (matching.length > 0) {
 			let changed = false;
 			for (const existing of matching) {
-				if (existing.access !== grant.access) {
-					if (!changed && target === workspaceCanon && grant.access === "read") {
+				if (existing.access !== grant.access || (grant.note !== undefined && existing.note !== grant.note)) {
+					if (!changed && existing.access !== grant.access && target === workspaceCanon && grant.access === "read") {
 						warnings.push("warning: downgrading ~/workspace to read-only will stop workspace sync on this machine");
 					}
-					if (existing.access === "read" && grant.access === "read-write" && typeof existing.note === "string" && /read-?only/i.test(existing.note)) {
+					if (existing.access === "read" && grant.access === "read-write" && grant.note === undefined && typeof existing.note === "string" && /read-?only/i.test(existing.note)) {
 						warnings.push(`warning: ${existing.path} was upgraded to read-write, but its note still says "${existing.note}"`);
 					}
 					existing.access = grant.access;
-					rawUpdates.set(existing.path, grant.access);
+					if (grant.note !== undefined) existing.note = grant.note;
+					rawUpdates.set(existing.path, grant);
 					changed = true;
 				}
 			}
