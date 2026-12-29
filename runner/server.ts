@@ -217,12 +217,29 @@ function envFor(cwd: string, access: AccessControl): NodeExecutionEnv {
 	return env;
 }
 
+const isReaderCall = (method: string) => (READER_METHODS as readonly string[]).includes(method);
+
+/** Each in the form its caller shows: a model request goes on to the next machine or to the cloud. */
+function refusal(frame: CallFrame | ModelFrame): ResultFrame {
+	const message = `Not run: ${RESTARTING}.`;
+	if (frame.type === "model") return { type: "result", id: frame.id, thrown: RESTARTING };
+	if (frame.method === "exec") return execError(frame.id, "shell_unavailable", message);
+	return { type: "result", id: frame.id, ok: false, error: { kind: "file", code: "unknown", message } };
+}
+
 function execError(id: number, code: string, message: string): ResultFrame {
 	return { type: "result", id, ok: false, error: { kind: "exec", code, message } };
 }
 
 /** What the notes sync needs from calls: wait for a sync before one, and hear about possible changes after. */
-export type RunnerHooks = { readonly beforeCall?: () => Promise<void>; readonly afterChange?: () => void };
+export type RunnerHooks = {
+	readonly beforeCall?: () => Promise<void>;
+	readonly afterChange?: () => void;
+	/** Whether new work is refused, as the runner is about to be restarted. */
+	readonly draining?: () => boolean;
+};
+
+const RESTARTING = "this machine's runner is restarting for an update. Try again in a minute";
 
 /** Serves one connection's calls. Create a new one per connection and `close()` it when the socket closes. */
 /**
@@ -240,7 +257,7 @@ export function shellCommandOf(command: unknown): string | undefined {
 
 export class RunnerServer {
 	private readonly send: (frame: FromRunner) => void;
-	private readonly inflight = new Map<number, (reason: string) => void>();
+	private readonly inflight = new Map<number, { readonly cancel: (reason: string) => void; readonly what: string; readonly since: number }>();
 	/** This connection's readers (line, binary, directory), each open in a file helper under the helper's own handle. */
 	private readonly readers = new Map<number, { helper: FileHelper; handle: ReaderHandle }>();
 	private nextReader = 1;
@@ -259,11 +276,13 @@ export class RunnerServer {
 
 	async handle(frame: Exclude<ToRunner, NotesFrame | NotesKeepFrame | ResetSessionsFrame | CheckFrame | AccessGrantFrame | SkillsSyncFrame>): Promise<void> {
 		if (frame.type === "cancel") {
-			this.inflight.get(frame.id)?.("cancelled by the agent");
+			this.inflight.get(frame.id)?.cancel("cancelled by the agent");
 			return;
 		}
+		// What is read from a reader that is open is no new work.
+		if (this.hooks.draining?.() && !(frame.type === "call" && isReaderCall(frame.method))) return this.reply(refusal(frame));
 		const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
-		this.inflight.set(frame.id, cancel);
+		this.inflight.set(frame.id, { cancel, what: frame.type === "model" ? "a model's answer" : frame.method === "exec" ? "a command" : "a file call", since: Date.now() });
 		try {
 			if (frame.type === "model") {
 				this.reply(await this.model(frame, context));
@@ -280,10 +299,19 @@ export class RunnerServer {
 		}
 	}
 
+	/** What still runs, for who wants to restart the runner. */
+	busy(): string[] {
+		const running = [...this.inflight.values()].map(({ what, since }) => {
+			const minutes = Math.floor((Date.now() - since) / 60_000);
+			return minutes === 0 ? what : `${what} (${minutes} min)`;
+		});
+		return this.readers.size === 0 ? running : [...running, "a file being read"];
+	}
+
 	/** Cancel every in-flight call (their results are no longer wanted) and close open readers. */
 	close(): void {
 		this.closed = true;
-		for (const cancel of this.inflight.values()) cancel("runner connection closed");
+		for (const { cancel } of this.inflight.values()) cancel("runner connection closed");
 		this.inflight.clear();
 		for (const { helper, handle } of this.readers.values()) {
 			void helper.call("reader.close", "/", encode([handle]) as unknown[], BACKGROUND_CONTEXT).finally(() => {
@@ -307,7 +335,7 @@ export class RunnerServer {
 			error: { kind: "file", code: "permission_denied", message, path },
 		});
 
-		if ((READER_METHODS as readonly string[]).includes(frame.method)) {
+		if (isReaderCall(frame.method)) {
 			const handle = (args[0] as ReaderHandle).$reader;
 			const reader = this.readers.get(handle);
 			if (reader === undefined) return { type: "result", id: frame.id, thrown: `unknown reader ${handle}` };

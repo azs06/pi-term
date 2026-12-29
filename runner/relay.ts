@@ -50,6 +50,11 @@ export class RelayWatch {
 		return this.running;
 	}
 
+	/** Whether a check runs: it may be renewing a login, which a restart halfway could lose. */
+	get busy(): boolean {
+		return this.running !== undefined;
+	}
+
 	/** A hello carried `status`: later checks are measured against it. */
 	helloSent(status: RelayStatus): void {
 		this.sent = key(status);

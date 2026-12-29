@@ -176,6 +176,8 @@ export class NotesSync {
 	private periodic: ReturnType<typeof setInterval> | undefined;
 	private retry: ReturnType<typeof setTimeout> | undefined;
 	private retryMs = RETRY_MIN_MS;
+	private paused = false;
+	private flushes = 0;
 	/**
 	 * Why this machine's workspace is never synced, when it isn't (PI_TERM_NOTES_SYNC=off, runner/main.ts): credentials
 	 * the agent sends start nothing, and a flush is answered at once, as not done, so the agent doesn't wait for it.
@@ -235,6 +237,20 @@ export class NotesSync {
 		clearTimeout(this.retry);
 	}
 
+	/** Start no sync until `resume`: the runner is about to be restarted, and syncs as it connects again. */
+	pause(): void {
+		this.paused = true;
+	}
+
+	resume(): void {
+		this.paused = false;
+		if (this.again !== undefined && this.running === undefined) void this.sync(this.again);
+	}
+
+	get busy(): boolean {
+		return this.running !== undefined || this.flushes > 0;
+	}
+
 	/** Resolves when no sync is running (or after a bounded wait), so a tool call sees freshly pulled notes. */
 	ready(): Promise<void> {
 		if (this.running === undefined) return Promise.resolve();
@@ -271,11 +287,17 @@ export class NotesSync {
 	 * waited for only so long then, since an answer that comes after the agent stopped waiting would keep nothing.
 	 */
 	private async flush(id: number, keep?: string, expect?: readonly string[]): Promise<void> {
+		this.flushes++;
+		await this.flushNow(id, keep, expect).finally(() => this.flushes--);
+	}
+
+	private async flushNow(id: number, keep?: string, expect?: readonly string[]): Promise<void> {
 		const synced = this.sync("remote").then(() => true);
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const done = keep === undefined ? await synced : await Promise.race([synced, new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), keepTiming.syncWaitMs)))]);
 		clearTimeout(timer);
 		let error = !done ? `the sync did not finish within ${keepTiming.syncWaitMs / 1000} s` : this.behind ? (this.lastError ?? "the last sync failed") : undefined;
+		if (error === undefined && this.paused) error = "the runner is restarting for an update";
 		if (error === undefined && this.media !== undefined && this.media.pending > 0) error = `${this.media.pending} videos are not yet stored`;
 		if (error === undefined && (await this.pendingChanges().catch(() => true))) error = "the workspace changed during the sync";
 		// Never synced, so on this machine only: a stop would lose it.
@@ -355,6 +377,10 @@ export class NotesSync {
 			this.again = this.again === "remote" || mode === "remote" ? "remote" : "local";
 			return this.running;
 		}
+		if (this.paused) {
+			this.again = this.again === "remote" ? "remote" : mode;
+			return Promise.resolve();
+		}
 		this.running = (async () => {
 			let next: "local" | "remote" | undefined = mode;
 			while (next !== undefined) {
@@ -369,7 +395,7 @@ export class NotesSync {
 					else if (report.conflicts.length > 0) this.log(`workspace sync: conflicts in ${report.conflicts.join(", ")}`);
 					this.retryLater(!report.ok);
 				}
-				next = this.again;
+				next = this.paused ? undefined : this.again;
 			}
 		})().finally(() => {
 			this.running = undefined;

@@ -1,0 +1,118 @@
+/** A real runner asked to drain and to stop (runner/status.ts), with a call in flight and with its own commands trying the same. */
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { probeBubblewrap } from "../../runner/access.ts";
+import { askRunner, drainRunner, RUNNER_SECRET, RUNNER_SOCK, type RunnerStatus, stopRunner } from "../../runner/status.ts";
+
+const { WebSocketServer } = createRequire(import.meta.url)("ws");
+
+const sandboxed = process.platform === "darwin" || (process.platform === "linux" && probeBubblewrap().ok);
+// Outside /tmp, which the sandbox shares on purpose.
+const home = mkdtempSync(join(homedir(), ".pi-term-dr-"));
+const state = join(home, ".config/pi-term");
+const work = join(home, "work");
+const worker = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+let socket: { send: (text: string) => void; close: () => void } | undefined;
+const frames: any[] = [];
+let runner: ChildProcess;
+let log = "";
+let nextId = 1;
+
+/** Sends a call as the Worker does; its result, and what it printed. */
+function call(method: string, ...args: unknown[]) {
+	const id = nextId++;
+	socket!.send(JSON.stringify({ type: "call", id, method, cwd: work, args }));
+	return vi.waitFor(() => {
+		const result = frames.find((frame) => frame.type === "result" && frame.id === id);
+		expect(result, log).toBeDefined();
+		return { ...result, out: frames.filter((frame) => frame.type === "output" && frame.id === id).map(({ text }) => text).join("") };
+	}, 15_000);
+}
+const sh = (command: string) => call("exec", command, { streamOutput: true });
+
+beforeAll(async () => {
+	mkdirSync(state, { recursive: true });
+	mkdirSync(work);
+	writeFileSync(join(state, "access.jsonc"), JSON.stringify({ folders: [{ path: work, access: "read-write" }] }));
+	worker.on("connection", (connection: any) => {
+		socket = connection;
+		connection.on("message", (data: Buffer) => (data.toString() === "ping" ? connection.send("pong") : frames.push(JSON.parse(data.toString()))));
+	});
+	runner = spawn(process.execPath, [join(import.meta.dirname, "../../runner/main.ts")], {
+		env: { PATH: process.env.PATH, HOME: home, PI_TERM_HOME: state, PI_TERM_URL: `http://127.0.0.1:${(worker.address() as AddressInfo).port}`, PI_TERM_RUNNER: "box", PI_TERM_RUNNER_TOKEN: "t", PI_TERM_RELAY: "", PI_TERM_NOTES_SYNC: "off" },
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+	for (const stream of [runner.stdout!, runner.stderr!]) stream.on("data", (chunk) => (log += chunk));
+	await vi.waitFor(() => expect(frames.some(({ type }) => type === "hello"), log).toBe(true), 20_000);
+}, 30_000);
+afterAll(() => {
+	runner.kill("SIGKILL");
+	worker.close();
+	rmSync(home, { recursive: true, force: true });
+});
+
+it.runIf(sandboxed)("waits for what runs, refuses what is new, and takes work again once pt is gone", async () => {
+	const long = sh("sleep 2; echo done");
+	await vi.waitFor(() => expect(log).toContain("call 1 exec"));
+	const drain = (await drainRunner(state))!;
+	expect(drain.busy()).toContain("a command");
+	// As something that passes.
+	expect(await sh("echo no")).toMatchObject({ ok: false, error: { kind: "exec", code: "shell_unavailable", message: expect.stringMatching(/^Not run: .*restarting for an update.*again in a minute/) } });
+	expect(await call("writeFile", "new.txt", "x")).toMatchObject({ ok: false, error: { kind: "file", message: expect.stringContaining("restarting for an update") } });
+	expect(existsSync(join(work, "new.txt"))).toBe(false);
+	socket!.send(JSON.stringify({ type: "model", id: 900, provider: "x", modelId: "y", options: {}, messages: [] }));
+	await vi.waitFor(() => expect(frames.find(({ id }) => id === 900)?.thrown).toContain("restarting for an update"));
+
+	expect(await long).toMatchObject({ ok: true, out: "done\n" });
+	await vi.waitFor(() => expect(drain.busy()).toEqual([]), 5_000);
+	// A runner that reconnects while it is drained takes no work either.
+	const hellos = () => frames.filter(({ type }) => type === "hello").length;
+	const before = hellos();
+	socket!.close();
+	await vi.waitFor(() => expect(hellos()).toBe(before + 1), 10_000);
+	expect((await sh("echo no")).ok).toBe(false);
+
+	drain.end();
+	await vi.waitFor(() => expect(log).toContain("taking work again"));
+	expect(await sh("echo yes")).toMatchObject({ ok: true, out: "yes\n" });
+});
+
+it.runIf(sandboxed)("does nothing for its own commands, which can't read the secret", async () => {
+	expect(statSync(join(state, RUNNER_SECRET)).mode & 0o777).toBe(0o600);
+	const secret = readFileSync(join(state, RUNNER_SECRET), "utf8").trim();
+	const { out } = await sh(`cat ${join(state, RUNNER_SECRET)} 2>&1; ls ${state} 2>&1; echo end`);
+	expect(out).toContain("end");
+	expect(out).not.toContain(secret);
+	expect(out).not.toContain(RUNNER_SOCK);
+	expect((await call("readTextFile", join(state, RUNNER_SECRET))).ok).toBe(false);
+
+	// By its path, as Seatbelt may let a command connect; on Linux there is no such socket in the sandbox.
+	writeFileSync(
+		join(work, "ask.mjs"),
+		`import { connect } from "node:net";
+for (const text of ["drain\\n", "${"0".repeat(64)} drain\\n", "${"0".repeat(64)} stop\\n"]) await new Promise((done) => {
+	const socket = connect(${JSON.stringify(join(state, RUNNER_SOCK))}, () => { console.log("connected"); socket.write(text); });
+	socket.on("error", (error) => console.log(error.code)).on("close", done).resume();
+});`,
+	);
+	const tried = await sh(`${JSON.stringify(process.execPath)} ask.mjs`);
+	expect(tried.out.trim().split("\n")).toHaveLength(3);
+	if (process.platform === "linux") expect(tried.out).toMatch(/^(ENOENT\n|EACCES\n|ECONNREFUSED\n)+$/);
+	expect(log.match(/taking no new work/g)?.length ?? 0).toBe(1);
+	expect(await sh("echo yes")).toMatchObject({ ok: true, out: "yes\n" });
+});
+
+it("stops when it is asked to", async () => {
+	const { pid } = (await askRunner(state)) as RunnerStatus;
+	expect(pid).toBe(runner.pid);
+	const ended = new Promise((done) => runner.once("exit", done));
+	expect(await stopRunner(state)).toBe(true);
+	// 0: launchd and systemd start it no more.
+	expect(await ended).toBe(0);
+	expect(await askRunner(state)).toBeUndefined();
+});

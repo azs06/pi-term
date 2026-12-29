@@ -173,6 +173,21 @@ it("performs 3-way hybrid sync with full-folder conflict backup, tracked-file pr
 	expect(readFileSync(join(skillsDir, "from-ui", ".local-note"), "utf8")).toBe("keep me");
 });
 
+it("starts no sync while it is paused, and one that was asked for once it goes on", async () => {
+	const { store, remote } = makeFakeRemote();
+	skill("one", "# One");
+	const sync = new SkillsSync(notes, join(dir, "state", "skills-sync.json"), access, remote, () => {}, () => {}, "mac");
+	const running = sync.sync();
+	sync.pause();
+	expect(sync.busy).toBe(true);
+	await running;
+	skill("two", "# Two");
+	await sync.sync();
+	expect([sync.busy, [...store.keys()]]).toEqual([false, ["one"]]);
+	sync.resume();
+	await expect.poll(() => [...store.keys()]).toEqual(["one", "two"]);
+});
+
 it("never propagates deletes when the skills directory disappears, >3 skills vanish at once, or a skill is unreadable/incomplete, and cleans up stale tombstones", async () => {
 	const { store: remoteStore, remote, counts } = makeFakeRemote();
 	remoteStore.set("alpha", makeRemoteRecord("# Alpha", []));

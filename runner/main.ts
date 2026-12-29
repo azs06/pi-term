@@ -34,11 +34,11 @@ import { confinedFiles } from "./confined-files.ts";
 import { helperFiles, MediaSync, workerMedia } from "./media.ts";
 import { NotesSync } from "./notes.ts";
 import { RelayWatch } from "./relay.ts";
-import { ACCESS_TOKEN, accessHeaders, finishPairing, identity, pair, workerAddress } from "./pair.ts";
+import { ACCESS_TOKEN, accessHeaders, finishPairing, identity, pair, workerAddress, writePrivate } from "./pair.ts";
 import { claudeCodeStatus } from "./claude-code.ts";
 import { type RelayStatus, RunnerServer, relayStatus, setShellEnv } from "./server.ts";
 import { CHECKOUT, CODE_ROOT } from "./root.ts";
-import { RUNNER_SOCK, type RunnerStatus, tellStatus } from "./status.ts";
+import { answerPeer, newSecret, RUNNER_SECRET, RUNNER_SOCK, type RunnerStatus } from "./status.ts";
 import { VERSION } from "./version.ts";
 
 const HEARTBEAT_MS = 25_000;
@@ -97,6 +97,22 @@ if (existsSync(join(stateDir, ACCESS_TOKEN)) && Object.keys(throughAccess()).len
 let link: Pick<RunnerStatus, "connected" | "trouble"> = { connected: false };
 /** What it last found of the relay's sign-ins; nothing until the relay is there. */
 let offers = (): Pick<RunnerStatus, "signIns" | "claudeCode"> => ({});
+/** What still runs, and what holds back the runner's own work; nothing until it is there. */
+let busy = (): string[] => [];
+let pause = (_on: boolean) => {};
+/** How many hold the runner drained (runner/status.ts): new work is refused, as it is about to be restarted. */
+let drains = 0;
+function drain(): () => void {
+	if (drains++ === 0) {
+		log("taking no new work: pt is about to restart this runner");
+		pause(true);
+	}
+	return () => {
+		if (--drains > 0) return;
+		log("taking work again");
+		pause(false);
+	};
+}
 
 // Before anything writes the sandbox files: on Linux the shell wrapper names this process's git proxy port, so a second
 // runner started by mistake must exit before it replaces the live one's.
@@ -156,6 +172,21 @@ const relay = new RelayWatch(
 	},
 	log,
 );
+/** The connection there is now, or none. */
+let serving: { readonly server: RunnerServer; readonly unsent: () => boolean } | undefined;
+busy = () => [
+	...(serving?.server.busy() ?? []),
+	...(serving?.unsent() ? ["an answer on its way"] : []),
+	...(notes.busy ? ["the workspace sync"] : []),
+	...(skillsSync.busy ? ["the skills sync"] : []),
+	...(relay.busy ? ["a check of the sign-ins"] : []),
+];
+pause = (on) => {
+	for (const sync of [notes, skillsSync]) {
+		if (on) sync.pause();
+		else sync.resume();
+	}
+};
 offers = () => ({ signIns: relay.current.signIns, claudeCode: relay.current.claudeCode });
 
 /** The user's git identity, so notes commits are theirs on every machine (the cloud machine has none of its own). */
@@ -200,12 +231,22 @@ function log(message: string): void {
 /**
  * One runner per machine: a Unix socket acts as the lock. A stale socket file left by a crash is detected (nothing
  * accepts on it) and replaced. Exits 0 when another runner is live, which launchd's KeepAlive does not restart. Whoever
- * connects is told this runner's status (runner/status.ts).
+ * connects is told this runner's status, and pt may ask it for more (runner/status.ts).
  */
 function acquireLock(path: string): Promise<void> {
-	return new Promise((resolve) => {
-		const server = createServer((peer) => {
-			tellStatus(peer, { pid: process.pid, version: VERSION, root: CODE_ROOT, runnerId, url: baseUrl, ...link, ...offers() });
+	const control = { secret: newSecret(), drain, busy: () => busy(), stop: () => process.exit(0) };
+	return new Promise((done) => {
+		const resolve = () => {
+			// Only now: the one there belongs to the runner that has the lock.
+			try {
+				writePrivate(join(stateDir, RUNNER_SECRET), `${control.secret}\n`);
+			} catch (error) {
+				log(`warning: pt update can't wait for this runner's work: ${error}`);
+			}
+			done();
+		};
+		const server = createServer({ allowHalfOpen: true }, (peer) => {
+			answerPeer(peer, () => ({ pid: process.pid, version: VERSION, root: CODE_ROOT, runnerId, url: baseUrl, ...link, ...offers() }), control);
 		});
 		server.once("error", () => {
 			const probe = connectSocket(path);
@@ -241,7 +282,9 @@ function connect(): void {
 			instructions.check(send);
 			if (skills.check(send)) void skillsSync.sync();
 		},
+		draining: () => drains > 0,
 	});
+	serving = { server, unsent: () => socket.bufferedAmount > 0 };
 	let lastPong = Date.now();
 	let heartbeat: ReturnType<typeof setInterval> | undefined;
 	let ended = false;
@@ -252,6 +295,7 @@ function connect(): void {
 		clearTimeout(connectTimer);
 		if (heartbeat !== undefined) clearInterval(heartbeat);
 		server.close();
+		serving = undefined;
 		notes.disconnected();
 		skillsSync.disconnected();
 		relay.disconnected();
@@ -426,6 +470,6 @@ setInterval(() => {
 	instructions.check(sendCurrent);
 	if (skills.check(sendCurrent)) void skillsSync.sync();
 	// A login with `pi` (or a broken one) reaches the picker without a restart; at least every five minutes regardless.
-	void relay.poll(sendCurrent);
+	if (drains === 0) void relay.poll(sendCurrent);
 }, 15_000).unref();
 connect();
