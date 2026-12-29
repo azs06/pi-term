@@ -17,7 +17,7 @@
  * `npm run image` pushes to both. It holds pi-term's runner and the tools cloud/Dockerfile installs, and no secrets.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -49,10 +49,10 @@ export interface RunnerImage {
 /**
  * Refuses a package that isn't the one package-lock.json names, as Workers Builds, after its own `npm ci`, would make
  * another image of it; and one made for some platforms only, which has no place in an image built on a Mac for Linux.
- * `inputs`: the files esbuild read, by their path in `folder`.
+ * `inputs`: the files esbuild read, by their path in `folder`. `lock`: tests give their own.
  */
-export function checkPackages(inputs: readonly string[], folder = root): void {
-	const { packages } = JSON.parse(readFileSync(join(folder, "package-lock.json"), "utf8")) as { packages: Record<string, { version?: string; os?: string[]; cpu?: string[] } | undefined> };
+export function checkPackages(inputs: readonly string[], folder = root, lock = join(folder, "package-lock.json")): void {
+	const { packages } = JSON.parse(readFileSync(lock, "utf8")) as { packages: Record<string, { version?: string; os?: string[]; cpu?: string[]; optional?: boolean }> };
 	const used = new Set(inputs.map((input) => /^.*node_modules\/(?:@[^/]+\/)?[^/]+(?=\/)/.exec(input)?.[0]).filter((each) => each !== undefined));
 	// It writes the bundle.
 	used.add("node_modules/esbuild");
@@ -62,33 +62,39 @@ export function checkPackages(inputs: readonly string[], folder = root): void {
 		if (locked?.version !== version) throw new Error(`${each} is ${version}, and package-lock.json has ${locked?.version ?? "none"}: run npm ci`);
 		if (locked.os !== undefined || locked.cpu !== undefined) throw new Error(`${each} is for some platforms only`);
 	}
+	// A used package's own copy of another, when missing, is no error to esbuild: it takes the one further up, of another
+	// version. npm leaves out optional ones on purpose, by platform.
+	for (const [each, { optional }] of Object.entries(packages)) {
+		const nested = each.lastIndexOf("/node_modules/");
+		if (nested !== -1 && !optional && used.has(each.slice(0, nested)) && !existsSync(join(folder, each, "package.json"))) throw new Error(`${each} is in package-lock.json, and not installed: run npm ci`);
+	}
 }
 
 /**
  * Writes all that docker gets into the empty `folder`: the Dockerfile, and what it copies. The modes are set here,
  * whatever this checkout's or the umask's: the agent's user must be able to read the runner's code (it runs the file
- * helper), and only root may change it.
+ * helper), and only root may change it. `lock`: tests give another package-lock.json.
  */
-export async function stage(folder: string, version: string): Promise<void> {
+export async function stage(folder: string, version: string, lock?: string): Promise<void> {
 	const { inputs } = await buildBundle(join(folder, "pi-term"), { version, protocol: PROTOCOL, platform: "linux-x64" }, { runnerOnly: true });
-	checkPackages(Object.keys(inputs));
+	checkPackages(Object.keys(inputs), root, lock);
 	for (const file of ["Dockerfile", "entrypoint.sh"]) copyFileSync(join(root, "cloud", file), join(folder, file));
 	for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) chmodSync(join(entry.parentPath, entry.name), entry.isDirectory() || entry.name === "entrypoint.sh" ? 0o755 : 0o644);
 }
 
-/** One hash of how docker is run and of every file in `folder`: its path, mode and content. */
-export function hashOf(folder: string): string {
+/** One hash of how docker is run (`build`) and of every file in `folder`: its path, mode and content. */
+export function hashOf(folder: string, build = BUILD): string {
 	const files = readdirSync(folder, { recursive: true, withFileTypes: true })
 		.filter((entry) => entry.isFile())
 		.map((entry) => join(entry.parentPath, entry.name));
-	return sha256(Buffer.from(JSON.stringify([BUILD, ...files.map((file) => [relative(folder, file), String(statSync(file).mode & 0o777), sha256(readFileSync(file))]).sort(([a], [b]) => (a! < b! ? -1 : 1))])));
+	return sha256(Buffer.from(JSON.stringify([build, ...files.map((file) => [relative(folder, file), String(statSync(file).mode & 0o777), sha256(readFileSync(file))]).sort(([a], [b]) => (a! < b! ? -1 : 1))])));
 }
 
-/** The hash of what the image would hold now, but for the version, which comes from it. Needs neither Docker nor a network. */
+/** The hash of what the image would hold now, with zeros for its own digits in the version. Needs neither Docker nor a network. */
 export async function inputsHash(): Promise<string> {
 	const folder = mkdtempSync(join(tmpdir(), "pi-term-image-"));
 	try {
-		await stage(folder, "0.0.0-dev");
+		await stage(folder, imageVersion("0".repeat(64)));
 		return hashOf(folder);
 	} finally {
 		rmSync(folder, { recursive: true, force: true });
@@ -159,13 +165,13 @@ function digestOf(run: typeof command, tag: string, of: (digest: string) => bool
 	return found;
 }
 
-/** `run`: tests give their own, so that nothing is built or pushed. */
-export async function push(force: boolean, publicTo?: string, run = command): Promise<void> {
+/** `run` and `from`: tests give their own, so that nothing is built or pushed, and nothing written here. */
+export async function push(force: boolean, publicTo?: string, run = command, from = root): Promise<void> {
 	const inputs = await inputsHash();
-	const lock = await readLock();
+	const lock = await readLock(from);
 	const repository = publicTo ?? lock?.public?.split("@")[0];
 	if (repository !== undefined && !PUBLIC_REPOSITORY.test(repository)) throw new Error(`"${repository}" isn't a repository such as ghcr.io/<owner>/pi-term-runner`);
-	const current = !force && lock?.inputs === inputs && (await staleReason()) === undefined;
+	const current = !force && lock?.inputs === inputs && (await staleReason(from)) === undefined;
 	if (current && (repository === undefined || lock.public?.startsWith(`${repository}@`))) {
 		console.log(`The image is current: ${lock.image}${lock.public === undefined ? "" : `\nand ${lock.public}`}`);
 		return;
@@ -187,12 +193,12 @@ export async function push(force: boolean, publicTo?: string, run = command): Pr
 	if (!current || image === undefined) {
 		run("npx", ["wrangler", "containers", "push", tag]);
 		image = digestOf(run, tag, (each) => /^registry[a-z0-9.-]*\.cloudflare\.com\//.test(each) && each.includes(`/${REPOSITORY}@sha256:`));
-		const config = await readFile(`${root}wrangler.jsonc`, "utf8");
+		const config = await readFile(join(from, "wrangler.jsonc"), "utf8");
 		const fields = config.match(IMAGE_FIELD) ?? [];
 		if (fields.length !== 1) throw new Error(`wrangler.jsonc should name one registry image, and names ${fields.length}`);
-		await writeFile(`${root}wrangler.jsonc`, config.replace(IMAGE_FIELD, `"image": "${image}"`));
+		await writeFile(join(from, "wrangler.jsonc"), config.replace(IMAGE_FIELD, `"image": "${image}"`));
 	}
-	await writeFile(`${root}${LOCK}`, `${JSON.stringify({ inputs, image, ...(copy !== undefined && { public: copy }) } satisfies RunnerImage, null, "\t")}\n`);
+	await writeFile(join(from, LOCK), `${JSON.stringify({ inputs, image, ...(copy !== undefined && { public: copy }) } satisfies RunnerImage, null, "\t")}\n`);
 	console.log(`Pushed ${[...(current ? [] : [image]), ...(copy === undefined ? [] : [copy])].join("\nand ")}\nwrangler.jsonc and ${LOCK} name what is current: commit both.`);
 }
 

@@ -1,5 +1,5 @@
 /** The cloud machine's image (scripts/runner-image.ts): what docker is given, when a pushed one counts as stale, and whether anyone can pull it. */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -80,6 +80,21 @@ describe("what docker is given", () => {
 		chmodSync(join(again, "entrypoint.sh"), 0o755);
 		writeFileSync(join(again, "another"), "");
 		expect(hashOf(again)).not.toBe(hash);
+		expect(hashOf(context, ["--platform", "linux/arm64", "--provenance=false"])).not.toBe(hash);
+	}, 60_000);
+
+	it("counts the form of its version, whose digits come from the hash", async () => {
+		const zeros = join(dir, "zeros");
+		mkdirSync(zeros);
+		await stage(zeros, imageVersion("0".repeat(64)));
+		expect(await inputsHash()).toBe(hashOf(zeros));
+	}, 60_000);
+
+	it("is refused when a package isn't the one package-lock.json has", async () => {
+		const lock = JSON.parse(readFileSync("package-lock.json", "utf8"));
+		lock.packages["node_modules/ws"].version = "0.0.1";
+		writeFileSync(join(dir, "lock.json"), JSON.stringify(lock));
+		await expect(stage(join(dir, "refused"), version, join(dir, "lock.json"))).rejects.toThrow(/node_modules\/ws is .*, and package-lock\.json has 0\.0\.1: run npm ci/);
 	}, 60_000);
 
 	// As the cloud machine runs it. The user its commands run as, and setpriv, are the image's own.
@@ -147,6 +162,12 @@ describe("a package in the image", () => {
 			check("node_modules/@a/b/index.js", "node_modules/@a/b/node_modules/c/lib/index.js");
 			expect(() => check("node_modules/c/index.js")).toThrow("node_modules/c is 1.0.0, and package-lock.json has 1.0.1: run npm ci");
 			expect(() => check("node_modules/mac/index.js")).toThrow("some platforms only");
+			// Missing, it would be taken from further up, in another version. npm leaves out optional ones by platform.
+			locked["node_modules/@a/b/node_modules/@d/e"] = { version: "1.0.0" };
+			locked["node_modules/@a/b/node_modules/other"] = { version: "1.0.0", optional: true };
+			lock();
+			check();
+			expect(() => check("node_modules/@a/b/index.js")).toThrow("node_modules/@a/b/node_modules/@d/e is in package-lock.json, and not installed: run npm ci");
 			// It is in no bundle, and decides what is written into one.
 			locked["node_modules/esbuild"] = { version: "1.0.1" };
 			lock();
@@ -187,6 +208,43 @@ describe("npm run image, and a deploy", () => {
 		const tag = args[args.indexOf("-t") + 1]!.split(":")[1]!;
 		expect(tag).toBe((await inputsHash()).slice(0, 16));
 		expect(JSON.parse(readFileSync(join(context, "pi-term/release.json"), "utf8")).version).toBe(`0.0.0-dev+image.${tag}`);
+	}, 60_000);
+
+	it("writes the new image down only once every push is done", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pi-term-image-push-"));
+		try {
+			const digest = (letter: string) => `@sha256:${letter.repeat(64)}`;
+			const managed = "registry.cloudflare.com/me/pi-term-box-runner";
+			const names = ["wrangler.jsonc", "cloud/runner-image.json"];
+			const written = () => names.map((name) => readFileSync(join(dir, name), "utf8"));
+			mkdirSync(join(dir, "cloud"));
+			writeFileSync(join(dir, names[0]!), `{ "image": "${managed}${digest("b")}" }`);
+			writeFileSync(join(dir, names[1]!), JSON.stringify({ inputs: "old", image: `${managed}${digest("b")}` }));
+			const before = written();
+			let offline = true;
+			const run = (_program: string, args: string[]): string => {
+				expect(written()).toEqual(before);
+				if (args[0] === "wrangler" && offline) throw new Error("no network");
+				return args[0] === "image" ? JSON.stringify([`ghcr.io/me/pi-term-runner${digest("a")}`, `${managed}${digest("a")}`]) : "";
+			};
+			vi.stubGlobal("fetch", registry(true).fetcher);
+			await expect(push(false, "ghcr.io/me/pi-term-runner", run, dir)).rejects.toThrow("no network");
+			expect(written()).toEqual(before);
+			offline = false;
+			await push(false, "ghcr.io/me/pi-term-runner", run, dir);
+			expect(JSON.parse(written()[1]!)).toEqual({ inputs: await inputsHash(), image: `${managed}${digest("a")}`, public: IMAGE });
+			expect(await staleReason(dir)).toBeUndefined();
+		} finally {
+			vi.unstubAllGlobals();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 60_000);
+
+	it("stops Workers Builds before it builds the app", () => {
+		// With no temp folder the image's hash can't be worked out, whatever cloud/runner-image.json says today.
+		const { status, stderr } = spawnSync(process.execPath, ["scripts/build.ts"], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME, WORKERS_CI: "1", TMPDIR: "/nonexistent" } });
+		expect(stderr).toContain("The cloud machine's image is out of date");
+		expect(status).toBe(1);
 	}, 60_000);
 
 	it("stops a deploy with a stale image, and says what to do", async () => {
