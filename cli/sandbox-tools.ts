@@ -26,6 +26,9 @@ export type Machine = {
 	readonly probe: (stateDir: string) => readonly string[];
 };
 
+/** Its lines, by key. */
+export const readReport = (lines: readonly string[]): Record<string, string | undefined> => Object.fromEntries(lines.map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+
 function thisMachine(path: string | undefined): Machine {
 	const restriction = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 	return {
@@ -78,7 +81,7 @@ export async function setUpSandbox(host: Host, stateDir: string, choice: ToolsCh
 	};
 	if (chosen === "system") changed = removeTools(host, stateDir) || changed;
 	if (chosen === "bundled") await fetchTools();
-	const probe = (): Record<string, string | undefined> => Object.fromEntries(machine.probe(stateDir).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+	const probe = () => readReport(machine.probe(stateDir));
 	let found = probe();
 	if (chosen === "auto" && !machine.restricted && (found.bwrap === undefined || found.pasta === undefined)) {
 		await fetchTools();

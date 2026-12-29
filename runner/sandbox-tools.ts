@@ -231,9 +231,11 @@ export function realOf(path: string): string {
  * who can write a folder above it, say) changes nothing the runner runs. pasta on x86_64 runs `<itself>.avx2` when
  * there is one, so none is left beside that copy.
  *
+ * With no `runFrom` nothing is written, and the path is the downloaded copy's: for `pt doctor`, which only tries it.
+ *
  * Never throws: a manifest it cannot read, or anything it cannot read or write, makes the copy unusable, with the reason.
  */
-export function bundledTool(tool: ToolName, runFrom: string, options: TrustOptions = {}): BundledTool {
+export function bundledTool(tool: ToolName, runFrom: string | undefined, options: TrustOptions = {}): BundledTool {
 	let manifest: SandboxToolsManifest;
 	try {
 		manifest = typeof options.manifest === "function" ? options.manifest() : (options.manifest ?? sandboxToolsManifest());
@@ -279,6 +281,7 @@ export function bundledTool(tool: ToolName, runFrom: string, options: TrustOptio
 	}
 	const actual = createHash("sha256").update(data).digest("hex");
 	if (actual !== expected) return { reason: `${path} is not the pinned build (sha256 ${actual}, expected ${expected})` };
+	if (runFrom === undefined) return { path };
 	try {
 		return { path: stage(tool, data, runFrom, owners) };
 	} catch (error) {

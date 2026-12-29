@@ -110,6 +110,13 @@ describe("trusting pi-term's bundled copy", () => {
 		expect(readdirSync(runFrom).sort()).toEqual(["bwrap", "pasta"]);
 	});
 
+	it("only names the checked download when nothing may be written", () => {
+		expect(bundledTool("bwrap", undefined, opts())).toEqual({ path: join(realpathSync.native(dir()), "bwrap") });
+		writeFileSync(join(dir(), "bwrap"), "#!/bin/sh\necho swapped\n", { mode: 0o755 });
+		expect(bundledTool("bwrap", undefined, opts())).toEqual({ reason: expect.stringContaining("is not the pinned build") });
+		expect(existsSync(runFrom)).toBe(false);
+	});
+
 	it("refuses a copy whose sha256 is not the manifest's", () => {
 		writeFileSync(join(dir(), "bwrap"), "#!/bin/sh\necho swapped\n", { mode: 0o755 });
 		expect(bundledTool("bwrap", runFrom, opts())).toEqual({ reason: expect.stringContaining("is not the pinned build") });

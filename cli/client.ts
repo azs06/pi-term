@@ -8,6 +8,7 @@
  *   pt login [address]     sign in: approve the code it shows in the app (cli/login.ts); `pt logout` signs out
  *   pt onboard [address]   make this machine one of your PiTerm's (cli/onboard.ts)
  *   pt grant, pt runtime   this machine's folders for the agent, and its runner (cli/grant.ts, cli/runtime.ts)
+ *   pt doctor              what is right and wrong with pt and this machine's runner (cli/doctor.ts)
  *   pt status              paired runners and the current model
  *   pt machines            your machines (a * on the chat's), its state, primary and Restricted, platform, version, last seen;
  *                          `machines primary <machine>` makes one the primary, `machines move <machine> [--yes]` moves

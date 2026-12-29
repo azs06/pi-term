@@ -349,12 +349,15 @@ export function warnOfAccess(host: Host, { file, paths, error }: Pick<ReturnType
 	}
 }
 
+/** Whether systemd keeps the user's services after a logout. */
+export const lingers = async (host: Host) => (await host.run("loginctl", ["show-user", host.user, "--property=Linger", "--value"]).catch(() => ({ out: "" }))).out.trim() === "yes";
+export const noLinger = ({ user }: Host) => `it stops when you log out. To keep it running: sudo loginctl enable-linger ${user}`;
+
 /** Linux: without lingering, systemd stops the runner at logout; WSL stops an idle distro, and only Windows can change that. */
 async function keepRunning(host: Host): Promise<void> {
 	const { code } = await host.run("loginctl", ["enable-linger", host.user]).catch(() => ({ code: 1 }));
 	// Turning it on may need root, also when it is on already.
-	const lingers = code === 0 || (await host.run("loginctl", ["show-user", host.user, "--property=Linger", "--value"]).catch(() => ({ out: "" }))).out.trim() === "yes";
-	if (!lingers) host.say(`Warning: it stops when you log out. To keep it running: sudo loginctl enable-linger ${host.user}`);
+	if (code !== 0 && !(await lingers(host))) host.say(`Warning: ${noLinger(host)}`);
 	const { wsl } = host.platform;
 	if (wsl === undefined) return;
 	host.say(`
@@ -485,6 +488,29 @@ export async function status(host: Host & { readonly foreign?: string }): Promis
 	else say(release === undefined ? `Service: broken: ${broken}` : `Service: installed, pt ${release.version}`);
 	if (state instanceof Error) say(`  ${nameOf(host)} can't be asked: ${state.message}`);
 
+	for (const line of await runnerLines(host, { service, release, answer, known })) say(line);
+
+	const self = whoAnswers(host, stateDir, service, answer);
+	if ("unpaired" in self) say(`Machine: ${self.unpaired}`);
+	else {
+		say(`Machine: ${self.name ?? self.runnerId}${self.name === undefined ? "" : ` (${self.runnerId})`} at ${self.url}`);
+		await seenBy(host, self);
+	}
+	const access = granted(stateDir);
+	say(`Access: ${access.error ?? (access.paths.join(", ") || "no folders")}`);
+	return answer !== undefined;
+}
+
+/** Who the runner is: the one that is up, else as the service or runner.json has it. */
+export const whoAnswers = (host: Host, stateDir: string, service: Service | undefined, answer: Answer | undefined) =>
+	identity({ ...saidBy(host, stateDir, service), ...(typeof answer === "object" && { PI_TERM_RUNNER: answer.runnerId, PI_TERM_URL: answer.url }) }, stateDir, { macDefault: host.platform.os === "darwin" });
+
+type Seen = { readonly service: Service | undefined; readonly release: Release | undefined; readonly answer: Answer | undefined; readonly known: ServiceState | undefined };
+
+/** How the runner is, for `status` and `pt doctor`. `known`: what launchd or systemd say, where they can be asked. */
+export async function runnerLines(host: Host, { service, release, answer, known }: Seen): Promise<readonly string[]> {
+	const lines: string[] = [];
+	const say = (line: string) => void lines.push(line);
 	if (answer !== undefined) {
 		const asService = known === undefined || (typeof answer === "object" ? answer.pid === known.pid : known.pid !== undefined);
 		if (typeof answer === "string") say(`Runner: running${asService ? "" : ", not as the service"}. It ${answer === "silent" ? "is from before runners said more" : "doesn't answer: it may still be starting"}`);
@@ -502,17 +528,10 @@ export async function status(host: Host & { readonly foreign?: string }): Promis
 		const line = await lastLine(host);
 		if (line !== undefined) say(`  Its log ends: ${line}`);
 	}
-
-	const self = identity({ ...saidBy(host, stateDir, service), ...(typeof answer === "object" && { PI_TERM_RUNNER: answer.runnerId, PI_TERM_URL: answer.url }) }, stateDir, { macDefault: host.platform.os === "darwin" });
-	if ("unpaired" in self) say(`Machine: ${self.unpaired}`);
-	else {
-		say(`Machine: ${self.name ?? self.runnerId}${self.name === undefined ? "" : ` (${self.runnerId})`} at ${self.url}`);
-		await seenBy(host, self);
-	}
-	const access = granted(stateDir);
-	say(`Access: ${access.error ?? (access.paths.join(", ") || "no folders")}`);
-	return answer !== undefined;
+	return lines;
 }
+
+export const UNKNOWN_MACHINE = "doesn't know this machine. Its credential may have been revoked";
 
 /** What PiTerm says of this machine, when pt is logged in to the one it is for. */
 async function seenBy({ env, say }: Host, self: { readonly runnerId: string; readonly url: string }): Promise<void> {
@@ -521,7 +540,7 @@ async function seenBy({ env, say }: Host, self: { readonly runnerId: string; rea
 	try {
 		const rows = await askCli<MachineRow[]>(login, "/runners", { signal: AbortSignal.timeout(10_000) });
 		const row = rows.find(({ runnerId }) => runnerId === self.runnerId);
-		say(row === undefined ? "PiTerm: doesn't know this machine. Its credential may have been revoked" : `PiTerm: ${machineLines([row])[0]?.trim()}`);
+		say(`PiTerm: ${row === undefined ? UNKNOWN_MACHINE : machineLines([row])[0]?.trim()}`);
 	} catch (error) {
 		say(`PiTerm: ${(error as Error).message}`);
 	}

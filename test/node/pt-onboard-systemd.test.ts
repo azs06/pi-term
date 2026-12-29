@@ -45,6 +45,7 @@ it.runIf(allowed)("pairs, installs and starts the service, and again goes on wit
 		expect(await pt(["onboard", url, "--grant", "~/code"], pair({}))).toContain(`Connected to ${url}.`);
 		expect([service("ActiveState"), service("UnitFileState")]).toEqual(["active", "enabled"]);
 		await pt(["login", url], (code) => app("/cli-logins/approve", "POST", { code }));
+		expect(await pt(["doctor"])).toMatch(/ok +Runner: running, connected/);
 		await pt(["send", `use_machine ${JSON.stringify({ machine: "box" })}`]);
 		expect(await pt(["send", `bash ${JSON.stringify({ command: `echo made > ~/code/made; echo x > "${home}/.config/systemd/user/pi-term-runner.service" || echo kept` })}`])).toContain("kept");
 		expect(readFileSync(join(home, "code/made"), "utf8")).toBe("made\n");

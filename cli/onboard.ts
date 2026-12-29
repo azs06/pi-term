@@ -211,7 +211,7 @@ export async function onboard(command: OnboardCommand, host: Host & { readonly f
 	}
 }
 
-const inShell = (path: string) => (/^[\w~./@%+=:,-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`);
+export const inShell = (path: string) => (/^[\w~./@%+=:,-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`);
 
 /** The folder for coding sessions, if any. A word that is no path is no answer: it would name a folder to make. */
 async function askFolder(ask: NonNullable<OnboardIo["ask"]>, say: Host["say"]): Promise<string | undefined> {

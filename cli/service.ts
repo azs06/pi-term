@@ -33,8 +33,8 @@ export type Host = {
 	readonly signal?: AbortSignal;
 };
 
-/** This machine, for this user. `foreign`: HOME is another folder than the user's own, so the service must be left alone. */
-export function thisHost(say: (line: string) => void, interrupted?: () => boolean, signal?: AbortSignal): Host & { readonly foreign?: string } {
+/** This machine, for this user. `foreign`: HOME is another folder than the user's own, so the service must be left alone. `limitMs`: how long a program may take. */
+export function thisHost(say: (line: string) => void, interrupted?: () => boolean, signal?: AbortSignal, limitMs?: number): Host & { readonly foreign?: string } {
 	const { uid, username, homedir: own } = userInfo();
 	const home = homedir();
 	const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
@@ -48,7 +48,7 @@ export function thisHost(say: (line: string) => void, interrupted?: () => boolea
 		say,
 		run: async (command, args) => {
 			if (foreign !== undefined) throw new Error(foreign);
-			return runProgram(command, args);
+			return runProgram(command, args, limitMs);
 		},
 		sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
 		interrupted,
@@ -57,14 +57,21 @@ export function thisHost(say: (line: string) => void, interrupted?: () => boolea
 	};
 }
 
-function runProgram(command: string, args: readonly string[]): Promise<{ code: number | null; out: string }> {
+function runProgram(command: string, args: readonly string[], limitMs?: number): Promise<{ code: number | null; out: string }> {
 	return new Promise((done, fail) => {
 		// A session of its own: Ctrl-C is for pt, which must not find launchctl stopped halfway.
 		const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], detached: true });
 		let out = "";
 		for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (out += chunk));
 		child.once("error", (error) => fail(new Error(`could not run ${command}: ${error.message}`)));
-		child.once("close", (code) => done({ code, out }));
+		const timer = limitMs === undefined ? undefined : setTimeout(() => {
+			child.kill("SIGKILL");
+			fail(new Error(`${command} did not answer in ${limitMs / 1000} seconds`));
+		}, limitMs);
+		child.once("close", (code) => {
+			clearTimeout(timer);
+			done({ code, out });
+		});
 	});
 }
 

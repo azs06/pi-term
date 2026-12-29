@@ -95,6 +95,8 @@ if (existsSync(join(stateDir, ACCESS_TOKEN)) && Object.keys(throughAccess()).len
 
 /** Whether PiTerm hears this runner now, and why not, for who asks at the lock's socket (runner/status.ts). */
 let link: Pick<RunnerStatus, "connected" | "trouble"> = { connected: false };
+/** What it last found of the relay's sign-ins; nothing until the relay is there. */
+let offers = (): Pick<RunnerStatus, "signIns" | "claudeCode"> => ({});
 
 // Before anything writes the sandbox files: on Linux the shell wrapper names this process's git proxy port, so a second
 // runner started by mistake must exit before it replaces the live one's.
@@ -154,6 +156,7 @@ const relay = new RelayWatch(
 	},
 	log,
 );
+offers = () => ({ signIns: relay.current.signIns, claudeCode: relay.current.claudeCode });
 
 /** The user's git identity, so notes commits are theirs on every machine (the cloud machine has none of its own). */
 function gitIdentity(): GitIdentity | undefined {
@@ -202,7 +205,7 @@ function log(message: string): void {
 function acquireLock(path: string): Promise<void> {
 	return new Promise((resolve) => {
 		const server = createServer((peer) => {
-			tellStatus(peer, { pid: process.pid, version: VERSION, root: CODE_ROOT, runnerId, url: baseUrl, ...link });
+			tellStatus(peer, { pid: process.pid, version: VERSION, root: CODE_ROOT, runnerId, url: baseUrl, ...link, ...offers() });
 		});
 		server.once("error", () => {
 			const probe = connectSocket(path);

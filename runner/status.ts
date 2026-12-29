@@ -5,6 +5,7 @@
  */
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
+import type { ClaudeCodeState, SignInReports } from "../src/runner/protocol.ts";
 
 export const RUNNER_SOCK = "runner.sock";
 
@@ -18,6 +19,9 @@ export type RunnerStatus = {
 	readonly connected: boolean;
 	/** Why it isn't connected, as its log has it. */
 	readonly trouble?: string;
+	/** The sign-ins it relays models with, and Claude Code's, as it last checked them for PiTerm (`pt doctor`). */
+	readonly signIns?: SignInReports;
+	readonly claudeCode?: ClaudeCodeState;
 };
 
 /** Tells `peer`, and hangs up whether or not it does: on macOS a command may connect too, and could hold every descriptor. */

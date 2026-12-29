@@ -146,6 +146,12 @@ export async function smoke(release: string, home: string, say: (line: string) =
 		equal(up.code, 0);
 		say("pt runtime status sees it connected");
 
+		const doctor = await client(["doctor"]);
+		match(doctor.output, /^ok +Runner: running, connected/m);
+		match(doctor.output, process.platform === "darwin" ? /^ok +The sandbox works$/m : /^ok +The sandbox works, with a network for commands$/m);
+		equal(doctor.code, 0, doctor.output);
+		say("pt doctor finds nothing in the way");
+
 		let id = 0;
 		const ask = (frame: Record<string, unknown>) => {
 			worker.send({ ...frame, id: ++id });

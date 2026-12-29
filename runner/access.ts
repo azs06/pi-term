@@ -1739,16 +1739,17 @@ export function probeBubblewrap(bwrap?: string, seccomp?: Buffer, wsl?: Pick<Wsl
  * The probe the runner runs for `policy`, and install.sh before it starts the runner (runner/sandbox-probe.ts), so both
  * choose alike: the copies install.sh's --sandbox-tools allows (`toolsChoice`, from `stateDir`), none from a folder
  * commands may write (`commandWritable`) or on a Windows drive, pi-term's run from the state folder (`bundledRunFrom`),
- * and on WSL 2 under the vsock filter. `extra` is for tests: probe runners and who may own a system copy.
+ * and on WSL 2 under the vsock filter. `readOnly` tries pi-term's where they were downloaded to, and writes nothing
+ * (`pt doctor`). The rest of `extra` is for tests: probe runners and who may own a system copy.
  */
 export function probeForPolicy(
 	policy: AccessPolicy,
 	stateDir: string | undefined,
-	extra: { readonly run?: ProbeRunners; readonly owners?: readonly number[] } = {},
+	extra: { readonly run?: ProbeRunners; readonly owners?: readonly number[]; readonly readOnly?: boolean } = {},
 ): SandboxProbe {
 	const choice = stateDir === undefined ? "auto" : toolsChoice(stateDir);
 	const runFrom = stateDir === undefined ? undefined : bundledRunFrom(stateDir);
-	const sources: ToolSources = { wsl: policy.wsl, choice, writable: commandWritable(policy), runFrom, ...(extra.owners !== undefined && { owners: extra.owners }) };
+	const sources: ToolSources = { wsl: policy.wsl, choice, writable: commandWritable(policy), runFrom, ...(extra.owners !== undefined && { owners: extra.owners }), ...(extra.readOnly && { bundled: (tool: ToolName) => bundledTool(tool, undefined, { wsl: policy.wsl }) }) };
 	return probeSandbox({ seccomp: policy.wsl !== undefined ? vsockFilter() : undefined, sources, run: extra.run });
 }
 
