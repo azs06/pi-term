@@ -1,7 +1,7 @@
 /**
- * The two keys that sign pt's releases (docs/releases.md): `npm run release:keys`, which the owner runs once. It makes
- * the main key and a spare, each encrypted with its own passphrase, in ~/.config/pi-term (or PI_TERM_HOME), where the
- * agent can't read them, and writes their public halves into cli/release-keys.json, which is part of every pt.
+ * The two keys that sign pt's releases (docs/releases.md): `node scripts/release-keys.ts`, which the owner runs once. It
+ * makes the main key and a spare, each encrypted with its own passphrase, in ~/.config/pi-term (or PI_TERM_HOME), where
+ * the agent can't read them, and writes their public halves into cli/release-keys.json, which is part of every pt.
  *
  * It makes only a key that cli/release-keys.json lacks, and never overwrites one: to replace a key, take it out of there.
  */
@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { ReadStream, WriteStream } from "node:tty";
 import { stateDirOf } from "../cli/auth.ts";
 import type { ReleaseKey } from "../cli/releases.ts";
+import { checkoutProblem } from "./release-checkout.ts";
 
 export const KEY_FILES = { main: "release-key.json", spare: "release-key-spare.json" } as const;
 export const PUBLIC_KEYS = "cli/release-keys.json";
@@ -60,6 +61,8 @@ export function openKey({ name, publicKey, scrypt, iv, tag, data }: SealedKey, p
 
 export function readPublicKeys(json: string): readonly ReleaseKey[] {
 	const { keys } = JSON.parse(json) as { keys: readonly ReleaseKey[] };
+	// They are shown to the owner, who must see all that is there.
+	if (!keys.every(({ name, key }) => /^[a-z0-9-]+$/.test(name) && /^[A-Za-z0-9_-]{43}$/.test(key))) throw new Error(`${PUBLIC_KEYS} holds something else than keys`);
 	return keys;
 }
 
@@ -125,6 +128,8 @@ function create(path: string, content: string): void {
 }
 
 export async function makeKeys({ root, stateDir, terminal, cost }: { readonly root: string; readonly stateDir: string; readonly terminal: Pick<Terminal, "say" | "secret">; readonly cost?: number }): Promise<void> {
+	const problem = checkoutProblem(root, stateDir);
+	if (problem !== undefined) throw new Error(problem);
 	const publicFile = join(root, PUBLIC_KEYS);
 	const known = readPublicKeys(readFileSync(publicFile, "utf8"));
 	const missing = (["main", "spare"] as const).filter((name) => !known.some((key) => key.name === name));
@@ -149,7 +154,7 @@ export async function makeKeys({ root, stateDir, terminal, cost }: { readonly ro
 		for (const file of written) rmSync(file, { force: true });
 		throw error;
 	}
-	terminal.say(`Made ${missing.map(path).join(" and ")}.`);
+	for (const { name, sealed } of made) terminal.say(`Made ${path(name)}, public key ${sealed.publicKey}`);
 	if (missing.includes("spare")) terminal.say("Move the spare off this machine now, such as to a USB stick, and keep both passphrases where you would find them.");
 	terminal.say(`Then commit ${PUBLIC_KEYS} and merge it.`);
 }
@@ -157,7 +162,7 @@ export async function makeKeys({ root, stateDir, terminal, cost }: { readonly ro
 if (import.meta.main) {
 	const terminal = { say: (line: string) => console.log(line), secret: (question: string) => askSecret(question) };
 	try {
-		if (process.argv.length > 2) throw new Error("usage: npm run release:keys");
+		if (process.argv.length > 2) throw new Error("usage: node scripts/release-keys.ts");
 		await makeKeys({ root: join(import.meta.dirname, ".."), stateDir: stateDirOf(process.env), terminal });
 	} catch (error) {
 		console.error(error instanceof Error ? error.message : String(error));

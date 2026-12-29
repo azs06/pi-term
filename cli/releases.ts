@@ -3,7 +3,7 @@
  * runs on every machine, outside the sandbox: only what the owner signed is taken, whatever GitHub or the Worker say.
  *
  * What is signed is manifest.json, byte for byte as `manifestText` writes it, and it names each archive with its sha256.
- * The public keys are in release-keys.json, written by `npm run release:keys` and part of every pt; with none, no
+ * The public keys are in release-keys.json, written by scripts/release-keys.ts and part of every pt; with none, no
  * release is taken.
  */
 import { createHash, createPublicKey, verify } from "node:crypto";

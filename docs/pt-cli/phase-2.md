@@ -8,7 +8,7 @@ The shared layout (`~/.local/share/pi-term/versions/<version>/`, `current` symli
 - Both `~/.local/bin/pt` and the `launchd`/`systemd` service exec `current/pt`, so `pt update` only swaps `current` and restarts the service.
 
 ## 2. Install script (`scripts/install.sh`)
-Only the thin pre-Node bootstrap stays in POSIX `sh` (~100 lines, generated/stamped by Phase 1's `release:sign` with the release version and per-platform archive SHA-256s embedded inside it):
+Only the thin pre-Node bootstrap stays in POSIX `sh` (~100 lines, generated/stamped by Phase 1's `scripts/release-sign.ts` with the release version and per-platform archive SHA-256s embedded inside it):
 - **Platform gate**: macOS `arm64` and Linux `x64`/`arm64` (leave `darwin-x64` out until a machine needs it). Reject WSL 1 early (`/proc/version` matches `Microsoft` without `WSL2` and `/run/WSL` absent); refuse unsupported OS/arch clearly.
 - **No-symlink guard**: port `folders_are_real` (`runner/install.sh:296-304`) for `~/.local`, `~/.local/share`, `~/.local/share/pi-term`, `~/.local/bin` (refuse if any is a symlink or non-directory; create `0755`).
 - **Download, verify, stage**: fetch the platform tarball for the pinned version into `~/.local/share/pi-term/.staging.<pid>` (cleaned on `EXIT`/`INT`/`TERM`), verify SHA-256 against the hash embedded in `install.sh` (the one thing first install trusts over HTTPS from GitHub; subsequent `pt update` verifies Ed25519), and smoke-test `<staged>/pt --version`.

@@ -1,10 +1,10 @@
 /**
  * The licences of the npm packages in a release: nearly all ask that their text goes along with the code. Which
- * packages those are is what esbuild says it took code from. Code that a package itself copied in shows only in that
- * package's own licence files. The release holds nothing of bubblewrap's or pasta's: pt downloads those.
+ * packages those are is what esbuild says it took code from. Code that a package itself copied in shows only in the
+ * licence files that package has, at its top or beside the copied code. The release holds nothing of bubblewrap's or pasta's: pt downloads those.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Metafile } from "esbuild";
 
 /** Licences, by SPDX name, that let anyone pass the code on in a program like this one, given their text. */
@@ -31,25 +31,33 @@ export function allowed(expression: string): boolean {
 
 /** One text with every bundled package's licence, in name order. Throws for one with no text, or whose licence isn't allowed. */
 export function licences(metafile: Metafile, root: string): string {
-	const folders = new Set<string>();
+	/** Each package's folder, with the folders in it that code was taken from and those on the way there. */
+	const folders = new Map<string, Set<string>>();
 	for (const output of Object.values(metafile.outputs)) {
 		for (const [input, { bytesInOutput }] of Object.entries(output.inputs)) {
 			const folder = /^.*node_modules\/(?:@[^/]+\/)?[^/]+(?=\/)/.exec(input)?.[0];
-			if (folder !== undefined && bytesInOutput > 0) folders.add(folder);
+			if (folder === undefined || bytesInOutput === 0) continue;
+			const inside = folders.get(folder) ?? new Set([folder]);
+			folders.set(folder, inside);
+			for (let at = dirname(input); at !== folder; at = dirname(at)) inside.add(at);
 		}
 	}
 	const problems: string[] = [];
 	const texts = new Map<string, string>();
-	for (const folder of folders) {
+	for (const [folder, inside] of folders) {
 		const { name, version, license } = JSON.parse(readFileSync(join(root, folder, "package.json"), "utf8")) as { name: string; version: string; license?: unknown };
 		const title = `${name} ${version}`;
 		if (typeof license !== "string" || !allowed(license)) {
 			problems.push(`${title}: licence ${JSON.stringify(license) ?? "not given"} is not one scripts/licences.ts allows`);
 			continue;
 		}
-		const found = readdirSync(join(root, folder), { withFileTypes: true }).filter((entry) => entry.isFile() && /^(licen[cs]e|copying|notice)\b/i.test(entry.name)).map((entry) => join(root, folder, entry.name));
-		// A NOTICE alone is no licence.
-		if (!found.some((file) => !/notice[^/]*$/i.test(file))) {
+		const found = [...inside].flatMap((each) =>
+			readdirSync(join(root, each), { withFileTypes: true })
+				.filter((entry) => entry.isFile() && /^(licen[cs]e|copying|notice)\b(?!.*\.[cm]?[jt]s$)/i.test(entry.name))
+				.map((entry) => join(root, each, entry.name)),
+		);
+		// A NOTICE alone is no licence, nor is one for a part of the package.
+		if (!found.some((file) => dirname(file) === join(root, folder) && !/notice[^/]*$/i.test(file))) {
 			const [licence, file] = TEXTS[name] ?? [];
 			if (licence !== license) {
 				problems.push(`${title}: no licence text found (${license}); add it to scripts/licences.ts`);

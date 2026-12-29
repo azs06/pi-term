@@ -31,14 +31,15 @@ const LICENSES = "LICENSES.txt";
 export type Release = { readonly version: string; readonly commit: string; readonly protocol: number; readonly platform: string };
 
 /**
- * Packages others try and do without: `ws`'s native speed-ups, and Kerberos sign-in to a proxy. In a release they are
- * always missing. Left as imports, Node would look for them in every folder above the release, where a command may be
+ * Packages others try and do without: `ws`'s native speed-ups, Kerberos sign-in to a proxy, and jiti, which loads pi's
+ * extensions: the runner has none, and jiti holds a copy of Babel, without its licence. In a release they are always
+ * missing. Left as imports, Node would look for them in every folder above the release, where a command may be
  * allowed to write, and the runner would run what it found outside the sandbox.
  */
 const missing: Plugin = {
 	name: "missing",
 	setup(plugin) {
-		plugin.onResolve({ filter: /^(bufferutil|utf-8-validate|kerberos)$/ }, ({ path }) => ({ path, namespace: "missing" }));
+		plugin.onResolve({ filter: /^(bufferutil|utf-8-validate|kerberos|jiti|jiti\/static)$/ }, ({ path }) => ({ path, namespace: "missing" }));
 		plugin.onLoad({ filter: /.*/, namespace: "missing" }, ({ path }) => ({ contents: `throw new Error(${JSON.stringify(`${path} is not part of pt`)});` }));
 	},
 };
@@ -54,9 +55,6 @@ const COMPUTED_IMPORTS = [
 	// Given loaders esbuild can follow (runner/server.ts modelRuntime).
 	"@earendil-works/pi-ai/dist/auth/oauth/load.js",
 	"@earendil-works/pi-ai/dist/api/bedrock-converse-stream.lazy.js",
-	// Loads pi's extensions, which the runner has none of.
-	"jiti/lib/jiti.mjs",
-	"jiti/lib/jiti-static.mjs",
 ].map((file) => `node_modules/${file}`);
 
 const ENTRY = `#!/bin/sh

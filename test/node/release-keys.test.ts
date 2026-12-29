@@ -1,6 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { askSecret, makeKeys, openKey, readKey, readPublicKeys } from "../../scripts/release-keys.ts";
@@ -10,9 +11,11 @@ let dir: string;
 let root: string;
 let stateDir: string;
 beforeEach(() => {
-	dir = mkdtempSync(join(tmpdir(), "pi-term-keys-"));
+	// Not in the temp folder, where the agent may write.
+	dir = mkdtempSync(join(homedir(), ".pi-term-keys-"));
 	[root, stateDir] = [join(dir, "repo"), join(dir, "state")];
 	mkdirSync(join(root, "cli"), { recursive: true });
+	execFileSync("git", ["init", "-q"], { cwd: root });
 	writeFileSync(join(root, "cli/release-keys.json"), `{ "keys": [] }`);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -25,7 +28,7 @@ function typing(...answers: string[]) {
 const known = () => readPublicKeys(readFileSync(join(root, "cli/release-keys.json"), "utf8"));
 const [mainFile, spareFile] = ["release-key.json", "release-key-spare.json"];
 
-describe("npm run release:keys", () => {
+describe("scripts/release-keys.ts", () => {
 	it("makes both keys, each opened by its own passphrase alone, and publishes only their public halves", async () => {
 		// Too short, then two that differ, then right.
 		const terminal = typing("short", "the main passphrase", "the main passphrasE", "the main passphrase", "the main passphrase", "the spare passphrase", "the spare passphrase");
@@ -40,12 +43,21 @@ describe("npm run release:keys", () => {
 			expect(openKey(sealed, other)).toBeUndefined();
 			const key = openKey(sealed, passphrase)!;
 			expect(known()[at]!.key).toBe(sealed.publicKey);
+			expect(terminal.shown).toContain(`Made ${path}, public key ${sealed.publicKey}`);
 			expect(readFileSync(path, "utf8")).not.toContain(key.export({ format: "jwk" }).d!);
 			// Its name and public half can't be changed either.
 			expect(openKey({ ...sealed, name: "other" }, passphrase)).toBeUndefined();
 			expect(openKey({ ...sealed, publicKey: known()[1 - at]!.key }, passphrase)).toBeUndefined();
 		}
 		expect(statSync(stateDir).mode & 0o777).toBe(0o700);
+	});
+
+	it("makes none where the agent could swap its public half", async () => {
+		mkdirSync(stateDir);
+		writeFileSync(join(stateDir, "access.jsonc"), JSON.stringify({ folders: [{ path: root, access: "read-write" }] }));
+		const terminal = typing();
+		await expect(makeKeys({ root, stateDir, terminal, cost: COST })).rejects.toThrow("the agent may write in");
+		expect([terminal.shown, known()]).toEqual([[], []]);
 	});
 
 	it("never overwrites a key, and asks for nothing first", async () => {

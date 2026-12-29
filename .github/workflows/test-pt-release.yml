@@ -41,7 +41,7 @@ jobs:
           mkdir files && cd files
           jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$FILES" | while IFS=$'\t' read -r name url; do
             [[ "$name" =~ ^[a-z0-9][a-z0-9.-]*$ && "$url" == https://* ]] || { echo "not a file of a release: $name" >&2; exit 1; }
-            curl -fsS --retry 3 -o "$name" "$url" || { echo "$name could not be downloaded. Its address may have run out: run release:sign again" >&2; exit 1; }
+            curl -fsS --retry 3 -o "$name" "$url" || { echo "$name could not be downloaded. Its address may have run out: run release-sign.ts again" >&2; exit 1; }
           done
           echo "$MANIFEST  manifest.json" | sha256sum -c
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

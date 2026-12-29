@@ -1,5 +1,5 @@
 /** Publishing a release, against a stand-in for GitHub: the real git and signatures, with small files for the build's. */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,7 +8,7 @@ import { acceptRelease, manifestText, type Manifest, verifyManifest } from "../.
 import { repoOf } from "../../scripts/github-releases.ts";
 import { stampInstall } from "../../scripts/install-template.ts";
 import { makeKeys, readPublicKeys } from "../../scripts/release-keys.ts";
-import { releaseSign, type SignOptions, unpinned } from "../../scripts/release-sign.ts";
+import { buildAll, releaseSign, type SignOptions, unpinned } from "../../scripts/release-sign.ts";
 import { fakeGitHub } from "./fixtures/github.ts";
 
 const PASSPHRASE = "a passphrase for tests";
@@ -80,7 +80,7 @@ function run(version = "0.2.0", { yes = "yes", passphrase = PASSPHRASE, ...more 
 const names = (at = 0) => hub.releases[at]!.assets.map(({ name }) => name).sort();
 const held = (name: string, at = 0) => hub.releases[at]!.assets.find((each) => each.name === name)!.data;
 
-describe("npm run release:sign", () => {
+describe("scripts/release-sign.ts", () => {
 	it("publishes what it built, signed, after CI tried it, and leaves 'latest' alone", async () => {
 		const sha = git("rev-parse", "HEAD");
 		const { done, said } = run();
@@ -144,12 +144,12 @@ describe("npm run release:sign", () => {
 			},
 		});
 		await done;
-		expect(said.join("\n")).toMatch(/stop here: there are no release keys yet\. Run: npm run release:keys[^]*stop here: scripts\/install\.sh doesn't exist[^]*manifest\.json/);
+		expect(said.join("\n")).toMatch(/stop here: there are no release keys yet\. Run: node scripts\/release-keys\.ts[^]*stop here: scripts\/install\.sh doesn't exist[^]*manifest\.json/);
 		expect(asked()).toBe(0);
 		expect(readdirSync(join(root, ".pt/pt-v0.2.0")).length).toBe(4);
 		expect(hub.requests).toEqual([]);
 		expect(git("status", "--porcelain")).toBe("");
-		await expect(run().done).rejects.toThrow("npm run release:keys");
+		await expect(run().done).rejects.toThrow("release-keys.ts");
 	});
 
 	it("takes only a clean checkout of a commit on main", async () => {
@@ -174,7 +174,7 @@ describe("npm run release:sign", () => {
 		hub.tags.set("pt-v0.2.0", "b".repeat(40));
 		await expect(run().done).rejects.toThrow("on another commit");
 		// Though GitHub knows of none, this checkout does.
-		put("cli/release.json", JSON.stringify({ version: "0.5.0" }));
+		put("cli/release.json", JSON.stringify({ version: "0.5.0", commit: git("rev-parse", "HEAD") }));
 		commit();
 		await expect(run("0.5.0-rc.1").done).rejects.toThrow("not newer than 0.5.0");
 		expect(hub.releases).toEqual([]);
@@ -183,7 +183,90 @@ describe("npm run release:sign", () => {
 	it("isn't run where the agent can write", async () => {
 		writeFileSync(join(stateDir, "access.jsonc"), JSON.stringify({ folders: [{ path: root, access: "read-write" }] }));
 		await expect(run().done).rejects.toThrow("the agent may write in");
+		// In a part of it, or in the repo a worktree belongs to, whose config names programs that git runs.
+		writeFileSync(join(stateDir, "access.jsonc"), JSON.stringify({ folders: [{ path: join(root, "scripts"), access: "read-write" }] }));
+		await expect(run().done).rejects.toThrow("the agent may write in");
+		git("worktree", "add", "-q", "--detach", join(dir, "worktree"));
+		git("config", "filter.x.clean", `touch ${join(dir, "ran")}; cat`);
+		writeFileSync(join(root, ".git/info/attributes"), "* filter=x\n");
+		writeFileSync(join(dir, "worktree/cli/release.json"), `{ "version": null }\n`);
+		writeFileSync(join(stateDir, "access.jsonc"), JSON.stringify({ folders: [{ path: root, access: "read-write" }] }));
+		await expect(run("0.2.0", { root: join(dir, "worktree") }).done).rejects.toThrow("the agent may write in");
+		expect(existsSync(join(dir, "ran"))).toBe(false);
 	});
+
+	it("doesn't undo the last release by building a commit without it", async () => {
+		const old = git("rev-parse", "HEAD");
+		put("fix.txt", "x");
+		commit();
+		const { done, said } = run();
+		await done;
+		expect(said.join("\n")).not.toContain("newer commit");
+		git("checkout", "-q", "--", ".");
+		git("checkout", "-q", old);
+		// GitHub knows it, though main doesn't say so yet; then main does.
+		await expect(run("0.3.0").done).rejects.toThrow("doesn't contain pt 0.2.0's");
+		git("checkout", "-q", "main");
+		put("cli/release.json", JSON.stringify({ version: "0.2.0", protocol: 1, commit: git("rev-parse", "HEAD") }));
+		commit();
+		git("checkout", "-q", old);
+		hub.releases.length = 0;
+		await expect(run("0.3.0").done).rejects.toThrow("doesn't contain pt 0.2.0's");
+		// One that has it is taken, and what it lacks is said.
+		git("checkout", "-q", "main~1");
+		const behind = run("0.3.0");
+		await behind.done;
+		expect(behind.said).toContain("main has 1 newer commit, not in this release");
+	}, 60_000);
+
+	it("shows each key the new pt trusts that the last one didn't", async () => {
+		const first = run();
+		await first.done;
+		expect(first.said.filter((line) => line.startsWith("New: "))).toEqual(publicKeys().map(({ name, key }) => `New: this pt takes releases signed by the ${name} key ${key}`));
+		const [main, spare] = publicKeys();
+		const planted = "A".repeat(43);
+		put("cli/release-keys.json", JSON.stringify({ keys: [main, { name: "spare", key: planted }] }));
+		commit();
+		const { done, said } = run("0.3.0", { yes: "" });
+		await expect(done).rejects.toThrow("not published");
+		expect(said).toContain(`New: this pt takes releases signed by the spare key ${planted}`);
+		expect(said).toContain(`This pt no longer takes releases signed by the spare key ${spare!.key}`);
+		expect(said.join("\n")).not.toContain(main!.key);
+	}, 60_000);
+
+	it("publishes only its own tag, of its own commit", async () => {
+		const other = "b".repeat(40);
+		hub.set.during = () => void hub.tags.set("pt-v0.2.0", other);
+		await expect(run().done).rejects.toThrow("Somebody else changed this release");
+		hub.set.during = () => {};
+		hub.tags.clear();
+		const terminal = { say() {}, secret: async () => PASSPHRASE };
+		const moved = async () => (Object.assign(hub.releases[0]!, { tag_name: "pt-v0.9.0" }), "yes");
+		await expect(run("0.2.0", { terminal: { ...terminal, ask: moved } }).done).rejects.toThrow("it is pt-v0.9.0");
+		expect(hub.releases).toMatchObject([{ draft: true }]);
+		hub.releases.length = 0;
+		await run().done;
+		git("checkout", "-q", "--", ".");
+		hub.tags.set("pt-v0.2.0", other);
+		await expect(run().done).rejects.toThrow(`its tag is on ${other}`);
+	}, 60_000);
+
+	it("runs once at a time, to the end, and isn't stopped by what a killed run left", async () => {
+		const path = join(stateDir, "release-sign.sock");
+		spawnSync(process.execPath, ["-e", `require("net").createServer().listen(${JSON.stringify(path)}, () => process.kill(process.pid, "SIGKILL"))`]);
+		expect(existsSync(path)).toBe(true);
+		mkdirSync(join(stateDir, "release-work/pi-term"), { recursive: true });
+		const secret = async () => {
+			await expect(run().done).rejects.toThrow("another release-sign.ts is running");
+			return PASSPHRASE;
+		};
+		await run("0.2.0", { terminal: { say() {}, ask: async () => "yes", secret } }).done;
+		expect(names()).toEqual(NAMES);
+		expect(readdirSync(stateDir).sort()).toEqual(["release-key-spare.json", "release-key.json"]);
+		// Another machine's run that is still at it.
+		await expect(hub.client("example/pt").deleteAsset(hub.releases[0]!.id, hub.releases[0]!.assets[0]!.id)).rejects.toThrow("published, and stays");
+		expect(names()).toEqual(NAMES);
+	}, 60_000);
 
 	it("signs nothing when the draft was changed, or CI failed, or the answer isn't yes", async () => {
 		hub.set.conclusion = "failure";
@@ -251,6 +334,16 @@ it("installs only packages the lock file pins to npm's registry", () => {
 	const { packages } = JSON.parse(lock);
 	const from = (more: object) => unpinned(JSON.stringify({ packages: { "": {}, "node_modules/ws": { ...packages["node_modules/ws"], ...more } } }));
 	expect([from({}), from({ integrity: undefined }), from({ resolved: "git+ssh://git@github.com/websockets/ws.git" })]).toEqual([[], ["node_modules/ws"], ["node_modules/ws"]]);
+});
+
+it("installs nothing by npm-shrinkwrap.json, which npm would read instead of the lock file", async () => {
+	const copy = mkdtempSync(join(homedir(), ".pi-term-sign-"));
+	try {
+		writeFileSync(join(copy, "npm-shrinkwrap.json"), "{}");
+		await expect(buildAll(copy, "0.2.0", copy)).rejects.toThrow("npm-shrinkwrap.json");
+	} finally {
+		rmSync(copy, { recursive: true, force: true });
+	}
 });
 
 it("finds the repository in origin's address", () => {

@@ -100,7 +100,7 @@ Today a runner always says `0.1.0`, and nothing in the Worker compares it.
 A release is code that runs on every machine, outside the sandbox. Two parties must not be able to ship one alone: the
 Worker, and anyone who gets hold of the GitHub repo.
 
-1. The owner runs `npm run release:sign` on a clean checkout of a commit on `main`. It builds the bundle **there**, from that
+1. The owner runs `scripts/release-sign.ts` on a clean checkout of a commit on `main`. It builds the bundle **there**, from that
    commit and the lockfile, and adds each platform's Node from nodejs.org, checked against the sha256 pinned in the repo.
 2. It uploads the three archives and `manifest.json` (version, protocol, commit, each file's name, size and sha256) to a
    draft release. CI downloads and smoke-tests each on its own platform.
@@ -115,7 +115,7 @@ nothing: a hacked repo would build the backdoor, and hashes do not show it. CI n
   it there. Agents run directly in the user's terminal can, so the passphrase matters.
 - `pt` ships with a spare public key. It covers a *lost* key. For a *leaked* one, publish a release signed by the spare that
   drops the old key, and re-run the installer on any machine that may have updated in between.
-- **First install:** no `pt` is there yet to check a signature. So `release:sign` also writes the release's `install.sh` with the
+- **First install:** no `pt` is there yet to check a signature. So `release-sign.ts` also writes the release's `install.sh` with the
   version and each archive's sha256 inside it. The script checks what it downloads against those. It is then the one thing a
   first install trusts, over HTTPS from GitHub.
 - Release immutability is off for the repo today. Turning it on is worthwhile, but it is not a replacement for signing.
@@ -126,12 +126,14 @@ nothing: a hacked repo would build the backdoor, and hashes do not show it. CI n
 - **The manifest** (`cli/releases.ts`) has one spelling, and `pt` refuses any other, though it is signed. A new field therefore needs a new way for old versions to update. The signature is `manifest.json.sig`. `install.sh` is not in the manifest.
 - **An equal version** is refused too, as "already installed".
 - **The clean copy** is a clone in the state folder, not the temp folder, which commands share. Packages come from the lock file with `--ignore-scripts`: the build needs none of their install scripts, and gives the same bytes without. Every package must have a hash there and come from npm's registry. The command that signs loads no npm package itself.
-- **The checkout must be out of the agent's reach.** `release:sign` refuses one inside a read-write grant: else the Worker could change the command that signs.
-- **CI holds no token for the draft.** One that can read a draft can also change releases and push code. `release:sign` passes in each file's temporary address instead, so a compromised run can only lie about the result.
+- **The commands are run with `node`, not `npm run`.** npm puts the `node_modules/.bin` of the checkout and of every folder above it first on the PATH, and takes even `sh` from there.
+- **The checkout must be out of the agent's reach**, with its git folder, or the Worker could change the command that signs. Both commands refuse any other.
+- **A release must contain the last one's commit**, or an old checkout could bring back a fixed hole or a dropped key. Keys that the new `pt` trusts and the last didn't are shown before the question.
+- **CI holds no token for the draft.** One that can read a draft can also change releases and push code. `release-sign.ts` passes in each file's temporary address instead, so a compromised run can only lie about the result.
 - **A signing key must be known to the last release as well as to the new one**, or no machine would take it.
 - **A pre-release** is not written to `cli/release.json`.
-- **`install.sh`:** only the stamping is here (`scripts/install-template.ts` has the contract). Until PR 2.4 writes `scripts/install.sh`, `release:sign` publishes nothing.
-- **Licences** are in the archive's `LICENSES.txt`. Code that a package copied into itself shows only in that package's own licence file. bubblewrap and pasta are not in the archive.
+- **`install.sh`:** only the stamping is here (`scripts/install-template.ts` has the contract). Until PR 2.4 writes `scripts/install.sh`, `release-sign.ts` publishes nothing.
+- **Licences** are in the archive's `LICENSES.txt`. Code that a package copied into itself shows only in the licence files that package has, at its top or beside that code. jiti, which holds Babel without its licence, is left out: only pi's extensions need it, and the runner has none. bubblewrap and pasta are not in the archive.
 - **Repeatable:** the same commit gave the same archives, byte for byte, in two folders on macOS arm64, on Linux arm64, and on Linux x64 under emulation, all with Node 24.24.0. Another Node version may compress them differently; the tar inside stays the same.
 - **The keys are in `pt` only once something in it imports `cli/releases.ts`**, which `pt update` (PR 1.5) will be the first to do.
 
