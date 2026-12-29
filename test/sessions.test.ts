@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, describe, expect, it } from "vitest";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import type { GitHubApp } from "../src/github/app.ts";
-import type { CallFrame, RunnerHello } from "../src/runner/protocol.ts";
+import { type CallFrame, RESTARTING, type RunnerHello } from "../src/runner/protocol.ts";
 import { codingSessionExtension } from "../src/sessions/extension.ts";
 import { checkoutPath, prepareScript, readyText, Sessions, validBranch } from "../src/sessions/sessions.ts";
 import { openRunnerSocket, waitForRunner, waitForRunnerGone } from "./helpers.ts";
@@ -88,6 +88,7 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 	const socket = await openRunnerSocket(stub, hello.runnerId, token);
 	const prepared: CallFrame[] = [];
 	const calls: CallFrame[] = [];
+	const machine = { socket, prepared, calls, refuses: undefined as string | undefined };
 	socket.addEventListener("message", (event) => {
 		if (event.data === "pong") return;
 		const frame = JSON.parse(event.data as string);
@@ -98,6 +99,7 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 			socket.send(JSON.stringify({ type: "result", id: frame.id, ...value }));
 		};
 		if (command.includes("git clone --quiet --filter=blob:none")) {
+			if (machine.refuses !== undefined) return answer({ ok: false, error: { kind: "exec", code: "shell_unavailable", message: machine.refuses } });
 			prepared.push(frame);
 			const branch = /branch='([^']+)'/.exec(command)?.[1];
 			return answer({ ok: true, value: { exitCode: 0 } }, `ready ${branch} abc1234 - - 0\n`);
@@ -108,7 +110,7 @@ async function runner(stub: DurableObjectStub, hello: RunnerHello, token?: strin
 	});
 	socket.send(JSON.stringify(hello));
 	await waitForRunner(stub, hello.hostname);
-	return { socket, prepared, calls };
+	return machine;
 }
 
 type Message = { role: string; content: unknown; isError?: boolean };
@@ -700,6 +702,21 @@ describe("a coding session's machine, started with its message", () => {
 });
 
 describe("session checkouts and branches", () => {
+	it("says of a checkout that the runner refused for an update that it passes, and prepares it at the next call", async () => {
+		const stub = agent("sessions-draining-checkout");
+		const mac = await runner(stub, MAC);
+		const project = await addRepo(stub);
+		faux.setResponses([fauxAssistantMessage("ok")]);
+		const started = await call(stub, `/projects/${project.id}/sessions`, "POST", { branch: "feature/x" });
+		const checkout = () => inside(stub, (instance) => instance.sessionCheckout(started.body.session.conversationId, "mac"));
+		mac.refuses = `Not run: this machine's runner is ${RESTARTING}. Try again in a minute.`;
+		const { ok, reason } = await checkout();
+		expect([ok, reason]).toEqual([false, `This session's checkout isn't ready yet. ${mac.refuses}`]);
+		mac.refuses = undefined;
+		expect((await checkout()).ok).toBe(true);
+		expect(mac.prepared).toHaveLength(1);
+	});
+
 	it("prepares a checkout once for tool calls side by side, and counts a session's branch as the agent's", async () => {
 		const stub = agent("sessions-once-checkout");
 		const mac = await runner(stub, MAC);

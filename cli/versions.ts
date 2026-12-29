@@ -4,19 +4,21 @@
  *   versions/<version>   one pt; `<version>.2` is a second one of that version, beside one that was changed
  *   current              a symlink to the one in use, switched by one rename
  *   versions.json        which was in use before which, for `pt update --rollback`
- *   update.lock          held while one is put in place
  *   .staging.<pid>       what that process is putting in place
  *
+ * and ~/.config/pi-term/update.lock, held while one is put in place.
  * scripts/install.sh keeps to the same (its PLACE).
  */
 import { spawnSync } from "node:child_process";
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { writePrivate } from "../runner/pair.ts";
 import { DATA, type Release } from "./service.ts";
 
 const LOCK_MS = 3_000;
+/** In the state folder, as that is what no command may read (runner/access.ts): one that reads the file could hold the lock. */
+const LOCK = ".config/pi-term/update.lock";
 
 /**
  * Holds the lock until this process ends, however it does: SQLite locks the file with the kernel's own locks, which
@@ -24,12 +26,13 @@ const LOCK_MS = 3_000;
  */
 export function lock(home: string): void {
 	try {
-		held = new DatabaseSync(join(home, DATA, "update.lock"), { timeout: LOCK_MS });
+		mkdirSync(dirname(join(home, LOCK)), { recursive: true, mode: 0o700 });
+		held = new DatabaseSync(join(home, LOCK), { timeout: LOCK_MS });
 		held.exec("BEGIN EXCLUSIVE");
 	} catch (error) {
 		held = undefined;
 		if ((error as { errcode?: number }).errcode === 5) throw new Error("another pt update, or the install script, is running", { cause: error });
-		throw new Error(`could not lock ${join(home, DATA, "update.lock")}: ${(error as Error).message}`, { cause: error });
+		throw new Error(`could not lock ${join(home, LOCK)}: ${(error as Error).message}`, { cause: error });
 	}
 }
 /** One that is not referred to any more is closed. */
@@ -40,10 +43,10 @@ export const unlock = () => (held?.close(), (held = undefined));
 type History = {
 	/** What was in use when each was first switched to. */
 	readonly before: Readonly<Record<string, string>>;
-	/** Switched to by an update that has not seen its runner up: one that was killed, or is going on. */
-	readonly trying?: string;
-	/** The version `pt update --rollback` left. */
-	readonly rolledBack?: string;
+	/** A switch whose runner has not been seen up: one that was killed, or is going on. `back`: a rollback. */
+	readonly trying?: { readonly to: string; readonly from: string; readonly back: boolean };
+	/** The versions that `pt update --rollback` left, and that are not in use again. */
+	readonly rolledBack: readonly string[];
 };
 
 const historyFile = (home: string) => join(home, DATA, "versions.json");
@@ -51,10 +54,14 @@ const historyFile = (home: string) => join(home, DATA, "versions.json");
 export function readHistory(home: string): History {
 	try {
 		const { before, trying, rolledBack } = JSON.parse(readFileSync(historyFile(home), "utf8")) as Record<string, unknown>;
-		const text = (value: unknown) => (typeof value === "string" ? value : undefined);
-		return { before: Object.fromEntries(Object.entries(before ?? {}).filter(([, folder]) => typeof folder === "string")), trying: text(trying), rolledBack: text(rolledBack) };
+		const { to, from, back } = (trying ?? {}) as Record<string, unknown>;
+		return {
+			before: Object.fromEntries(Object.entries(before ?? {}).filter(([, folder]) => typeof folder === "string")),
+			...(typeof to === "string" && typeof from === "string" && { trying: { to, from, back: back === true } }),
+			rolledBack: Array.isArray(rolledBack) ? rolledBack.filter((version) => typeof version === "string") : [],
+		};
 	} catch {
-		return { before: {} };
+		return { before: {}, rolledBack: [] };
 	}
 }
 
@@ -120,8 +127,8 @@ function processes(): readonly string[] | undefined {
 			return undefined;
 		}
 	}
-	// Apart: ps cuts off a column that isn't the last.
-	const lists = ["comm=", "args="].map((what) => spawnSync("/bin/ps", ["-axww", "-o", what], { encoding: "utf8", maxBuffer: 64 * 1024 ** 2 }));
+	// Apart: ps cuts off a column that isn't the last. In the C locale it writes an é in a path as something else.
+	const lists = ["comm=", "args="].map((what) => spawnSync("/bin/ps", ["-axww", "-o", what], { encoding: "utf8", env: { LC_ALL: "en_US.UTF-8" }, maxBuffer: 64 * 1024 ** 2 }));
 	return lists.every(({ status }) => status === 0) ? lists.flatMap(({ stdout }) => stdout.split("\n")) : undefined;
 }
 
@@ -187,6 +194,8 @@ export function addVersion(home: string, stage: string, staged: string, version:
 export function prepareSwitch(home: string, stage: string, from: Release, to: Release): { readonly there: () => void; readonly back: () => void } {
 	const [there, back] = [to, from].map(({ root }, at) => {
 		const link = join(stage, `current-${at}`);
+		// One run may switch twice.
+		rmSync(link, { force: true });
 		symlinkSync(`versions/${basename(root)}`, link);
 		return () => {
 			renameSync(link, join(home, DATA, "current"));

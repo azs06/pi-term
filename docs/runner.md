@@ -44,7 +44,7 @@ pt doctor                 # what is right and wrong here, and what helps
 - **A machine paired long ago** may have no address in `runner.json`. Its service goes on working, as an `install.sh` service names it. Where nothing does, the runner stops and says what to run: `pt onboard --no-service https://pi.example.com`. If you gave a wrong address there, correct `url` in `runner.json`.
 - The browser is the build `install.sh` pins, from Google's own storage, checked against a sha256 in `cli/browser.ts` before it is unpacked. Google publishes none: it is of the file as downloaded, whose md5 was the one Google's storage gives.
 
-- **`pt update`** takes only a release that is signed with a key this `pt` has, newer than the installed one. It tries it before use, waits up to 2 minutes for what the agent does on this machine, and has the service start again. If the new runner isn't up in 30 seconds, the old version comes back, and `pt` says why. Meanwhile the agent is told to try again in a minute. Stopped anywhere, run it again.
+- **`pt update`** takes only a release that is signed with a key this `pt` has, newer than the installed one. It tries it before use, waits up to 2 minutes for what the agent does on this machine, and has the service start again. If the new runner isn't up in 30 seconds, the old version comes back, and `pt` says why. Meanwhile the agent is told to try again in a minute. Stopped anywhere, run it again: it first ends what was begun.
   - A runner started with `pt runtime run` is stopped, for you to start again. One that runs from a checkout goes on; update that with git.
   - The last two versions stay, and any that a process still runs from.
   - `pt update 0.3.0` takes that version, also a pre-release, or one you rolled back.

@@ -376,9 +376,9 @@ describe("the runner", () => {
 		answers[`${PITERM}/cli/runners`] = () => json([{ runnerId: "studio", online: true, version: "0.2.0", newVersion: "0.3.0" }]);
 		// What a killed update leaves is no trouble.
 		mkdirSync(data(".staging.99999999"));
-		writeFileSync(data("update.lock"), "");
+		writeFileSync(state("update.lock"), "");
 		expect(await run({ fake })).toMatchObject({ healthy: true, text: expect.stringContaining("note     pt 0.3.0 is out. Run: pt update"), bad: [] });
-		writeFileSync(data("versions.json"), JSON.stringify({ before: { [VERSION]: "0.2.0" }, rolledBack: "0.3.0" }));
+		writeFileSync(data("versions.json"), JSON.stringify({ before: { [VERSION]: "0.2.0" }, rolledBack: ["0.3.0"] }));
 		expect((await run({ fake })).text).toContain("pt 0.3.0 is out, and was rolled back here");
 		await fake.end();
 		fake.ended = 1;

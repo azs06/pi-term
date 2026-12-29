@@ -1,7 +1,7 @@
 /** `pt update` (cli/update.ts), with signed releases of a few bytes, and runners that are real processes (fixtures/mini-runner.ts). */
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statfsSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
@@ -13,6 +13,7 @@ import { selfCheck } from "../../cli/self-check.ts";
 import { parseUpdate, update } from "../../cli/update.ts";
 import { lock, makeStage, prune, unlock } from "../../cli/versions.ts";
 import { probeBubblewrap } from "../../runner/access.ts";
+import type { HostPlatform } from "../../runner/platform.ts";
 import { askRunner, type RunnerStatus } from "../../runner/status.ts";
 import { installScript } from "./fixtures/install-script.ts";
 
@@ -47,12 +48,14 @@ function build(version: string, { runs, says = version, finds = "" }: Kind = {})
 here=$(cd -P -- "$(dirname -- "$0")" && pwd -P)
 case "$1 $2" in
 	"--version ") echo '${says}' ;;
-	"update --self-check") echo "$here $3" >>'${top}/checked'; printf '%b' '${finds}' ;;
+	"update --self-check") echo "$here $3 $PATH" >>'${top}/checked'; printf '%b' '${finds}' ;;
 	"runtime run") exec '${process.execPath}' '${join(import.meta.dirname, "fixtures/mini-runner.ts")}' "$here/release.json" ;;
 esac
 `,
 		{ mode: 0o755 },
 	);
+	// For everybody to write, unless pt sees to it.
+	chmodSync(join(from, "pt/release.json"), 0o666);
 	return from;
 }
 function publish(version: string, kind: Kind = {}): void {
@@ -82,7 +85,7 @@ function install(version: string, kind?: Kind): void {
 type Run = { env?: Record<string, string>; onStart?: (child: ChildProcess) => void };
 /** `pt update` with these arguments, as a process. */
 function pt(args: string[] = [], { env = {}, onStart }: Run = {}): Promise<{ code: number | null; out: string }> {
-	const child = spawn(process.execPath, [join(import.meta.dirname, "fixtures/pt-update.ts"), home, releases, ...args], { env: { PATH: process.env.PATH, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+	const child = spawn("/bin/sh", ["-c", 'umask 0; exec "$@"', "sh", process.execPath, join(import.meta.dirname, "fixtures/pt-update.ts"), home, releases, ...args], { env: { PATH: process.env.PATH, ...env }, stdio: ["ignore", "pipe", "pipe"] });
 	let out = "";
 	for (const stream of [child.stdout!, child.stderr!]) stream.on("data", (chunk) => (out += chunk));
 	onStart?.(child);
@@ -95,10 +98,10 @@ const inUse = () => readlinkSync(data("current")).replace("versions/", "");
 const versions = () => readdirSync(data("versions")).sort();
 const staged = () => readdirSync(data()).filter((name) => name.startsWith(".staging"));
 /** Starts what `current` leads to, as the service or by hand. */
-async function start(how: "service" | "hand" = "service", program = data("current/pt")): Promise<void> {
+async function start(how: "service" | "hand" = "service", program = data("current/pt"), more = ""): Promise<void> {
 	if (how === "service") {
 		mkdirSync(join(home, ".config/systemd/user"), { recursive: true });
-		writeFileSync(serviceFile(host()), serviceText(host(), { PATH: process.env.PATH!, HOME: home }));
+		writeFileSync(serviceFile(host()), serviceText(host(), { PATH: `${process.env.PATH!}:/service/bin`, HOME: home }) + more);
 	}
 	const child = spawn(program, ["runtime", "run"], { detached: true, stdio: "ignore", env: { PATH: process.env.PATH, PI_TERM_HOME: state() } });
 	started.push(child.pid!);
@@ -114,7 +117,8 @@ async function working(): Promise<void> {
 }
 
 beforeEach(() => {
-	home = mkdtempSync(join(top, "home-"));
+	// ps has its own way with an é.
+	home = mkdtempSync(join(top, "homé-"));
 	mkdirSync(state(), { recursive: true });
 	started = [];
 	install("0.2.0");
@@ -143,6 +147,9 @@ describe("pt update", () => {
 		expect([code, out]).toEqual([0, expect.stringContaining("Updated pt 0.2.0 to 0.3.0.")]);
 		expect(await runner()).toMatchObject({ version: "0.3.0", root: data("versions/0.3.0"), pid: pid() });
 		expect(pid()).not.toBe(before);
+		expect(statSync(data("versions/0.3.0/release.json")).mode & 0o022).toBe(0);
+		// The new one is tried with the PATH the service has.
+		expect(readFileSync(join(top, "checked"), "utf8")).toMatch(/:\/service\/bin$/m);
 		// Drained before it ended.
 		expect(log()).toEqual(["0.2.0 started", "0.2.0 drained", "0.3.0 started"]);
 		expect([inUse(), versions(), staged()]).toEqual(["0.3.0", ["0.2.0", "0.3.0"], []]);
@@ -236,6 +243,28 @@ describe("pt update", () => {
 	});
 });
 
+describe("a runner that isn't on the installed version", () => {
+	it("is started again from it, and then the release asked for is installed", async () => {
+		publish("0.4.0");
+		await start();
+		// As install.sh leaves it.
+		install("0.3.0");
+		expect(await pt(["0.4.0"])).toMatchObject({ code: 0, out: expect.stringMatching(/pt 0\.3\.0 is installed, but this machine's runner doesn't run it yet\.[^]*Now it does\.[^]*Updated pt 0\.3\.0 to 0\.4\.0\./) });
+		expect([inUse(), (await runner())!.version]).toEqual(["0.4.0", "0.4.0"]);
+		install("0.5.0");
+		expect(await pt(["0.5.0"])).toMatchObject({ code: 0, out: expect.stringMatching(/Now it does\.\npt 0\.5\.0 is installed already\.$/) });
+	}, 30_000);
+
+	it("is no matter of a note that a killed update left", async () => {
+		newest("0.2.0");
+		await start();
+		writeFileSync(data("versions.json"), JSON.stringify({ before: { "0.2.0": "0.1.0" }, trying: { to: "0.2.0", from: "0.1.0" } }));
+		expect(await pt()).toEqual({ code: 0, out: "pt 0.2.0 is the newest." });
+		expect(log()).toEqual(["0.2.0 started"]);
+		expect(readFileSync(data("versions.json"), "utf8")).not.toContain("trying");
+	});
+});
+
 describe("what the runner does", () => {
 	it("is waited for, and so long as it lasts the runner goes on, unless told not to wait", async () => {
 		publish("0.3.0");
@@ -256,6 +285,19 @@ describe("what the runner does", () => {
 		expect((await pt(["--now"])).code).toBe(0);
 		expect((await runner())!.version).toBe("0.4.0");
 	});
+
+	it("isn't lost when the runner can't be asked", async () => {
+		publish("0.3.0");
+		await start();
+		// As it is while a command fills the queue of its socket (macOS): it runs, and takes no connection.
+		rmSync(state("runner.sock"));
+		spawnSync(process.execPath, ["-e", `require("node:net").createServer().listen(${JSON.stringify(state("runner.sock"))}, () => process.kill(process.pid, "SIGKILL"))`]);
+		const before = pid();
+		expect(await pt()).toMatchObject({ code: 1, out: expect.stringMatching(/runner doesn't answer.*Nothing was changed\..*pt update --now/) });
+		expect([inUse(), pid()]).toEqual(["0.2.0", before]);
+		expect((await pt(["--now"])).code).toBe(0);
+		expect((await runner())!.version).toBe("0.3.0");
+	}, 40_000);
 
 	it("isn't known for a runner from before that, which is started again all the same", async () => {
 		publish("0.3.0");
@@ -373,6 +415,33 @@ describe("pt update --rollback", () => {
 		expect(await pt(["--rollback"])).toMatchObject({ code: 0, out: expect.stringContaining("Back to pt 0.2.0.") });
 		expect([inUse(), (await runner())!.version]).toEqual(["0.2.0", "0.2.0"]);
 	}, 60_000);
+
+	it("that was killed goes back to what still ran, where the earlier one doesn't start any more", async () => {
+		publish("0.3.0");
+		await start();
+		expect((await pt()).code).toBe(0);
+		await pt(["--rollback"], { env: { HANG: "restart" }, onStart: (child) => void vi.waitFor(() => expect(existsSync(join(home, "mark"))).toBe(true), 20_000).then(() => child.kill("SIGKILL")) });
+		writeFileSync(data("versions/0.2.0/release.json"), JSON.stringify({ version: "0.2.0", runs: "none" }));
+		expect(await pt()).toMatchObject({ code: 1, out: expect.stringContaining("pt 0.3.0 is in use again, and running.") });
+		expect([inUse(), (await runner())!.version]).toEqual(["0.3.0", "0.3.0"]);
+		expect(JSON.parse(readFileSync(data("versions.json"), "utf8")).rolledBack).toEqual([]);
+		// One that doesn't even say its version isn't tried.
+		writeFileSync(data("versions/0.2.0/pt"), "#!/bin/sh\necho broken; exit 3\n");
+		expect(await pt(["--rollback"])).toMatchObject({ code: 1, out: "pt 0.2.0 doesn't run, so 0.3.0 stays: broken" });
+		expect((await runner())!.version).toBe("0.3.0");
+	}, 60_000);
+
+	it("is remembered of each version, until that one is installed again", async () => {
+		for (const version of ["0.3.0", "0.4.0"]) publish(version);
+		expect((await pt()).code).toBe(0);
+		expect((await pt(["--rollback"])).out).toContain("Back to pt 0.2.0.");
+		expect((await pt(["0.3.0"])).code).toBe(0);
+		expect((await pt()).out).toContain("0.4.0 is the newest, but was rolled back here");
+		expect((await pt(["--rollback"])).out).toContain("Back to pt 0.2.0.");
+		expect((await pt()).out).toContain("0.4.0 is the newest, but was rolled back here");
+		expect((await pt(["0.4.0"])).code).toBe(0);
+		expect(JSON.parse(readFileSync(data("versions.json"), "utf8")).rolledBack).toEqual(["0.3.0"]);
+	}, 60_000);
 });
 
 describe("the versions", () => {
@@ -396,6 +465,15 @@ describe("the versions", () => {
 		expect(versions()).toEqual(["0.3.0", "0.4.0"]);
 	}, 30_000);
 
+	it("are not replaced while in use, whatever their folder is called", async () => {
+		publish("0.3.0");
+		renameSync(data("versions/0.2.0"), data("versions/0.3.0"));
+		rmSync(data("current"));
+		symlinkSync("versions/0.3.0", data("current"));
+		expect((await pt()).code).toBe(0);
+		expect([inUse(), versions()]).toEqual(["0.3.0.2", ["0.3.0", "0.3.0.2"]]);
+	});
+
 	// A Mac has no /proc.
 	it.runIf(process.platform === "darwin")("are all kept when it isn't known what runs", () => {
 		mkdirSync(data("versions/0.1.0"));
@@ -416,6 +494,8 @@ describe("the versions", () => {
 	it("are put in place by one pt update, or install script, at a time", async () => {
 		publish("0.3.0");
 		lock(home);
+		// Only there can no command hold it (runner/access.ts builtInDeny).
+		expect([existsSync(state("update.lock")), readdirSync(data()).sort()]).toEqual([true, ["current", "versions"]]);
 		const { script } = installScript("0.3.0", Buffer.from(""), "none");
 		const place = /^PLACE='([^]*?)^'$/m.exec(script)![1]!;
 		cpSync(join(build("0.3.0"), "pt"), data(".staging.x/pt"), { recursive: true });
@@ -471,33 +551,91 @@ it.runIf(small !== undefined)("changes nothing, or all, when the disk is full at
 	rmSync(home, { recursive: true, force: true });
 }, 120_000);
 
-describe("on macOS", () => {
+describe("with launchd or systemd played", () => {
+	let fakes: typeof import("./fixtures/service-manager.ts");
+	const source = { repo: "example/pt", keys: JSON.parse(readFileSync(join(releases, "keys.json"), "utf8")), newest: () => join(releases, "newest.json"), release: (_: string, version: string) => join(releases, version) };
+	const used = () => readlinkSync(fakes.data("current"));
+	/** A machine with the service installed, but not started. */
+	function machine(platform: HostPlatform, over: object = {}) {
+		const fake = new fakes.Fake(platform, {}, over);
+		mkdirSync(fakes.state(), { recursive: true });
+		mkdirSync(join(serviceFile(fake.host), ".."), { recursive: true });
+		writeFileSync(serviceFile(fake.host), serviceText(fake.host, { PATH: "/usr/bin:/bin", HOME: fake.host.home }));
+		return fake;
+	}
+	const load = (fake: InstanceType<typeof fakes.Fake>) => fake.run("launchctl", ["bootstrap", "gui/501", serviceFile(fake.host)]);
+	beforeEach(async () => {
+		fakes = await import("./fixtures/service-manager.ts");
+		fakes.newHome();
+	});
+	afterEach(() => fakes.endHome());
+
 	it("has launchd start the runner again in one step, also on the way back", async () => {
-		const { Fake, MAC, newHome, endHome, data: own, state: folder } = await import("./fixtures/service-manager.ts");
-		newHome();
-		try {
-			const fake = new Fake(MAC);
-			mkdirSync(folder(), { recursive: true });
-			mkdirSync(join(serviceFile(fake.host), ".."), { recursive: true });
-			writeFileSync(serviceFile(fake.host), serviceText(fake.host, { PATH: "/usr/bin:/bin", HOME: fake.host.home }));
-			await fake.run("launchctl", ["bootstrap", "gui/501", serviceFile(fake.host)]);
-			fake.calls.length = 0;
-			const source = { repo: "example/pt", keys: JSON.parse(readFileSync(join(releases, "keys.json"), "utf8")), newest: () => join(releases, "newest.json"), release: (_: string, version: string) => join(releases, version) };
-			publish("0.3.0");
-			await update(fake.host, {}, source);
-			expect([fake.calls, readlinkSync(own("current"))]).toEqual([["launchctl kickstart -k gui/501/com.pi-term.runner"], "versions/0.3.0"]);
-			publish("0.4.0");
-			fake.runs = () => (readlinkSync(own("current")).endsWith("0.4.0") ? 1 : fake.current());
-			await expect(update(fake.host, {}, source)).rejects.toThrow(/stopped at once \(exit 1\)[^]*pt 0\.3\.0 is in use again, and running/);
-			expect([fake.calls.length, readlinkSync(own("current"))]).toEqual([3, "versions/0.3.0"]);
-			// One that launchctl doesn't take is done the longer way.
-			fake.answers = { "launchctl kickstart": { code: 64, out: "" } };
-			publish("0.5.0");
-			await update(fake.host, {}, source);
-			expect(fake.calls.slice(-2).map((call) => call.split(" ")[1])).toEqual(["bootout", "bootstrap"]);
-		} finally {
-			await endHome();
-		}
+		const fake = machine(fakes.MAC);
+		await load(fake);
+		fake.calls.length = 0;
+		publish("0.3.0");
+		await update(fake.host, {}, source);
+		expect([fake.calls, used()]).toEqual([["launchctl kickstart -k gui/501/com.pi-term.runner"], "versions/0.3.0"]);
+		publish("0.4.0");
+		fake.runs = () => (used().endsWith("0.4.0") ? 1 : fake.current());
+		await expect(update(fake.host, {}, source)).rejects.toThrow(/stopped at once \(exit 1\)[^]*pt 0\.3\.0 is in use again, and running/);
+		expect([fake.calls.length, used()]).toEqual([3, "versions/0.3.0"]);
+		// One that launchctl doesn't take is done the longer way.
+		fake.answers = { "launchctl kickstart": { code: 64, out: "" } };
+		publish("0.5.0");
+		await update(fake.host, {}, source);
+		expect(fake.calls.slice(-2).map((call) => call.split(" ")[1])).toEqual(["bootout", "bootstrap"]);
+	});
+
+	it.each([0, 78])("doesn't judge a version by a runner that had ended with %i, as launchd has it loaded still", async (code) => {
+		const fake = machine(fakes.MAC);
+		fake.runs = () => code;
+		await load(fake);
+		fake.calls.length = 0;
+		publish("0.3.0");
+		await update(fake.host, {}, source);
+		expect([fake.calls, used()]).toEqual([[], "versions/0.3.0"]);
+	});
+
+	it("says that the runner goes on when only the restart was refused", async () => {
+		const fake = machine(fakes.LINUX);
+		await fake.run("systemctl", ["--user", "restart", "pi-term-runner.service"]);
+		fake.answers = { "systemctl --user restart": { code: 1, out: "refused" } };
+		publish("0.3.0");
+		await expect(update(fake.host, {}, source)).rejects.toThrow(/restart failed: refused\.\npt 0\.2\.0 is in use again, and running\.$/);
+		expect(used()).toBe("versions/0.2.0");
+	});
+
+	it("needs no systemd where that is off, and says what to do where it can't be asked", async () => {
+		publish("0.3.0");
+		const answers = { systemctl: { code: 1, out: "Failed to connect to bus: No medium found" } };
+		const linux = machine(fakes.LINUX);
+		linux.answers = answers;
+		await expect(update(linux.host, {}, source)).rejects.toThrow("no systemd user session (systemctl --user fails): log in through a normal session");
+		expect(used()).toBe("versions/0.2.0");
+		const wsl = machine(fakes.WSL(2, { configured: false, running: false }));
+		wsl.answers = answers;
+		await wsl.listen(wsl.current());
+		await update(wsl.host, {}, source);
+		expect(wsl.output()).toContain("To start it with pt 0.3.0: pt runtime run");
+		expect(used()).toBe("versions/0.3.0");
+	});
+
+	it("leaves the service alone when HOME isn't the user's", async () => {
+		const fake = machine(fakes.MAC, { foreign: "HOME is another's" });
+		await load(fake);
+		const asked = vi.spyOn(fake, "run");
+		publish("0.3.0");
+		await update(fake.host, {}, source);
+		expect([asked.mock.calls, used()]).toEqual([[], "versions/0.3.0"]);
+	});
+
+	it("changes nothing once the user has asked it to stop", async () => {
+		const fake = machine(fakes.LINUX, { interrupted: () => true });
+		publish("0.3.0");
+		await expect(update(fake.host, {}, source)).rejects.toThrow("interrupted: nothing was changed");
+		expect(used()).toBe("versions/0.2.0");
 	});
 });
 
@@ -525,6 +663,14 @@ describe("a runner that isn't the service's", () => {
 		await start("hand");
 		expect(await pt()).toMatchObject({ code: 0, out: expect.stringContaining("The runner started by hand is stopped. To start it with pt 0.3.0: pt runtime run") });
 		expect([await runner(), log()]).toEqual([undefined, ["0.2.0 started", "0.2.0 drained"]]);
+	});
+
+	it("is the service's when that runs it, though its file was changed", async () => {
+		publish("0.3.0");
+		await start("service", undefined, "\n[Service]\nEnvironmentFile=/etc/pi-term.env\n");
+		const { code, out } = await pt();
+		expect([code, out]).toEqual([0, expect.not.stringContaining("by hand")]);
+		expect(await runner()).toMatchObject({ version: "0.3.0", pid: pid() });
 	});
 
 	it("goes on when it runs from a checkout", async () => {

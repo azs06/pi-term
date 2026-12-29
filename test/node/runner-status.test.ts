@@ -1,10 +1,11 @@
 /** What the runner does with who connects to its socket (runner/status.ts). */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { answerPeer, askRunner, type Control, drainRunner, newSecret, RUNNER_SECRET, RUNNER_SOCK, type RunnerStatus, stopRunner } from "../../runner/status.ts";
+import { answerPeer, askRunner, type Control, type Drain, drainRunner, newSecret, RUNNER_SECRET, RUNNER_SOCK, type RunnerStatus, stopRunner } from "../../runner/status.ts";
 
 const STATUS: RunnerStatus = { pid: 1, version: "1", root: "/r", runnerId: "mac", url: "https://pi.example.com", connected: true };
 
@@ -69,7 +70,7 @@ it("does nothing but that for a peer without the secret, whatever it sends", asy
 
 it("is drained by who has the secret, for as long as they are there", async () => {
 	busy = ["a command"];
-	const drain = (await drainRunner(dir))!;
+	const drain = (await drainRunner(dir)) as Drain;
 	expect([drain.busy(), drain.held(), log]).toEqual([["a command"], true, ["drain"]]);
 	busy = [];
 	await vi.waitFor(() => expect(drain.busy()).toEqual([]));
@@ -84,7 +85,7 @@ it("is drained by who has the secret, for as long as they are there", async () =
 
 it("takes work again when the pt that asked is there but does nothing", async () => {
 	drainMs = 300;
-	const drain = (await drainRunner(dir))!;
+	const drain = (await drainRunner(dir)) as Drain;
 	await vi.waitFor(() => expect(log).toEqual(["drain", "resume"]));
 	await vi.waitFor(() => expect(drain.held()).toBe(false));
 });
@@ -96,6 +97,29 @@ it("stops for who has the secret", async () => {
 	expect(await stopRunner(dir)).toBe(false);
 	expect(await drainRunner(dir)).toBeUndefined();
 	expect(log).toEqual(["stop"]);
+});
+
+it("is waited for a while when it takes no connection, as one whose queue is full", async () => {
+	// As such a queue answers on macOS: a socket that nobody accepts on.
+	const at = mkdtempSync(join(tmpdir(), "pt-st-"));
+	try {
+		writeFileSync(join(at, RUNNER_SECRET), control.secret);
+		const listen = `require("node:net").createServer().listen(${JSON.stringify(join(at, RUNNER_SOCK))}, () => process.kill(process.pid, "SIGKILL"))`;
+		spawnSync(process.execPath, ["-e", listen]);
+		expect(await askRunner(at)).toBeUndefined();
+		expect(await drainRunner(at, 100)).toBe("refused");
+		const asked = [askRunner(at, 3_000), drainRunner(at)] as const;
+		setTimeout(() => {
+			rmSync(join(at, RUNNER_SOCK));
+			symlinkSync(join(dir, RUNNER_SOCK), join(at, RUNNER_SOCK));
+		}, 300);
+		expect(await asked[0]).toEqual(STATUS);
+		const drain = (await asked[1]) as Drain;
+		expect(drain.held()).toBe(true);
+		drain.end();
+	} finally {
+		rmSync(at, { recursive: true, force: true });
+	}
 });
 
 it("can't be drained when it is from before that, or isn't there", async () => {

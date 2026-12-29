@@ -126,12 +126,22 @@ it.runIf(allowed)("installs, updates with a call in flight, takes a broken relea
 		await connected("0.3.0");
 		expect(await pt(["send", bash("echo still here")])).toContain("still here");
 
-		// Back to the one before, without the network.
+		// Back to the one before, without the network. The service is still that when the user changed its file.
+		const unit = join(home, ".config/systemd/user/pi-term-runner.service");
+		const text = readFileSync(unit, "utf8");
+		const write = (changed: string) => {
+			writeFileSync(unit, changed);
+			expect(spawnSync("systemctl", ["--user", "daemon-reload"]).status).toBe(0);
+		};
+		write(text.replace("[Service]\n", "[Service]\nEnvironmentFile=-/etc/pi-term.env\n"));
 		server.closeAllConnections();
 		await new Promise((done) => server.close(done));
+		const outside = spawnSync(join(home, ".local/bin/pt"), ["update", "--rollback"], { env: { HOME: home, PATH: env.PATH }, encoding: "utf8" });
+		expect([outside.status, outside.stderr]).toEqual([1, expect.stringContaining("no systemd user session")]);
 		expect(await pt(["update", "--rollback"])).toContain("Back to pt 0.2.0.");
 		expect([current(), (await up()).version, String((await up()).pid)]).toEqual(["versions/0.2.0", "0.2.0", service("MainPID")]);
 		await connected("0.2.0");
+		write(text);
 		expect(await pt(["send", bash("echo on 0.2.0")])).toContain("on 0.2.0");
 		expect(readdirSync(join(home, ".local/share/pi-term")).filter((name) => name.startsWith(".staging"))).toEqual([]);
 		expect(await pt(["doctor"])).toMatch(/ok +Runner: running, connected/);

@@ -97,7 +97,9 @@ describe.each(shells)("in %s", (shell) => {
 		expect(readlinkSync(data("current"))).toBe("versions/0.2.0");
 		const launcher = lstatSync(at(".local/bin/pt"));
 		expect([launcher.isFile(), launcher.mode & 0o777]).toEqual([true, 0o755]);
-		expect(readdirSync(data(".")).sort()).toEqual(["browser", "current", "update.lock", "versions"]);
+		expect(readdirSync(data(".")).sort()).toEqual(["browser", "current", "versions"]);
+		// Where no command can hold the lock (runner/access.ts).
+		expect(readdirSync(at(".config/pi-term"))).toEqual(["update.lock"]);
 
 		const inode = lstatSync(data("versions/0.2.0")).ino;
 		const again = await run(script, { shell, env: { PATH: `${at(".local/bin")}:${process.env.PATH}` } });
@@ -204,13 +206,18 @@ it("installs nothing it can't check, or that doesn't run here", async () => {
 }, 30_000);
 
 it("notes what was in use before, for pt update --rollback", async () => {
+	const history = () => JSON.parse(readFileSync(data("versions.json"), "utf8"));
 	for (const version of ["0.2.0", "0.3.0"]) expect((await run(release(version))).code).toBe(0);
-	writeFileSync(data("versions.json"), JSON.stringify({ ...JSON.parse(readFileSync(data("versions.json"), "utf8")), rolledBack: "0.4.0" }));
+	writeFileSync(data("versions.json"), JSON.stringify({ ...history(), rolledBack: ["0.4.0", "0.5.0"] }));
 	// The same again changes nothing.
 	expect((await run(release("0.3.0"))).code).toBe(0);
-	expect(JSON.parse(readFileSync(data("versions.json"), "utf8"))).toEqual({ before: { "0.3.0": "0.2.0" }, rolledBack: "0.4.0" });
+	expect(history()).toEqual({ before: { "0.3.0": "0.2.0" }, rolledBack: ["0.4.0", "0.5.0"] });
 	expect((await run(release("0.4.0"))).code).toBe(0);
-	expect(JSON.parse(readFileSync(data("versions.json"), "utf8"))).toEqual({ before: { "0.3.0": "0.2.0", "0.4.0": "0.3.0" } });
+	expect(history()).toEqual({ before: { "0.3.0": "0.2.0", "0.4.0": "0.3.0" }, rolledBack: ["0.5.0"] });
+	// Not the changed copy that this one replaces.
+	writeFileSync(data("versions/0.4.0/README"), "changed");
+	expect((await run(release("0.4.0"))).code).toBe(0);
+	expect([readlinkSync(data("current")), history().before["0.4.0.2"]]).toEqual(["versions/0.4.0.2", "0.3.0"]);
 });
 
 it("goes back to an older version only when told to", async () => {
@@ -397,7 +404,7 @@ it("names the line that puts pt on the PATH, for the user's shell, and the pt th
 		const { out } = await run(script, { env: { SHELL, PATH: `${others}:${process.env.PATH}:${at(".local/bin")}` } });
 		expect(out).toContain(`Another pt comes first on your PATH: ${others}/pt. Make this the last line of ${file}, then open a new terminal:\n  ${line}\n`);
 	}
-	expect(readdirSync(home)).toEqual([".local", ".profile"]);
+	expect(readdirSync(home)).toEqual([".config", ".local", ".profile"]);
 	rmSync(at(".profile"));
 	if (mac) expect((await run(script, { env: { SHELL: "/bin/bash" } })).out).toContain("last line of ~/.bash_profile");
 });

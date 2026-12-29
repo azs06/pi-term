@@ -97,6 +97,8 @@ if (existsSync(join(stateDir, ACCESS_TOKEN)) && Object.keys(throughAccess()).len
 let link: Pick<RunnerStatus, "connected" | "trouble"> = { connected: false };
 /** What it last found of the relay's sign-ins; nothing until the relay is there. */
 let offers = (): Pick<RunnerStatus, "signIns" | "claudeCode"> => ({});
+/** The connection there is now, or none. */
+let serving: { readonly server: RunnerServer; readonly unsent: () => boolean } | undefined;
 /** What still runs, and what holds back the runner's own work; nothing until it is there. */
 let busy = (): string[] => [];
 let pause = (_on: boolean) => {};
@@ -112,6 +114,12 @@ function drain(): () => void {
 		log("taking work again");
 		pause(false);
 	};
+}
+
+/** Ends the runner, and what `pt update --now` didn't wait for: on macOS its commands would go on, with nobody to tell. */
+function stop(): void {
+	serving?.server.close();
+	process.exit(0);
 }
 
 // Before anything writes the sandbox files: on Linux the shell wrapper names this process's git proxy port, so a second
@@ -172,8 +180,6 @@ const relay = new RelayWatch(
 	},
 	log,
 );
-/** The connection there is now, or none. */
-let serving: { readonly server: RunnerServer; readonly unsent: () => boolean } | undefined;
 busy = () => [
 	...(serving?.server.busy() ?? []),
 	...(serving?.unsent() ? ["an answer on its way"] : []),
@@ -186,6 +192,7 @@ pause = (on) => {
 		if (on) sync.pause();
 		else sync.resume();
 	}
+	relay.pause(on, sendCurrent);
 };
 offers = () => ({ signIns: relay.current.signIns, claudeCode: relay.current.claudeCode });
 
@@ -234,7 +241,7 @@ function log(message: string): void {
  * connects is told this runner's status, and pt may ask it for more (runner/status.ts).
  */
 function acquireLock(path: string): Promise<void> {
-	const control = { secret: newSecret(), drain, busy: () => busy(), stop: () => process.exit(0) };
+	const control = { secret: newSecret(), drain, busy: () => busy(), stop };
 	return new Promise((done) => {
 		const resolve = () => {
 			// Only now: the one there belongs to the runner that has the lock.

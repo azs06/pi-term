@@ -330,7 +330,7 @@ async function runner(facts: Facts, say: Say): Promise<void> {
 	const update = service?.kind !== "checkout" && release !== undefined;
 	if (row === "unknown") say("problem", `PiTerm ${UNKNOWN_MACHINE}. Run: ${pairStep(facts, url!, "pt onboard --re-pair")}`);
 	else if (row?.needsUpdate) say("problem", `PiTerm no longer works with pt ${row.version ?? "this old"}: ${update ? "run pt update" : "install a newer one"}`);
-	else if (row?.newVersion !== undefined) say("note", `pt ${row.newVersion} is out${!update ? "" : readHistory(host.home).rolledBack === row.newVersion ? ", and was rolled back here" : ". Run: pt update"}`);
+	else if (row?.newVersion !== undefined) say("note", `pt ${row.newVersion} is out${!update ? "" : readHistory(host.home).rolledBack.includes(row.newVersion) ? ", and was rolled back here" : ". Run: pt update"}`);
 }
 
 function access({ host, stateDir, runs }: Facts, say: Say): void {

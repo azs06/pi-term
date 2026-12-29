@@ -108,34 +108,48 @@ function holdDrain(peer: Socket, control: Control, drainMs: number): void {
 /** "silent": a runner from before it said anything. "busy": one that has the socket and doesn't answer, as while it tries its sandbox at the start. */
 export type Answer = RunnerStatus | "silent" | "busy";
 
-/** What the runner whose state is in `stateDir` answers; undefined when none is up. */
-export function askRunner(stateDir: string): Promise<Answer | undefined> {
+/** What the runner whose state is in `stateDir` answers; undefined when none is up. `reachMs`: as `reach` has it. */
+export async function askRunner(stateDir: string, reachMs = 0): Promise<Answer | undefined> {
+	const socket = await reach(stateDir, reachMs);
+	if (typeof socket !== "object") return undefined;
 	return new Promise((resolve) => {
-		const socket = connect(join(stateDir, RUNNER_SOCK));
-		let up = false;
 		let late = false;
 		let text = "";
 		socket.setTimeout(2_000, () => {
 			late = true;
 			socket.destroy();
 		});
-		// Nothing is asked for, so the answer comes at once.
-		socket.once("connect", () => {
-			up = true;
-			socket.end();
-		});
 		socket.on("data", (chunk) => (text += chunk));
 		// "close" follows.
 		socket.on("error", () => {});
 		socket.once("close", () => {
-			if (!up) return resolve(undefined);
 			try {
 				resolve(JSON.parse(text) as RunnerStatus);
 			} catch {
 				resolve(late ? "busy" : "silent");
 			}
 		});
+		// Nothing is asked for, so the answer comes at once.
+		socket.end();
 	});
+}
+
+/**
+ * A connection to the runner. "none": there is no socket. "refused": nothing took it, in `forMs`; so it is when a runner
+ * that is gone left its socket, but on macOS also while a command connects faster than the runner accepts.
+ */
+async function reach(stateDir: string, forMs: number): Promise<Socket | "none" | "refused"> {
+	for (const until = Date.now() + forMs; ; ) {
+		const socket = connect(join(stateDir, RUNNER_SOCK));
+		const code = await new Promise<string | undefined>((resolve) => {
+			socket.once("connect", () => resolve(undefined));
+			socket.once("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? "?"));
+		});
+		if (code === undefined) return socket;
+		if (code === "ENOENT") return "none";
+		if (Date.now() >= until) return "refused";
+		await new Promise((done) => setTimeout(done, 20));
+	}
 }
 
 function secretOf(stateDir: string): string | undefined {
@@ -155,18 +169,29 @@ export type Drain = {
 	readonly end: () => void;
 };
 
-/** Has the runner take no new work. Undefined when it can't: none is up, or it is from before there were requests. */
-export async function drainRunner(stateDir: string): Promise<Drain | undefined> {
+/** How long pt tries to get through to a runner that may be up. */
+export const REACH_MS = 3_000;
+
+/**
+ * Has the runner take no new work. Undefined: there is none, or it is from before there were requests. "refused": it may
+ * be there, but doesn't answer.
+ */
+export async function drainRunner(stateDir: string, reachMs = REACH_MS): Promise<Drain | "refused" | undefined> {
 	for (let tries = 0; tries < 3; tries++) {
+		// Read each time: one that is just starting makes its own.
+		if (tries > 0) await new Promise((done) => setTimeout(done, 100));
 		const secret = secretOf(stateDir);
 		if (secret === undefined) return undefined;
-		const drain = await new Promise<Drain | undefined>((resolve) => {
-			const socket = connect(join(stateDir, RUNNER_SOCK));
+		const socket = await reach(stateDir, reachMs);
+		if (typeof socket !== "object") return socket === "none" ? undefined : socket;
+		const drain = await new Promise<Drain | "refused" | undefined>((resolve) => {
 			let text = "";
 			let busy: readonly string[] | undefined;
 			let held = true;
-			const late = setTimeout(() => socket.destroy(), 5_000);
-			socket.once("connect", () => socket.write(`${secret} drain\n`));
+			const late = setTimeout(() => {
+				resolve("refused");
+				socket.destroy();
+			}, 5_000);
 			socket.on("data", (chunk) => {
 				const lines = (text += chunk).split("\n");
 				text = lines.pop()!;
@@ -181,6 +206,7 @@ export async function drainRunner(stateDir: string): Promise<Drain | undefined> 
 				held = false;
 				resolve(undefined);
 			});
+			socket.write(`${secret} drain\n`);
 		});
 		if (drain !== undefined) return drain;
 	}
@@ -188,16 +214,16 @@ export async function drainRunner(stateDir: string): Promise<Drain | undefined> 
 }
 
 /** Asks the runner to stop, as one that no service runs is. False: it can't be asked. */
-export function stopRunner(stateDir: string): Promise<boolean> {
+export async function stopRunner(stateDir: string): Promise<boolean> {
+	const secret = secretOf(stateDir);
+	const socket = secret === undefined ? undefined : await reach(stateDir, REACH_MS);
+	if (typeof socket !== "object") return false;
 	return new Promise((resolve) => {
-		const secret = secretOf(stateDir);
-		if (secret === undefined) return resolve(false);
-		const socket = connect(join(stateDir, RUNNER_SOCK));
 		let text = "";
 		socket.setTimeout(5_000, () => socket.destroy());
-		socket.once("connect", () => socket.write(`${secret} stop\n`));
 		socket.on("data", (chunk) => (text += chunk));
 		socket.on("error", () => {});
 		socket.once("close", () => resolve(text === "[]\n"));
+		socket.write(`${secret} stop\n`);
 	});
 }

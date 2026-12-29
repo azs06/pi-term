@@ -451,6 +451,10 @@ export type AccessGrantFrame = {
 };
 
 export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame | AccessGrantFrame | SkillsSyncFrame;
+
+/** In what a runner says of a call it refuses because pt is about to restart it: it passes in a minute. */
+export const RESTARTING = "restarting for an update";
+
 export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */

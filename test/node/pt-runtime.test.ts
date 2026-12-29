@@ -8,7 +8,7 @@ import { createServer as createHttp, type Server as HttpServer } from "node:http
 import type { AddressInfo } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { install, logsCommand, parseLogs, start, status, stop, uninstall } from "../../cli/runtime.ts";
+import { install, logsCommand, parseLogs, start, startUp, status, stop, uninstall } from "../../cli/runtime.ts";
 import { type Host, LABEL, logFile, parseService, readService, serviceFile, serviceText } from "../../cli/service.ts";
 import type { HostPlatform } from "../../runner/platform.ts";
 import { VERSION } from "../../runner/version.ts";
@@ -21,6 +21,26 @@ beforeEach(() => {
 	writeFileSync(state("access.jsonc"), `{ "folders": [{ "path": "~/workspace", "access": "read-write" }] }`);
 });
 afterEach(endHome);
+
+it("after a restart, waits for another process, and on a Mac for launchd to start it", async () => {
+	const fake = new Fake(MAC);
+	const old = await fake.listen(fake.current());
+	let asked = 0;
+	const manager = {
+		start: async () => {},
+		state: async () => {
+			// The old one answers still, then has ended, and launchd says so until it starts the next.
+			if (++asked === 2) await fake.end();
+			if (asked === 6) await fake.listen(fake.current());
+			return { active: true, enabled: true, ended: "exit 1" };
+		},
+	};
+	const seen: unknown[] = [];
+	await startUp(fake.host, manager, state(), (answer) => void seen.push(typeof answer === "object" && answer.pid), { former: old });
+	expect(seen.length).toBeGreaterThan(0);
+	expect(seen).not.toContain(old);
+	expect(asked).toBeGreaterThanOrEqual(6);
+});
 
 const REPO = "/Users/someone/code/pi-term";
 /** The service file runner/install.sh writes. */

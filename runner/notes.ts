@@ -2,7 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { type Dirent, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, extname, join, relative } from "node:path";
-import { type FromRunner, INSTRUCTIONS_FILE, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, RECOVERED_NOTES, SKILLS_DIR } from "../src/runner/protocol.ts";
+import { type FromRunner, INSTRUCTIONS_FILE, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, RECOVERED_NOTES, RESTARTING, SKILLS_DIR } from "../src/runner/protocol.ts";
 import { type AccessControl, canonical, within } from "./access.ts";
 import { isVideo, MAX_NOTE_BYTES, type MediaFiles, type MediaSync, NESTED_REPO, POINTERS, repoAt, SKIPPED_DIRS, type Scan, scanNotes } from "./media.ts";
 
@@ -297,7 +297,7 @@ export class NotesSync {
 		const done = keep === undefined ? await synced : await Promise.race([synced, new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), keepTiming.syncWaitMs)))]);
 		clearTimeout(timer);
 		let error = !done ? `the sync did not finish within ${keepTiming.syncWaitMs / 1000} s` : this.behind ? (this.lastError ?? "the last sync failed") : undefined;
-		if (error === undefined && this.paused) error = "the runner is restarting for an update";
+		if (error === undefined && this.paused) error = `the runner is ${RESTARTING}`;
 		if (error === undefined && this.media !== undefined && this.media.pending > 0) error = `${this.media.pending} videos are not yet stored`;
 		if (error === undefined && (await this.pendingChanges().catch(() => true))) error = "the workspace changed during the sync";
 		// Never synced, so on this machine only: a stop would lose it.

@@ -17,8 +17,8 @@ export const RELAY_RETRY_MS = 30_000;
  * none is known yet), and is checked again sooner, backing off.
  */
 export class RelayWatch {
-	/** The latest result, for a hello sent again (an access change). */
-	current: RelayStatus = { models: [], signIns: {} };
+	private latest: RelayStatus = { models: [], signIns: {} };
+	private paused = false;
 	private readonly authPath: string;
 	private readonly run: (log: (message: string) => void) => Promise<RelayStatus>;
 	private readonly log: (message: string) => void;
@@ -42,6 +42,27 @@ export class RelayWatch {
 		this.run = run;
 		this.log = log;
 		this.now = now;
+	}
+
+	/** The latest result, for a hello sent again (an access change). */
+	get current(): RelayStatus {
+		return this.paused ? { ...this.latest, models: [] } : this.latest;
+	}
+
+	/**
+	 * While the runner is about to be restarted it offers no models. So the Worker holds what would wait for this machine
+	 * (an agent's scheduled run), as while it is offline, where a refused request would end that run.
+	 */
+	pause(on: boolean, send: (frame: RelayFrame) => void): void {
+		this.paused = on;
+		this.tell(send);
+	}
+
+	private tell(send: (frame: RelayFrame) => void): void {
+		const next = key(this.current);
+		if (this.sent === undefined || next === this.sent) return;
+		this.sent = next;
+		send(relayFrame(this.current));
 	}
 
 	/** Check now; a check already under way is shared. */
@@ -69,11 +90,8 @@ export class RelayWatch {
 	async poll(send: (frame: RelayFrame) => void): Promise<void> {
 		if (this.running !== undefined) return;
 		if (authStamp(this.authPath) === this.stamp && this.now() < this.dueAt) return;
-		const status = await this.refresh();
-		const next = key(status);
-		if (this.sent === undefined || next === this.sent) return;
-		this.sent = next;
-		send(relayFrame(status));
+		await this.refresh();
+		this.tell(send);
 	}
 
 	private async check(): Promise<RelayStatus> {
@@ -90,12 +108,12 @@ export class RelayWatch {
 			this.dueAt = startedAt + RELAY_RECHECK_MS;
 			this.retryMs = RELAY_RETRY_MS;
 		}
-		const status = keepUnsure(this.current, result);
+		const status = keepUnsure(this.latest, result);
 		// Logged when the outcome changed, a passing failure counting as one: so it is said once, and so is its end.
 		const next = `${key(status)}${JSON.stringify(unsure.sort())}`;
 		if (next !== this.checked) for (const line of lines) this.log(line);
 		this.checked = next;
-		this.current = status;
+		this.latest = status;
 		return status;
 	}
 }

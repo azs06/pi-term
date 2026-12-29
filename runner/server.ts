@@ -11,6 +11,7 @@ import {
 	encode,
 	READER_METHODS,
 	GIT_RUN_ENV,
+	RESTARTING,
 	RUNNER_METHODS,
 	type FromRunner,
 	type ModelFrame,
@@ -221,8 +222,9 @@ const isReaderCall = (method: string) => (READER_METHODS as readonly string[]).i
 
 /** Each in the form its caller shows: a model request goes on to the next machine or to the cloud. */
 function refusal(frame: CallFrame | ModelFrame): ResultFrame {
-	const message = `Not run: ${RESTARTING}.`;
-	if (frame.type === "model") return { type: "result", id: frame.id, thrown: RESTARTING };
+	const why = `this machine's runner is ${RESTARTING}. Try again in a minute`;
+	const message = `Not run: ${why}.`;
+	if (frame.type === "model") return { type: "result", id: frame.id, thrown: why };
 	if (frame.method === "exec") return execError(frame.id, "shell_unavailable", message);
 	return { type: "result", id: frame.id, ok: false, error: { kind: "file", code: "unknown", message } };
 }
@@ -238,8 +240,6 @@ export type RunnerHooks = {
 	/** Whether new work is refused, as the runner is about to be restarted. */
 	readonly draining?: () => boolean;
 };
-
-const RESTARTING = "this machine's runner is restarting for an update. Try again in a minute";
 
 /** Serves one connection's calls. Create a new one per connection and `close()` it when the socket closes. */
 /**

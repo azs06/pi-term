@@ -108,7 +108,7 @@ import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension, trimMainContext } from "./memory/extension.ts";
 import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, protocolOf, RECOVERED_NOTES, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, SKILLS_DIR, type SkillsSyncFrame, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
+import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, protocolOf, RECOVERED_NOTES, RESTARTING, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, SKILLS_DIR, type SkillsSyncFrame, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { olderThan, supported, versions } from "./runner/versions.ts";
 import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
 import { type CodeMachine, claudeCodeOrder, type RelayMachine, relayOrder } from "./runner/relay-route.ts";
@@ -11107,6 +11107,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (runnerId === CLOUD_RUNNER) recordTiming(this.ctx.storage.kv, clock.end(ran.ok && ran.value.exitCode === 0));
 		out = withoutStages(out);
 		if (!ran.ok || ran.value.exitCode !== 0) {
+			// It passes by itself: the next call prepares it again.
+			if (!ran.ok && ran.error.message.includes(RESTARTING)) return { ok: false, code: "spawn_error", reason: `This session's checkout isn't ready yet. ${ran.error.message}` };
 			const why = ran.ok ? out.trim().split("\n").at(-1)?.slice(0, 300) || `exit ${ran.value.exitCode}` : ran.error.message;
 			return {
 				ok: false,

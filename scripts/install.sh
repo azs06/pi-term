@@ -156,7 +156,9 @@ const compare = (a, b) => {
 	return all(mine[0], its[0]) || (mine[1].length && its[1].length ? all(mine[1], its[1]) : its[1].length - mine[1].length);
 };
 // Held until this process ends, as pt update does (cli/versions.ts).
-const lock = new (require("node:sqlite").DatabaseSync)(join(data, "update.lock"), { timeout: 10_000 });
+const state = join(data, "../../../.config/pi-term");
+fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+const lock = new (require("node:sqlite").DatabaseSync)(join(state, "update.lock"), { timeout: 10_000 });
 try {
 	lock.exec("BEGIN EXCLUSIVE");
 } catch {
@@ -224,8 +226,11 @@ if (before !== target) {
 		// None yet.
 	}
 	const { rolledBack, trying, ...rest } = known;
+	if (Array.isArray(rolledBack)) rest.rolledBack = rolledBack.filter((each) => each !== version);
 	if (before !== undefined) {
-		rest.before = { ...rest.before, [basename(folder)]: basename(before) };
+		// A copy beside a changed one takes its place: what is gone back to is what was before that.
+		const former = installed === version || basename(before) === version ? rest.before?.[basename(before)] : basename(before);
+		rest.before = { ...rest.before, [basename(folder)]: former };
 		fs.writeFileSync(join(staged, "..", "versions.json"), `${JSON.stringify(rest, null, "\t")}\n`, { mode: 0o600 });
 		fs.renameSync(join(staged, "..", "versions.json"), history);
 	}
