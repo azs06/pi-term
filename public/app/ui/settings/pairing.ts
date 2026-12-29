@@ -30,7 +30,8 @@ export const PRESETS: { value: Preset; label: string; about: string }[] = [
 	{ value: "restricted", label: "Restricted", about: "Tools only, in the folders its access.jsonc grants: no GitHub, workspace, Artifacts, USER.md or relay" },
 ];
 
-export const PAIR_COMMAND = "./runner/install.sh --pair";
+/** `address`: this PiTerm's, which the machine can't know. */
+export const pairCommand = (address = location.origin) => `PI_TERM_URL=${address} ./runner/install.sh --pair`;
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 

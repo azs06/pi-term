@@ -77,7 +77,7 @@ else
 fi
 echo "chrome-headless-shell@$build $exe"`,
 	);
-	env = { HOME: home, PATH: `${stubs}:${dirname(process.execPath)}:/usr/bin:/bin` };
+	env = { HOME: home, PI_TERM_URL: "https://pi.example.com", PATH: `${stubs}:${dirname(process.execPath)}:/usr/bin:/bin` };
 	for (const name of ["launchctl", "uname"]) {
 		const found = spawnSync("bash", ["-c", `command -v ${name}`], { env, encoding: "utf8" }).stdout.trim();
 		if (found !== join(stubs, name)) throw new Error(`${name} is not the stub (${found}); refusing to run install.sh`);
@@ -466,7 +466,7 @@ describe("install.sh --pair", () => {
 			worker.server.close();
 		}
 		// A later re-run, with no PI_TERM_URL, keeps the machine and the Worker runner.json names.
-		expect(install(["--no-browser"]).code).toBe(0);
+		expect(install(["--no-browser"], { PI_TERM_URL: "" }).code).toBe(0);
 		expect(plist()).toContain("<key>PI_TERM_RUNNER</key><string>studio</string>");
 		expect(plist()).toContain(`<key>PI_TERM_URL</key><string>${worker.url}</string>`);
 	}, 40_000);
@@ -486,9 +486,16 @@ describe("install.sh --pair", () => {
 		expect(ran.code).toBe(1);
 		expect(ran.output).toContain("is there already");
 		expect(existsSync(join(home, "Library/LaunchAgents/com.pi-term.runner.plist"))).toBe(false);
-		expect(install(["--no-browser"]).code).toBe(0);
-		expect(plist()).toContain("<key>PI_TERM_RUNNER</key><string>mac</string>");
-		expect(plist()).toContain("<key>PI_TERM_URL</key><string>https://pi.soikat.dev</string>");
+		// No default address: it asks for one, and then finds it in the service, where a machine paired long ago has it.
+		const bare = { PI_TERM_URL: "" };
+		expect(install(["--no-browser"], bare)).toMatchObject({ code: 1, output: expect.stringContaining("PI_TERM_URL=https://pi.example.com") });
+		expect(install(["--pair"], bare)).toMatchObject({ code: 1, output: expect.stringContaining("PI_TERM_URL=https://pi.example.com") });
+		expect(existsSync(join(home, "Library/LaunchAgents/com.pi-term.runner.plist"))).toBe(false);
+		for (const extra of [{ PI_TERM_URL: "https://pi.example.org" }, bare]) {
+			expect(install(["--no-browser"], extra).code).toBe(0);
+			expect(plist()).toContain("<key>PI_TERM_RUNNER</key><string>mac</string>");
+			expect(plist()).toContain("<key>PI_TERM_URL</key><string>https://pi.example.org</string>");
+		}
 		// With no credential, it says how to pair.
 		rmSync(join(home, ".config/pi-term/runner-token"));
 		expect(install(["--no-browser"]).output).toContain("--pair");
@@ -541,9 +548,13 @@ describe("install.sh --pair", () => {
 					worker.server.close();
 				}
 				// A re-run with no name and no PI_TERM_URL keeps the machine and the Worker runner.json names.
-				expect(install([], linux, script).code).toBe(0);
-				expect(unit()).toContain('Environment="PI_TERM_RUNNER=studio"');
-				expect(unit()).toContain(`Environment="PI_TERM_URL=${worker.url}"`);
+				// One paired before runner.json always named the Worker has it in the unit.
+				for (const saved of [undefined, `{"id":"studio"}`]) {
+					if (saved !== undefined) writeFileSync(join(home, ".config/pi-term/runner.json"), saved);
+					expect(install([], { ...linux, PI_TERM_URL: "" }, script).code).toBe(0);
+					expect(unit()).toContain('Environment="PI_TERM_RUNNER=studio"');
+					expect(unit()).toContain(`Environment="PI_TERM_URL=${worker.url}"`);
+				}
 			}, 40_000);
 		}
 

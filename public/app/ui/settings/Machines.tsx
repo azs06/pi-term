@@ -11,7 +11,7 @@ import { useScopedConfirm } from "../common/confirm.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { BACK_ICON, CLOSE_ICON, CLOUD_ICON, DEVICE_ICON, PLUS_ICON } from "../common/icons.ts";
-import { machineRows, PAIR_COMMAND, type PairClaim, PRESETS, type Preset, typedCode } from "./pairing.ts";
+import { machineRows, pairCommand, type PairClaim, PRESETS, type Preset, typedCode } from "./pairing.ts";
 import { PairFacts } from "./PairFacts.tsx";
 import { RowTile } from "./RowTile.tsx";
 
@@ -297,7 +297,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 			<div className="modal-body">
 				<form id="add-machine-code" className="connector-form settings-card" noValidate hidden={pane !== "code"} onSubmit={check} aria-busy={busy}>
 					<p className="sheet-note">
-						On the new machine, in its PiTerm checkout (the pi-term folder), run <code>{PAIR_COMMAND}</code>. It shows a code for 10 minutes.
+						On the new machine, in its PiTerm checkout (the pi-term folder), run <code>{pairCommand()}</code>. It shows a code for 10 minutes.
 					</p>
 					<label>
 						Code

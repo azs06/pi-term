@@ -1,8 +1,8 @@
 /**
  * Which machine this runner is, and pairing it through the web (docs/multi-device.md, PR5).
  *
- * A machine paired through the web keeps `runner.json` (its id and name, and the Worker it was paired with when that
- * isn't the default) beside its `runner-token` in the state dir. A Mac paired before, with a `runner-token` and no
+ * A machine paired through the web keeps `runner.json` (its id and name, and the Worker it was paired with) beside its
+ * `runner-token` in the state dir. A Mac paired before, with a `runner-token` and no
  * `runner.json`, is "mac" as it always was. A machine with neither is unpaired and says how to pair: there is no
  * "mac" default for it, since a second machine connecting as "mac" would evict the Mac's runner.
  *
@@ -13,8 +13,8 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { CHECKOUT } from "./root.ts";
 
-export const DEFAULT_URL = "https://pi.soikat.dev";
 export const RUNNER_JSON = "runner.json";
 export const RUNNER_TOKEN = "runner-token";
 
@@ -28,7 +28,11 @@ export type Identity =
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-const PAIR_HINT = "pair it with `./runner/install.sh --pair` (or `node runner/main.ts --pair`), or mint a credential with `pt runner-token <id>`";
+/** How pt is called from here. */
+const PT = CHECKOUT === undefined ? "pt" : "npm run pt --";
+const PAIR_HINT = `pair it with \`${CHECKOUT === undefined ? "pt onboard <address>" : "PI_TERM_URL=<address> ./runner/install.sh --pair"}\`, or mint a credential with \`pt runner-token <id>\``;
+/** For a machine paired when there was a default address, which runner.json then left out. */
+const NO_ADDRESS = `this machine is paired, but its PiTerm's address isn't saved here. Save it once: ${PT} onboard --no-service https://pi.example.com (with your address), then start the runner again`;
 
 /** runner.json, if this machine was paired through the web; an error when it is there but not readable as one. */
 export function readPaired(stateDir: string): { paired?: Paired; error?: string } {
@@ -70,7 +74,8 @@ export function identity(env: Env, stateDir: string, { macDefault = true }: { re
 	if (runnerId === undefined) {
 		return { unpaired: `${tokenPath} has no runner.json beside it and PI_TERM_RUNNER is not set, and off macOS there is no "mac" default; set PI_TERM_RUNNER to the id its credential was minted for, or ${PAIR_HINT}` };
 	}
-	const url = (env.PI_TERM_URL ?? paired?.url ?? DEFAULT_URL).replace(/\/$/, "");
+	const url = (env.PI_TERM_URL?.trim() || paired?.url)?.replace(/\/$/, "");
+	if (!url) return { unpaired: NO_ADDRESS };
 	const agent = env.PI_TERM_AGENT ?? paired?.agent ?? "root";
 	const warning =
 		paired !== undefined && env.PI_TERM_RUNNER !== undefined && env.PI_TERM_RUNNER !== paired.id && env.PI_TERM_RUNNER_TOKEN === undefined
@@ -199,27 +204,52 @@ export type PairOptions = {
 	readonly sleep?: (ms: number) => Promise<void>;
 	readonly say?: (line: string) => void;
 	readonly now?: () => number;
+	/** Pair over what is there, which stays as it is until the new credential is here. */
+	readonly replace?: boolean;
 };
+
+/** A new pairing on its way into its two files. */
+const PAIRING = "pairing.json";
+
+/** Saves both files. One stopped between them is ended by `finishPairing`: old and new together would be neither machine. */
+function savePairing(stateDir: string, paired: Paired, token: string): void {
+	mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+	writePrivate(join(stateDir, PAIRING), JSON.stringify({ paired, token }));
+	finishPairing(stateDir);
+}
+
+export function finishPairing(stateDir: string): void {
+	const staged = join(stateDir, PAIRING);
+	if (!existsSync(staged)) return;
+	const { paired, token } = JSON.parse(readFileSync(staged, "utf8")) as { paired: Paired; token: string };
+	// The credential last: alone, it would read as the Mac's.
+	writePrivate(join(stateDir, RUNNER_JSON), `${JSON.stringify(paired, null, 2)}\n`);
+	writePrivate(join(stateDir, RUNNER_TOKEN), `${token}\n`);
+	rmSync(staged, { force: true });
+}
+
+/** For an approval whose answer may not have come through: PiTerm gives a credential out once. */
+export const LOST_PAIRING = "If you had approved it, PiTerm lists this machine, but its credential was lost on the way. Give that machine to the next code to replace it, or remove it in Settings → Machines";
 
 type PollAnswer = { status: "gone" | "refused" | "approved"; runnerId?: string; name?: string; preset?: string; token?: string; error?: string };
 
 /**
  * Pair this machine: claim a code, print it, ask after it until it is approved or expires, then save runner.json and
- * the credential (in that order, so a crash between the two leaves a machine that says it needs pairing again, never a
- * credential that would read as the Mac's). Refuses a state dir that already holds either: a dotfile-synced
+ * the credential. Refuses a state dir that already holds either, unless told to `replace` them: a dotfile-synced
  * `~/.config/pi-term` would hand this machine's credential to every other, and replace theirs.
  */
 export async function pair(options: PairOptions): Promise<Paired> {
 	const say = options.say ?? ((line: string) => console.log(line));
 	const now = options.now ?? Date.now;
-	for (const file of [RUNNER_TOKEN, RUNNER_JSON]) {
-		const path = join(options.stateDir, file);
-		if (existsSync(path)) {
-			throw new Error(`${path} is there already: this machine (or a copy of this folder) is paired. To pair it again, remove ${RUNNER_TOKEN} and ${RUNNER_JSON} from ${options.stateDir}, or set PI_TERM_HOME to a folder of its own`);
-		}
+	const files = [RUNNER_TOKEN, RUNNER_JSON].map((file) => join(options.stateDir, file));
+	const here = () => files.map((path) => (existsSync(path) ? readFileSync(path, "utf8") : undefined));
+	const before = here();
+	const path = files.find((_, at) => before[at] !== undefined);
+	if (path !== undefined && !options.replace) {
+		throw new Error(`${path} is there already: this machine (or a copy of this folder) is paired. To pair it again, remove ${RUNNER_TOKEN} and ${RUNNER_JSON} from ${options.stateDir}, or set PI_TERM_HOME to a folder of its own`);
 	}
 	const { url, headers, fetch, sleep } = options;
-	const { answer: body } = await askForCode<PollAnswer>({
+	const { answer: body, lost } = await askForCode<PollAnswer>({
 		url,
 		path: "/runner/pair",
 		query: options.agent === "root" ? "" : `?agent=${encodeURIComponent(options.agent)}`,
@@ -241,21 +271,24 @@ export async function pair(options: PairOptions): Promise<Paired> {
 		say,
 		now,
 	});
-	if (body.status === "expired") throw new Error("the code expired before it was approved; run the pairing again for a new one");
+	if (body.status === "expired") throw new Error(`the code expired before it was approved; run the pairing again for a new one${lost ? `. ${LOST_PAIRING}` : ""}`);
 	if (body.status !== "approved" || !body.runnerId || !body.token) {
-		throw new Error(body.status === "refused" ? (body.error ?? "the pairing was refused") : "the code expired or was refused; run the pairing again for a new one");
+		throw new Error(body.status === "refused" ? (body.error ?? "the pairing was refused") : `the code expired or was refused; run the pairing again for a new one${lost ? `. ${LOST_PAIRING}` : ""}`);
 	}
 	const paired: Paired = {
 		id: body.runnerId,
 		...(body.name && { name: body.name }),
-		...(url !== DEFAULT_URL && { url }),
+		url,
 		...(options.agent !== "root" && { agent: options.agent }),
 		...(body.preset === "restricted" && { restricted: true }),
 		pairedAt: now(),
 	};
-	mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
-	writePrivate(join(options.stateDir, RUNNER_JSON), `${JSON.stringify(paired, null, 2)}\n`);
-	writePrivate(join(options.stateDir, RUNNER_TOKEN), `${body.token}\n`);
+	if (here().some((text, at) => text !== before[at])) throw new Error(`this machine was paired by another program meanwhile, which stays. Remove "${paired.name ?? paired.id}" in ${url}/#settings → Machines`);
+	try {
+		savePairing(options.stateDir, paired, body.token);
+	} catch (error) {
+		throw new Error(`could not save the pairing (${reasonOf(error)}). ${LOST_PAIRING}`, { cause: error });
+	}
 	say(`paired as ${body.name ?? body.runnerId} ("${body.runnerId}", ${body.preset === "restricted" ? "Restricted" : "Personal"}); saved ${join(options.stateDir, RUNNER_TOKEN)}`);
 	return paired;
 }

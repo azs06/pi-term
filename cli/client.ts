@@ -6,12 +6,13 @@
  *   pt --chat <chat> …     the same in another chat: an agent by name, a chat's id, main, new (a thread) or temp;
  *                          `pt --chat Writer "…"` sends. PI_TERM_CHAT sets it too (the flag wins).
  *   pt login [address]     sign in: approve the code it shows in the app (cli/login.ts); `pt logout` signs out
+ *   pt onboard [address]   make this machine one of your PiTerm's (cli/onboard.ts)
  *   pt grant, pt runtime   this machine's folders for the agent, and its runner (cli/grant.ts, cli/runtime.ts)
  *   pt status              paired runners and the current model
  *   pt machines            your machines (a * on the chat's), its state, primary and Restricted, platform, version, last seen;
  *                          `machines primary <machine>` makes one the primary, `machines move <machine> [--yes]` moves
  *                          the chat (--chat picks which) as the app's machine sheet does, asking first where it would
- *   pt pair <code>         approve a machine's pairing code (from `./runner/install.sh --pair` on it), as Settings → Add
+ *   pt pair <code>         approve a machine's pairing code (from `pt onboard` or `./runner/install.sh --pair` on it), as Settings → Add
  *                          machine does: --personal or --restricted (one is required), --name <name>, --id <id>,
  *                          --replace to re-pair a machine already paired (it names the machine it replaces first),
  *                          --yes to approve without asking; answering no refuses the code, as the app's Not mine does

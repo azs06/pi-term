@@ -100,13 +100,15 @@ function named(given: string, home: string): { readonly target: string; readonly
 /** A path as the user knows it, its symlinks not followed. */
 const tildeName = (path: string, home: string) => (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
 
-export async function grant(command: GrantCommand, { stateDir, home, env, checkout, say, warn, ask }: GrantIo): Promise<void> {
+export async function grant(command: GrantCommand, io: GrantIo): Promise<void> {
+	const { stateDir, home, checkout, say, warn } = io;
+	if (command.kind === "add") return (await planGrant(command, io))();
 	const file = join(stateDir, "access.jsonc");
 	const text = existsSync(file) ? readFileSync(file, "utf8") : undefined;
 	const policy = text === undefined ? undefined : policyFrom(text, file, stateDir);
 	const error = policy?.summary.error;
 	// Removing the grant that is wrong may be what fixes it.
-	if (error !== undefined && command.kind !== "remove") throw new Error(`the agent can use nothing here until this is fixed: ${error}`);
+	if (error !== undefined && command.kind === "list") throw new Error(`the agent can use nothing here until this is fixed: ${error}`);
 	if (command.kind === "list") {
 		const folders = policy?.summary.folders ?? [];
 		if (folders.length === 0) return say("No folders granted.");
@@ -114,14 +116,20 @@ export async function grant(command: GrantCommand, { stateDir, home, env, checko
 		for (const { path, access, note } of folders) say(`${path.padEnd(width)}  ${access}${note === undefined ? "" : `  ${note}`}`);
 		return;
 	}
-	const { target, path } = named(command.path, home);
-	if (command.kind === "remove") {
-		const { removed, warnings } = removeGrant(file, path, stateDir, home, checkout);
-		for (const each of warnings) warn(each);
-		if (removed === undefined) throw new Error(`${path} isn't granted. pt grant lists what is`);
-		return say(`Removed ${removed}.`);
-	}
+	const { path } = named(command.path, home);
+	const { removed, warnings } = removeGrant(file, path, stateDir, home, checkout);
+	for (const each of warnings) warn(each);
+	if (removed === undefined) throw new Error(`${path} isn't granted. pt grant lists what is`);
+	say(`Removed ${removed}.`);
+}
 
+/** Everything about a new grant that can fail or needs an answer. Returns what makes it. */
+export async function planGrant(command: Extract<GrantCommand, { kind: "add" }>, { stateDir, home, env, checkout, say, warn, ask }: GrantIo): Promise<() => void> {
+	const file = join(stateDir, "access.jsonc");
+	const text = existsSync(file) ? readFileSync(file, "utf8") : undefined;
+	const policy = text === undefined ? undefined : policyFrom(text, file, stateDir);
+	if (policy?.summary.error !== undefined) throw new Error(`the agent can use nothing here until this is fixed: ${policy.summary.error}`);
+	const { target, path } = named(command.path, home);
 	const there = statSync(target, { throwIfNoEntry: false });
 	if (there !== undefined && !there.isDirectory()) throw new Error(`${path} is not a folder`);
 	// A mistyped command would else make a folder of that name, and hand it to the agent.
@@ -147,15 +155,20 @@ export async function grant(command: GrantCommand, { stateDir, home, env, checko
 			}
 		}
 	}
-	const { added, updated, warnings } = applyGrants(file, [{ path, access, ...(command.note !== undefined && { note: command.note }) }], stateDir, home, checkout);
-	for (const each of warnings) warn(each);
-	if (text === undefined) {
-		// The new file grants the workspace too.
-		mkdirSync(join(home, "workspace"), { recursive: true });
-		if (target !== canonical(join(home, "workspace"))) say("Granted ~/workspace (read-write).");
-		else if (added.length === 0) return say(`Granted ${path} (${access}).`);
-	}
-	say(added.length + updated.length === 0 ? `${path} is granted already (${access}).` : `Granted ${path} (${access}).`);
+	const apply = (dryRun: boolean) => applyGrants(file, [{ path, access, ...(command.note !== undefined && { note: command.note }) }], stateDir, home, checkout, { dryRun });
+	apply(true);
+	return () => {
+		const fresh = !existsSync(file);
+		const { added, updated, warnings } = apply(false);
+		for (const each of warnings) warn(each);
+		if (fresh) {
+			// The new file grants the workspace too.
+			mkdirSync(join(home, "workspace"), { recursive: true });
+			if (target !== canonical(join(home, "workspace"))) say("Granted ~/workspace (read-write).");
+			else if (added.length === 0) return say(`Granted ${path} (${access}).`);
+		}
+		say(added.length + updated.length === 0 ? `${path} is granted already (${access}).` : `Granted ${path} (${access}).`);
+	};
 }
 
 export async function run(args: readonly string[]): Promise<void> {

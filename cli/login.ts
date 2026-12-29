@@ -143,7 +143,8 @@ export async function login(command: LoginCommand, { env, say, ask, sleep, inter
  */
 async function restrictedNow(login: Login, stateDir: string, env: LoginIo["env"], stop?: AbortSignal): Promise<boolean> {
 	if (!existsSync(join(stateDir, RUNNER_TOKEN))) return false;
-	const self = identity(env, stateDir, { macDefault: process.platform === "darwin" });
+	// An older pairing didn't save its address.
+	const self = identity({ ...env, PI_TERM_URL: env.PI_TERM_URL ?? login.url }, stateDir, { macDefault: process.platform === "darwin" });
 	const rows = await askCli<{ runnerId: string; hostname?: string; restricted?: boolean }[]>(login, "/runners", { signal: patience(stop) });
 	return rows.some((row) => row.restricted === true && ("unpaired" in self ? row.hostname === hostname() : row.runnerId === self.runnerId));
 }

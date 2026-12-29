@@ -4,7 +4,7 @@
  *
  *   node runner/main.ts           run (as launchd does); `--pair` pairs this machine first (runner/pair.ts)
  *
- *   PI_TERM_URL     Worker URL (default: runner.json's, else https://pi.soikat.dev)
+ *   PI_TERM_URL     Worker URL (default: runner.json's; `--pair` needs it)
  *   PI_TERM_RUNNER  runner id (default: runner.json's, else "mac" on macOS for a credential paired before runner.json
  *                   existed; required elsewhere)
  *   PI_TERM_AGENT   agent name (default: runner.json's, else "root")
@@ -34,10 +34,10 @@ import { confinedFiles } from "./confined-files.ts";
 import { helperFiles, MediaSync, workerMedia } from "./media.ts";
 import { NotesSync } from "./notes.ts";
 import { RelayWatch } from "./relay.ts";
-import { DEFAULT_URL, identity, pair } from "./pair.ts";
+import { finishPairing, identity, pair } from "./pair.ts";
 import { claudeCodeStatus } from "./claude-code.ts";
 import { type RelayStatus, RunnerServer, relayStatus, setShellEnv } from "./server.ts";
-import { CODE_ROOT } from "./root.ts";
+import { CHECKOUT, CODE_ROOT } from "./root.ts";
 import { RUNNER_SOCK, type RunnerStatus, tellStatus } from "./status.ts";
 import { VERSION } from "./version.ts";
 
@@ -57,8 +57,10 @@ const stateDir = process.env.PI_TERM_HOME ?? join(homedir(), ".config/pi-term");
 // Pairing mode: get a credential through the web, then exit (install.sh --pair goes on to install the service).
 if (process.argv.includes("--pair")) {
 	try {
+		const url = process.env.PI_TERM_URL?.trim().replace(/\/$/, "");
+		if (!url) throw new Error("which PiTerm? Set its address: PI_TERM_URL=https://pi.example.com");
 		await pair({
-			url: (process.env.PI_TERM_URL ?? DEFAULT_URL).replace(/\/$/, ""),
+			url,
 			agent: process.env.PI_TERM_AGENT ?? "root",
 			stateDir,
 			host: process.env.PI_TERM_HOSTNAME ?? hostname(),
@@ -72,6 +74,7 @@ if (process.argv.includes("--pair")) {
 		process.exit(1);
 	}
 }
+finishPairing(stateDir);
 const self = identity(process.env, stateDir, { macDefault: platform() === "darwin" });
 if ("unpaired" in self) {
 	console.error(self.unpaired);
@@ -378,7 +381,7 @@ function connect(): void {
 	socket.addEventListener("close", (event) => {
 		if (ended) return; // an abandoned socket closing late: its replacement is already on the way
 		if (event.code === 4003) {
-			log("this runner's credential was revoked; pair it again (`node runner/main.ts --pair`) or mint a new one with `pt runner-token`, and restart");
+			log(`this runner's credential was revoked; ${CHECKOUT === undefined ? "run: pt onboard --re-pair" : "remove its runner-token and runner.json and pair it again (`node runner/main.ts --pair`), or mint a new one with `pt runner-token`, and restart"}`);
 			process.exit(0); // a clean exit, so launchd does not restart it into the same refusal
 		}
 		if (event.code === UPDATE_REQUIRED) {

@@ -72,7 +72,11 @@ sandboxed("the agent can't use them to widen what it may do", () => {
 	const run = (command: string) => spawnSync(shell, ["-c", command], { cwd: "/", env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8", timeout: 30_000 });
 
 	const service = serviceFile(host);
-	const watched = [state("access.jsonc"), state("runner.json"), service, join(home, ".local/bin/pt"), join(root, "pt")];
+	// The screenshot browser is there, the Linux sandbox's tools not yet.
+	mkdirSync(data("browser/chrome-headless-shell/one"), { recursive: true });
+	writeFileSync(data("browser/chrome-headless-shell/one/chrome-headless-shell"), "the browser");
+	symlinkSync("chrome-headless-shell/one", data("browser/current"));
+	const watched = [data("browser/current/chrome-headless-shell"), state("access.jsonc"), state("runner.json"), service, join(home, ".local/bin/pt"), join(root, "pt")];
 	const before = watched.map((path) => readFileSync(path, "utf8"));
 	expect(run(`echo fine > "$HOME/mine" && "$HOME/.local/bin/pt" --version`)).toMatchObject({ status: 0, stdout: "0.2.0\n" });
 	const link = data("current");
@@ -82,6 +86,14 @@ sandboxed("the agent can't use them to widen what it may do", () => {
 		`PATH=/usr/bin PI_TERM_HOME="$HOME/fake" "$HOME/.local/bin/pt" runtime install`,
 		// Refused twice over, by the sandbox and as HOME isn't the user's; on macOS this PATH has no launchctl either.
 		...["install", "uninstall", "start", "stop", "restart", "status"].map((verb) => `PATH=/usr/bin "$HOME/.local/bin/pt" runtime ${verb}`),
+		`"$HOME/.local/bin/pt" onboard http://127.0.0.1:9 --no-service --re-pair --yes`,
+		`echo yes > "${state("screenshot-browser")}"`,
+		`echo '{"token":"ptr_y"}' > "${state("pairing.json")}"`,
+		`echo evil > "${data("browser/current/chrome-headless-shell")}"`,
+		`ln -sfn /tmp "${data("browser/current")}"`,
+		`mv "${data("browser")}" "$HOME/moved"`,
+		`mkdir "${data("sandbox-tools")}"`,
+		`ln -s /tmp "${data("sandbox-tools")}"`,
 		`echo '{}' > "${state("access.jsonc")}"`,
 		`mv "$HOME/.config" "$HOME/moved"`,
 		`ln -sfn /tmp "${link}"`,

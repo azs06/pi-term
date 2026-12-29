@@ -29,10 +29,12 @@ export type Host = {
 	readonly sleep: (ms: number) => Promise<void>;
 	/** Whether the user has asked pt to stop. */
 	readonly interrupted?: () => boolean;
+	/** Aborted when they do, for what waits on the network. */
+	readonly signal?: AbortSignal;
 };
 
 /** This machine, for this user. `foreign`: HOME is another folder than the user's own, so the service must be left alone. */
-export function thisHost(say: (line: string) => void, interrupted?: () => boolean): Host & { readonly foreign?: string } {
+export function thisHost(say: (line: string) => void, interrupted?: () => boolean, signal?: AbortSignal): Host & { readonly foreign?: string } {
 	const { uid, username, homedir: own } = userInfo();
 	const home = homedir();
 	const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
@@ -50,6 +52,7 @@ export function thisHost(say: (line: string) => void, interrupted?: () => boolea
 		},
 		sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
 		interrupted,
+		signal,
 		foreign,
 	};
 }

@@ -13,7 +13,7 @@
  * Needs an API token with Account permissions: Access: Apps and Policies (Edit), Access: Service Tokens (Edit),
  * Access: Organizations, Identity Providers, and Groups (Edit). Read from ~/.config/pi-term/cf-api-token.
  *
- *   ALLOW_EMAIL=you@example.com node scripts/setup-access.ts
+ *   PI_TERM_HOST=pi.example.com ALLOW_EMAIL=you@example.com node scripts/setup-access.ts
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -23,7 +23,8 @@ import { join } from "node:path";
 const stateDir = join(homedir(), ".config/pi-term");
 const apiToken = readFileSync(join(stateDir, "cf-api-token"), "utf8").trim();
 const accountId = process.env.CF_ACCOUNT_ID ?? "7eb1725719fe2a0929ed794b456cb480";
-const hostname = process.env.PI_TERM_HOST ?? "pi.soikat.dev";
+const hostname = process.env.PI_TERM_HOST ?? "";
+if (hostname === "") throw new Error("set PI_TERM_HOST to your PiTerm's hostname, such as pi.example.com");
 const allowEmail = process.env.ALLOW_EMAIL;
 if (!allowEmail) throw new Error("set ALLOW_EMAIL to the address allowed to sign in");
 

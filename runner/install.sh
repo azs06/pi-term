@@ -2,7 +2,8 @@
 # Installs the pi-term runner as a service that starts at login and restarts if it crashes: a launchd agent on
 # macOS, a systemd user unit on Linux (WSL 2 included, with systemd turned on). Re-run after moving the repo or
 # switching Node versions (both pin the paths).
-#   ./runner/install.sh [name] [--pair] [--grant <path>] [--grant-read <path>] [--browser | --no-browser] [--sandbox-tools=auto|system|bundled]
+# This is the way for a checkout. An installed pt has its own: pt onboard (docs/runner.md).
+#   PI_TERM_URL=<address> ./runner/install.sh [name] [--pair] [--grant <path>] [--grant-read <path>] [--browser | --no-browser] [--sandbox-tools=auto|system|bundled]
 #   name            the runner id (default PI_TERM_RUNNER, else the one runner.json names, else "mac" on macOS; on
 #                   Linux one of them is required, or --pair)
 #   --pair          pair this machine through the web first (runner/pair.ts): prints a code to approve in PiTerm's
@@ -10,6 +11,8 @@
 #                   The approval names the machine, so it takes no name.
 #   --grant <path>       grant a read-write folder in ~/.config/pi-term/access.jsonc (repeatable; e.g. ~/pi-term-sessions)
 #   --grant-read <path>  grant a read-only folder in ~/.config/pi-term/access.jsonc (repeatable)
+#
+#   PI_TERM_URL     your PiTerm's address: needed the first time, then kept in runner.json (--pair) and the service.
 #
 # The runner id is the name given, else PI_TERM_RUNNER, else the one runner.json names (a machine paired with --pair),
 # else "mac" on macOS (a Mac paired with `pt runner-token` before runner.json existed). Off macOS there is no "mac"
@@ -170,16 +173,17 @@ check_platform() {
 # Pairing waits for the user to approve the code; it refuses a folder that holds a credential already. It runs before
 # the name is looked for: the approval names the machine, in runner.json.
 if [ -n "$PAIR" ]; then
+	[ -n "${PI_TERM_URL:-}" ] || { echo "which PiTerm? Run this again with its address: PI_TERM_URL=https://pi.example.com $0 --pair" >&2; exit 1; }
 	check_platform
 	PI_TERM_HOME="$HOME/.config/pi-term" "$NODE" "$REPO/runner/main.ts" --pair || exit 1
 fi
-[ -s "$HOME/.config/pi-term/runner-token" ] || { echo "missing ~/.config/pi-term/runner-token (pair this machine with: $0 --pair, or mint one with: npm run pt -- runner-token ${NAME:-${PI_TERM_RUNNER:-<name>}})" >&2; exit 1; }
+[ -s "$HOME/.config/pi-term/runner-token" ] || { echo "missing ~/.config/pi-term/runner-token (pair this machine with: PI_TERM_URL=<address> $0 --pair, or mint one with: npm run pt -- runner-token ${NAME:-${PI_TERM_RUNNER:-<name>}})" >&2; exit 1; }
 # What runner.json says (empty when there is none): the plist or unit names the same machine and Worker the runner
 # would. One that is there but unreadable stops the install, as it stops the runner (runner/pair.ts): never a service
 # that says mac.
 if [ -e "$HOME/.config/pi-term/runner.json" ]; then
 	"$NODE" -e 'const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.exit(v !== null && typeof v === "object" && typeof v.id === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(v.id) ? 0 : 1)' "$HOME/.config/pi-term/runner.json" 2>/dev/null \
-		|| { echo "$HOME/.config/pi-term/runner.json names no runner id: fix or remove it (and runner-token), then pair again with: $0 --pair" >&2; exit 1; }
+		|| { echo "$HOME/.config/pi-term/runner.json names no runner id: fix or remove it (and runner-token), then pair again with: PI_TERM_URL=<address> $0 --pair" >&2; exit 1; }
 fi
 paired() {
 	"$NODE" -e 'try { const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]]; if (typeof v === "string") process.stdout.write(v); } catch {}' "$HOME/.config/pi-term/runner.json" "$1"
@@ -189,12 +193,25 @@ if [ -z "$RUNNER" ]; then
 	if [ "$OS" = Darwin ]; then
 		RUNNER=mac
 	else
-		echo "usage: $0 <name>, or set PI_TERM_RUNNER: this machine's runner id (mint its credential here with: npm run pt -- runner-token <name>), or pair it through the web with: $0 --pair. The runner named \"mac\" is your computer: use that name only if this is it and no Mac runs one" >&2
+		echo "usage: $0 <name>, or set PI_TERM_RUNNER: this machine's runner id (mint its credential here with: npm run pt -- runner-token <name>), or pair it through the web with: PI_TERM_URL=<address> $0 --pair. The runner named \"mac\" is your computer: use that name only if this is it and no Mac runs one" >&2
 		exit 1
 	fi
 fi
+# The address: PI_TERM_URL, else the one saved at pairing, else the one the service there now uses. A machine paired when
+# there was a default address has it only in its service.
+service_url() {
+	if [ "$OS" = Darwin ]; then
+		sed -n 's#.*<key>PI_TERM_URL</key><string>\([^<]*\)</string>.*#\1#p' "$HOME/Library/LaunchAgents/com.pi-term.runner.plist" 2>/dev/null || true
+	else
+		sed -n 's#^Environment="PI_TERM_URL=\([^"]*\)"$#\1#p' "$HOME/.config/systemd/user/pi-term-runner.service" 2>/dev/null || true
+	fi
+}
 URL="${PI_TERM_URL:-$(paired url)}"
-URL="${URL:-https://pi.soikat.dev}"
+URL="${URL:-$(service_url)}"
+if [ -z "$URL" ]; then
+	echo "which PiTerm is this machine for? Run this again with its address: PI_TERM_URL=https://pi.example.com $0" >&2
+	exit 1
+fi
 # Both go into the plist or the unit as they are.
 [[ "$RUNNER" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "runner id \"$RUNNER\": use lowercase letters, digits and '-'" >&2; exit 1; }
 [[ "$URL" =~ ^https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._~/-]*)?$ ]] || { echo "PI_TERM_URL \"$URL\" is not a plain http(s) address" >&2; exit 1; }

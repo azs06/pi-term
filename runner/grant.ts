@@ -352,7 +352,7 @@ function alone<T>(accessFile: string, change: () => T): T {
 }
 
 /** `make`: folders to create once the config is known to be right, and before it grants them. */
-function writeValidatedConfig(accessFile: string, stateDir: string, existingText: string | undefined, doc: AccessFile, rawUpdates: ReadonlyMap<string, FolderUpdate>, added: readonly GrantSpec[], removals: ReadonlySet<string>, warnings: string[], make: readonly string[] = []): void {
+function writeValidatedConfig(accessFile: string, stateDir: string, existingText: string | undefined, doc: AccessFile, rawUpdates: ReadonlyMap<string, FolderUpdate>, added: readonly GrantSpec[], removals: ReadonlySet<string>, warnings: string[], make: readonly string[] = [], dryRun = false): void {
 	let nextText: string;
 	if (existingText !== undefined) {
 		const patched = patchFoldersJsonc(existingText, rawUpdates, added, removals);
@@ -364,7 +364,7 @@ function writeValidatedConfig(accessFile: string, stateDir: string, existingText
 				'// "note" (optional) tells the agent what a folder is, e.g. "note": "your own source code".',
 			].join("\n");
 			nextText = `${header}\n${JSON.stringify(doc, null, 2)}\n`;
-			writeFileSync(`${accessFile}.bak`, existingText, { mode: 0o600 });
+			if (!dryRun) writeFileSync(`${accessFile}.bak`, existingText, { mode: 0o600 });
 			warnings.push(`warning: could not patch ${accessFile} in place; saved a backup at ${accessFile}.bak`);
 		}
 	} else {
@@ -377,6 +377,7 @@ function writeValidatedConfig(accessFile: string, stateDir: string, existingText
 
 	const checked = policyFrom(nextText, accessFile, stateDir);
 	if (checked.summary.error !== undefined) throw new Error(checked.summary.error);
+	if (dryRun) return;
 
 	for (const folder of make) {
 		try {
@@ -396,6 +397,8 @@ function writeValidatedConfig(accessFile: string, stateDir: string, existingText
 export type ApplyGrantOptions = {
 	/** Refuse granting `/`, `$HOME`, or ancestors of `$HOME` (used for web-originated `access-grant` frames). */
 	readonly restrictHomeAndAbove?: boolean;
+	/** Only throw what would be wrong with them; change nothing. */
+	readonly dryRun?: boolean;
 };
 
 /**
@@ -515,7 +518,7 @@ function applyGrantsNow(
 	}
 
 	const make = [...added, ...updated].filter((grant) => grant.access === "read-write").map((grant) => expandWithHome(grant.path, home));
-	writeValidatedConfig(accessFile, stateDir, existingText, doc, rawUpdates, added, new Set(), warnings, make.filter((folder) => !existsSync(folder)));
+	writeValidatedConfig(accessFile, stateDir, existingText, doc, rawUpdates, added, new Set(), warnings, make.filter((folder) => !existsSync(folder)), options?.dryRun);
 	return { added, updated, warnings };
 }
 

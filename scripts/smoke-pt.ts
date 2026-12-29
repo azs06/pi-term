@@ -108,14 +108,23 @@ export async function smoke(release: string, home: string, say: (line: string) =
 		const found = await client(["status"], { PI_TERM_URL: worker.url });
 		match(found.output, /no runners connected/);
 		equal(found.code, 0, found.output);
+		say("pt logs in, asks the Worker and logs out, and still signs in with a token");
+
+		// Never without --no-service: that would be the service of whoever runs this.
+		const onboarded = await client(["onboard", worker.url, "--no-service", "--grant-read", join(home, "more")]);
+		match(onboarded.output, /WXYZ-6789[^]*Granted ~\/more \(read\)[^]*This machine is "smoke"/);
+		equal(onboarded.code, 0, onboarded.output);
+		const again = await client(["onboard", "--no-service"]);
+		ok(!again.output.includes("Pairing code"), again.output);
+		equal(again.code, 0, again.output);
+		say("pt onboard pairs the machine once and grants a folder");
 	} catch (error) {
 		worker.close();
 		provider.close();
 		throw error;
 	}
-	say("pt logs in, asks the Worker and logs out, and still signs in with a token");
 
-	const runner = spawn(pt, ["runtime", "run"], { cwd: "/", env: { ...env, AWS_BEDROCK_FORCE_HTTP1: "1", PI_TERM_URL: worker.url, PI_TERM_RUNNER: "smoke", PI_TERM_RUNNER_TOKEN: "none" }, stdio: ["ignore", "pipe", "pipe"] });
+	const runner = spawn(pt, ["runtime", "run"], { cwd: "/", env: { ...env, AWS_BEDROCK_FORCE_HTTP1: "1" }, stdio: ["ignore", "pipe", "pipe"] });
 	const exited = new Promise<void>((done) => runner.once("exit", () => done()));
 	let log = "";
 	for (const stream of [runner.stdout, runner.stderr]) stream.on("data", (text) => (log += text));
@@ -224,6 +233,8 @@ async function fakeWorker() {
 			[`/cli/runners Bearer ${token}`]: [],
 			[`/cli/logout Bearer ${token}`]: { revoked: true },
 			"/runners Bearer smoke-token": [],
+			"/runner/pair ": { code: "WXYZ-6789", secret: "none", expiresIn: 600, interval: 1, approveAt: "https://pi.example.com/#settings" },
+			"/runner/pair/poll ": { status: "approved", runnerId: "smoke", name: "Smoke", preset: "personal", token: "ptr_smoke" },
 		};
 		const answer = answers[`${request.url} ${request.headers.authorization ?? ""}`];
 		response.writeHead(answer === undefined ? 404 : 200, { "content-type": "application/json" }).end(JSON.stringify(answer ?? {}));

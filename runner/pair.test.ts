@@ -1,12 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PROTOCOL } from "../src/runner/protocol.ts";
-import { DEFAULT_URL, identity, pair, readPaired } from "./pair.ts";
+import { finishPairing, identity, pair, readPaired } from "./pair.ts";
 
 let dir: string;
 let children: ChildProcess[] = [];
@@ -27,7 +27,7 @@ afterEach(() => {
 describe("which machine this runner is", () => {
 	it("is the Mac, exactly as before, with a runner-token and no runner.json", () => {
 		writeFileSync(join(dir, "runner-token"), "ptr_mac\n");
-		expect(identity({}, dir)).toEqual({ runnerId: "mac", url: DEFAULT_URL, agent: "root", token: "ptr_mac" });
+		expect(identity({ PI_TERM_URL: "https://pi.example.com" }, dir)).toEqual({ runnerId: "mac", url: "https://pi.example.com", agent: "root", token: "ptr_mac" });
 		// The environment wins
 		expect(identity({ PI_TERM_RUNNER: "work", PI_TERM_URL: "https://example.test/", PI_TERM_AGENT: "evals", PI_TERM_RUNNER_TOKEN: "ptr_env" }, dir)).toEqual({ runnerId: "work", url: "https://example.test", agent: "evals", token: "ptr_env" });
 	});
@@ -43,9 +43,20 @@ describe("which machine this runner is", () => {
 	it("is mac for a bare credential on macOS only: off macOS it needs PI_TERM_RUNNER or runner.json", () => {
 		writeFileSync(join(dir, "runner-token"), "ptr_x\n");
 		expect(identity({}, dir, { macDefault: false })).toEqual({ unpaired: expect.stringContaining("PI_TERM_RUNNER is not set") });
-		expect(identity({ PI_TERM_RUNNER: "laptop" }, dir, { macDefault: false })).toMatchObject({ runnerId: "laptop", token: "ptr_x" });
+		const at = { PI_TERM_URL: "https://pi.example.com" };
+		expect(identity({ ...at, PI_TERM_RUNNER: "laptop" }, dir, { macDefault: false })).toMatchObject({ runnerId: "laptop", token: "ptr_x" });
 		writeFileSync(join(dir, "runner.json"), JSON.stringify({ id: "box" }));
-		expect(identity({}, dir, { macDefault: false })).toMatchObject({ runnerId: "box", token: "ptr_x" });
+		expect(identity(at, dir, { macDefault: false })).toMatchObject({ runnerId: "box", token: "ptr_x" });
+	});
+
+	it("has no default address: a machine whose pairing didn't save one says what to run", () => {
+		const at = { PI_TERM_URL: "https://pi.example.com" };
+		writeFileSync(join(dir, "runner-token"), "ptr_x\n");
+		for (const saved of [undefined, JSON.stringify({ id: "studio", name: "Studio" })]) {
+			if (saved !== undefined) writeFileSync(join(dir, "runner.json"), saved);
+			for (const env of [{}, { PI_TERM_URL: " " }]) expect(identity(env, dir)).toEqual({ unpaired: expect.stringMatching(/address isn't saved here.*onboard --no-service https:\/\/pi\.example\.com/) });
+			expect(identity(at, dir)).toMatchObject({ url: at.PI_TERM_URL });
+		}
 	});
 
 	it("is unpaired with no credential, and never falls back to mac from a broken runner.json", () => {
@@ -122,6 +133,33 @@ describe("pairing this machine", () => {
 		expect(readFileSync(join(dir, "runner-token"), "utf8")).toBe("ptr_mac\n");
 	});
 
+	it("told to replace a pairing, keeps it until the new one is here, and never over one made meanwhile", async () => {
+		const state = () => ["runner-token", "runner.json"].map((file) => readFileSync(join(dir, file), "utf8"));
+		const old = ["ptr_old\n", `{"id":"old","url":"https://old.example"}`];
+		writeFileSync(join(dir, "runner-token"), old[0]!);
+		writeFileSync(join(dir, "runner.json"), old[1]!);
+		const options = { agent: "root", stateDir: dir, host: "h", os: "linux", replace: true, say: () => {} };
+		const refused = await fakeWorker({ poll: () => ({ status: 404, body: { status: "gone" } }) });
+		await expect(pair({ ...options, url: refused.url, sleep: async () => {} })).rejects.toThrow(/expired or was refused/);
+		expect(state()).toEqual(old);
+		const worker = await fakeWorker();
+		await expect(pair({ ...options, url: worker.url, sleep: async () => writeFileSync(join(dir, "runner-token"), "ptr_other\n") })).rejects.toThrow(/paired by another program meanwhile/);
+		expect(state()).toEqual(["ptr_other\n", old[1]]);
+		const next = await fakeWorker();
+		await pair({ ...options, url: next.url, sleep: async () => void expect(state()).toEqual(["ptr_other\n", old[1]]) });
+		expect(identity({}, dir)).toMatchObject({ runnerId: "studio-linux", url: next.url, token: "ptr_collected" });
+		expect(readdirSync(dir).sort()).toEqual(["runner-token", "runner.json"]);
+	});
+
+	it("ends a pairing that stopped between its two files, rather than leave one machine's name with another's credential", () => {
+		writeFileSync(join(dir, "runner-token"), "ptr_old\n");
+		writeFileSync(join(dir, "runner.json"), JSON.stringify({ id: "new", url: "https://new.example" }));
+		writeFileSync(join(dir, "pairing.json"), JSON.stringify({ paired: { id: "new", url: "https://new.example" }, token: "ptr_new" }));
+		finishPairing(dir);
+		expect(identity({}, dir)).toMatchObject({ runnerId: "new", url: "https://new.example", token: "ptr_new" });
+		expect(existsSync(join(dir, "pairing.json"))).toBe(false);
+	});
+
 	it("gives up when the code expires or is refused, saving nothing, and slows down when asked", async () => {
 		const gone = await fakeWorker({ poll: (count) => (count === 1 ? { status: 429, body: { status: "slow-down" } } : { status: 404, body: { status: "gone" } }) });
 		const waits: number[] = [];
@@ -187,6 +225,7 @@ describe("runner/main.ts", () => {
 		expect(unpaired.code, unpaired.out).toBe(78);
 		expect(unpaired.out).toContain("isn't paired");
 		expect(worker.seen).toEqual([]);
+		expect(await runner(["--pair"], {})).toMatchObject({ code: 1, out: expect.stringContaining("Set its address: PI_TERM_URL=") });
 
 		const paired = await runner(["--pair"], { PI_TERM_URL: worker.url, PI_TERM_HOSTNAME: "studio" });
 		expect(paired.code, paired.out).toBe(0);

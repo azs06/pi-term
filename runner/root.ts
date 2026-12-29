@@ -22,3 +22,7 @@ export const CODE_READS: readonly string[] = bundled ? [CODE_ROOT] : ["runner", 
 
 /** pi-term's pinned bubblewrap and pasta (runner/sandbox-tools.ts). */
 export const SANDBOX_TOOLS_MANIFEST = join(here, "sandbox-tools.json");
+
+/** What sets the Linux sandbox up, for messages that say so. */
+export const SANDBOX_SETUP = bundled ? "pt runtime sandbox" : "runner/install.sh";
+export const sandboxChoice = (choice: string) => (bundled ? `${SANDBOX_SETUP} ${choice}` : `${SANDBOX_SETUP} --sandbox-tools=${choice}`);

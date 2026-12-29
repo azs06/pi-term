@@ -3,19 +3,25 @@
  * runner/install.sh and all of runner/uninstall.sh. The service's file and launchd and systemd are in cli/service.ts.
  */
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { canonical, expandHome, policyFrom } from "../runner/access.ts";
-import { DEFAULT_URL, identity, readPaired, RUNNER_JSON, writePrivate } from "../runner/pair.ts";
+import { identity, readPaired, RUNNER_JSON, writePrivate } from "../runner/pair.ts";
 import { onWindowsDrive, withoutWindowsPath } from "../runner/platform.ts";
+import type { ToolsChoice } from "../runner/sandbox-tools.ts";
 import { type Answer, askRunner } from "../runner/status.ts";
 import { VERSION } from "../runner/version.ts";
 import { SIGNALS } from "./ask.ts";
 import { askCli, readLogin, stateDirOf } from "./auth.ts";
+import { browserAnswer, installBrowser, removeBrowser } from "./browser.ts";
+import { removeDownloads } from "./download.ts";
 import { type MachineRow, machineLines } from "./machines.ts";
+import { removeTools, setUpSandbox } from "./sandbox-tools.ts";
 import { currentRelease, DATA, type Host, logFile, type Manager, managerFor, parseService, readService, type Release, releasePt, runtimeHome, type Service, serviceFile, type ServiceState, serviceText, thisHost, UNIT, type Variables } from "./service.ts";
 
-export const RUNTIME_USAGE = "usage: pt runtime run | install | uninstall | start | stop | restart | status | logs [-f] [-n <lines>]";
+export const RUNTIME_USAGE = `usage: pt runtime run | install | uninstall | start | stop | restart | status | logs [-f] [-n <lines>]
+       pt runtime browser install | remove              (macOS)
+       pt runtime sandbox [auto | system | bundled]     (Linux and WSL)`;
 
 /** Trying the sandbox, which is slow on a slow machine, comes before a runner answers. */
 const UP_MS = 60_000;
@@ -72,8 +78,8 @@ async function startUp(host: Host, manager: Manager, stateDir: string, check: (a
 	throw new Error(`the runner did not come up in ${UP_MS / 1000} seconds`);
 }
 
-/** Refuses a machine that can't run the service, before anything is changed. */
-async function checkMachine(host: Host): Promise<void> {
+/** Refuses a machine that can't run the runner, or its service, before anything is changed. */
+export async function checkMachine(host: Host, service = true): Promise<void> {
 	const { os, wsl } = host.platform;
 	if (os === "darwin") return;
 	if (os === "other") throw new Error("the runner installs on macOS and Linux only");
@@ -81,7 +87,7 @@ async function checkMachine(host: Host): Promise<void> {
 	if (wsl?.version === 1) {
 		throw new Error(`this is WSL 1, where the runner's sandbox can't run. Convert it to WSL 2, in Windows: wsl.exe --set-version ${distro} 2 (wsl.exe -l -v lists them)`);
 	}
-	if ((await host.run("systemctl", ["--user", "show-environment"]).catch(() => ({ code: 1 }))).code === 0) return;
+	if (!service || (await host.run("systemctl", ["--user", "show-environment"]).catch(() => ({ code: 1 }))).code === 0) return;
 	if (wsl?.systemd.configured && !wsl.systemd.running) {
 		throw new Error("systemd is turned on in /etc/wsl.conf but not running yet: restart WSL (in Windows: wsl.exe --shutdown) and run this again");
 	}
@@ -93,21 +99,31 @@ async function checkMachine(host: Host): Promise<void> {
 	throw new Error("no systemd user session (systemctl --user fails): log in through a normal session or ssh, not su or sudo");
 }
 
-type Identity = { readonly id: string; readonly url: string; readonly agent: string };
+export type Identity = { readonly id: string; readonly url: string; readonly agent: string };
 
 const PLAIN_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const PLAIN_URL = /^https?:\/\/[A-Za-z0-9.:[\]-]+(\/[A-Za-z0-9._~/-]*)?$/;
 
 /**
+ * What the service there now says of who it is. Nothing once this machine was paired again: until the service is
+ * replaced, it still names the machine it was.
+ */
+export function saidBy(host: Pick<Host, "platform" | "home">, stateDir: string, old: Service | undefined): Variables | undefined {
+	const { pairedAt } = readPaired(stateDir).paired ?? {};
+	return old !== undefined && pairedAt !== undefined && pairedAt > statSync(serviceFile(host)).mtimeMs ? undefined : old?.env;
+}
+
+/**
  * Who the service will be, for runner.json, which is where the runner reads it once the service no longer says it: what
  * the service there now is, else what runner.json has, with this shell's variables only for what neither says.
  */
-function whoItIs(host: Host, stateDir: string, old: Service | undefined): Identity {
+export function whoItIs(host: Host, stateDir: string, old: Service | undefined): Identity {
 	const { paired } = readPaired(stateDir);
-	const from = old?.env ?? {
-		PI_TERM_RUNNER: paired?.id ?? host.env.PI_TERM_RUNNER,
-		PI_TERM_URL: paired?.url ?? host.env.PI_TERM_URL?.trim(),
-		PI_TERM_AGENT: paired?.agent ?? host.env.PI_TERM_AGENT,
+	const said = saidBy(host, stateDir, old);
+	const from = {
+		...(said ?? { PI_TERM_RUNNER: paired?.id ?? host.env.PI_TERM_RUNNER, PI_TERM_AGENT: paired?.agent ?? host.env.PI_TERM_AGENT }),
+		// One of install.sh's always says it, but may have been edited since.
+		PI_TERM_URL: said?.PI_TERM_URL ?? paired?.url ?? host.env.PI_TERM_URL?.trim(),
 	};
 	const self = identity(from, stateDir, { macDefault: host.platform.os === "darwin" });
 	if ("unpaired" in self) throw new Error(self.unpaired);
@@ -127,11 +143,11 @@ function whoItIs(host: Host, stateDir: string, old: Service | undefined): Identi
 }
 
 /** Adds what runner.json doesn't say yet, and changes nothing it does. Returns what undoes that. */
-function saveIdentity(stateDir: string, { id, url, agent }: Identity): () => void {
+export function saveIdentity(stateDir: string, { id, url, agent }: Omit<Identity, "url"> & { readonly url?: string }): () => void {
 	const path = join(stateDir, RUNNER_JSON);
 	const text = existsSync(path) ? readFileSync(path, "utf8") : undefined;
 	const before = text === undefined ? {} : (JSON.parse(text) as Record<string, unknown>);
-	const after = { id, url, ...(agent !== "root" && { agent }), ...before };
+	const after = { id, ...(url !== undefined && { url }), ...(agent !== "root" && { agent }), ...before };
 	if (Object.keys(after).length === Object.keys(before).length) return () => {};
 	writePrivate(path, `${JSON.stringify(after, null, 2)}\n`);
 	return () => (text === undefined ? rmSync(path, { force: true }) : writePrivate(path, text));
@@ -190,11 +206,8 @@ function notesMove(host: Host, access: ReturnType<typeof granted>): { readonly m
 	};
 }
 
-/**
- * Installs the service, or replaces the one there, and starts it. The old one goes on until the new is ready to take its
- * place, and comes back if the new one doesn't start.
- */
-export async function install(host: Host): Promise<void> {
+/** All that could stop `install`, but for who this machine is, looked at before anything is changed. `path`: the service's PATH. */
+export async function checkInstall(host: Host) {
 	await checkMachine(host);
 	const release = currentRelease(host.home);
 	const tried = await host.run(releasePt(host.home), ["--version"]).catch((error: Error) => ({ code: 1, out: error.message }));
@@ -207,20 +220,30 @@ export async function install(host: Host): Promise<void> {
 	if (old !== undefined && runtimeHome({ ...host, env: {} }, old) !== stateDir) {
 		throw new Error(`the service there now keeps its state in ${runtimeHome({ ...host, env: {} }, old)}, but PI_TERM_HOME is ${stateDir}. Unset it, or run pt runtime uninstall first`);
 	}
-	const self = whoItIs(host, stateDir, old);
-	const access = granted(stateDir);
-	const notes = notesMove(host, access);
-	const text = serviceText(host, variables(host, stateDir, old));
+	const notes = notesMove(host, granted(stateDir));
+	const env = variables(host, stateDir, old);
 
 	const manager = managerFor(host);
 	const before = await manager.state();
 	const running = await askRunner(stateDir);
-	const ours = (answer: Answer | undefined) => typeof answer === "object" && answer.root === release.root && answer.version === release.version;
 	if (running !== undefined && (typeof running === "object" ? running.pid !== before.pid : before.pid === undefined)) {
 		throw new Error(`a runner is running already, not as the service${typeof running === "object" ? ` (process ${running.pid})` : ""}: stop it, and run this again`);
 	}
+	return { release, file, old, stateDir, notes, text: serviceText(host, env), path: env.PATH, manager, before, running };
+}
+
+/**
+ * Installs the service, or replaces the one there, and starts it. The old one goes on until the new is ready to take its
+ * place, and comes back if the new one doesn't start. `restart`: also where nothing about the service changed.
+ */
+export async function install(host: Host, restart = false): Promise<void> {
+	const { release, file, old, stateDir, notes, text, manager, before, running } = await checkInstall(host);
+	const self = whoItIs(host, stateDir, old);
+	const access = granted(stateDir);
+	const ours = (answer: Answer | undefined) => typeof answer === "object" && answer.root === release.root && answer.version === release.version;
+	const same = typeof running === "object" && ours(running) && running.runnerId === self.id && running.url === self.url;
 	warnOfAccess(host, notes === undefined ? access : { ...access, paths: ["~/workspace"] });
-	if (old?.text === text && ours(running)) {
+	if (old?.text === text && same && !restart) {
 		saveIdentity(stateDir, self);
 		if (!before.enabled) await manager.enable(true);
 		host.say("Already installed and running.");
@@ -335,13 +358,34 @@ WSL stops this distro soon after its last terminal closes, and the runner with i
 function keepIdentity(host: Host, stateDir: string, { kind, env }: Service): void {
 	const id = env.PI_TERM_RUNNER ?? (host.platform.os === "darwin" ? "mac" : undefined);
 	if (kind !== "checkout" || id === undefined) return;
-	const url = (env.PI_TERM_URL ?? DEFAULT_URL).replace(/\/$/, "");
 	const { paired, error } = readPaired(stateDir);
-	if (error !== undefined || !PLAIN_ID.test(id)) host.say(`It was "${id}" for ${url}, which is not saved${error === undefined ? "" : `: ${error}`}.`);
+	const url = (env.PI_TERM_URL ?? paired?.url)?.replace(/\/$/, "");
+	if (error !== undefined || !PLAIN_ID.test(id)) host.say(`It was "${id}"${url === undefined ? "" : ` for ${url}`}, which is not saved${error === undefined ? "" : `: ${error}`}.`);
 	else if (paired === undefined || paired.id === id) saveIdentity(stateDir, { id, url, agent: env.PI_TERM_AGENT ?? "root" });
 }
 
-/** Removes the service. Pairing and grants stay, as pt itself does, and what install.sh downloaded, which pt can't bring back. */
+/** The screenshot browser, or the Linux sandbox's tools, as the answers kept have them. Returns whether a running runner must start again for them. */
+export async function setUpDownloads(host: Host, stateDir: string, path?: string): Promise<boolean> {
+	if (host.platform.os !== "darwin") {
+		const { changed, problem } = await setUpSandbox(host, stateDir, undefined, path);
+		if (problem !== undefined) host.say(`Warning: the agent can't run anything on this machine: ${problem}`);
+		return changed;
+	}
+	return browserAnswer(stateDir) === true && tryBrowser(host, stateDir);
+}
+
+/** Installs the screenshot browser. The runner does without it, so a failure only warns. */
+export async function tryBrowser(host: Host, stateDir: string): Promise<boolean> {
+	try {
+		return await installBrowser(host, stateDir);
+	} catch (error) {
+		if (host.interrupted?.()) throw new Error("interrupted", { cause: error });
+		host.say(`Warning: no screenshot browser: ${(error as Error).message}. To try again: pt runtime browser install`);
+		return false;
+	}
+}
+
+/** Removes the service, and what `install` downloads again. Pairing, grants and answers stay, as pt itself does. */
 export async function uninstall(host: Host): Promise<void> {
 	const file = serviceFile(host);
 	const old = readService(host);
@@ -360,9 +404,16 @@ export async function uninstall(host: Host): Promise<void> {
 	if (left !== undefined) host.say(`A runner is still running, not as the service${typeof left === "object" ? ` (process ${left.pid})` : ""}.`);
 	host.say(`Kept ${stateDir}: this machine's pairing and grants.`);
 	if (stateDir !== join(host.home, ".config/pi-term") && host.env.PI_TERM_HOME === undefined) host.say(`To install it again with them: PI_TERM_HOME="${stateDir}" pt runtime install`);
-	const downloads = join(host.home, DATA, host.platform.os === "darwin" ? "browser" : "sandbox-tools");
-	if (existsSync(downloads)) host.say(`Kept ${downloads}, which install.sh downloaded and pt can't bring back.`);
-	if (host.platform.os === "darwin") return;
+	try {
+		if (host.platform.os === "darwin") {
+			if (removeDownloads(host.home, "browser")) host.say("Removed the screenshot browser.");
+			return;
+		}
+		removeTools(host, stateDir);
+	} catch (error) {
+		host.say(`Warning: left ${join(host.home, DATA)} alone: ${(error as Error).message}`);
+		if (host.platform.os === "darwin") return;
+	}
 	const { code, out } = await host.run("dpkg-query", ["-W", "-f", "${Status}", "pi-term-sandbox"]).catch(() => ({ code: 1, out: "" }));
 	if (code === 0 && out === "install ok installed") host.say("The pi-term-sandbox package is still installed (bubblewrap, passt, and AppArmor profiles for them). To remove it: sudo apt remove pi-term-sandbox");
 }
@@ -478,11 +529,35 @@ export function logsCommand(host: Pick<Host, "platform" | "home">, args: readonl
 	return ["tail", "-n", lines, ...(follow ? ["-F"] : []), logFile(host.home)];
 }
 
+/** `pt runtime browser` and `pt runtime sandbox`; undefined for anything else. */
+export function parseDownloads(command: string, args: readonly string[]): ((host: Host, stateDir: string) => Promise<boolean>) | undefined {
+	if (command !== "browser" && command !== "sandbox") return undefined;
+	const [word, ...more] = args;
+	const mac = command === "browser";
+	if (more.length > 0 || !(mac ? ["install", "remove"] : [undefined, "auto", "system", "bundled"]).includes(word)) throw new Error(RUNTIME_USAGE);
+	return async (host, stateDir) => {
+		if ((host.platform.os === "darwin") !== mac) throw new Error(mac ? "pt runtime browser is for macOS. Elsewhere the screenshot tool uses a Chromium on the PATH" : "pt runtime sandbox is for Linux and WSL. macOS has a sandbox of its own");
+		await checkMachine(host, false);
+		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+		if (word === "install") return installBrowser(host, stateDir);
+		if (word === "remove") return removeBrowser(host, stateDir), false;
+		// As the service looks for them, where there is one.
+		const { changed, problem } = await setUpSandbox(host, stateDir, word as ToolsChoice | undefined, readService(host)?.env.PATH);
+		if (problem !== undefined) throw new Error(problem);
+		return changed;
+	};
+}
+
 export async function run([command = "", ...args]: readonly string[]): Promise<void> {
 	let stopped: number | undefined;
-	const host = thisHost((line) => console.log(line), () => stopped !== undefined);
+	const stopping = new AbortController();
+	const host = thisHost((line) => console.log(line), () => stopped !== undefined, stopping.signal);
 	const changes: Record<string, () => Promise<void>> = {
-		install: () => install(host),
+		install: async () => {
+			const { stateDir, old, path } = await checkInstall(host);
+			whoItIs(host, stateDir, old);
+			await install(host, await setUpDownloads(host, stateDir, path));
+		},
 		uninstall: () => uninstall(host),
 		start: () => start(host, false),
 		stop: () => stop(host),
@@ -499,17 +574,27 @@ export async function run([command = "", ...args]: readonly string[]): Promise<v
 			process.exitCode = await new Promise<number>((done, fail) => child.once("error", fail).once("close", (code) => done(code ?? 0)));
 			return;
 		}
-		if (args.length > 0 || (command !== "status" && !Object.hasOwn(changes, command))) throw new Error(RUNTIME_USAGE);
+		const downloads = parseDownloads(command, args);
+		if (downloads === undefined && (args.length > 0 || (command !== "status" && !Object.hasOwn(changes, command)))) throw new Error(RUNTIME_USAGE);
 		if (command === "status") {
 			if (!(await status(host))) process.exitCode = 1;
 			return;
 		}
-		if (host.foreign !== undefined) throw new Error(host.foreign);
+		if (downloads === undefined && host.foreign !== undefined) throw new Error(host.foreign);
 		// Nor may writing to a terminal that closed end pt halfway.
 		for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
 		// Stopped halfway, the machine could be left with no runner: what is under way ends, or is undone, first.
-		for (const [signal, code] of SIGNALS) process.on(signal, () => (stopped = code));
-		await changes[command]!();
+		for (const [signal, code] of SIGNALS) {
+			process.on(signal, () => {
+				stopped = code;
+				stopping.abort();
+			});
+		}
+		if (downloads === undefined) await changes[command]!();
+		else {
+			const stateDir = runtimeHome(host);
+			if ((await downloads(host, stateDir)) && (await askRunner(stateDir)) !== undefined) host.say("The runner uses it once it starts again: pt runtime restart");
+		}
 		if (stopped !== undefined) process.exitCode = stopped;
 	} catch (error) {
 		console.error((error as Error).message);
