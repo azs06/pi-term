@@ -11,6 +11,9 @@ on:
       - src/runner/protocol.ts
       - public/app/state.js
       - scripts/build-pt.ts
+      - scripts/pt-node.ts
+      - scripts/licences.ts
+      - scripts/licences/**
       - scripts/smoke-pt.ts
       - package.json
       - package-lock.json

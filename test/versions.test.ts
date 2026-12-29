@@ -330,6 +330,7 @@ describe("versions", () => {
 	it("compares releases, and never a checkout's or an unreleased build's", () => {
 		expect(olderThan("0.9.0", "0.10.0")).toBe(true);
 		expect(olderThan("0.2.0-rc.1", "0.2.0")).toBe(true);
+		expect(olderThan("0.2.0-rc.9", "0.2.0-rc.10")).toBe(true);
 		for (const [version, than] of [["0.2.0", "0.2.0"], ["0.10.0", "0.9.0"], ["0.2.0", "0.2.0-rc.1"], ["0.0.0-dev", "9.0.0"], ["0.0.0-dev+0123456789ab.dirty", "9.0.0"], ["test", "9.0.0"], ["", "9.0.0"], ["0.1.0", null]] as const) {
 			expect(olderThan(version, than), `${version} < ${than}`).toBe(false);
 		}

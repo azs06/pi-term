@@ -10,34 +10,22 @@
  * every platform; only Node differs, so any machine can build for all of them. scripts/smoke-pt.ts tries a result out.
  */
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 import { build, formatMessages, type BuildOptions, type Metafile, type Plugin } from "esbuild";
+import { parseVersion } from "../cli/semver.ts";
 import { PROTOCOL } from "../src/runner/protocol.ts";
+import { licences, section } from "./licences.ts";
+import { NODE, nodeArchive, nodeName, type Platform, PLATFORMS, sha256 } from "./pt-node.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 /** Ignored by git: releases, and the Node archives they are made with. */
 const OUT = join(ROOT, ".pt");
-
-/**
- * The Node a release holds, and the sha256 of nodejs.org's archive for each platform. To change it, copy the
- * `.tar.gz` lines of https://nodejs.org/dist/v<version>/SHASUMS256.txt.
- */
-export const NODE = {
-	version: "24.24.0",
-	sha256: {
-		"darwin-arm64": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14",
-		"linux-arm64": "b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8",
-		"linux-x64": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937",
-	},
-};
-
-export type Platform = keyof typeof NODE.sha256;
-const PLATFORMS = Object.keys(NODE.sha256) as Platform[];
+/** The licences of all that is in a release. */
+const LICENSES = "LICENSES.txt";
 
 /** What release.json says. */
 export type Release = { readonly version: string; readonly commit: string; readonly protocol: number; readonly platform: string };
@@ -115,44 +103,32 @@ export async function buildBundle(folder: string, release: Release, extra: { rea
 		.flatMap((output) => output.imports)
 		.filter((each) => each.external && !isBuiltin(each.path));
 	if (outside.length > 0) throw new Error(`not in the bundle: ${[...new Set(outside.map((each) => each.path))].join(", ")}`);
+	// Node looks for a package in every folder above too: one that isn't installed here must not come from there.
+	const strays = Object.keys(metafile.inputs).filter((each) => each.startsWith("../"));
+	if (strays.length > 0) throw new Error(`from outside this checkout: ${strays.join(", ")}`);
 	const pi = JSON.parse(readFileSync(join(ROOT, "node_modules/@earendil-works/pi-coding-agent/package.json"), "utf8")) as { name: string; version: string };
 	// Node reads the nearest package.json for the module type, and pi for its own version, which decides the model
 	// catalog it is given. Without this one, both would take whatever stands in a folder above, such as the home folder.
 	writeFileSync(join(folder, "package.json"), `${JSON.stringify({ name: pi.name, version: pi.version, type: "module" }, null, "\t")}\n`);
 	copyFileSync(join(ROOT, "runner/sandbox-tools.json"), join(folder, "sandbox-tools.json"));
 	writeFileSync(join(folder, "release.json"), `${JSON.stringify(release, null, "\t")}\n`);
+	writeFileSync(join(folder, LICENSES), section(`pi-term\n\n${readFileSync(join(ROOT, "LICENSE"), "utf8")}`) + licences(metafile, ROOT));
 	writeFileSync(join(folder, "pt"), ENTRY);
 	chmodSync(join(folder, "pt"), 0o755);
 	return metafile;
 }
 
-const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
-
-/** The file at `path` if it has that sha256, else downloaded from `url` to there; never kept with another. */
-export async function pinned(path: string, url: string, expected: string): Promise<string> {
-	if (existsSync(path) && sha256(readFileSync(path)) === expected) return path;
-	const response = await fetch(url);
-	if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-	const data = new Uint8Array(await response.arrayBuffer());
-	const actual = sha256(data);
-	if (actual !== expected) throw new Error(`${url} has sha256 ${actual}, expected ${expected}`);
-	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(`${path}.${process.pid}`, data);
-	renameSync(`${path}.${process.pid}`, path);
-	return path;
-}
-
-/** Node's program and its licence, into `<folder>/node`. */
+/** Node's program into `<folder>/node`, and its licence after the packages'. */
 async function addNode(folder: string, platform: Platform): Promise<void> {
-	const name = `node-v${NODE.version}-${platform}`;
-	const archive = await pinned(join(OUT, "node", `${name}.tar.gz`), `https://nodejs.org/dist/v${NODE.version}/${name}.tar.gz`, NODE.sha256[platform]);
+	const name = nodeName(platform);
+	const archive = await nodeArchive(join(OUT, "node"), platform);
 	const unpacked = mkdtempSync(join(OUT, "node", "unpack-"));
 	try {
 		execFileSync("tar", ["-xzf", archive, "-C", unpacked, `${name}/bin/node`, `${name}/LICENSE`]);
 		mkdirSync(join(folder, "node/bin"), { recursive: true });
 		copyFileSync(join(unpacked, name, "bin/node"), join(folder, "node/bin/node"));
 		chmodSync(join(folder, "node/bin/node"), 0o755);
-		copyFileSync(join(unpacked, name, "LICENSE"), join(folder, "node/LICENSE"));
+		appendFileSync(join(folder, LICENSES), section(`Node.js ${NODE.version}\n\n${readFileSync(join(unpacked, name, "LICENSE"), "utf8")}`));
 	} finally {
 		rmSync(unpacked, { recursive: true, force: true });
 	}
@@ -191,8 +167,11 @@ export function tar(files: ReadonlyMap<string, { readonly data: Uint8Array; read
 	return Buffer.concat([...parts, Buffer.alloc(1024)]);
 }
 
-/** The folder as a .tar.gz, holding it as `pt/`. */
-function pack(folder: string): Buffer {
+/**
+ * The folder as a .tar.gz, holding it as `pt/`. The same files give the same bytes; only another version of Node may
+ * compress them to others.
+ */
+export function pack(folder: string): Buffer {
 	const files = new Map<string, { data: Uint8Array; executable: boolean }>();
 	for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
 		if (!entry.isFile()) continue;
@@ -213,7 +192,7 @@ if (import.meta.main) {
 	const git = (...args: string[]) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).trim();
 	const commit = git("rev-parse", "HEAD");
 	const version = values.version ?? `0.0.0-dev+${commit.slice(0, 12)}${git("status", "--porcelain") === "" ? "" : ".dirty"}`;
-	if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.test(version)) throw new Error(`not a version such as 0.2.0: ${version}`);
+	if (parseVersion(version) === undefined) throw new Error(`not a version such as 0.2.0: ${version}`);
 	const out = join(OUT, "release");
 	rmSync(out, { recursive: true, force: true });
 	for (const platform of platforms) {

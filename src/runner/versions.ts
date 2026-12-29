@@ -3,6 +3,7 @@
  * The Worker deploys on every merge and machines do not, so a minimum rises only one release after the change that needs it.
  */
 import release from "../../cli/release.json";
+import { compareVersions, parseVersion } from "../../cli/semver.ts";
 import { protocolOf, type RunnerHello } from "./protocol.ts";
 
 /** Tests change these. */
@@ -20,17 +21,12 @@ export function supported(hello: Pick<RunnerHello, "protocol"> | undefined): boo
 	return protocolOf(hello) >= versions.minProtocol;
 }
 
-const VERSION = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-
 /**
  * Whether `version` is a release older than `than`. Never for a checkout's or an unreleased build's (0.0.0-dev), whose
- * age it doesn't say, nor for what is no version. A pre-release is older than its release; two of the same are not compared.
+ * age it doesn't say, nor for what is no version.
  */
 export function olderThan(version: string | undefined, than: string | null): boolean {
-	const [mine, theirs] = [VERSION.exec(version ?? ""), VERSION.exec(than ?? "")];
-	if (mine === null || theirs === null || mine[0].startsWith("0.0.0-dev")) return false;
-	for (const part of [1, 2, 3]) {
-		if (mine[part] !== theirs[part]) return Number(mine[part]) < Number(theirs[part]);
-	}
-	return mine[4] !== undefined && theirs[4] === undefined;
+	const [mine, theirs] = [parseVersion(version ?? ""), parseVersion(than ?? "")];
+	if (mine === undefined || theirs === undefined || version!.startsWith("0.0.0-dev")) return false;
+	return compareVersions(mine, theirs) < 0;
 }
