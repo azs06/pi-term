@@ -1,6 +1,6 @@
 # Runner
 
-From a checkout of this repo, which is the old way: an installed `pt` does the same ([below](#with-an-installed-pt)), but there is no installer for it yet.
+From a checkout of this repo, which is the old way: an installed `pt` does the same ([below](#with-an-installed-pt)), but no release of it is published yet.
 
 ```bash
 PI_TERM_URL=<address> ./runner/install.sh --pair   # pair this machine through the web first (prints a code to approve), then install
@@ -18,7 +18,7 @@ The runner connects outbound only, so it needs no open ports. It sends a heartbe
 
 ### With an installed `pt`
 
-An installed `pt` brings the runner with it, and runs it as a service without this repo ([design](pt-cli/README.md); there is no installer for it yet, so until then use `install.sh`):
+An installed `pt` brings the runner with it, and runs it as a service without this repo ([design](pt-cli/README.md)). No release is published yet; until one is, use `runner/install.sh`. **Settings → Machines → Add machine** shows the install command once there is one.
 
 ```bash
 pt onboard https://pi.example.com   # pair this machine, grant its folders, start its runner
@@ -30,8 +30,11 @@ pt runtime uninstall      # keeps ~/.config/pi-term: pairing and grants
 pt runtime run            # in the foreground
 pt runtime browser install | remove            # macOS: the browser for screenshots
 pt runtime sandbox [auto | system | bundled]   # Linux and WSL: bubblewrap and pasta
+pt doctor                 # what is right and wrong here, and what helps
 ```
 
+- **The install script** (`scripts/install.sh`, published with each release) is for macOS on Apple silicon, and Linux and WSL 2 with glibc, on x64 and arm64. It needs `curl` or `wget`, and runs without sudo; it refuses root. It checks the download, puts it in `~/.local/share/pi-term/versions`, and writes `~/.local/bin/pt`. It changes no dotfile: when `pt` isn't on your PATH, or another `pt` comes first, it prints the line to add. It never goes back to an older version without `--downgrade`. A runner that is up goes on with its version until `pt runtime restart`.
+- **`pt doctor`** only looks: it changes, starts and asks nothing. Exit 1 means that something keeps `pt` or the runner from working; a warning or a note doesn't.
 - **`pt onboard`** first looks at everything that could stop it, and asks what it needs to; only then does it show a pairing code. `--grant <folder>` and `--grant-read <folder>` may be repeated. `--browser` or `--no-browser` (macOS), `--sandbox-tools=auto|system|bundled` (Linux, WSL), `--no-service`, and `--yes` for where it would ask. Without an address it takes the one this machine is paired with, then, for a machine that isn't paired yet, the last login's, then `PI_TERM_URL`.
 - **Run it again** after a Ctrl-C or a failure, or to add a grant: it goes on with what is missing, and pairs no second time. Another address than the one the machine is paired with is refused.
 - `--re-pair` gives the machine a new credential, or moves it to another PiTerm. The old pairing works until the new one is approved, and the machine stays listed at the old PiTerm until you remove it there.

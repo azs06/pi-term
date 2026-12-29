@@ -16,6 +16,16 @@ Only the thin pre-Node bootstrap stays in POSIX `sh` (~100 lines, generated/stam
 - **PATH & `pt` collision check**: inspect `PATH` and `command -v pt`. On macOS, Homebrew `tcl-tk` installs `/opt/homebrew/bin/pt` (per brief). Warn explicitly whenever `~/.local/bin` is absent from `PATH` or appears *after* another `pt`, and print the exact shell rc line (`export PATH="$HOME/.local/bin:$PATH"` *after* `brew shellenv`). Never silently edit dotfiles.
 - **Scope boundary**: does **not** login, pair, or install a service; prints `pt login <your-url>` and `pt onboard <your-url>`.
 
+**As built (PR 2.4):**
+
+- It has about 250 lines. A third is one program for the staged Node, which does all that must be exact: ordering versions, comparing trees, and each rename.
+- **The same version again** is downloaded, checked and compared. If the copy there is the same, it stays. If not, it is left as it is, since a runner may run from it, and the new one goes to `versions/<version>.2`.
+- **An older version** is refused without `--downgrade`. Old versions are left for `pt update` to remove.
+- **Root is refused:** the runner would run the agent's commands as root, and under sudo the files would not be yours. So are musl, 32-bit systems and Intel Macs; a shell under Rosetta on Apple silicon is not.
+- **A `~/.local/bin/pt` that isn't pt's** stops it before the download.
+- WSL 1 is told by the kernel's version alone, as in `runner/platform.ts`, without `/run/WSL`.
+- `cli/release.json` also has the repo that published the release. Add machine makes the install command from it (`cli/release-address.ts`), so a fork's PiTerm points at the fork's release.
+
 ## 3. `pt login` and `pt logout`
 
 ### 3.1 How CLI tokens pass Cloudflare Access (and browser/CSRF safety)
@@ -117,6 +127,14 @@ Thin CLI over `runner/grant.ts` (preserving JSONC comments, `policyFrom` validat
 
 ### `pt doctor`
 Read-only checks (exit 0 healthy, 1 on blocking errors): (1) install layout & `folders_are_real`; (2) `PATH` & `pt` shadowing (flags `/opt/homebrew/bin/pt`); (3) `cli.json`/`cli-token` perms, `/cli/whoami`, Access `/cli` bypass check, token expiry, info note if obsolete `access-service-token.json` still sits alongside `cli-token`; (4) `runner.json`/`runner-token` perms, service unit pointing at `current/pt`, `runner.sock` live, `loginctl` linger (Linux), WSL 2 systemd/idle warnings; (5) `access.jsonc` parse, `~/workspace` grant, WSL `windowsDriveWarnings`, real sandbox probe (`sandbox-exec` / `bwrap`+`pasta`+AppArmor); (6) optional screenshot browser, `pi` relay & `claude_code` status.
+
+**As built (PR 2.4):**
+
+- Lines start with `ok`, `note`, `warning` or `problem`; only a problem exits 1. A broken part doesn't stop the others. Network steps end after 10 seconds, programs after 4, the sandbox's trial after 25.
+- What it says of the runner, the grants and the sandbox comes from the code of `pt runtime status`, `pt onboard` and the runner. The sandbox is tried in a process of its own, with pi-term's copies where they were downloaded to, since the runner makes a second copy to run and a check writes nothing. The one thing written is a temporary file while pasta is tried.
+- The model sign-ins and `claude_code` are those the running runner last found, which it now tells at its socket. Asking `pi` or `claude` could renew a login.
+- It never runs `cloudflared`, and says that this wasn't checked.
+- The runner's credential isn't tried: only the runner may connect with it. Whether PiTerm knows the machine comes from `/cli/runners`, with a login.
 
 ## 6. What moves out of `runner/install.sh` vs. stays
 - **Moves to TS in `pt`**: all platform/WSL/systemd checks (`runner/install.sh:91-179`), pairing (`181-206`), `~/notes` migration (`221-237`), `access.jsonc` creation & prompts (`240-269`), macOS screenshot browser downloader (`271-411`), Linux/WSL `bwrap`/`pasta`/AppArmor `.deb` flow (`413-687`), service generation & lifecycle (`689-773` + `runner/uninstall.sh`).

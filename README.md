@@ -148,6 +148,8 @@ Run this on the Mac, Linux, or WSL machine you want the agent to use:
 PI_TERM_URL=https://<your domain> ./runner/install.sh --pair
 ```
 
+This needs a checkout of this repo there. Once `pt` has a release, **Add machine** shows two commands that need none.
+
 It prints a pairing code. Approve it in **Settings → Machines → Add machine**, give the machine a name, and choose Personal or Restricted. The runner starts automatically at login (`launchd` on macOS, a `systemd` user unit on Linux/WSL).
 
 The agent can only access folders listed in `~/.config/pi-term/access.jsonc` on that machine.

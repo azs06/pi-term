@@ -2,7 +2,7 @@
 
 A release of `pt` is code that runs on every machine, outside the sandbox. Only you can publish one: it is built on your machine and signed with a key that GitHub, CI and PiTerm never see. The reasons are in [pt-cli/phase-1.md](pt-cli/phase-1.md), section 4.
 
-**Not possible yet:** the install script (`scripts/install.sh`) isn't written, and `release-sign.ts` refuses to publish without it.
+No release is published yet.
 
 ## Once: make the keys
 
@@ -27,7 +27,7 @@ It builds in a clean copy, uploads a draft, waits for CI to try the files on mac
 
 Before it asks, it shows the keys the new `pt` trusts. Compare both with the ones you kept, every time, and answer no if one differs: whoever has it could sign for all your machines.
 
-Then commit `cli/release.json` and merge it. From then on Settings and `pt machines` say which machines have an older version, and every pull request is tried against this release (`.github/workflows/last-pt.yml`).
+Then commit `cli/release.json` and merge it. From then on **Add machine** gives this release's install command, Settings and `pt machines` say which machines have an older version, and every pull request is tried against this release (`.github/workflows/last-pt.yml`).
 
 A version such as `0.3.0-rc.1` is published as a pre-release, and machines are not told of it.
 

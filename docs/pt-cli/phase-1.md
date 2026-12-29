@@ -132,7 +132,7 @@ nothing: a hacked repo would build the backdoor, and hashes do not show it. CI n
 - **CI holds no token for the draft.** One that can read a draft can also change releases and push code. `release-sign.ts` passes in each file's temporary address instead, so a compromised run can only lie about the result.
 - **A signing key must be known to the last release as well as to the new one**, or no machine would take it. After both keys were lost, `--new-keys` signs all the same, and each machine needs the install script again.
 - **A pre-release** is not written to `cli/release.json`.
-- **`install.sh`:** only the stamping is here (`scripts/install-template.ts` has the contract). Until PR 2.4 writes `scripts/install.sh`, `release-sign.ts` publishes nothing.
+- **`install.sh`:** only the stamping is here (`scripts/install-template.ts` has the contract). The script came with PR 2.4.
 - **Licences** are in the archive's `LICENSES.txt`. Code that a package copied into itself shows only in the licence files that package has, at its top or beside that code. jiti, which holds Babel without its licence, is left out: only pi's extensions need it, and the runner has none. bubblewrap and pasta are not in the archive.
 - **Repeatable:** the same commit gave the same archives, byte for byte, in two folders on macOS arm64, on Linux arm64, and on Linux x64 under emulation, all with Node 24.24.0. Another Node version may compress them differently; the tar inside stays the same.
 - **The keys are in `pt` only once something in it imports `cli/releases.ts`**, which `pt update` (PR 1.5) will be the first to do.
