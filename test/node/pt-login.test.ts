@@ -178,6 +178,15 @@ describe("pt login", () => {
 		expect(readdirSync(state())).toEqual(["device-id"]);
 	});
 
+	it("says on Ctrl-C while asking after the code that a login just approved would still stand", async () => {
+		const fake = await worker({ "/cli/login/poll": () => "hang" });
+		const run = start(["login", fake.url]);
+		await expect.poll(() => fake.paths().at(-1), { timeout: 10_000 }).toBe("POST /cli/login/poll");
+		run.child.kill("SIGINT");
+		expect(await run.code).toBe(130);
+		expect(run.out).toContain(`If you had just approved it, that login still stands. Revoke it in ${fake.url}/#settings → Devices`);
+	});
+
 	it("follows no redirect with the claim's secret", async () => {
 		const other = await worker();
 		const fake = await worker({ "/cli/login/poll": (_, count) => (count === 1 ? { status: 307, headers: { location: `${other.url}/cli/login/poll` }, body: "" } : { status: 404, body: { status: "gone" } }) });
@@ -452,6 +461,24 @@ describe("pt with a login", () => {
 		expect((await pt(["status"], { ...env, CF_ACCESS_CLIENT_ID: "id", CF_ACCESS_CLIENT_SECRET: "bad" })).out).toMatch(/refused the service token in CF_ACCESS_CLIENT_ID .*unset them to use your CLI login\n$/);
 		rmSync(state("cli-token"));
 		expect((await pt(["status"], env)).out).toBe(`not signed in to ${fake.url}. Run: pt login ${fake.url}\n`);
+	});
+
+	it("tells someone whose Access variables are refused to correct them, never that a login would do what it can't", async () => {
+		const fake = await worker({ "/runner-tokens?runner=x": () => ({ status: 403, body: "" }), "/runners": () => ({ status: 403, body: "" }) });
+		loggedIn(fake);
+		const env = { PI_TERM_URL: fake.url, CF_ACCESS_CLIENT_ID: "id", CF_ACCESS_CLIENT_SECRET: "wrong" };
+		expect((await pt(["status"], env)).out).toContain("Correct them, or unset them to use your CLI login");
+		const revoke = (await pt(["revoke-runner", "x"], env)).out;
+		expect(revoke).toContain("Correct them: a CLI login can't revoke a machine's credential. Do it in the app");
+		expect(revoke).not.toContain("unset");
+		expect((await pt(["send", "hi"], env)).out).toContain("are CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET right?");
+	});
+
+	it("still asks a PiTerm that needs no sign-in when the login is for another", async () => {
+		const [fake, open] = [await worker(), await worker()];
+		loggedIn(fake);
+		expect(await pt(["status"], { PI_TERM_URL: open.url })).toEqual({ code: 0, out: "no runners connected\n" });
+		expect(open.seen[0]?.headers.authorization).toBeUndefined();
 	});
 
 	it("mints a machine's credential with another sign-in, and notes a Restricted one for pt login", async () => {

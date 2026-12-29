@@ -45,6 +45,8 @@ export type LoginIo = {
 	 * of ending pt, which then says what is left.
 	 */
 	readonly interrupted?: () => AbortSignal;
+	/** What to say if pt is stopped now, while an answer that may hold a login is on its way; undefined once it is here. */
+	readonly ifStopped?: (line: string | undefined) => void;
 	readonly sleep?: (ms: number) => Promise<void>;
 };
 
@@ -65,7 +67,7 @@ async function endLogin(login: Login, interrupted?: AbortSignal): Promise<boolea
 
 const revokeAt = (url: string) => `Revoke it in ${url}/#settings → Devices`;
 
-export async function login(command: LoginCommand, { env, say, ask, sleep, interrupted }: LoginIo): Promise<void> {
+export async function login(command: LoginCommand, { env, say, ask, sleep, interrupted, ifStopped }: LoginIo): Promise<void> {
 	const stateDir = stateDirOf(env);
 	const asked = command.address ?? loginAddress(env, stateDir);
 	if (asked === undefined) throw new Error("which PiTerm? Give its address: pt login https://pi.example.com");
@@ -99,6 +101,14 @@ export async function login(command: LoginCommand, { env, say, ask, sleep, inter
 		facts: { deviceId: deviceId(stateDir), host: hostname(), os: runnerOs(), ...(command.label !== undefined && { label: command.label }) },
 		show: ({ code, approveAt, until }) => ["", `  Code:  ${code}`, "", `  Enter it in PiTerm: ${approveAt} → Devices → Sign in CLI`, `  It lasts until ${until}.`, ""],
 		stranger: (response) => notCli(url, response),
+		fetch: async (...request) => {
+			ifStopped?.(`If you had just approved it, that login still stands. ${revokeAt(url)}`);
+			try {
+				return await fetch(...request);
+			} finally {
+				ifStopped?.(undefined);
+			}
+		},
 		sleep,
 		say,
 	});
@@ -175,11 +185,15 @@ function askHere(question: string): Promise<string> {
 export async function run([command, ...args]: readonly string[]): Promise<void> {
 	let stop: AbortController | undefined;
 	let stopped: number | undefined;
+	let leaving: string | undefined;
 	// Handled, a signal waits for the files being written: unhandled, it could leave a token in a temporary one.
 	for (const [signal, code] of SIGNALS) {
 		process.on(signal, () => {
 			stopped = code;
-			if (stop === undefined) process.exit(code);
+			if (stop === undefined) {
+				if (leaving !== undefined) console.error(leaving);
+				process.exit(code);
+			}
 			// With the terminal closed there is no one to tell what is left, so what is under way gets its time.
 			if (signal !== "SIGHUP") stop.abort();
 		});
@@ -187,7 +201,7 @@ export async function run([command, ...args]: readonly string[]): Promise<void> 
 	const interrupted = () => (stop = new AbortController()).signal;
 	// Nor may writing to a terminal that closed stop pt before the login is ended.
 	for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
-	const io: LoginIo = { env: process.env, say: (line) => console.log(line), interrupted, ...(process.stdin.isTTY && { ask: askHere }) };
+	const io: LoginIo = { env: process.env, say: (line) => console.log(line), interrupted, ifStopped: (line) => void (leaving = line), ...(process.stdin.isTTY && { ask: askHere }) };
 	try {
 		await (command === "logout" ? logout(args, io) : login(parseLogin(args), io));
 		process.exit(stopped ?? 0);

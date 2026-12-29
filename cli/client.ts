@@ -67,19 +67,21 @@ const terminal = { write: (text: string) => void process.stdout.write(text), bol
 let login = auth.login;
 let headers = login === undefined ? auth.headers() : {};
 let refused = `not signed in to ${baseUrl}. Run: ${signIn}`;
+const origin = URL.parse(baseUrl)?.origin;
 // Only the variables come before a login for this address, and `pt login` again would change nothing.
-if (login === undefined && readLogin(stateDir)?.url === URL.parse(baseUrl)?.origin) {
-	refused = `${baseUrl} refused the service token in CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET. Correct them, or unset them to use your CLI login`;
-}
-if (login === undefined && Object.keys(headers).length === 0 && savedAddress(stateDir) !== undefined) {
+const envFirst = login === undefined && readLogin(stateDir)?.url === origin;
+const envRefused = `${baseUrl} refused the service token in CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET. Correct them`;
+if (envFirst) refused = `${envRefused}, or unset them to use your CLI login`;
+if (login === undefined && Object.keys(headers).length === 0 && savedAddress(stateDir) === origin) {
 	console.error(refused);
 	process.exit(1);
 }
 
 /** A CLI login can't do `what`: go on with another sign-in, if there is one. */
 function beyondLogin(what: string): void {
-	if (login === undefined) return;
 	const inApp = `Do it in the app: ${baseUrl}/#settings → Machines`;
+	if (envFirst) refused = `${envRefused}: a CLI login can't ${what}. ${inApp}`;
+	if (login === undefined) return;
 	const other = auth!.headers();
 	if (Object.keys(other).length === 0) {
 		// One that names no address isn't sent to the login's on a guess (cli/auth.ts), but the user can say it is for it.
@@ -112,11 +114,11 @@ function printItem(item: Item): void {
 /** `connected` once the socket opened: a close before it is a connection that failed (signed out, unreachable). */
 type Session = { socket: WebSocket; state: any; ready: Promise<void>; connected: boolean };
 
-const cantConnect = () => `could not connect to ${baseUrl} (signed in?)`;
+const cantConnect = () => `could not connect to ${baseUrl} (${envFirst ? "are CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET right?" : "signed in?"})`;
 
 /** Why a socket never opened. A WebSocket client isn't shown the answer it got, so with a login pt asks who it is. */
 async function whyNot(): Promise<string> {
-	return askCli(login!, "/whoami").then(
+	return askCli(login!, "/whoami", { signal: AbortSignal.timeout(10_000) }).then(
 		() => `could not connect to ${baseUrl}`,
 		(error: Error) => error.message,
 	);
