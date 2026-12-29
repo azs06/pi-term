@@ -2472,8 +2472,6 @@ export class AgentDO extends DurableObject<Env> {
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, compactorFallbacks: fallbackCompactors, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
 			this.clients.cloudAlert = () => this.cloudAlert();
 			this.clients.memorySpend = () => this.memory.compactorSpend;
-			this.clients.memoryAlert = () => this.memory.alert;
-			this.memory.onAlert = () => this.clients.broadcastMemoryAlert();
 			this.memory.onCall = (reply) => {
 				const call = callFrom(reply, "memory", Date.now(), viaMac);
 				if (call !== undefined) this.usage.record(call);
