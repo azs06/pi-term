@@ -38,7 +38,7 @@ import { DEFAULT_URL, identity, pair } from "./pair.ts";
 import { claudeCodeStatus } from "./claude-code.ts";
 import { type RelayStatus, RunnerServer, relayStatus, setShellEnv } from "./server.ts";
 import { CODE_ROOT } from "./root.ts";
-import { RUNNER_SOCK, type RunnerStatus } from "./status.ts";
+import { RUNNER_SOCK, type RunnerStatus, tellStatus } from "./status.ts";
 import { VERSION } from "./version.ts";
 
 const HEARTBEAT_MS = 25_000;
@@ -185,7 +185,7 @@ function defaultCwd(summary: AccessSummary): string {
 function logAccess(summary: AccessSummary): void {
 	if (summary.error) log(`access: everything denied (${summary.error})`);
 	else log(`access: ${summary.folders.map((f) => `${f.path} (${f.access})`).join(", ") || "no folders granted"}`);
-	for (const warning of access.windowsDriveWarnings()) log(`warning: ${warning}`);
+	for (const warning of access.warnings()) log(`warning: ${warning}`);
 }
 
 const socketUrl = `${baseUrl.replace(/^http/, "ws")}/runner?agent=${encodeURIComponent(agent)}&runner=${encodeURIComponent(runnerId)}&protocol=${PROTOCOL}`;
@@ -202,9 +202,7 @@ function log(message: string): void {
 function acquireLock(path: string): Promise<void> {
 	return new Promise((resolve) => {
 		const server = createServer((peer) => {
-			// One that only looked whether anything answers is gone before it is told.
-			peer.on("error", () => {});
-			peer.end(JSON.stringify({ pid: process.pid, version: VERSION, root: CODE_ROOT, runnerId, url: baseUrl, ...link } satisfies RunnerStatus));
+			tellStatus(peer, { pid: process.pid, version: VERSION, root: CODE_ROOT, runnerId, url: baseUrl, ...link });
 		});
 		server.once("error", () => {
 			const probe = connectSocket(path);

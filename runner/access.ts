@@ -99,6 +99,8 @@ export type AccessPolicy = {
 	 * of / or /mnt does not reach into it), and commands' PATH keeps none of their folders.
 	 */
 	readonly wsl?: Pick<WslInfo, "version" | "drives" | "automountRoot">;
+	/** What the policy leaves out, with why, for the runner's log: a default path that commands may have redirected. */
+	readonly skipped?: readonly string[];
 	readonly summary: AccessSummary;
 };
 
@@ -195,6 +197,9 @@ export function builtInDeny(stateDir: string, platform: NodeJS.Platform = proces
 	];
 }
 
+/** The protected folders whose content the runner, or the user's own `pt`, goes by. */
+const RUNNER_TRUSTS = [DEFAULT_STATE, "~/.pi"];
+
 const DEFAULT_TOOL_PATHS = [
 	"~/.gitconfig",
 	"~/.config/git",
@@ -243,26 +248,106 @@ export function startsOutside(platform: NodeJS.Platform = process.platform, env:
 	return [...new Set([PT_LAUNCHER, ...folders].map(expandHome).flatMap((path) => [unfollowed(path), canonical(path), ...linksTo(path)]))];
 }
 
-/** Every symlink on the way to `path`, as far as it exists. */
-export function linksTo(path: string): readonly string[] {
-	for (let head = path; head !== "/"; head = dirname(head)) {
-		const hops = symlinkHops(head);
-		if (hops !== undefined) return hops.links;
-	}
-	return [];
-}
-
-type Named = Root & { readonly field: string; readonly name: string };
+/** Whether macOS takes two spellings for one name: it ignores case, and how an accent is written. */
+const sameName = (a: string, b: string) => a === b || (process.platform === "darwin" && a.normalize("NFC").toLowerCase() === b.normalize("NFC").toLowerCase());
 
 /**
- * A folder the config names through a symlink that commands may have made: one in a place they write, leading out of
- * what they were given. Followed, a command could put `~/code/app -> ~` where a granted folder was and be given all of ~.
+ * Where `path` really is, also when it or what a symlink leads to is missing, and every symlink on the way. Both come
+ * from one walk: a command still running could swap a folder for a symlink between two, and the second would miss it.
  */
-function planted(named: readonly Named[]): (Named & { readonly link: string }) | undefined {
-	const writable = named.filter((each) => each.write);
-	const found = named.map((each) => ({ ...each, link: linksTo(resolve(expandHome(each.name))).find((link) => writable.some(({ path }) => within(link, path))) }));
-	const sure = found.filter(({ link }) => link === undefined);
-	return found.find((each): each is Named & { readonly link: string } => each.link !== undefined && !sure.some((other) => within(each.path, other.path) && (other.write || !each.write)));
+export function follow(path: string): { readonly real: string; readonly links: readonly string[] } {
+	const tail: string[] = [];
+	for (let head = resolve(path); ; head = dirname(head)) {
+		const hops = symlinkHops(head, true);
+		if (hops === undefined) {
+			tail.unshift(basename(head));
+			continue;
+		}
+		const walked = join(hops.real, ...tail);
+		const real = canonical(walked);
+		const links = sameName(real, walked) ? hops.links : [...hops.links, walked];
+		// Also as the disk spells the folder a link is in, which rules are compared with.
+		return { real, links: [...new Set(links.flatMap((link) => [unfollowed(link), link]))] };
+	}
+}
+
+/** Every symlink on the way to `path`. */
+export const linksTo = (path: string): readonly string[] => follow(path).links;
+
+/** Where commands may write under a policy: by its grants, the most specific one deciding, and wherever else (`always`). */
+type Reach = { readonly grants: readonly Root[]; readonly always: readonly string[] };
+
+function reachOf({ grants, toolWritePaths, scratch, shell }: Pick<AccessPolicy, "grants" | "toolWritePaths" | "scratch" | "shell">): Reach {
+	// bubblewrap gives commands temp folders of their own, unless a grant names the host's.
+	const shared = process.platform === "linux" && shell === "sandbox" ? scratch.filter((path) => grants.some((grant) => grant.path === path)) : scratch;
+	return { grants, always: [...toolWritePaths, ...shared] };
+}
+
+function mayWrite({ grants, always }: Reach, path: string): boolean {
+	if (always.some((root) => within(path, root))) return true;
+	const around = grants.filter((grant) => within(path, grant.path));
+	const deepest = Math.max(...around.map((grant) => grant.path.length));
+	return around.some((grant) => grant.write && grant.path.length === deepest);
+}
+
+/** Whether this user, as whom commands run, may add and remove entries in `dir`, or let themselves. */
+function ownFolder(dir: string): boolean {
+	try {
+		if (statSync(dir).uid === process.getuid?.()) return true;
+		accessSync(dir, constants.W_OK);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT";
+	}
+}
+
+/** Whether commands may have made the symlink `link`, or put a folder holding it there, with one of these reaches. */
+function plantable(link: string, reaches: readonly Reach[]): boolean {
+	return reaches.some((reach) => {
+		for (let dir = dirname(link); mayWrite(reach, dir); dir = dirname(dir)) {
+			if (ownFolder(dir)) return true;
+			if (dir === "/") break;
+		}
+		return false;
+	});
+}
+
+/** Where commands could write under every policy so far, in the runner's state: a link they made outlives the grant that let them. */
+const REACHES = "sandbox/reaches.json";
+
+function pastReaches(stateDir: string): readonly Reach[] {
+	const file = join(stateDir, REACHES);
+	const text = readText(file);
+	if (text === undefined && pathKind(file) !== "missing") throw new Error(`${file} cannot be read`);
+	return text === undefined ? [] : (JSON.parse(text) as Reach[]);
+}
+
+function rememberReach(policy: AccessPolicy, stateDir: string): void {
+	const all = reachOf(policy);
+	const writable = all.grants.filter((grant) => grant.write);
+	const grants = all.grants.filter((grant) => grant.write || writable.some((other) => within(grant.path, other.path))).map(({ path, write }) => ({ path, write }));
+	const reach: Reach = { grants, always: all.always };
+	if (writable.length + reach.always.length === 0) return;
+	const past = pastReaches(stateDir);
+	if (past.some((each) => JSON.stringify(each) === JSON.stringify(reach))) return;
+	const file = join(stateDir, REACHES);
+	const temp = `${file}.${process.pid}.tmp`;
+	writeFileSync(temp, `${JSON.stringify([...past, reach])}\n`, { mode: 0o600 });
+	renameSync(temp, file);
+}
+
+/** A path the policy opens, as named and as found. `optional`: one the config doesn't name, left out rather than refused. */
+type Named = Root & { readonly field: string; readonly name: string; readonly links: readonly string[]; readonly optional?: boolean };
+
+/**
+ * The paths found through a symlink that commands may have made: one in a place they write, or once wrote, leading out
+ * of what they are given. Followed, a command could put `~/code/app -> ~` where a granted folder was and be given all of ~.
+ */
+function planted(named: readonly Named[], reaches: readonly Reach[]): (Named & { readonly link: string })[] {
+	const found = named.map((each) => ({ ...each, link: each.links.find((link) => plantable(link, reaches)) }));
+	// Not the temp folders: on Linux commands have their own, so what leads into the host's would open it.
+	const sure = found.filter(({ link, field }) => link === undefined && field !== "temp");
+	return found.filter((each): each is Named & { readonly link: string } => each.link !== undefined && !sure.some((other) => within(each.path, other.path) && (other.write || !each.write)));
 }
 
 /**
@@ -426,34 +511,60 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			if (note !== undefined && (typeof note !== "string" || note.length > 200)) throw new Error(`folder "${path}": "note" must be text of at most 200 characters`);
 			const absolute = expandHome(path);
 			if (!absolute.startsWith("/")) throw new Error(`folder "${path}" must be absolute or start with ~/`);
-			return { path, access: access as FolderAccess, note: note || undefined, root: { path: canonical(absolute), write: access === "read-write" } };
+			const { real, links } = follow(absolute);
+			return { path, access: access as FolderAccess, note: note || undefined, links, root: { path: real, write: access === "read-write" } };
 		});
-		const absolute = (path: string) => {
+		const found = (path: string) => {
 			const expanded = expandHome(path);
 			if (!expanded.startsWith("/")) throw new Error(`path "${path}" must be absolute or start with ~/`);
-			return canonical(expanded);
+			return follow(expanded);
 		};
+		const absolute = (path: string) => found(path).real;
 		const runtime = process.platform === "linux" && config.shell !== "container" ? linuxRuntimeDeny() : [];
 		const wslRules = host.os === "wsl" ? wslDeny(host.wsl?.roots ?? ["/mnt"]) : [];
-		const deny = [...builtInDeny(stateDir), ...runtime, ...wslRules, ...strings(config.deny, "deny")].map(absolute);
+		// This file too, where it is kept elsewhere behind a symlink: it says what the agent may do.
+		const kept = typeof pathKind(file) === "object" ? [file] : [];
+		const denied = [...builtInDeny(stateDir), ...runtime, ...wslRules, ...strings(config.deny, "deny"), ...kept].map((name) => ({ name, ...found(name) }));
+		const deny = denied.map(({ real }) => real);
 		const readOnly = keptReadOnly(config.shell === "container" ? "container" : undefined);
 		const browser = screenshotBrowserGrant(home, stateDir);
-		const toolPaths = [...[...DEFAULT_TOOL_PATHS, ...strings(config.toolPaths, "toolPaths")].map(absolute), ...(browser !== undefined ? [browser] : [])];
-		const toolWritePaths = strings(config.toolWritePaths, "toolWritePaths").map((path) => {
-			const real = absolute(path);
+		const named = (names: readonly string[], field: string, write: boolean, optional = false): Named[] =>
+			names.map((name) => {
+				const { real, links } = found(name);
+				return { path: real, links, write, field, name, optional };
+			});
+		const tools = [...named(DEFAULT_TOOL_PATHS, "toolPaths", false, true), ...named(strings(config.toolPaths, "toolPaths"), "toolPaths", false)];
+		const temps = named([tmpdir(), "/tmp"], "temp", true, true);
+		const writeTools = named(strings(config.toolWritePaths, "toolWritePaths"), "toolWritePaths", true);
+		for (const { path: real, name: path } of writeTools) {
 			const inside = deny.find((denied) => within(real, denied));
 			if (inside !== undefined) throw new Error(`"toolWritePaths": ${path} is protected (${inside}); commands may not write there`);
 			const kept = readOnly.find((root) => within(real, root));
 			if (kept !== undefined) throw new Error(`"toolWritePaths": ${path} is read-only (${kept}); commands may not write there`);
-			return real;
-		});
-		const link = planted([
-			...folders.map(({ path, root }) => ({ ...root, field: "folders", name: path })),
-			...strings(config.toolWritePaths, "toolWritePaths").map((name, i) => ({ path: toolWritePaths[i], write: true, field: "toolWritePaths", name })),
-			...strings(config.toolPaths, "toolPaths").map((name) => ({ path: absolute(name), write: false, field: "toolPaths", name })),
-		]);
-		if (link !== undefined) {
-			throw new Error(`"${link.field}": ${link.name} leads to ${link.path} through the symlink ${link.link}, which the agent can change. Name the real folder instead, or remove it`);
+		}
+		const grants = folders.map((folder) => folder.root);
+		const shell = config.shell === "container" ? "container" : "sandbox";
+		const paths = (from: readonly Named[]) => from.map(({ path }) => path);
+		const now = reachOf({ grants, toolWritePaths: paths(writeTools), scratch: paths(temps), shell });
+		const suspect = planted([...folders.map(({ path, root, links }) => ({ ...root, links, field: "folders", name: path })), ...writeTools, ...tools, ...temps], [now, ...pastReaches(stateDir)]);
+		const why = ({ name, path, link }: (typeof suspect)[number]) => `${name} leads to ${path} through the symlink ${link}, which the agent can change, or once could`;
+		const link = suspect.find((each) => !each.optional);
+		if (link !== undefined) throw new Error(`"${link.field}": ${why(link)}. Name the real folder instead, or remove it`);
+		const skipped = suspect.map((each) => `not opened to commands: ${why(each)}${each.field === "toolPaths" ? `. If it is yours, add ${each.path} to "toolPaths"` : ""}`);
+		const trusted = (from: readonly Named[]) => paths(from.filter((each) => !suspect.some(({ name, field }) => name === each.name && field === each.field)));
+		const toolPaths = [...trusted(tools), ...(browser !== undefined ? [browser] : [])];
+		const toolWritePaths = paths(writeTools);
+		const scratch = [...new Set(trusted(temps))];
+		// A symlink on the way to a protected path: pointed elsewhere, it would take the protection along at the next load.
+		// Those of the system's own (`runtime`) lie in root's folders.
+		for (const { name, real, links } of shell === "container" ? [] : denied.filter((each) => !runtime.includes(each.name) && !wslRules.includes(each.name))) {
+			const loose = links.filter((each) => plantable(each, [now]));
+			if (process.platform !== "linux") readOnly.push(...loose.filter((each) => !readOnly.includes(each)));
+			// bubblewrap can't mount over a symlink. It matters where commands would then see what it led to, or the runner
+			// go by what is in it.
+			else if (loose.length > 0 && ([...RUNNER_TRUSTS, stateDir, file].includes(name) || [...grants.map(({ path }) => path), ...toolPaths, ...toolWritePaths, ...LINUX_SYSTEM_READ].some((root) => within(real, root)))) {
+				throw new Error(`${name} is protected, but found through the symlink ${loose[0]}, which the agent can change; grant the folders beside it instead`);
+			}
 		}
 		if (config.keychain !== undefined && typeof config.keychain !== "boolean") throw new Error(`"keychain" must be true or false`);
 		const keychains = absolute(KEYCHAINS);
@@ -504,17 +615,18 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			}
 		}
 		return {
-			grants: folders.map((folder) => folder.root),
+			grants,
 			deny,
 			readOnly,
 			toolPaths,
 			toolWritePaths,
 			keychain: config.keychain === true ? keychains : undefined,
 			shellEnv: Object.fromEntries(Object.entries(shellEnv as Record<string, string>).map(([name, value]) => [name, expandHome(value)])),
-			scratch: [...new Set([canonical(tmpdir()), canonical("/tmp")])],
-			shell: config.shell === "container" ? "container" : "sandbox",
+			scratch,
+			shell,
 			shellUser: config.shellUser as string | undefined,
 			wsl,
+			skipped,
 			summary: { folders: folders.map(({ path, access, note }) => ({ path, access, ...(note !== undefined && { note }) })) },
 		};
 	} catch (error) {
@@ -567,12 +679,15 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 }
 
 /**
- * A protected, read-only or granted path inside `path`, which moving or deleting `path` would carry out from under its
- * rule (the rules name paths, so after `mv project elsewhere`, `elsewhere/private` would no longer be denied).
+ * A protected, read-only or granted path inside `path`, or a granted folder that is `path` itself, which moving or
+ * deleting `path` would carry out from under its rule (the rules name paths, so after `mv project elsewhere`,
+ * `elsewhere/private` would no longer be denied).
  */
 export function protectedInside(policy: AccessPolicy, path: string): string | undefined {
 	const real = canonical(path);
-	return [...policy.deny, ...policy.readOnly, ...policy.grants.map((grant) => grant.path), ...policy.toolWritePaths].find((root) => root !== real && within(root, real));
+	const inside = [...policy.deny, ...policy.readOnly, ...policy.grants.map((grant) => grant.path), ...policy.toolWritePaths].find((root) => root !== real && within(root, real));
+	// A granted file may go: programs save one by replacing it.
+	return inside ?? (policy.grants.some((grant) => grant.path === real) && pathKind(real) === "dir" ? real : undefined);
 }
 
 /** SBPL string literal. */
@@ -619,14 +734,15 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 			if (dir === "/") break;
 		}
 	}
-	// What a writable root is named by, down from any other one it is in. A file in a folder commands write is left out:
-	// programs save one by replacing it, and `planted` catches a symlink there.
-	const roots = writable.slice(0, writable.length - policy.scratch.length);
+	// What the next policy finds its folders by: each, and those above it that commands may write, the temp folders among
+	// them. In a folder commands write only a directory has to stay: programs save a file by replacing it, and `planted`
+	// catches a symlink swapped in there.
+	const inside = (dir: string) => writable.some((root) => within(dir, root));
 	const pinned = new Set<string>();
-	for (const root of roots) {
-		const inside = (dir: string) => roots.some((other) => within(dir, other));
-		if (pathKind(root) === "file" && inside(dirname(root))) continue;
+	const fixed = new Set<string>();
+	for (const root of [...policy.grants.map((grant) => grant.path), ...policy.toolWritePaths, ...policy.scratch]) {
 		pinned.add(root);
+		if (!inside(dirname(root))) fixed.add(root);
 		for (let dir = dirname(root); dir !== "/" && inside(dir); dir = dirname(dir)) pinned.add(dir);
 	}
 	// Emit grant write rules parent-before-child so Seatbelt's last-matching-rule semantics enforce most-specific-grant-wins.
@@ -658,8 +774,9 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 	];
 	if (pinned.size > 0) {
 		// Not every write, as for the holders: `tar` and `rsync` set the times and mode of the folder they fill.
-		const names = [...pinned].map((path) => `(literal ${sb(path)})`).join(" ");
-		lines.push(`(deny file-write-unlink ${names})`, `(deny file-write-create (require-all (vnode-type SYMLINK) (require-any ${names})))`);
+		const names = (paths: ReadonlySet<string>) => [...paths].map((path) => `(literal ${sb(path)})`).join(" ");
+		if (fixed.size > 0) lines.push(`(deny file-write-unlink ${names(fixed)})`);
+		for (const [what, type] of [["unlink", "DIRECTORY"], ["create", "SYMLINK"]]) lines.push(`(deny file-write-${what} (require-all (vnode-type ${type}) (require-any ${names(pinned)})))`);
 	}
 	if (holders.size > 0) lines.push(`(deny file-write* ${[...holders].map((dir) => `(literal ${sb(dir)})`).join(" ")})`);
 	if (policy.readOnly.length > 0) lines.push(`(deny file-write* ${policy.readOnly.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
@@ -914,7 +1031,12 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 		if (seen === undefined || (mount.write && !seen.write) || (mount.hide && !seen.write)) byPath.set(mount.path, mount);
 	}
 	const nestedReadOnlySet = new Set(activeNestedReadOnly);
+	// One missing inside a folder commands write is theirs to make through that folder. Bound too, it would be followed by
+	// each command's bubblewrap, wherever a symlink an earlier command put there leads.
+	const followed = (mount: Mount) =>
+		shared(mount) && kind(mount.path) !== "dir" && kind(mount.path) !== "file" && mounts.some((other) => shared(other) && other.path !== mount.path && covers(other, mount.path));
 	const ordered = [...byPath.values()]
+		.filter((mount) => !followed(mount))
 		.filter(
 			(mount) =>
 				mount.write ||
@@ -943,6 +1065,9 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 	if (options.chdir !== undefined) args.push("--chdir", options.chdir);
 	return args;
 }
+
+/** The host's folders and files `args` (`bwrapArgs`) mount where they are. */
+const boundBy = (args: readonly string[]) => args.filter((path, i) => /^--(ro-)?bind(-try)?$/.test(args[i - 1] ?? "") && args[i + 1] === path);
 
 /** Always-denied names that are files, not folders. */
 const DENY_FILES = new Set([".netrc", ".npmrc", ".git-credentials", ".Xauthority"]);
@@ -1003,9 +1128,10 @@ function workingDirectory(): string | undefined {
 
 /**
  * How the kernel resolves `path`: where it really is (`real`), and every symlink on the way (`links`), each at its own
- * real place (the real folder holding it, and its name). Or nothing, if part of it is missing, cannot be read, or loops.
+ * real place (the real folder holding it, and its name). Or nothing, if part of it is missing (unless `missing`, which
+ * takes such a part as it is named), cannot be read, or loops.
  */
-export function symlinkHops(path: string): { readonly real: string; readonly links: readonly string[] } | undefined {
+export function symlinkHops(path: string, missing = false): { readonly real: string; readonly links: readonly string[] } | undefined {
 	const links: string[] = [];
 	let pending = path.split("/").filter(Boolean);
 	let real = "/";
@@ -1018,7 +1144,7 @@ export function symlinkHops(path: string): { readonly real: string; readonly lin
 				continue;
 			}
 			const next = join(real, part);
-			if (!lstatSync(next).isSymbolicLink()) {
+			if (!lstatSync(next, { throwIfNoEntry: !missing })?.isSymbolicLink()) {
 				real = next;
 				continue;
 			}
@@ -1746,6 +1872,10 @@ export class AccessControl {
 	/** On Linux, why a protected path could not be given a placeholder to mask, which leaves the sandbox unusable. */
 	private placeholderFailure: string | undefined;
 	private uncreatable: ReadonlySet<string> = new Set();
+	/** On Linux, what commands' bubblewrap mounts from the host, and those of it that some policy let commands move. */
+	private bound: readonly string[] = [];
+	private movable: readonly string[] = [];
+	private readonly running = new Set<{ readonly reach: Reach; readonly bound: readonly string[] }>();
 	onChange: (summary: AccessSummary) => void = () => {};
 	readonly file: string;
 	private readonly stateDir: string;
@@ -1794,9 +1924,28 @@ export class AccessControl {
 		return protectedInside(this.policy(), path);
 	}
 
-	/** On WSL, the runner's code or granted folders that are on a Windows drive. */
-	windowsDriveWarnings(): string[] {
-		return windowsDriveWarnings(this.policy());
+	/** Notes that a command runs under the current policy; call what it returns once that has ended. */
+	commandStarted(): () => void {
+		const command = { reach: reachOf(this.current), bound: this.bound };
+		this.running.add(command);
+		return () => this.running.delete(command);
+	}
+
+	/**
+	 * Why no command may start now, or undefined when one may. bubblewrap finds the folders it mounts by name, each time:
+	 * a command from before a change of the config, in which one of them isn't held in place, could swap it for a
+	 * symlink at that moment. Seatbelt needs no such care, as its rules name real paths.
+	 */
+	unsettled(): string | undefined {
+		this.policy();
+		const loose = this.bound.find((path) => [...this.running].some(({ reach, bound }) => !bound.includes(path) && plantable(path, [reach])));
+		return loose && `the access config changed, and a command from before it is still running that could redirect ${loose}. Wait for it to end, or stop it`;
+	}
+
+	/** What the policy leaves out, and on WSL, the runner's code or granted folders that are on a Windows drive. */
+	warnings(): string[] {
+		const policy = this.policy();
+		return [...(policy.skipped ?? []), ...windowsDriveWarnings(policy)];
 	}
 
 	/** Why commands and the file helper cannot be confined here, or undefined when they can. */
@@ -1871,7 +2020,7 @@ export class AccessControl {
 			if (!user) return { command: process.execPath, args: [] };
 			return { command: "setpriv", args: [`--reuid=${user}`, `--regid=${user}`, "--init-groups", process.execPath] };
 		}
-		const unavailable = sandboxUnavailable(policy, this.stateDir) ?? this.placeholderFailure;
+		const unavailable = sandboxUnavailable(policy, this.stateDir) ?? this.placeholderFailure ?? this.unsettled();
 		if (unavailable !== undefined || !probed?.ok) return { unavailable: unavailable ?? "no sandbox" };
 		return { command: probed.bwrap, args: [...this.helperBwrap, "--", process.execPath] };
 	}
@@ -1888,12 +2037,15 @@ export class AccessControl {
 	/**
 	 * On Linux, which protected and read-only paths exist: bubblewrap masks and binds what is there when the policy
 	 * loads, so a credential folder created later (`aws configure`) under a read-only grant reloads it, as does a
-	 * read-only folder that appears or goes away. On WSL, so does a Windows drive mounted since (`wslDriveStamp`):
+	 * read-only folder that appears or goes away, or a mounted folder that a symlink has replaced, which bubblewrap
+	 * would follow. On WSL, so does a Windows drive mounted since (`wslDriveStamp`):
 	 * `drives`, at a load, are the ones the policy was built from, so one mounted while it loads still differs.
 	 */
 	private denyStamp(policy: AccessPolicy, drives = policy.wsl && wslDriveStamp(policy.wsl.automountRoot)): string {
 		if (process.platform !== "linux" || policy.shell !== "sandbox") return "";
-		const stamp = [...policy.deny, ...policy.readOnly].map((path) => (pathKind(path) === "missing" ? 0 : 1)).join("");
+		const there = [...policy.deny, ...policy.readOnly].map((path) => (pathKind(path) === "missing" ? 0 : 1));
+		const moved = this.movable.map((path) => (follow(path).real === path ? 0 : 1));
+		const stamp = [...there, ...moved].join("");
 		return drives === undefined ? stamp : `${stamp}:${drives}`;
 	}
 
@@ -1943,6 +2095,9 @@ export class AccessControl {
 
 	private writeSandbox(policy: AccessPolicy): void {
 		mkdirSync(dirname(this.profilePath), { recursive: true, mode: 0o700 });
+		// Before any command runs with it.
+		rememberReach(policy, this.stateDir);
+		this.bound = [];
 		const temp = `${this.profilePath}.${process.pid}.tmp`;
 		writeFileSync(temp, seatbeltProfile(policy), { mode: 0o600 });
 		renameSync(temp, this.profilePath);
@@ -1989,9 +2144,13 @@ export class AccessControl {
 					seccomp = this.seccompPath;
 				}
 				const args = bwrapArgs(policy, { tmp, uncreatable, pasta, ...(seccomp !== undefined && { seccomp: SECCOMP_FD }) });
+				this.bound = boundBy(args);
 				command = `${policy.wsl !== undefined ? sandboxPathFilter(policy.wsl) : ""}${shellCommand(probed.bwrap, args, probed.network, this.hostPorts, seccomp)}`;
 			}
 		}
+		// A policy that couldn't read them denies everything.
+		const reaches = this.bound.length > 0 && policy.summary.error === undefined ? pastReaches(this.stateDir) : [];
+		this.movable = this.bound.filter((path) => plantable(path, reaches));
 		const exports = Object.entries(policy.shellEnv).map(([name, value]) => `export ${name}=${quote(value)}\n`);
 		writeFileSync(this.shellPath, `#!/bin/sh\n${scrub}${exports.join("")}${command}\n`, { mode: 0o700 });
 		chmodSync(this.shellPath, 0o700);

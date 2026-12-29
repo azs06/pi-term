@@ -124,6 +124,20 @@ describe("pt grant", () => {
 		expect(pt(["~/work"], home, env)).toMatchObject({ code: 0, err: "" });
 	});
 
+	it("warns of a startup file that isn't there yet, through the link that leads to it", () => {
+		folder("dotfiles");
+		symlinkSync(join(home, "dotfiles/zshrc"), join(home, ".zshrc"));
+		expect(pt(["~/dotfiles"])).toMatchObject({ code: 1, out: "", err: expect.stringContaining("could change ~/.zshrc") });
+	});
+
+	it("takes ~ for the home it is given", async () => {
+		folder("work");
+		const said: string[] = [];
+		await grant(parseGrant(["~/work"]), { stateDir: dirname(file()), home, env: {}, say: (line) => said.push(line), warn: () => {} });
+		expect(said).toContain("Granted ~/work (read-write).");
+		expect(existsSync(join(home, "work"))).toBe(true);
+	});
+
 	it("takes no empty path for the folder it runs in", () => {
 		const work = folder("work");
 		for (const args of [[""], ["add", ""], ["rm", ""]]) expect(pt(args, work)).toMatchObject({ code: 1, out: "", err: "the path is empty\n" });

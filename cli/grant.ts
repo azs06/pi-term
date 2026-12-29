@@ -5,8 +5,8 @@
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import { canonical, expandHome, linksTo, policyFrom, within } from "../runner/access.ts";
-import { applyGrants, normalizeGrantPath, removeGrant, tildePath } from "../runner/grant.ts";
+import { canonical, follow, policyFrom, within } from "../runner/access.ts";
+import { applyGrants, expandWithHome, normalizeGrantPath, removeGrant, tildePath } from "../runner/grant.ts";
 import { hostPlatform } from "../runner/platform.ts";
 import { CHECKOUT } from "../runner/root.ts";
 import { askHere, saidYes } from "./ask.ts";
@@ -71,7 +71,10 @@ function programFolders(home: string, env: GrantIo["env"]): string[] {
 }
 
 /** Whether `target` holds `path`, or a symlink on the way there, which could be pointed elsewhere. */
-const holds = (target: string, path: string) => [canonical(path), ...linksTo(path)].some((place) => within(place, target));
+function holds(target: string, path: string): boolean {
+	const { real, links } = follow(path);
+	return [real, ...links].some((place) => within(place, target));
+}
 
 export type GrantIo = {
 	readonly stateDir: string;
@@ -88,7 +91,7 @@ export type GrantIo = {
 function named(given: string, home: string): { readonly target: string; readonly path: string } {
 	// As from an unset variable: it would else mean the folder pt runs in.
 	if (given === "") throw new Error("the path is empty");
-	const target = canonical(resolve(expandHome(given)));
+	const target = canonical(resolve(expandWithHome(given, home)));
 	const path = tildePath(target, home);
 	if (normalizeGrantPath(path) !== path) throw new Error(`can't grant ${JSON.stringify(path)}: its name ends with a space`);
 	return { target, path };

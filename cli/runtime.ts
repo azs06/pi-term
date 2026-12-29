@@ -3,7 +3,7 @@
  * runner/install.sh and all of runner/uninstall.sh. The service's file and launchd and systemd are in cli/service.ts.
  */
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { canonical, expandHome, policyFrom } from "../runner/access.ts";
 import { DEFAULT_URL, identity, readPaired, RUNNER_JSON, writePrivate } from "../runner/pair.ts";
@@ -24,10 +24,22 @@ const SETTLE_MS = 1_500;
 
 const nameOf = ({ platform }: Host) => (platform.os === "darwin" ? "launchd" : "systemd");
 
+/** The end of a log that only grows: launchd never starts a new one. */
+function tail(file: string, bytes = 8_192): string {
+	const fd = openSync(file, "r");
+	try {
+		const { size } = fstatSync(fd);
+		const end = Buffer.alloc(Math.min(bytes, size));
+		return end.toString("utf8", 0, readSync(fd, end, 0, end.length, size - end.length));
+	} finally {
+		closeSync(fd);
+	}
+}
+
 /** The last line the service's runner logged, which says why it stopped. */
 async function lastLine(host: Host): Promise<string | undefined> {
 	try {
-		const text = host.platform.os === "darwin" ? readFileSync(logFile(host.home), "utf8") : (await host.run("journalctl", ["--user", `_SYSTEMD_USER_UNIT=${UNIT}`, "-n", "1", "-o", "cat", "--no-pager", "-q"])).out;
+		const text = host.platform.os === "darwin" ? tail(logFile(host.home)) : (await host.run("journalctl", ["--user", `_SYSTEMD_USER_UNIT=${UNIT}`, "-n", "1", "-o", "cat", "--no-pager", "-q"])).out;
 		return text.trimEnd().split("\n").at(-1) || undefined;
 	} catch {
 		return undefined;
@@ -81,6 +93,8 @@ async function checkMachine(host: Host): Promise<void> {
 	throw new Error("no systemd user session (systemctl --user fails): log in through a normal session or ssh, not su or sudo");
 }
 
+type Identity = { readonly id: string; readonly url: string; readonly agent: string };
+
 const PLAIN_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const PLAIN_URL = /^https?:\/\/[A-Za-z0-9.:[\]-]+(\/[A-Za-z0-9._~/-]*)?$/;
 
@@ -88,7 +102,7 @@ const PLAIN_URL = /^https?:\/\/[A-Za-z0-9.:[\]-]+(\/[A-Za-z0-9._~/-]*)?$/;
  * Who the service will be, for runner.json, which is where the runner reads it once the service no longer says it: what
  * the service there now is, else what runner.json has, with this shell's variables only for what neither says.
  */
-function whoItIs(host: Host, stateDir: string, old: Service | undefined): { readonly id: string; readonly url: string; readonly agent: string } {
+function whoItIs(host: Host, stateDir: string, old: Service | undefined): Identity {
 	const { paired } = readPaired(stateDir);
 	const from = old?.env ?? {
 		PI_TERM_RUNNER: paired?.id ?? host.env.PI_TERM_RUNNER,
@@ -112,12 +126,15 @@ function whoItIs(host: Host, stateDir: string, old: Service | undefined): { read
 	return { id, url, agent };
 }
 
-/** Adds what runner.json doesn't say yet, and changes nothing it does. */
-function saveIdentity(stateDir: string, { id, url, agent }: { readonly id: string; readonly url: string; readonly agent: string }): void {
+/** Adds what runner.json doesn't say yet, and changes nothing it does. Returns what undoes that. */
+function saveIdentity(stateDir: string, { id, url, agent }: Identity): () => void {
 	const path = join(stateDir, RUNNER_JSON);
-	const before = existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>) : {};
+	const text = existsSync(path) ? readFileSync(path, "utf8") : undefined;
+	const before = text === undefined ? {} : (JSON.parse(text) as Record<string, unknown>);
 	const after = { id, url, ...(agent !== "root" && { agent }), ...before };
-	if (Object.keys(after).length > Object.keys(before).length) writePrivate(path, `${JSON.stringify(after, null, 2)}\n`);
+	if (Object.keys(after).length === Object.keys(before).length) return () => {};
+	writePrivate(path, `${JSON.stringify(after, null, 2)}\n`);
+	return () => (text === undefined ? rmSync(path, { force: true }) : writePrivate(path, text));
 }
 
 /** Now runner.json's. */
@@ -202,13 +219,13 @@ export async function install(host: Host): Promise<void> {
 	if (running !== undefined && (typeof running === "object" ? running.pid !== before.pid : before.pid === undefined)) {
 		throw new Error(`a runner is running already, not as the service${typeof running === "object" ? ` (process ${running.pid})` : ""}: stop it, and run this again`);
 	}
-	saveIdentity(stateDir, self);
 	warnOfAccess(host, notes === undefined ? access : { ...access, paths: ["~/workspace"] });
 	if (old?.text === text && ours(running)) {
+		saveIdentity(stateDir, self);
 		if (!before.enabled) await manager.enable(true);
 		host.say("Already installed and running.");
 	} else {
-		await replace(host, manager, { file, text, old, before, stateDir, release, ours, notes });
+		await replace(host, manager, { file, text, old, before, stateDir, self, release, ours, notes });
 		host.say(`Installed. This machine runs pt ${release.version} as "${self.id}" for ${self.url}, from login on.`);
 		if (old?.kind === "checkout") host.say(`It ran from ${old.checkout} before. That service's file is kept as ${file}.bak.`);
 	}
@@ -221,12 +238,13 @@ type Swap = {
 	readonly old: Service | undefined;
 	readonly before: ServiceState;
 	readonly stateDir: string;
+	readonly self: Identity;
 	readonly release: Release;
 	readonly ours: (answer: Answer) => boolean;
 	readonly notes: ReturnType<typeof notesMove>;
 };
 
-async function replace(host: Host, manager: Manager, { file, text, old, before, stateDir, release, ours, notes }: Swap): Promise<void> {
+async function replace(host: Host, manager: Manager, { file, text, old, before, stateDir, self, release, ours, notes }: Swap): Promise<void> {
 	mkdirSync(dirname(file), { recursive: true });
 	if (host.platform.os === "darwin") mkdirSync(dirname(logFile(host.home)), { recursive: true });
 	const staged = `${file}.new`;
@@ -251,6 +269,7 @@ async function replace(host: Host, manager: Manager, { file, text, old, before, 
 	try {
 		if (before.active) await manager.stop();
 		if ((await askRunner(stateDir)) !== undefined) throw new Error("another runner is running, not as the service");
+		undo.push(saveIdentity(stateDir, self));
 		if (notes !== undefined) {
 			undo.push(notes.undo);
 			notes.move();
@@ -343,6 +362,9 @@ export async function uninstall(host: Host): Promise<void> {
 	if (stateDir !== join(host.home, ".config/pi-term") && host.env.PI_TERM_HOME === undefined) host.say(`To install it again with them: PI_TERM_HOME="${stateDir}" pt runtime install`);
 	const downloads = join(host.home, DATA, host.platform.os === "darwin" ? "browser" : "sandbox-tools");
 	if (existsSync(downloads)) host.say(`Kept ${downloads}, which install.sh downloaded and pt can't bring back.`);
+	if (host.platform.os === "darwin") return;
+	const { code, out } = await host.run("dpkg-query", ["-W", "-f", "${Status}", "pi-term-sandbox"]).catch(() => ({ code: 1, out: "" }));
+	if (code === 0 && out === "install ok installed") host.say("The pi-term-sandbox package is still installed (bubblewrap, passt, and AppArmor profiles for them). To remove it: sudo apt remove pi-term-sandbox");
 }
 
 /** The service there, for a command that needs one. */
@@ -469,6 +491,8 @@ export async function run([command = "", ...args]: readonly string[]): Promise<v
 	try {
 		if (command === "logs") {
 			const [program, ...rest] = logsCommand(host, args);
+			// The journal is the user's, whatever HOME; launchd's log is in it.
+			if (host.foreign !== undefined && program === "journalctl") throw new Error(host.foreign);
 			const child = spawn(program, rest, { stdio: "inherit" });
 			// Ctrl-C reaches it too, and it ends by itself.
 			process.on("SIGINT", () => {});

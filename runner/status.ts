@@ -3,7 +3,7 @@
  * at once and disconnected: so `pt runtime` (cli/runtime.ts) knows that a runner is up, which, and whether PiTerm hears
  * it, whatever launchd or systemd say. It takes no requests and holds no secret.
  */
-import { connect } from "node:net";
+import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 
 export const RUNNER_SOCK = "runner.sock";
@@ -19,6 +19,14 @@ export type RunnerStatus = {
 	/** Why it isn't connected, as its log has it. */
 	readonly trouble?: string;
 };
+
+/** Tells `peer`, and hangs up whether or not it does: on macOS a command may connect too, and could hold every descriptor. */
+export function tellStatus(peer: Socket, status: RunnerStatus): void {
+	// One that only looked whether anything answers is gone before it is told.
+	peer.on("error", () => {});
+	peer.setTimeout(1_000, () => peer.destroy());
+	peer.end(JSON.stringify(status), () => peer.destroy());
+}
 
 /** "silent": a runner from before it said anything. "busy": one that has the socket and doesn't answer, as while it tries its sandbox at the start. */
 export type Answer = RunnerStatus | "silent" | "busy";

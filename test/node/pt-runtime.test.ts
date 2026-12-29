@@ -4,7 +4,7 @@
  * it doesn't know, and the one test that starts pt itself gives it a PATH of stand-ins only.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { createServer as createHttp, type Server as HttpServer } from "node:http";
 import { type AddressInfo, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -380,7 +380,8 @@ describe("pt runtime install", () => {
 			fake.runs = () => 1;
 			await expect(install(fake.host)).rejects.toThrow(/could not be started again either.*pt runtime restart/);
 			expect(now(platform)).toBe(old);
-			rmSync(state("runner.json"));
+			// Nor may a wrong id stay for the next try to go by.
+			expect(paired()).toBeUndefined();
 		}
 	});
 
@@ -429,6 +430,12 @@ describe("pt runtime install", () => {
 		const stopped = new Fake(MAC, {}, { interrupted: () => true });
 		await expect(install(stopped.host)).rejects.toThrow("not installed: interrupted");
 		expect(stopped.loaded).toBe(false);
+		expect(paired()).toBeUndefined();
+		// What it lacked is taken out again.
+		const had = `{ "id": "studio" }`;
+		writeFileSync(state("runner.json"), had);
+		await expect(install(fake.host)).rejects.toThrow(/not installed/);
+		expect(readFileSync(state("runner.json"), "utf8")).toBe(had);
 		// Interrupted while replacing: the old one still gets its time to come back.
 		rmSync(state("runner.json"));
 		legacy(MAC);
@@ -553,6 +560,15 @@ describe("pt runtime uninstall", () => {
 		}
 	});
 
+	it("names the package only sudo can remove, on Linux where it is there", async () => {
+		for (const [platform, out, named] of [[LINUX, "install ok installed", true], [LINUX, "deinstall ok config-files", false], [MAC, "install ok installed", false]] as const) {
+			const fake = new Fake(platform);
+			fake.answers["dpkg-query"] = { code: 0, out };
+			await uninstall(fake.host);
+			expect(fake.output().includes("sudo apt remove pi-term-sandbox")).toBe(named);
+		}
+	});
+
 	it("saves who an install.sh service was, so that the next install is the same machine", async () => {
 		for (const platform of [MAC, LINUX]) {
 			legacy(platform, { PI_TERM_RUNNER: "studio" });
@@ -637,7 +653,10 @@ describe("pt runtime status", () => {
 		expect(await told(fake)).toMatchObject({ up: false, text: expect.stringContaining("Runner: stopped\n") });
 
 		mkdirSync(dirname(logFile(home)), { recursive: true });
-		writeFileSync(logFile(home), "first\nTypeError: it broke\n");
+		// It only grows: past what a string can hold, its end can still be read.
+		writeFileSync(logFile(home), "");
+		truncateSync(logFile(home), 2 ** 30);
+		appendFileSync(logFile(home), "first\nTypeError: it broke\n");
 		for (const [code, words] of [
 			[1, "Runner: failing (exit 1). launchd starts it again every 10 seconds\n  Its log ends: TypeError: it broke"],
 			[78, "Runner: not running: this machine isn't paired"],
@@ -738,6 +757,8 @@ it("pt itself leaves the user's service alone when HOME isn't theirs", () => {
 	const pt = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "../../cli/pt.ts"), "runtime", ...args], { env: { HOME: home, PATH: stubs }, encoding: "utf8" });
 	for (const command of ["install", "uninstall", "start", "stop", "restart"]) expect(pt(command)).toMatchObject({ status: 1, stderr: expect.stringContaining(`HOME is ${home}`) });
 	expect(pt("status")).toMatchObject({ status: 1, stdout: expect.stringContaining("can't be asked: HOME is") });
+	// The journal is the user's; on macOS the log is the folder's own.
+	expect(pt("logs")).toMatchObject({ status: 1, stderr: expect.stringContaining(process.platform === "darwin" ? "no log yet" : `HOME is ${home}`) });
 	for (const args of [[], ["what"], ["install", "now"]]) expect(pt(...args).stderr).toContain("usage: pt runtime");
 	expect(existsSync(join(home, "asked"))).toBe(false);
 });

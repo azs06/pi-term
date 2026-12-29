@@ -97,8 +97,10 @@ Thin CLI over `runner/grant.ts` (preserving JSONC comments, `policyFrom` validat
 - `PI_TERM_HOME` can't be in `runner.json`, which is inside it. It stays in the service file, where `pt` finds it when the variable isn't set.
 - `runner.json` always gets the address, also the default one, so `DEFAULT_URL` can go for every machine this installed.
 - `~/.local/share/pi-term` is not passed to `applyGrants` as the runtime's folder: the policy keeps it read-only already. What is passed is the checkout an old service still runs from, which a released `pt` would otherwise let a grant cover.
-- `pt runtime` refuses a `HOME` that isn't the user's: launchd and systemd go by the user.
-- `pt runtime uninstall` leaves the screenshot browser, bubblewrap and pasta that `install.sh` downloaded, and says so: `runner/uninstall.sh` could delete them because `install.sh` brings them back, which `pt` can't yet. Once `pt runtime browser` and `sandbox` can, uninstall should remove them again.
+- `pt runtime` refuses a `HOME` that isn't the user's: launchd and systemd, and its journal, go by the user.
+- Whatever the policy finds by a name is held against commands: grants, `toolWritePaths` and the temp folders can't be swapped for a symlink, and at every load a link that commands could have made, now or under an earlier policy, isn't followed out of what they were given (docs/runner.md). `sandbox/reaches.json` in the state folder keeps where they could write.
+- `runner.json` is written only as the service is replaced, and put back if that fails.
+- `pt runtime uninstall` leaves the screenshot browser, bubblewrap and pasta that `install.sh` downloaded, and says so (the `pi-term-sandbox` package too): `runner/uninstall.sh` could delete them because `install.sh` brings them back, which `pt` can't yet. Once `pt runtime browser` and `sandbox` can, uninstall should remove them again.
 - For `pt onboard`: `install()` in `cli/runtime.ts` throws with the reason and leaves things as they were. Still in `install.sh` alone: pairing, the first `access.jsonc` and its questions, the screenshot browser, and bubblewrap, pasta and the AppArmor package. `pt runtime browser` and `sandbox` come with them.
 
 ### `pt doctor`

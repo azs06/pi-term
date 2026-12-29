@@ -23,7 +23,7 @@ type FolderEntry = { path: string; access: FolderAccess; note?: string };
 type FolderUpdate = { readonly access: FolderAccess; readonly note?: string };
 type AccessFile = { folders?: FolderEntry[]; [key: string]: unknown };
 
-function expandWithHome(path: string, home: string): string {
+export function expandWithHome(path: string, home: string): string {
 	if (path === "~") return home;
 	if (path.startsWith("~/")) return join(home, path.slice(2));
 	return path;
@@ -304,6 +304,29 @@ function readAccess(accessFile: string, text: string): AccessFile & { folders: F
 /** A change takes milliseconds: a lock this old is a crash's. */
 const LOCK_STALE_MS = 5_000;
 
+function stale(lock: string): boolean {
+	const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+	return since !== undefined && Date.now() - since > LOCK_STALE_MS;
+}
+
+/** One at a time, and looking again: another that found it stale too may have replaced it with its own by now. */
+function clearStale(lock: string): void {
+	const clearing = `${lock}.stale`;
+	try {
+		closeSync(openSync(clearing, "wx", 0o600));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		// Left by a crash in turn, it goes the same way; two at that at once is as unlikely as it gets.
+		if (stale(clearing)) rmSync(clearing, { force: true });
+		return;
+	}
+	try {
+		if (stale(lock)) rmSync(lock, { force: true });
+	} finally {
+		rmSync(clearing, { force: true });
+	}
+}
+
 /** Runs `change` with no other writer between its reading the file and its writing it: `pt grant`, the runner, install.sh. */
 function alone<T>(accessFile: string, change: () => T): T {
 	const file = canonical(accessFile);
@@ -318,8 +341,7 @@ function alone<T>(accessFile: string, change: () => T): T {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 			if (Date.now() > giveUp) throw new Error(`${accessFile} is being changed by another program. If not, delete ${lock}`, { cause: error });
 		}
-		const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
-		if (since !== undefined && Date.now() - since > LOCK_STALE_MS) rmSync(lock, { force: true });
+		if (stale(lock)) clearStale(lock);
 		else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
 	}
 	try {

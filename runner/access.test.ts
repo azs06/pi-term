@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type CallFrame, encode, type FromRunner, RUNNER_BROWSER_DIR, type ResultFrame } from "../src/runner/protocol.ts";
-import { AccessControl, builtInDeny, canonical, denial, parseJsonc, policyFrom, probeBubblewrap, protectedInside, screenshotBrowserGrant, seatbeltProfile, startsOutside } from "./access.ts";
+import { AccessControl, type AccessPolicy, builtInDeny, canonical, denial, parseJsonc, policyFrom, probeBubblewrap, protectedInside, screenshotBrowserGrant, seatbeltProfile, startsOutside } from "./access.ts";
 import { confinedFiles } from "./confined-files.ts";
 import { helperFiles } from "./media.ts";
 import { RunnerServer } from "./server.ts";
@@ -411,15 +411,15 @@ describe("policy", () => {
 	});
 
 	describe("a granted folder commands could swap for a symlink", () => {
-		/** Loads the policy with `home` as the home folder; its error, and a shell under it. */
-		const load = (home: string) => {
+		/** Loads the policy with `home` as the home folder; it, its error, and a shell under it. */
+		const load = (home: string, extra: Record<string, string> = {}) => {
 			const script = `
 				const { AccessControl } = await import(${JSON.stringify(join(import.meta.dirname, "access.ts"))});
 				const access = new AccessControl(process.env.HOME + "/state/access.jsonc", process.env.HOME + "/state");
-				console.log(JSON.stringify([access.shellPath, access.summary.error ?? ""]));`;
-			const env = { ...process.env, HOME: home };
-			const [shell, error] = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], { env, encoding: "utf8" }).trim().split("\n").at(-1)!) as [string, string];
-			return { error, run: (command: string) => spawnSync(shell, ["-c", command], { cwd: "/", env, encoding: "utf8" }) };
+				console.log(JSON.stringify([access.shellPath, access.summary.error ?? "", access.policy()]));`;
+			const env = { ...process.env, HOME: home, ...extra };
+			const [shell, error, policy] = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], { env, encoding: "utf8" }).trim().split("\n").at(-1)!) as [string, string, AccessPolicy];
+			return { error, policy, run: (command: string) => spawnSync(shell, ["-c", command], { cwd: "/", env, encoding: "utf8" }) };
 		};
 
 		sandboxed("stays where it is, with the folders above it, and works as before", async () => {
@@ -472,10 +472,166 @@ describe("policy", () => {
 				expect(await error({ folders: rw("~/code"), toolPaths: ["~/code/other"] })).toMatch(refused);
 				// The user's own links, and one that leads to what is granted anyway.
 				expect(await error({ folders: rw("~/code", "~/mine", "~/code/inside") })).toBe("");
+				// In a folder kept read-only inside it, commands can make none.
+				await mkdir(join(home, "code/vendor"));
+				await symlink(join(home, "elsewhere"), join(home, "code/vendor/lib"));
+				const lib = { path: "~/code/vendor/lib", access: "read" };
+				expect(await error({ folders: [...rw("~/code"), lib] })).toMatch(/vendor\/lib, which the agent can change/);
+				const fresh = join(home, "state/sandbox/reaches.json");
+				await rm(fresh);
+				expect(await error({ folders: [...rw("~/code"), { path: "~/code/vendor", access: "read" }, lib] })).toBe("");
+				// Leading to nothing yet, it is one all the same.
+				await symlink(join(home, "later"), join(home, "code/dangling"));
+				expect(await error({ folders: rw("~/code", "~/code/dangling") })).toMatch(/leads to .*\/later through the symlink/);
+				if (process.platform === "darwin") {
+					expect(await error({ folders: rw("~/code", "~/CODE/app") })).toMatch(refused);
+					expect(await error({ folders: rw("~/CODE", "~/code/App") })).toMatch(/code\/App, which the agent can change/);
+				}
 			} finally {
 				await rm(home, { recursive: true, force: true });
 			}
 		});
+
+		/** A home with a secret no grant names, and what saves its access config. */
+		const withHome = async (test: (home: string, grant: (config: object) => Promise<void>) => Promise<void>) => {
+			const home = canonical(await mkdtemp(join(homedir(), ".pi-term-swap-test-")));
+			try {
+				for (const path of ["code", "secret", "state"]) await mkdir(join(home, path), { mode: 0o700 });
+				await writeFile(join(home, "secret/flag"), "SECRET");
+				await test(home, (config) => writeFile(join(home, "state/access.jsonc"), JSON.stringify(config)));
+			} finally {
+				await rm(home, { recursive: true, force: true });
+			}
+		};
+		const rw = (path: string) => ({ path, access: "read-write" });
+		const read = (path: string) => ({ path, access: "read" });
+
+		it.runIf(process.platform === "darwin")("stays in the temp folders too, where every command may write", () =>
+			withHome(async (home, grant) => {
+				const temp = await mkdtemp("/tmp/pi-term-swap-test-");
+				try {
+					for (const path of ["a/work", "b/ref", "c/state"]) await mkdir(join(temp, path), { recursive: true });
+					await grant({ folders: [rw(`${temp}/a/work`), read(`${temp}/b/ref`)], toolWritePaths: [`${temp}/c/state`, `${temp}/d/new`] });
+					const { run } = load(home);
+					for (const command of [`mv ${temp}/a ${temp}/x`, `mv ${temp} ${temp}-x`, `rmdir ${temp}/a/work`, `mv ${temp}/b ${temp}/x`, `rmdir ${temp}/b/ref`, `mv ${temp}/c ${temp}/x`, `ln -s "$HOME" ${temp}/d`, `mkdir ${temp}/d && ln -s "$HOME" ${temp}/d/new`]) {
+						expect({ command, failed: run(command).status !== 0 }).toEqual({ command, failed: true });
+					}
+					const work = `set -e; cd "$(mktemp -d ${temp}/XXXXXX)"; mkdir -p one/two; echo x > one/two/f; mv one three; tar cf t.tar three; rm -r three; tar xf t.tar; echo y > f.tmp; mv f.tmp three/two/f; ln -s three four; rm four; cd ..; rm -r "$OLDPWD"; echo z > ${temp}/a/work/f; rm ${temp}/a/work/f`;
+					expect(run(work)).toMatchObject({ status: 0, stderr: "" });
+					// One that is there all the same, as from before, is not followed.
+					await rm(join(temp, "a"), { recursive: true });
+					await symlink(home, join(temp, "a"));
+					await grant({ folders: [rw(`${temp}/a/secret`)] });
+					expect(load(home).error).toContain("which the agent can change");
+				} finally {
+					await rm(temp, { recursive: true, force: true });
+				}
+			}));
+
+		it.runIf(process.platform === "linux")("is looked for in the host's /tmp only where a grant shares it with commands", () =>
+			withHome(async (home, grant) => {
+				const link = join(await mkdtemp("/tmp/pi-term-swap-test-"), "a");
+				try {
+					await symlink(home, link);
+					await grant({ folders: [read(`${link}/secret`)] });
+					expect(load(home).error).toBe("");
+					await grant({ folders: [read("/tmp"), read(`${link}/secret`)] });
+					expect(load(home).error).toContain("which the agent can change");
+				} finally {
+					await rm(dirname(link), { recursive: true, force: true });
+				}
+			}));
+
+		sandboxed("leaves out a tool path commands redirected, and keeps the user's own", () =>
+			withHome(async (home, grant) => {
+				await mkdir(join(home, ".config/git"), { recursive: true });
+				await mkdir(join(home, "disk/nvm"), { recursive: true });
+				await mkdir(join(home, "code/cargo"));
+				await symlink(join(home, "disk/nvm"), join(home, ".nvm"));
+				await symlink(join(home, "code/cargo"), join(home, ".cargo"));
+				await grant({ folders: [rw("~/.config"), rw("~/code")] });
+				const before = load(home);
+				expect(before.policy.toolPaths).toEqual(expect.arrayContaining([join(home, ".config/git"), join(home, "disk/nvm"), join(home, "code/cargo")]));
+				expect(before.policy.skipped).toEqual([]);
+				expect(before.run(`rm -r "$HOME/.config/git" && ln -s "$HOME/secret" "$HOME/.config/git"`).status).toBe(0);
+				const after = load(home);
+				expect(after.error).toBe("");
+				expect(after.policy.toolPaths).not.toContain(join(home, "secret"));
+				expect(after.policy.skipped).toEqual([expect.stringMatching(/\.config\/git leads to .*\/secret through the symlink .*add .*\/secret to "toolPaths"/)]);
+				expect(after.run(`cat "$HOME/secret/flag" 2>/dev/null`).stdout).toBe("");
+				// With all of ~ read-write, a link out of it may be a command's; one that stays in it opens nothing more.
+				await rm(join(home, ".nvm"));
+				await symlink("/opt", join(home, ".nvm"));
+				await grant({ folders: [rw("~")] });
+				const all = load(home);
+				expect(all.error).toBe("");
+				expect(all.policy.toolPaths).not.toContain(canonical("/opt"));
+				expect(all.policy.toolPaths).toContain(join(home, "code/cargo"));
+				await grant({ folders: [rw("~")], toolPaths: [canonical("/opt")] });
+				expect(load(home).policy.toolPaths).toContain(canonical("/opt"));
+			}));
+
+		it("is remembered: a link made under an earlier grant isn't followed once that is gone", () =>
+			withHome(async (home, grant) => {
+				await grant({ folders: [rw("~/code")] });
+				load(home);
+				await symlink(join(home, "secret"), join(home, "code/app"));
+				for (const config of [{ folders: [read("~/code/app")] }, { folders: [], toolPaths: ["~/code/app"] }, { folders: [], toolWritePaths: ["~/code/app"] }]) {
+					await grant(config);
+					expect(load(home).error).toContain("which the agent can change, or once could");
+				}
+				await grant({ folders: [rw("~")] });
+				load(home);
+				await symlink(join(home, "secret"), join(home, ".cargo"));
+				await grant({ folders: [rw("~/code")] });
+				expect(load(home).policy.toolPaths).not.toContain(join(home, "secret"));
+				// Not knowing is no reason to trust.
+				await writeFile(join(home, "state/sandbox/reaches.json"), "{");
+				expect(load(home)).toMatchObject({ error: expect.stringContaining("JSON"), policy: { grants: [] } });
+			}));
+
+		it("is not the temp folder either", () =>
+			withHome(async (home, grant) => {
+				await symlink(join(home, "secret"), join(home, "code/tmp"));
+				await grant({ folders: [rw("~/code")] });
+				const { policy } = load(home, { TMPDIR: join(home, "code/tmp") });
+				expect(policy.scratch).toEqual([canonical("/tmp")]);
+				expect(policy.skipped).toHaveLength(1);
+			}));
+
+		it("nor what a protected path is found by: the link is held, or where it can't be, refused", () =>
+			withHome(async (home, grant) => {
+				await mkdir(join(home, "dots/ssh"), { recursive: true });
+				await symlink(join(home, "dots/ssh"), join(home, ".ssh"));
+				await grant({ folders: [rw("~/dots")] });
+				expect(load(home).error).toBe("");
+				await grant({ folders: [rw("~")] });
+				const { error, run, policy } = load(home);
+				if (process.platform === "linux") return expect(error).toMatch(/~\/\.ssh is protected, but found through the symlink .*\.ssh, which the agent can change/);
+				expect(error).toBe("");
+				expect(policy.deny).toContain(join(home, "dots/ssh"));
+				for (const command of [`rm "$HOME/.ssh"`, `mv "$HOME/.ssh" "$HOME/x"`, `ln -sfn /tmp "$HOME/.ssh"`]) expect(run(command).status, command).not.toBe(0);
+				expect(readlinkSync(join(home, ".ssh"))).toBe(join(home, "dots/ssh"));
+			}));
+
+		it("nor the access config itself, kept in a folder commands write", () =>
+			withHome(async (home, grant) => {
+				await grant({ folders: [rw("~/code")] });
+				await rename(join(home, "state/access.jsonc"), join(home, "code/access.jsonc"));
+				await symlink(join(home, "code/access.jsonc"), join(home, "state/access.jsonc"));
+				const { policy, error } = load(home);
+				expect(error).toBe("");
+				expect(denial(policy, join(home, "code/access.jsonc"), "write", "cfg")).toContain("protected");
+			}));
+
+		sandboxed("is not followed by the next command either, where it was missing", () =>
+			withHome(async (home, grant) => {
+				await grant({ folders: [rw("~/code"), rw("~/code/gone"), rw("~/code/x/secret")] });
+				const { run } = load(home);
+				run(`ln -s .. "$HOME/code/gone"; ln -s .. "$HOME/code/x"`);
+				// A command that runs at all: a mount there would fail, or on an older bubblewrap, open all of ~.
+				expect(run(`echo ran; cat "$HOME/secret/flag" 2>/dev/null`).stdout).toBe("ran\n");
+			}));
 	});
 
 	it("sets the configured variables for commands", () => {
@@ -544,6 +700,14 @@ describe("runner calls", () => {
 		expect(await call("renameFile", granted, "project", "moved")).toMatchObject(refused);
 		expect(await call("remove", granted, "project", { recursive: true })).toMatchObject(refused);
 		expect(await call("renameFile", granted, "note.md", "renamed.md")).toMatchObject({ ok: true });
+		// Nor a granted folder itself.
+		await mkdir(join(granted, "app"));
+		const config = { folders: [granted, join(granted, "app")].map((path) => ({ path, access: "read-write" })) };
+		await writeFile(join(dir, "access.jsonc"), JSON.stringify(config));
+		access.reload();
+		const itself = { ok: false, error: { code: "permission_denied", message: expect.stringContaining("app is granted by itself, so it cannot be moved or deleted") } };
+		expect(await call("renameFile", granted, "app", "moved")).toMatchObject(itself);
+		expect(await call("remove", granted, "app", { recursive: true })).toMatchObject(itself);
 	});
 
 	sandboxed("keeps temp names inside the temp folder", async () => {
@@ -619,6 +783,30 @@ describe("runner calls", () => {
 		await expect(files.copy(join(granted, "project/private/secret.md"), join(granted, "kept/secret.md"))).rejects.toThrow();
 		await expect(files.copy(join(granted, "note.md"), join(dir, "state/note.md"))).rejects.toThrow();
 		expect(existsSync(join(dir, "state/note.md"))).toBe(false);
+	});
+
+	it.runIf(process.platform === "linux" && probeBubblewrap().ok)("starts no command while one from before could swap a folder bubblewrap mounts", async () => {
+		const work = await mkdtemp(join(outside, "work-"));
+		await mkdir(join(work, "app"));
+		const grant = (...paths: string[]) => writeFile(join(dir, "access.jsonc"), JSON.stringify({ folders: paths.map((path) => ({ path, access: "read-write" })) }));
+		await grant(work);
+		const old = call("exec", work, `touch started; while [ ! -e stop ]; do sleep 0.05; done`);
+		while (!existsSync(join(work, "started"))) await new Promise((done) => setTimeout(done, 20));
+		expect(await call("exec", work, "true")).toMatchObject({ ok: true });
+		// Nothing of what it could move is mounted: nothing to wait for.
+		await grant(work, outside);
+		expect(await call("exec", work, "true")).toMatchObject({ ok: true });
+		await grant(work, join(work, "app"));
+		expect(await call("exec", work, "true")).toMatchObject({ ok: false, error: { code: "spawn_error", message: expect.stringContaining(`could redirect ${work}/app`) } });
+		expect(access.nodeConfinement()).toMatchObject({ unavailable: expect.stringContaining("Wait for it to end") });
+		await writeFile(join(work, "stop"), "");
+		await old;
+		expect(await call("exec", work, "true")).toMatchObject({ ok: true });
+		// Swapped after the policy was loaded, by whatever: looked at again before the next one.
+		await rename(join(work, "app"), join(work, "was"));
+		await symlink(outside, join(work, "app"));
+		expect(await call("exec", work, "true")).toMatchObject({ ok: false });
+		expect(access.summary.error).toContain("which the agent can change");
 	});
 
 	sandboxed("refuses to run commands from a folder that is not granted", async () => {
