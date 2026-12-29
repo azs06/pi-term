@@ -31,7 +31,7 @@ import {
 } from "../src/runner/protocol.ts";
 import { createHash } from "node:crypto";
 import { resolve as resolvePath } from "node:path";
-import { type AccessControl, scrubbedEnv } from "./access.ts";
+import { type AccessControl, canonical, scrubbedEnv } from "./access.ts";
 import { type ConfinedFiles, confinedFiles, type FileHelper } from "./confined-files.ts";
 import { callArgs, toResultFrame } from "./results.ts";
 
@@ -329,6 +329,8 @@ export class RunnerServer {
 			const where = options?.cwd ? resolvePath(frame.cwd, options.cwd) : frame.cwd;
 			const refused = this.access.check(where, "read");
 			if (refused !== undefined) return execError(frame.id, "spawn_error", `Cannot run commands here: ${refused}`);
+			const unsettled = this.access.unsettled();
+			if (unsettled !== undefined) return execError(frame.id, "spawn_error", `Cannot run commands now: ${unsettled}`);
 			return this.exec(frame.id, env, args, context);
 		}
 		if (PURE.has(method)) {
@@ -344,7 +346,10 @@ export class RunnerServer {
 				const refused = this.access.check(absolute.value, mode);
 				if (refused !== undefined) return denied(refused, absolute.value);
 				const inside = MOVES.has(method) ? this.access.protectedInside(absolute.value) : undefined;
-				if (inside !== undefined) return denied(`${absolute.value} holds ${inside}, which is protected, so it cannot be moved or deleted`, absolute.value);
+				if (inside !== undefined) {
+					const why = inside === canonical(absolute.value) ? "is granted by itself" : `holds ${inside}, which is protected or granted by itself`;
+					return denied(`${absolute.value} ${why}, so it cannot be moved or deleted`, absolute.value);
+				}
 			}
 		}
 		if (method === "createTempDir" && !tempPart(args[0], false)) {
@@ -421,9 +426,11 @@ export class RunnerServer {
 					timer ??= setTimeout(flush, OUTPUT_FLUSH_MS);
 				}
 			: undefined;
+		const ended = this.access.commandStarted();
 		try {
 			return toResultFrame(id, await env.exec(command, { ...options, onOutput }, context));
 		} finally {
+			ended();
 			flush(); // output always precedes the result
 		}
 	}

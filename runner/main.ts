@@ -178,7 +178,7 @@ function defaultCwd(summary: AccessSummary): string {
 function logAccess(summary: AccessSummary): void {
 	if (summary.error) log(`access: everything denied (${summary.error})`);
 	else log(`access: ${summary.folders.map((f) => `${f.path} (${f.access})`).join(", ") || "no folders granted"}`);
-	for (const warning of access.windowsDriveWarnings()) log(`warning: ${warning}`);
+	for (const warning of access.warnings()) log(`warning: ${warning}`);
 }
 
 const socketUrl = `${baseUrl.replace(/^http/, "ws")}/runner?agent=${encodeURIComponent(agent)}&runner=${encodeURIComponent(runnerId)}`;
