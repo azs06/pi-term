@@ -1,14 +1,12 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { AssistantMessage, Context, Models, ThinkingLevel } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-durable";
 import { entryToMessages, type LogKind } from "./log.ts";
-import { COMPACT, compactRequest } from "./prompts.ts";
+import { compactRequest } from "./prompts.ts";
 import { localIso, localTime, zonedTime } from "../jobs/schedule.ts";
 import { MemoryStore } from "./store.ts";
+import { type CompactorFallback, CompactorError, LINE, summarize } from "./summarize.ts";
 import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, viewBefore } from "./view.ts";
-
-/** A model that summarizes when the ones before it fail. */
-export type CompactorFallback = ModelRef & { readonly reasoning?: ThinkingLevel; readonly sessionId?: string };
 
 /** What the app warns of (the `memory_alert` frame): a provider that refuses the account, and the one used instead. */
 export type MemoryAlert = { readonly provider: string; readonly reason: "credit" | "key"; readonly using?: string };
@@ -19,6 +17,9 @@ export function accountRefusal(error: string): MemoryAlert["reason"] | undefined
 	if (/^\W*40[13]\b|invalid[ _]api[ _]key|api key not valid|unauthorized/i.test(error)) return "key";
 	return undefined;
 }
+
+export { cutBytes } from "./summarize.ts";
+export type { CompactorFallback };
 
 export type MemoryOptions = {
 	/** Target bytes of one summary line (spec NODE). */
@@ -69,13 +70,12 @@ export function messageDate(at: number, timeZone: string): string {
 }
 
 export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
-	node: 512,
+	...LINE,
 	// Every turn sends the view: at 128 KB, ~35K tokens a message. Folding to 24 KB, the 8 KB above are the new lines
 	// sent uncached between folds.
 	view: 32_000,
 	floor: 24_000,
 	jobs: 8,
-	tries: 3,
 	retryMs: 10_000,
 	settleMs: 90_000,
 	stallMs: 10 * 60_000,
@@ -86,7 +86,6 @@ export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
 	// instead of the message), at a seventh of the cost. It overshoots the size more often, hence the last try at high.
 	context: 8_000,
 	compactor: { provider: "deepseek", modelId: "deepseek-flash" },
-	lastTryReasoning: "high",
 };
 
 /** Messages recall lists by default and at most, and the bytes of its lines at most (a hit is cut to a snippet). */
@@ -143,21 +142,6 @@ export function snippet(text: string, words: readonly string[]): string {
 const context = BACKGROUND_CONTEXT;
 const nodeKey = (l: number, i: number) => `${l}:${i}`;
 const modelKey = ({ provider, modelId }: ModelRef) => `${provider}/${modelId}`;
-
-/** Cut text to at most `limit` UTF-8 bytes without splitting a character. */
-export function cutBytes(text: string, limit: number): string {
-	const encoded = new TextEncoder().encode(text);
-	if (encoded.byteLength <= limit) return text;
-	return new TextDecoder().decode(encoded.slice(0, limit)).replace(/�$/, "");
-}
-
-function assistantText(message: AssistantMessage): string {
-	return message.content
-		.filter((block) => block.type === "text")
-		.map((block) => (block as { text: string }).text)
-		.join("")
-		.trim();
-}
 
 export class Memory {
 	readonly store: MemoryStore;
@@ -367,47 +351,19 @@ export class Memory {
 		for (const compactor of this.compactorsToTry()) {
 			if (generation !== this.generation) return;
 			try {
-				put(await this.summarize(compactor, [...messages], limit));
+				put(
+					await summarize(this.models(), compactor, messages, this.options, (reply) => {
+						this.answered(compactor);
+						this.addSpend(reply);
+					}),
+				);
 				return;
 			} catch (error) {
 				failure = error;
+				if (error instanceof CompactorError) this.failed(compactor, error.message);
 			}
 		}
 		throw failure;
-	}
-
-	/** One line from one model, the shortest of its tries. */
-	private async summarize(compactor: CompactorFallback, messages: Context["messages"], limit: number): Promise<string> {
-		const model = this.models().getModel(compactor.provider, compactor.modelId);
-		if (model === undefined) throw this.failed(compactor, `compactor model ${modelKey(compactor)} is not available`);
-		const tries: string[] = [];
-		const { tries: most, lastTryReasoning } = this.options;
-		for (;;) {
-			const last = tries.length === most;
-			let reply: AssistantMessage;
-			try {
-				reply = await this.models().completeSimple(model, { systemPrompt: COMPACT, messages } satisfies Context, {
-					reasoning: last ? lastTryReasoning : compactor.reasoning,
-					sessionId: compactor.sessionId,
-				});
-			} catch (error) {
-				throw this.failed(compactor, error instanceof Error ? error.message : String(error));
-			}
-			if (reply.stopReason === "error" || reply.stopReason === "aborted") throw this.failed(compactor, reply.errorMessage ?? reply.stopReason);
-			this.answered(compactor);
-			this.addSpend(reply);
-			const line = assistantText(reply);
-			if (!line) throw new Error("empty summary");
-			tries.push(line);
-			const size = bytes(line);
-			if (size <= limit || tries.length > most || (tries.length === most && lastTryReasoning === undefined)) break;
-			messages.push(reply, {
-				role: "user",
-				content: `That line is ${size} bytes; the limit is ${limit}. It must end where it is cut here:\n${cutBytes(line, limit)}| ← LIMIT`,
-				timestamp: Date.now(),
-			});
-		}
-		return tries.reduce((a, b) => (bytes(b) < bytes(a) ? b : a));
 	}
 
 	/** The compactor, then what stands in for it. */
@@ -427,14 +383,13 @@ export class Memory {
 		return this.compactors.every((each) => this.down.get(modelKey(each))?.refused === true);
 	}
 
-	private failed(compactor: CompactorFallback, message: string): Error {
+	private failed(compactor: CompactorFallback, message: string): void {
 		const key = modelKey(compactor);
 		const reason = accountRefusal(message);
 		const wait = reason === undefined ? this.options.downMs : this.options.refusedMs;
 		if (!this.down.has(key)) this.log(`${key} failed, passed over for ${wait / 1000}s: ${message}`);
 		this.down.set(key, { until: Date.now() + wait, refused: reason !== undefined });
 		if (reason !== undefined && this.refusals[key] !== reason) this.setRefusals({ ...this.refusals, [key]: reason });
-		return new Error(message);
 	}
 
 	private answered(compactor: CompactorFallback): void {

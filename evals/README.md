@@ -27,6 +27,10 @@ it declined or called unclear; those stand on their other checks, so more than a
 On macOS only: the agent's shell runs in the runner's Seatbelt sandbox, and so does any agent-written code a check runs.
 Run it from a plain terminal, not from inside another sandbox.
 
+## Memory's summaries
+
+`npm run eval:memory` compares the models that write memory's summary lines, on made-up stretches: what they lost, what they made up, how long a line takes and what it costs. The keys of the models it runs go in `.dev.vars` (`MISTRAL_API_KEY`, `GEMINI_API_KEY`, `OPENCODE_API_KEY`). Options: [memory.ts](memory.ts); results so far: [docs/compactor-eval.md](../docs/compactor-eval.md).
+
 ## What a run is
 
 1. The Worker starts under `wrangler dev --local` with a fresh state folder, and with only model keys: those of the

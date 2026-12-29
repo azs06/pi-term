@@ -11,6 +11,7 @@
     "typecheck": "tsc && tsc -p runner && tsc -p public && tsc -p evals",
     "lint": "oxlint --type-aware",
     "eval": "node evals/run.ts",
+    "eval:memory": "node evals/memory.ts",
     "runner": "node runner/main.ts",
     "pt": "node cli/pt.ts",
     "visual": "node scripts/visual.ts"
