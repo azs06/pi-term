@@ -4,6 +4,7 @@
  *   node scripts/release-sign.ts 0.2.0                   on a clean checkout of a commit that is on main
  *   node scripts/release-sign.ts 0.2.0 --dry-run         builds and shows it, and asks GitHub nothing
  *   node scripts/release-sign.ts 0.2.0 --key <file>      signs with that key, such as the spare on its USB stick
+ *   node scripts/release-sign.ts 0.2.0 --new-keys        after both keys were lost: no machine can update to it
  *
  * It builds from that commit alone, in a clean copy, uploads to a draft, waits for CI to have tried those files, checks
  * that the draft still holds what it built, and only then asks for the passphrase, signs and publishes. What it signs
@@ -27,7 +28,7 @@ import { compareVersions, parseVersion } from "../cli/semver.ts";
 import { type GitHub, github, type GitHubRelease, repoOf, type Run } from "./github-releases.ts";
 import { INSTALL_TEMPLATE, stampInstall } from "./install-template.ts";
 import { PLATFORMS, sha256 } from "./pt-node.ts";
-import { checkoutProblem, cleanEnv, gitIn } from "./release-checkout.ts";
+import { checkoutProblem, cleanEnv, gitIn, keepPathSafe } from "./release-checkout.ts";
 import { askSecret, KEY_FILES, openKey, PUBLIC_KEYS, readKey, readPublicKeys, type Terminal } from "./release-keys.ts";
 
 /** Tries a draft's files on every platform (.github/workflows/test-pt-release.yml). */
@@ -42,7 +43,7 @@ const CI_MS = 60 * 60_000;
 
 type Files = ReadonlyMap<string, Buffer<ArrayBuffer>>;
 /** What the release on GitHub must be. */
-type Wanted = { readonly tag: string; readonly commit: string; readonly files: Files };
+type Wanted = { readonly tag: string; readonly commit: string; readonly prerelease: boolean; readonly files: Files };
 
 export type SignOptions = {
 	readonly root: string;
@@ -50,6 +51,8 @@ export type SignOptions = {
 	readonly dryRun: boolean;
 	/** The key's file; else the main key's in `stateDir`. */
 	readonly keyFile?: string;
+	/** Signs also with a key the last release doesn't know. */
+	readonly newKeys?: boolean;
 	readonly terminal: Terminal;
 	/** Not called in a dry run. */
 	readonly github: (repo: string) => GitHub;
@@ -143,10 +146,11 @@ async function fill(hub: GitHub, id: number, files: Files, say: Terminal["say"])
 }
 
 /** Throws unless the release holds exactly `files`, byte for byte, is of that tag and commit, and is a draft or not, as said. Returns it. */
-async function mustHold(hub: GitHub, id: number, { tag, commit, files }: Wanted, draft: boolean): Promise<GitHubRelease> {
+async function mustHold(hub: GitHub, id: number, { tag, commit, prerelease, files }: Wanted, draft: boolean): Promise<GitHubRelease> {
 	const release = await hub.release(id);
 	const wrong = (what: string) => new Error(`${what}. Somebody else changed this release: look at it before you go on. ${release.html_url}`);
 	if (release.draft !== draft) throw wrong(draft ? "the draft was published" : "the release is a draft again");
+	if (release.prerelease !== prerelease) throw wrong(`it is ${prerelease ? "no longer" : "now"} marked as a pre-release`);
 	const names = release.assets.map(({ name }) => name).sort();
 	if (JSON.stringify(names) !== JSON.stringify([...files.keys()].sort())) throw wrong(`the release holds ${names.join(", ") || "nothing"}`);
 	for (const { id: asset, name } of release.assets) {
@@ -223,7 +227,7 @@ export async function releaseSign(version: string, options: SignOptions): Promis
 	}
 }
 
-async function release(version: string, { root, stateDir, dryRun, keyFile = join(stateDir, KEY_FILES.main), terminal, github: hubFor, build = buildAll, wait = (ms) => new Promise((done) => setTimeout(done, ms)) }: SignOptions): Promise<void> {
+async function release(version: string, { root, stateDir, dryRun, keyFile = join(stateDir, KEY_FILES.main), newKeys = false, terminal, github: hubFor, build = buildAll, wait = (ms) => new Promise((done) => setTimeout(done, ms)) }: SignOptions): Promise<void> {
 	const { say, ask, secret } = terminal;
 	const wanted = parseVersion(version);
 	if (wanted === undefined || wanted.build !== undefined || version.startsWith("0.0.0")) throw new Error(`not a version to release, such as 0.2.0: ${version}`);
@@ -284,7 +288,10 @@ async function release(version: string, { root, stateDir, dryRun, keyFile = join
 		if (its === undefined || !holds(commit, its)) throw new Error(`this commit doesn't contain pt ${each}'s (${its ?? "which has no tag"}), and would undo it: use the newest main`);
 		if (each === last) lastKeys = readPublicKeys(git("show", `${its}:${PUBLIC_KEYS}`));
 	}
-	if (last !== undefined && key !== undefined && !knows(lastKeys)) stop(`pt ${last} doesn't know the ${key.name} key, so no machine would take this release. Sign it with the spare: --key <file>`);
+	if (last !== undefined && key !== undefined && !knows(lastKeys)) {
+		if (newKeys) say(`pt ${last} doesn't know the ${key.name} key: no machine can update to this release. Run the install script again on each`);
+		else stop(`pt ${last} doesn't know the ${key.name} key, so no machine would take this release. Sign it with the other key: --key <file>. If both are lost: --new-keys`);
+	}
 	const at = await hub?.tag(tag);
 	if (at !== undefined && at !== commit) throw new Error(`there is a tag ${tag} on another commit (${at}): delete it, or take another version`);
 	let draft: GitHubRelease | undefined = named[0];
@@ -322,11 +329,18 @@ async function release(version: string, { root, stateDir, dryRun, keyFile = join
 		writeFileSync(join(out, name), data);
 		say(`${sha256(data)}  ${name}`);
 	}
-	// A key slipped into a commit would let its owner sign for every machine.
-	const without = (list: readonly ReleaseKey[], other: readonly ReleaseKey[]) => list.filter((each) => !other.some((one) => one.key === each.key));
-	for (const each of without(keys, lastKeys)) say(`New: this pt takes releases signed by the ${each.name} key ${each.key}`);
-	for (const each of without(lastKeys, keys)) say(`This pt no longer takes releases signed by the ${each.name} key ${each.key}`);
-	if (hub === undefined) return say(`Dry run: GitHub was not asked, nor main fetched. The files are in ${out}`);
+	// A key slipped into a commit would let its owner sign for every machine. All are shown, each time: what the last
+	// release had is only what GitHub and main say it had.
+	const showKeys = () => {
+		const has = (list: readonly ReleaseKey[], { key: one }: ReleaseKey) => list.some((each) => each.key === one);
+		say("Machines with this pt will take releases signed by these keys. Compare them with the ones you kept:");
+		for (const each of keys) say(`  ${each.name}  ${each.key}${last === undefined || has(lastKeys, each) ? "" : `  (new since ${last})`}`);
+		for (const each of lastKeys) if (!has(keys, each)) say(`No longer: ${each.name}  ${each.key}`);
+	};
+	if (hub === undefined) {
+		showKeys();
+		return say(`Dry run: GitHub was not asked, nor main fetched. The files are in ${out}`);
+	}
 
 	// The draft, and CI.
 	if (draft !== undefined && draft.target_commitish !== commit) {
@@ -338,17 +352,19 @@ async function release(version: string, { root, stateDir, dryRun, keyFile = join
 	say(`Draft: ${draft.html_url}`);
 	await fill(hub, draft.id, files, say);
 	await tested(hub, draft.id, manifest, files, say, wait);
-	const exact = { tag, commit, files };
+	const prerelease = wanted.pre.length > 0;
+	const exact = { tag, commit, prerelease, files };
 	await mustHold(hub, draft.id, exact, true);
 
 	// The signature.
+	showKeys();
 	if (!saidYes(await ask(`Publish pt ${version} to every machine that updates? [y/N] `))) throw new Error("not published. The draft stays: run this again to go on");
 	const signature = signed(files.get(MANIFEST)!, await unlock(keyFile, terminal));
 	const { signedBy } = verifyManifest(files.get(MANIFEST)!, signature, keys);
 	files.set(SIGNATURE, signature);
 	await hub.upload(draft.id, SIGNATURE, signature);
 	await mustHold(hub, draft.id, exact, true);
-	await hub.publish(draft.id, tag, commit);
+	await hub.publish(draft.id, tag, commit, prerelease);
 	const { html_url: url } = await mustHold(hub, draft.id, exact, false);
 	say(`Published pt ${version}, signed by the ${signedBy} key: ${url}`);
 	record(root, manifest, recorded.version, say);
@@ -380,14 +396,17 @@ function record(root: string, { version, protocol, commit }: Manifest, last: str
 
 if (import.meta.main) {
 	try {
-		const { values, positionals } = parseArgs({ allowPositionals: true, options: { "dry-run": { type: "boolean", default: false }, key: { type: "string" } } });
-		if (positionals.length !== 1) throw new Error("usage: node scripts/release-sign.ts <version> [--dry-run] [--key <file>]");
+		const { values, positionals } = parseArgs({ allowPositionals: true, options: { "dry-run": { type: "boolean", default: false }, key: { type: "string" }, "new-keys": { type: "boolean", default: false } } });
+		if (positionals.length !== 1) throw new Error("usage: node scripts/release-sign.ts <version> [--dry-run] [--key <file>] [--new-keys]");
 		if (!values["dry-run"] && !(process.stdin.isTTY && process.stdout.isTTY)) throw new Error("run this at a terminal: it asks for the key's passphrase");
+		const stateDir = stateDirOf(process.env);
+		keepPathSafe(stateDir);
 		await releaseSign(positionals[0], {
 			root: join(import.meta.dirname, ".."),
-			stateDir: stateDirOf(process.env),
+			stateDir,
 			dryRun: values["dry-run"],
 			keyFile: values.key,
+			newKeys: values["new-keys"],
 			terminal: { say: (line) => console.log(line), ask: (question) => askHere(question), secret: (question) => askSecret(question) },
 			github: (repo) => {
 				const token = execFileSync("gh", ["auth", "token", "--hostname", "github.com"], { env: { ...process.env, PATH: cleanEnv().PATH }, encoding: "utf8" }).trim();

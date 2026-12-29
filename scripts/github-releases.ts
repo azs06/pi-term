@@ -12,8 +12,8 @@ import { reasonOf } from "../runner/pair.ts";
 /** How long an upload may stand still. */
 const IDLE_MS = 5 * 60_000;
 
-export type Asset = { readonly id: number; readonly name: string; readonly size: number; readonly state: string; readonly digest?: string | null };
-export type GitHubRelease = { readonly id: number; readonly tag_name: string; readonly target_commitish: string; readonly draft: boolean; readonly body: string | null; readonly html_url: string; readonly assets: readonly Asset[] };
+export type Asset = { readonly id: number; readonly name: string; readonly size: number; readonly state: string };
+export type GitHubRelease = { readonly id: number; readonly tag_name: string; readonly target_commitish: string; readonly draft: boolean; readonly prerelease: boolean; readonly body: string | null; readonly html_url: string; readonly assets: readonly Asset[] };
 export type Run = { readonly id: number; readonly display_title: string; readonly status: string; readonly conclusion: string | null; readonly html_url: string };
 
 export type GitHub = ReturnType<typeof github>;
@@ -86,7 +86,7 @@ export function github({ api, uploads, repo, token }: { readonly api: string; re
 			await ask("DELETE", `/releases/${id}`);
 		},
 		/** "latest" stays with the release that has it. */
-		publish: (id: number, tag: string, commit: string) => aimed(json("PATCH", `/releases/${id}`, { tag_name: tag, target_commitish: commit, draft: false, make_latest: "false" })),
+		publish: (id: number, tag: string, commit: string, prerelease: boolean) => aimed(json("PATCH", `/releases/${id}`, { tag_name: tag, target_commitish: commit, draft: false, prerelease, make_latest: "false" })),
 		/** Not with fetch, which gives up when no answer came after 5 minutes, though the file is still on its way. */
 		async upload(id: number, name: string, data: Uint8Array<ArrayBuffer>): Promise<void> {
 			const path = `/releases/${id}/assets?name=${encodeURIComponent(name)}`;

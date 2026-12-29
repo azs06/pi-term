@@ -77,6 +77,19 @@ describe("scripts/release-keys.ts", () => {
 		expect(known()).toEqual([spare, { name: "main", key: readKey(join(stateDir, mainFile)).publicKey }]);
 	});
 
+	it("reads nothing else as a key, or as the keys pt trusts", async () => {
+		await makeKeys({ root, stateDir, terminal: typing(...Array(4).fill("a long passphrase")), cost: COST });
+		const path = join(stateDir, mainFile);
+		const sealed = readKey(path);
+		for (const broken of ["", "null", "{}", JSON.stringify({ ...sealed, name: "other" }), JSON.stringify({ ...sealed, data: undefined }), ...[0, 3, 2 ** 21].map((N) => JSON.stringify({ ...sealed, scrypt: { ...sealed.scrypt, N } }))]) {
+			writeFileSync(path, broken);
+			expect(() => readKey(path), broken).toThrow(`${path} is not a release key`);
+		}
+		const [main, spare] = known();
+		// A third could go unseen.
+		for (const keys of [{}, [main, spare, { ...main!, name: "third" }], [{ ...main!, name: "toString" }], [{ ...main!, key: [main!.key] }], [main, { ...spare!, name: "main" }], [{ ...main!, key: "x" }]]) expect(() => readPublicKeys(JSON.stringify({ keys }))).toThrow("something else than keys");
+	});
+
 	it.skipIf(process.getuid?.() === 0)("leaves no key that no pt would know when it can't write the public halves", async () => {
 		chmodSync(join(root, "cli/release-keys.json"), 0o400);
 		await expect(makeKeys({ root, stateDir, terminal: typing(...Array(4).fill("a long passphrase")), cost: COST })).rejects.toThrow();

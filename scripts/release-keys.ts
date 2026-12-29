@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { ReadStream, WriteStream } from "node:tty";
 import { stateDirOf } from "../cli/auth.ts";
 import type { ReleaseKey } from "../cli/releases.ts";
-import { checkoutProblem } from "./release-checkout.ts";
+import { checkoutProblem, keepPathSafe } from "./release-checkout.ts";
 
 export const KEY_FILES = { main: "release-key.json", spare: "release-key-spare.json" } as const;
 export const PUBLIC_KEYS = "cli/release-keys.json";
@@ -39,10 +39,15 @@ export function sealKey(name: string, key: KeyObject, passphrase: string, N = CO
 }
 
 export function readKey(path: string): SealedKey {
-	const sealed = JSON.parse(readFileSync(path, "utf8")) as Partial<SealedKey> | null;
-	const { N } = sealed?.scrypt ?? {};
-	if (typeof sealed?.name !== "string" || typeof sealed.publicKey !== "string" || !Number.isSafeInteger(N) || N! > COST) throw new Error(`${path} is not a release key`);
-	return sealed as SealedKey;
+	const content = readFileSync(path, "utf8");
+	try {
+		const { name, publicKey, scrypt, iv, tag, data } = JSON.parse(content) as SealedKey;
+		const { N, r, p, salt } = scrypt;
+		if (Object.hasOwn(KEY_FILES, name) && [publicKey, salt, iv, tag, data].every((each) => typeof each === "string" && /^[A-Za-z0-9_-]+$/.test(each)) && Number.isSafeInteger(N) && N >= 2 && N <= COST && Number.isInteger(Math.log2(N)) && r === 8 && p === 1) return { name, publicKey, scrypt: { N, r, p, salt }, iv, tag, data };
+	} catch {
+		// Said below.
+	}
+	throw new Error(`${path} is not a release key`);
 }
 
 /** The private key, or undefined when the passphrase is another. */
@@ -61,8 +66,9 @@ export function openKey({ name, publicKey, scrypt, iv, tag, data }: SealedKey, p
 
 export function readPublicKeys(json: string): readonly ReleaseKey[] {
 	const { keys } = JSON.parse(json) as { keys: readonly ReleaseKey[] };
-	// They are shown to the owner, who must see all that is there.
-	if (!keys.every(({ name, key }) => /^[a-z0-9-]+$/.test(name) && /^[A-Za-z0-9_-]{43}$/.test(key))) throw new Error(`${PUBLIC_KEYS} holds something else than keys`);
+	// They are shown to the owner, who must see all that is there: one main key and one spare, at most.
+	const right = Array.isArray(keys) && keys.every(({ name, key }: ReleaseKey) => Object.hasOwn(KEY_FILES, name) && typeof key === "string" && /^[A-Za-z0-9_-]{43}$/.test(key)) && new Set(keys.map(({ name }) => name)).size === keys.length;
+	if (!right) throw new Error(`${PUBLIC_KEYS} holds something else than keys`);
 	return keys;
 }
 
@@ -163,7 +169,9 @@ if (import.meta.main) {
 	const terminal = { say: (line: string) => console.log(line), secret: (question: string) => askSecret(question) };
 	try {
 		if (process.argv.length > 2) throw new Error("usage: node scripts/release-keys.ts");
-		await makeKeys({ root: join(import.meta.dirname, ".."), stateDir: stateDirOf(process.env), terminal });
+		const stateDir = stateDirOf(process.env);
+		keepPathSafe(stateDir);
+		await makeKeys({ root: join(import.meta.dirname, ".."), stateDir, terminal });
 	} catch (error) {
 		console.error(error instanceof Error ? error.message : String(error));
 		process.exitCode = 1;

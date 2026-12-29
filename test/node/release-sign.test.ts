@@ -1,11 +1,12 @@
 /** Publishing a release, against a stand-in for GitHub: the real git and signatures, with small files for the build's. */
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { acceptRelease, manifestText, type Manifest, verifyManifest } from "../../cli/releases.ts";
+import { acceptRelease, type Manifest, verifyManifest } from "../../cli/releases.ts";
 import { repoOf } from "../../scripts/github-releases.ts";
+import { keepPathSafe } from "../../scripts/release-checkout.ts";
 import { stampInstall } from "../../scripts/install-template.ts";
 import { makeKeys, readPublicKeys } from "../../scripts/release-keys.ts";
 import { buildAll, releaseSign, type SignOptions, unpinned } from "../../scripts/release-sign.ts";
@@ -219,19 +220,24 @@ describe("scripts/release-sign.ts", () => {
 		expect(behind.said).toContain("main has 1 newer commit, not in this release");
 	}, 60_000);
 
-	it("shows each key the new pt trusts that the last one didn't", async () => {
+	it("shows every key the new pt trusts before it asks, whatever GitHub says the last one had", async () => {
 		const first = run();
 		await first.done;
-		expect(first.said.filter((line) => line.startsWith("New: "))).toEqual(publicKeys().map(({ name, key }) => `New: this pt takes releases signed by the ${name} key ${key}`));
+		for (const { name, key } of publicKeys()) expect(first.said).toContain(`  ${name}  ${key}`);
 		const [main, spare] = publicKeys();
 		const planted = "A".repeat(43);
 		put("cli/release-keys.json", JSON.stringify({ keys: [main, { name: "spare", key: planted }] }));
 		commit();
 		const { done, said } = run("0.3.0", { yes: "" });
 		await expect(done).rejects.toThrow("not published");
-		expect(said).toContain(`New: this pt takes releases signed by the spare key ${planted}`);
-		expect(said).toContain(`This pt no longer takes releases signed by the spare key ${spare!.key}`);
-		expect(said.join("\n")).not.toContain(main!.key);
+		expect(said.slice(-3)).toEqual([`  main  ${main!.key}`, `  spare  ${planted}  (new since 0.2.0)`, `No longer: spare  ${spare!.key}`]);
+		// A release somebody else put there, which has the planted key already.
+		const fake = { id: 999, tag_name: "pt-v0.2.1", target_commitish: "", draft: false, prerelease: false, make_latest: "false", body: "", html_url: "", assets: [] };
+		hub.releases.push(fake);
+		hub.tags.set("pt-v0.2.1", git("rev-parse", "HEAD"));
+		const fooled = run("0.3.0", { yes: "" });
+		await expect(fooled.done).rejects.toThrow("not published");
+		expect(fooled.said.slice(-2)).toEqual([`  main  ${main!.key}`, `  spare  ${planted}`]);
 	}, 60_000);
 
 	it("publishes only its own tag, of its own commit", async () => {
@@ -244,6 +250,9 @@ describe("scripts/release-sign.ts", () => {
 		const moved = async () => (Object.assign(hub.releases[0]!, { tag_name: "pt-v0.9.0" }), "yes");
 		await expect(run("0.2.0", { terminal: { ...terminal, ask: moved } }).done).rejects.toThrow("it is pt-v0.9.0");
 		expect(hub.releases).toMatchObject([{ draft: true }]);
+		hub.releases.length = 0;
+		const marked = async () => (Object.assign(hub.releases[0]!, { prerelease: true }), "yes");
+		await expect(run("0.2.0", { terminal: { ...terminal, ask: marked } }).done).rejects.toThrow("now marked as a pre-release");
 		hub.releases.length = 0;
 		await run().done;
 		git("checkout", "-q", "--", ".");
@@ -326,6 +335,35 @@ describe("scripts/release-sign.ts", () => {
 		// What the old main key signed is refused from then on.
 		expect(() => verifyManifest(held("manifest.json"), held("manifest.json.sig"), publicKeys())).toThrow("not signed by a key");
 	}, 60_000);
+
+	it("signs with two new keys only when told that no machine can update to it", async () => {
+		await run().done;
+		put("cli/release-keys.json", JSON.stringify({ keys: [] }));
+		for (const file of ["release-key.json", "release-key-spare.json"]) rmSync(join(stateDir, file));
+		await newKeys();
+		commit();
+		await expect(run("0.3.0").done).rejects.toThrow("If both are lost: --new-keys");
+		const { done, said } = run("0.3.0", { newKeys: true });
+		await done;
+		expect(said).toContain("pt 0.2.0 doesn't know the main key: no machine can update to this release. Run the install script again on each");
+		expect(hub.releases[1]).toMatchObject({ draft: false });
+	}, 60_000);
+});
+
+it("runs no program from a folder the agent may write in", () => {
+	const state = mkdtempSync(join(homedir(), ".pi-term-sign-"));
+	const before = process.env.PATH;
+	try {
+		for (const folder of ["granted/bin", "mine"]) mkdirSync(join(state, folder), { recursive: true });
+		symlinkSync(join(state, "granted/bin"), join(state, "mine/link"));
+		writeFileSync(join(state, "access.jsonc"), JSON.stringify({ folders: [{ path: join(state, "granted"), access: "read-write" }] }));
+		process.env.PATH = [join(state, "granted/bin"), join(state, "mine/link"), join(state, "mine"), "/usr/bin"].join(":");
+		keepPathSafe(state);
+		expect(process.env.PATH).toBe(`${join(state, "mine")}:/usr/bin`);
+	} finally {
+		process.env.PATH = before;
+		rmSync(state, { recursive: true, force: true });
+	}
 });
 
 it("installs only packages the lock file pins to npm's registry", () => {
@@ -353,7 +391,6 @@ it("finds the repository in origin's address", () => {
 
 it("fills install.sh's template only when it holds each placeholder once, and no other", () => {
 	const manifest: Manifest = { version: "0.2.0", protocol: 1, commit: "a".repeat(40), files: ["darwin-arm64", "linux-arm64", "linux-x64"].map((platform, at) => ({ platform, name: `pt-0.2.0-${platform}.tar.gz`, size: 1, sha256: String(at).repeat(64) })) };
-	expect(manifestText(manifest)).toContain("linux-x64");
 	expect(stampInstall(TEMPLATE, manifest, "https://example.com/$&")).toBe(`#!/bin/sh\nversion=0.2.0 url=https://example.com/$&\ndarwin=${"0".repeat(64)} arm=${"1".repeat(64)} x64=${"2".repeat(64)}\necho "$@"\n`);
 	expect(() => stampInstall(TEMPLATE.replace("@URL@", ""), manifest, "u")).toThrow("@URL@ 0 times");
 	expect(() => stampInstall(`${TEMPLATE}@VERSION@`, manifest, "u")).toThrow("@VERSION@ 2 times");

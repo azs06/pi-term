@@ -12,7 +12,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 import { build, formatMessages, type BuildOptions, type Metafile, type Plugin } from "esbuild";
@@ -174,7 +174,7 @@ export function pack(folder: string): Buffer {
 	for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
 		if (!entry.isFile()) continue;
 		const path = join(entry.parentPath, entry.name);
-		const within = path.slice(folder.length + 1);
+		const within = relative(folder, path);
 		files.set(`pt/${within}`, { data: readFileSync(path), executable: within === "pt" || within === "node/bin/node" });
 	}
 	const packed = gzipSync(tar(files), { level: 9 });

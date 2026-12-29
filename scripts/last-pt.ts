@@ -1,6 +1,6 @@
 /**
  * The last released pt, on this machine, against the Worker of this checkout (`wrangler dev --local`): it pairs, connects,
- * logs in, chats, and runs a command and reads and writes a file for the agent. CI does it on every pull request
+ * logs in, chats, and runs a command reads and writes a file for the agent, and logs out. CI does it on every pull request
  * (.github/workflows/last-pt.yml).
  *
  *   node scripts/last-pt.ts                          the release cli/release.json names, checked with cli/release-keys.json
@@ -87,6 +87,9 @@ async function tryOut(archive: string, dir: string): Promise<void> {
 		match(await tool("bash", { command: `cat ${join(home, "code/a.txt")} | tr a-z A-Z; echo made > ${join(home, "code/b.txt")}` }), /WRITTEN BY THE AGENT/);
 		equal(readFileSync(join(home, "code/b.txt"), "utf8"), "made\n");
 		console.log("ok  the agent writes and reads a file and runs a command there");
+		match(await pt("machines"), /last/);
+		await pt("logout");
+		console.log("ok  pt lists the machines and logs out");
 	} catch (error) {
 		throw new Error(`${error instanceof Error ? error.message : String(error)}\nThe runner said:\n${runner?.out ?? ""}\nThe Worker said:\n${worker.log().slice(-4000)}`, { cause: error });
 	} finally {

@@ -25,7 +25,7 @@ node scripts/release-sign.ts 0.2.0
 
 It builds in a clean copy, uploads a draft, waits for CI to try the files on macOS and Linux, checks that the draft is still what it built, asks, and only then signs and publishes. If it stops anywhere, or you stop it, run the same command again. When the workflows on `main` changed since your commit, GitHub answers 404 until the token has their scope: `gh auth refresh -s workflow`.
 
-The first release prints both keys the new `pt` trusts, and a later one each key that came or went. Compare them with the ones you kept, and answer no to one you don't know.
+Before it asks, it shows the keys the new `pt` trusts. Compare both with the ones you kept, every time, and answer no if one differs: whoever has it could sign for all your machines.
 
 Then commit `cli/release.json` and merge it. From then on Settings and `pt machines` say which machines have an older version, and every pull request is tried against this release (`.github/workflows/last-pt.yml`).
 
@@ -43,7 +43,7 @@ Replace it with a release that the other key signs. For the main key:
 
 Sign with the spare until every machine has that release: an older `pt` doesn't know the new key. For a lost spare, take out `spare` instead, and sign with the main key as usual.
 
-With both lost, no machine can update: make new keys, publish, and run the install script on each machine again.
+With both lost, no machine can update: take both out of `cli/release-keys.json`, move the old files away, make new keys, publish with `--new-keys`, and run the install script on each machine again.
 
 ## A leaked key
 

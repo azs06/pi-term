@@ -40,7 +40,7 @@ jobs:
         run: |
           mkdir files && cd files
           jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$FILES" | while IFS=$'\t' read -r name url; do
-            [[ "$name" =~ ^[a-z0-9][a-z0-9.-]*$ && "$url" == https://* ]] || { echo "not a file of a release: $name" >&2; exit 1; }
+            [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && "$url" == https://* ]] || { echo "not a file of a release: $name" >&2; exit 1; }
             curl -fsS --retry 3 -o "$name" "$url" || { echo "$name could not be downloaded. Its address may have run out: run release-sign.ts again" >&2; exit 1; }
           done
           echo "$MANIFEST  manifest.json" | sha256sum -c
