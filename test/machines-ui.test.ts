@@ -23,7 +23,7 @@ beforeEach(() => {
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
-		return { models, model: { provider: "faux", modelId: "tools" }, memory: { settleMs: 0 }, cloud: { start: async () => {}, touch: async () => {} } };
+		return { models, model: { provider: "faux", modelId: "tools" }, cloud: { start: async () => {}, touch: async () => {} } };
 	});
 });
 

@@ -91,7 +91,7 @@ it("summarizes on Go's Flash with the compactor's session id, told not to think 
 	const compactor = { ...GO_FALLBACK_MODEL, sessionId: "pi-term-memory-abc" };
 	const messages = [{ role: "user" as const, content: "hi", timestamp: 1 }];
 	// 5 bytes is too few for the reply, so it is asked again, then once more at high.
-	const line = await summarize(models, compactor, messages, { node: 5, tries: 1, lastTryReasoning: "high" }, () => {});
+	const line = await summarize(models, compactor, messages, { node: 5, tries: 1, callMs: 30_000, lastTryReasoning: "high" }, () => {});
 	expect(line).toBe("user: asks for a short line");
 	await models.completeSimple(models.getModel(GO_FALLBACK_MODEL.provider, GO_FALLBACK_MODEL.modelId)!, { messages }, { sessionId: "pi-term-memory-abc" });
 	for (const [, init] of fetcher.mock.calls) expect(new Headers(init?.headers).get("x-opencode-session")).toBe("pi-term-memory-abc");

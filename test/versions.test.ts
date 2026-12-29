@@ -21,7 +21,6 @@ beforeEach(() => {
 		return {
 			models,
 			model: { provider: "faux", modelId: "tools" },
-			memory: { settleMs: 0 },
 			cloud: { start: async (options) => void starts.push(options), touch: async () => {} },
 			notes: { credentials: async () => ({ remote: "https://artifacts.example/git/pi-term/notes.git", token: "t", expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) },
 		};

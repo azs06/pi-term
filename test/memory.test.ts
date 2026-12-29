@@ -6,7 +6,8 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { beforeEach, expect, it, vi } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { MEMORY_HEAD_KIND, rewriteCompactedRequest, trimMainContext } from "../src/memory/extension.ts";
-import { accountRefusal, type MemoryOptions, messageDate, recallMoment } from "../src/memory/memory.ts";
+import type { LogMessage } from "../src/memory/log.ts";
+import { accountRefusal, DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions, messageDate, recallMoment } from "../src/memory/memory.ts";
 
 type Msg = { role: string; content: unknown; sections?: Record<string, string> };
 
@@ -25,7 +26,7 @@ beforeEach(() => {
 	requests = [];
 	compactor = fauxProvider({ provider: `fauxc-${++compactorCount}`, models: [{ id: "c" }] });
 	const ownCompactor = compactor;
-	memoryOptions = { compactor: { provider: ownCompactor.provider.id, modelId: "c" }, retryMs: 100, settleMs: 5_000 };
+	memoryOptions = { compactor: { provider: ownCompactor.provider.id, modelId: "c" }, retryMs: 100 };
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(main.provider);
@@ -44,6 +45,15 @@ async function ask(stub: DurableObjectStub, text: string) {
 		submissionId: number;
 	};
 	return (await (await stub.fetch(`https://agent/wait?submission=${submissionId}`)).json()) as { status: string; detail?: string };
+}
+
+/** Wait until every message is summarized: a turn doesn't. */
+const summarized = (stub: DurableObjectStub) =>
+	vi.waitFor(async () => expect(((await (await stub.fetch("https://agent/memory")).json()) as { unbuilt: number }).unbuilt).toBe(0), 5_000);
+/** `ask`, once memory has caught up. */
+async function askSummarized(stub: DurableObjectStub, text: string) {
+	await summarized(stub);
+	return ask(stub, text);
 }
 
 const textOf = (message: Msg) => JSON.stringify(message.content);
@@ -102,7 +112,7 @@ it("sends a folded view in two blocks, the settled one unchanged from turn to tu
 	compactor.setResponses(Array.from({ length: 100 }, () => () => fauxAssistantMessage("user: asked numbered questions; talk: answered each")));
 	main.setResponses(Array.from({ length: 14 }, (_, k) => reply(`Answer ${k}.`)));
 	const stub = env.AGENT.get(env.AGENT.idFromName("memory-settled"));
-	for (let k = 0; k < 14; k++) expect((await ask(stub, `Question ${k}? ${"Some detail. ".repeat(15)}`)).status).toBe("done");
+	for (let k = 0; k < 14; k++) expect((await askSummarized(stub, `Question ${k}? ${"Some detail. ".repeat(15)}`)).status).toBe("done");
 
 	const views = requests.map(viewBlocks);
 	for (const blocks of views) expect(blocks.join("")).toMatch(/^<chat>\n[\s\S]*<\/chat>$/);
@@ -125,7 +135,7 @@ it("gives a line still too long after its tries one more at high reasoning, and 
 	main.setResponses([reply("Sounds good."), reply("Database first.")]);
 	const stub = env.AGENT.get(env.AGENT.idFromName("memory-last-try"));
 	await ask(stub, long);
-	await ask(stub, "What comes first?");
+	await askSummarized(stub, "What comes first?");
 
 	// Memory's default: no reasoning, then high for the fourth and last try.
 	expect(reasoning).toEqual([undefined, undefined, undefined, "high"]);
@@ -141,11 +151,10 @@ it("sends each agent's own compactor session id with every compactor call, retri
 	};
 	const tooLong = summary(`user: plan ${"x".repeat(600)}`);
 	const fits = summary("user: plan to migrate the database, then the API, then the clients");
-	// The second message waits (settles) until the first is summarized, so every compactor call has been made.
 	const chat = async (name: string) => {
 		const stub = env.AGENT.get(env.AGENT.idFromName(name));
 		await ask(stub, long);
-		await ask(stub, "What comes first?");
+		await askSummarized(stub, "What comes first?");
 		return env.AGENT.idFromName(name).toString();
 	};
 	memoryOptions = { ...memoryOptions, compactorSessionId: "pi-term-memory" };
@@ -181,7 +190,7 @@ it("compresses long messages with the compactor, enforcing the size with cut-at-
 	main.setResponses([reply("Sounds good."), reply("Database first.")]);
 	const stub = env.AGENT.get(env.AGENT.idFromName("memory-compactor"));
 	await ask(stub, long);
-	await ask(stub, "What comes first?");
+	await askSummarized(stub, "What comes first?");
 
 	expect(feedback[0]).toContain("the limit is 512");
 	expect(feedback[0]).toContain("| ← LIMIT");
@@ -220,23 +229,99 @@ it("zooms a line back to the whole message", async () => {
 	expect(textOf(toolResult)).toContain("END");
 });
 
-it("goes ahead with the messages' own starts when the compactor cannot keep up, the newest first, instead of waiting for it", async () => {
-	memoryOptions = { ...memoryOptions, settleMs: 50 };
-	compactor.setResponses(Array.from({ length: 500 }, () => () => fauxAssistantMessage("", { stopReason: "error", errorMessage: "compactor down" })));
-	main.setResponses(Array.from({ length: 40 }, () => reply("Ok.")));
-	const stub = env.AGENT.get(env.AGENT.idFromName("memory-settle"));
-	await ask(stub, `A long message: ${"words ".repeat(200)}`);
+/** Never answers, until its call is given up. */
+const hang = (_context: unknown, options: { signal?: AbortSignal } | undefined) =>
+	new Promise<ReturnType<typeof fauxAssistantMessage>>((resolve) =>
+		options!.signal!.addEventListener("abort", () => resolve(fauxAssistantMessage("", { stopReason: "aborted", errorMessage: "timed out" })), { once: true }),
+	);
+const filler = (bytes: number) => "words ".repeat(bytes / 6);
+
+it("answers at once while the compactor hangs, with the messages it has not summarized, the same at every step", async () => {
+	compactor.setResponses(Array.from({ length: 50 }, () => hang));
+	const question = `All moved. ${filler(9_000)} Shall I delete the old branch?`;
+	main.setResponses([reply(question), reply([fauxToolCall("date", { id: 0 })], "toolUse"), reply("Deleted.")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-behind"));
+	await ask(stub, `Move the files. ${filler(900)}`);
 	const started = Date.now();
-	expect((await ask(stub, "Are you there?")).status).toBe("done");
-	expect(Date.now() - started).toBeLessThan(4_000);
-	expect(viewOf(requests[1])).toContain("0+1|user: A long message: words words");
-	expect(viewOf(requests[1])).toContain("… (cut: zoom it)");
-	// Too many for the view: the newest are shown, the oldest only named.
-	for (let k = 0; k < 30; k++) await ask(stub, `Message ${k}: ${"words ".repeat(200)}`);
-	const last = viewOf(requests.at(-1)!);
-	expect(last).toContain("user: Message 28: words");
-	expect(last).toContain("0+1|(not summarized yet: zoom it)");
-	expect(last.length).toBeLessThan(40_000);
+	expect((await ask(stub, "yes")).status).toBe("done");
+	expect(Date.now() - started).toBeLessThan(2_000);
+	const view = viewOf(requests[1]);
+	expect(view).toContain("0+1|user: Move the files. words");
+	expect(view).toMatch(/1\+1\|talk: All moved\. words.* … \(cut: zoom it\) … .*words {2}Shall I delete the old branch\?/);
+	expect(viewOf(requests[2])).toBe(view);
+});
+
+it("answers at once when every provider refuses the account", async () => {
+	compactor.setResponses(Array.from({ length: 50 }, () => () => fauxAssistantMessage("", { stopReason: "error", errorMessage: "402: Insufficient Balance" })));
+	main.setResponses([reply("Ok."), reply("Still here.")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-refused"));
+	await ask(stub, `One: ${filler(900)}`);
+	const started = Date.now();
+	expect((await ask(stub, "Two")).status).toBe("done");
+	expect(Date.now() - started).toBeLessThan(2_000);
+	expect(viewOf(requests[1])).toContain("0+1|user: One: words");
+});
+
+it("passes a hung model over for the next one, and keeps a line it has when only the last try hangs", async () => {
+	memoryOptions = { ...memoryOptions, callMs: 300 };
+	const { first } = withSpare("user: from the spare");
+	first.setResponses([hang]);
+	main.setResponses([reply("Ok.")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-hung"));
+	await ask(stub, long("One"));
+	await summarized(stub);
+	const viewNow = async (of: DurableObjectStub) => ((await (await of.fetch("https://agent/memory?view")).json()) as { view: string }).view;
+	expect(await viewNow(stub)).toContain("0+1|user: from the spare");
+
+	const tooLong = (n: number) => () => fauxAssistantMessage(`user: plan ${"x".repeat(n)}`);
+	first.setResponses([tooLong(900), tooLong(700), tooLong(800), hang]);
+	main.setResponses([reply("Ok.")]);
+	const other = env.AGENT.get(env.AGENT.idFromName("memory-hung-last"));
+	await ask(other, long("One"));
+	await summarized(other);
+	expect(await viewNow(other)).toContain(`0+1|user: plan ${"x".repeat(700)}\n`);
+});
+
+it("shows what has no summary by whose words it is, whatever piles up after it", async () => {
+	main.setResponses([]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-raw"));
+	await stub.fetch("https://agent/memory");
+	const view = async (messages: LogMessage[]) =>
+		(runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => Promise<string>) => Promise<string>)(stub, async (_instance, state) => {
+			state.storage.sql.exec("DELETE FROM optchat_messages");
+			state.storage.sql.exec("DELETE FROM optchat_runs");
+			state.storage.sql.exec("DELETE FROM optchat_nodes");
+			state.storage.sql.exec("DELETE FROM optchat_meta WHERE key = 'view'");
+			const memory = new Memory(state.storage, () => ({ entries: async () => ({ items: [] }) }) as never, () => createModels(), { ...DEFAULT_MEMORY_OPTIONS, view: 1e9, retryMs: 1e6 }, () => {});
+			memory.store.appendMessages(messages.map((message) => ({ message, entry: 1, date: 0 })), 1);
+			const again = new Memory(state.storage, () => ({ entries: async () => ({ items: [] }) }) as never, () => createModels(), { ...DEFAULT_MEMORY_OPTIONS, view: 1e9, retryMs: 1e6 }, () => {});
+			return (await again.runView(1, 2)).join("");
+		});
+	const say = (kind: LogMessage["kind"], text: string): LogMessage => ({ kind, text });
+	const report = say("talk", `(scheduled job "Digest", reported on its own) ${filler(6_000)}`);
+	const order = say("user", `Never push to main. ${filler(600)}`);
+
+	const piled = await view([order, say("talk", `Understood. ${filler(600)} Anything else?`), ...Array.from({ length: 6 }, () => report)]);
+	expect(piled).toContain("0+1|user: Never push to main.");
+	expect(piled).toContain("Anything else?");
+
+	const outside = await view([
+		order,
+		say("tool", `bash ${JSON.stringify({ command: `echo ${filler(3_000)}` })}`),
+		say("echo", `SECRET-ECHO ${filler(900)}`),
+		say("talk", `(GitHub notice, posted on its own; names) SECRET-GITHUB ${filler(900)}`),
+		say("talk", `(live ticker, posted on its own; scores) SECRET-TICKER ${filler(900)}`),
+		say("echo", "short result"),
+		say("echo", `(answer from the user's agent Rex (rex), which they tagged in their message; not from the user) Found it. ${filler(6_000)} Fix it?`),
+	]);
+	expect(outside).not.toContain("SECRET");
+	expect(outside.match(/not summarized yet/g)).toHaveLength(3);
+	expect(outside).toContain("5+1|echo: short result");
+	expect(outside).toMatch(/not from the user\) Found it\..*Fix it\?/);
+	expect(outside.split("\n").find((line) => line.startsWith("1+1|"))!.length).toBeLessThan(520);
+
+	const many = await view(Array.from({ length: 60 }, (_, k) => say((["user", "talk", "tool"] as const)[k % 3], `${k} ${filler(3_000)}`)));
+	expect(many.length).toBeLessThan(24_000 + 60 * 50);
 });
 
 /** `compactor` refuses for want of credit; `spare` answers `text`. */
@@ -246,7 +331,7 @@ function withSpare(text: string) {
 	const refuse = () => fauxAssistantMessage("", { stopReason: "error", errorMessage: '402: {"message":"Insufficient Balance"}' });
 	first.setResponses(Array.from({ length: 50 }, () => refuse));
 	spare.setResponses(Array.from({ length: 50 }, () => () => fauxAssistantMessage(text)));
-	memoryOptions = { ...memoryOptions, retryMs: 10_000, settleMs: 60_000, compactorFallbacks: [{ provider: spare.provider.id, modelId: "s" }] };
+	memoryOptions = { ...memoryOptions, retryMs: 10_000, compactorFallbacks: [{ provider: spare.provider.id, modelId: "s" }] };
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		for (const each of [main, first, spare]) models.setProvider(each.provider);
@@ -263,15 +348,16 @@ it("summarizes with the next model at once when the first is out of credit, pass
 	const stub = env.AGENT.get(env.AGENT.idFromName("memory-fallback"));
 	const started = Date.now();
 	await ask(stub, long("One"));
-	expect((await ask(stub, long("Two"))).status).toBe("done");
+	expect((await askSummarized(stub, long("Two"))).status).toBe("done");
 	expect(viewOf(requests[1])).toContain("0+1|user: sent a long message");
-	expect((await ask(stub, "Three")).status).toBe("done");
+	expect((await askSummarized(stub, "Three")).status).toBe("done");
 	expect(Date.now() - started).toBeLessThan(5_000); // not one retryMs
 	expect(first.state.callCount).toBeLessThan(spare.state.callCount + 1);
 
 	// Topped up: the first is asked again once its time is over.
 	first.setResponses(Array.from({ length: 50 }, () => () => fauxAssistantMessage("user: from the first again")));
 	await new Promise((resolve) => setTimeout(resolve, 1_600));
+	await summarized(stub);
 	const before = spare.state.callCount;
 	await ask(stub, long("Four"));
 	await vi.waitFor(async () => expect(((await (await stub.fetch("https://agent/memory?view")).json()) as { view: string }).view).toContain("from the first again"), 3_000);
@@ -330,7 +416,7 @@ it("ignores a compactor job from before a rebuild, so no node is built twice", a
 });
 
 it("stops retrying a compactor that keeps failing, and resumes on new activity", async () => {
-	memoryOptions = { ...memoryOptions, retryMs: 50, stallMs: 300, settleMs: 200 };
+	memoryOptions = { ...memoryOptions, retryMs: 50, stallMs: 300 };
 	const failing = () => fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" });
 	compactor.setResponses(Array.from({ length: 200 }, () => failing));
 	main.setResponses([reply("ok"), reply("still ok")]);

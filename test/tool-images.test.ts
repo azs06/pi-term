@@ -88,7 +88,6 @@ beforeEach(() => {
 			model: { provider: "faux", modelId: "big" },
 			jobModel: { provider: "titler", modelId: "haiku" },
 			browserConnector: fakeBrowserConnector(() => shotFactory()),
-			memory: { settleMs: 100 },
 		};
 	});
 });

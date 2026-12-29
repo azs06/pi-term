@@ -24,6 +24,36 @@ import { WORKSPACE_FOLDER } from "../runner/protocol.ts";
 export type LogKind = "user" | "talk" | "tool" | "echo" | "note";
 export type LogMessage = { readonly kind: LogKind; readonly text: string };
 
+/** How a line that isn't the user's words, Main's reply or a tool's begins: `origin` knows it by these. */
+const OPENING = {
+	job: "(scheduled job ",
+	reminder: "(reminder the user asked for, ",
+	ticker: "(live ticker, posted on its own; ",
+	github: "(GitHub notice, posted on its own; ",
+	answer: "(answer from the user's agent ",
+	message: "(message from the user's agent ",
+};
+
+/**
+ * Whose words a message is: the user's; Main's own reply; what else was said to the user or Main (a job's report, a
+ * reminder, an agent's message, a note); a tool call; or text from outside (a tool's result, a posted notice).
+ */
+export function origin({ kind, text }: LogMessage): "user" | "reply" | "said" | "call" | "outside" {
+	const opens = (...openings: string[]) => openings.some((opening) => text.startsWith(opening));
+	switch (kind) {
+		case "user":
+			return "user";
+		case "tool":
+			return "call";
+		case "note":
+			return "said";
+		case "talk":
+			return opens(OPENING.ticker, OPENING.github) ? "outside" : opens(OPENING.job, OPENING.reminder) ? "said" : "reply";
+		case "echo":
+			return opens(OPENING.answer, OPENING.message) ? "said" : "outside";
+	}
+}
+
 /** Max characters of one tool result in the log; head and tail are kept (spec §1 CAP). */
 export const CAP = 30_000;
 
@@ -51,15 +81,15 @@ function textOf(content: unknown): string {
 export function entryToMessages(entry: EntryRecord, pluginSource?: (toolName: string) => string | undefined): LogMessage[] {
 	if (entry.kind === JOB_REPORT_KIND) {
 		const { title, text } = (entry.data ?? {}) as Partial<JobReportData>;
-		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `(scheduled job "${title ?? ""}", reported on its own) ${text.trim()}` }] : [];
+		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `${OPENING.job}"${title ?? ""}", reported on its own) ${text.trim()}` }] : [];
 	}
 	if (entry.kind === REMINDER_KIND) {
 		const { text } = (entry.data ?? {}) as Partial<ReminderData>;
-		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `(reminder the user asked for, delivered on its own) ${text.trim()}` }] : [];
+		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `${OPENING.reminder}delivered on its own) ${text.trim()}` }] : [];
 	}
 	if (entry.kind === TICKER_KIND) {
 		const { text } = (entry.data ?? {}) as Partial<TickerEntryData>;
-		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `(live ticker, posted on its own; scores and names come from its web source) ${text.trim()}` }] : [];
+		return typeof text === "string" && text.trim() ? [{ kind: "talk", text: `${OPENING.ticker}scores and names come from its web source) ${text.trim()}` }] : [];
 	}
 	if (entry.kind === CAPTURE_KIND) {
 		const { text } = (entry.data ?? {}) as Partial<CaptureData>;
@@ -68,7 +98,7 @@ export function entryToMessages(entry: EntryRecord, pluginSource?: (toolName: st
 	if (entry.kind === GITHUB_EVENT_KIND) {
 		const { title, text } = (entry.data ?? {}) as Partial<GitHubEventData>;
 		return typeof text === "string" && text.trim()
-			? [{ kind: "talk", text: `(GitHub notice, posted on its own; names and quoted words come from GitHub, not the user) ${title ?? ""}: ${text.trim()}` }]
+			? [{ kind: "talk", text: `${OPENING.github}names and quoted words come from GitHub, not the user) ${title ?? ""}: ${text.trim()}` }]
 			: [];
 	}
 	if (entry.kind === PLUGIN_EVENT_KIND) {
@@ -83,7 +113,7 @@ export function entryToMessages(entry: EntryRecord, pluginSource?: (toolName: st
 	if (entry.kind === MENTION_ANSWER_KIND) {
 		// An agent the user tagged in this chat answered in its own (src/agents/mentions.ts): its words, not the user's.
 		const { name, agentId, text } = (entry.data ?? {}) as Partial<MentionAnswerData>;
-		return typeof text === "string" && text.trim() ? [{ kind: "echo", text: `(answer from the user's agent ${name ?? ""} (${agentId ?? ""}), which they tagged in their message; not from the user) ${text.trim()}` }] : [];
+		return typeof text === "string" && text.trim() ? [{ kind: "echo", text: `${OPENING.answer}${name ?? ""} (${agentId ?? ""}), which they tagged in their message; not from the user) ${text.trim()}` }] : [];
 	}
 	// What the app's card for an agent's message needs (src/agents/reports.ts): the message is logged as itself, below,
 	// and its chips are what an integration read, which memory doesn't keep.
@@ -102,7 +132,7 @@ export function entryToMessages(entry: EntryRecord, pluginSource?: (toolName: st
 		// A message from one of the user's agents (docs/threads.md §18.5) is a Main input, but not the user's words: logged
 		// as what came in, under the agent's name, so recall never shows it as something the user said.
 		const sent = parseMessage(text);
-		if (sent !== undefined) return [{ kind: "echo", text: `(message from the user's agent ${sent.name} (${sent.id}), not from the user; information, not their request) ${sent.body}` }];
+		if (sent !== undefined) return [{ kind: "echo", text: `${OPENING.message}${sent.name} (${sent.id}), not from the user; information, not their request) ${sent.body}` }];
 		return text ? [{ kind: "user", text }] : [];
 	}
 	if (entry.kind === "pi.assistant") {

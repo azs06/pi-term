@@ -294,7 +294,7 @@ describe("the main chat", () => {
 			models.setProvider(faux.provider);
 			models.setProvider(titler.provider);
 			// No model writes memory's summaries here: a run doesn't wait long for them.
-			return { models, model: { provider: "faux", modelId: "small" }, jobModel: { provider: "titler", modelId: "haiku" }, memory: { settleMs: 100 } };
+			return { models, model: { provider: "faux", modelId: "small" }, jobModel: { provider: "titler", modelId: "haiku" } };
 		});
 	});
 	const tool = (text: string) => fauxAssistantMessage([fauxText(text), fauxToolCall("react", { emoji: "👀" })], { stopReason: "toolUse" });

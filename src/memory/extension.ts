@@ -383,7 +383,7 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 						// Its first message is behind a summary of the run's older part.
 						const head = await root().commit((tx) => tx.latestHeadMarker(api.conversationId), context);
 						if (head !== undefined && head.kind === CompactionEntry.kind && head.id > firstEntry && head.head > firstEntry) {
-							const view = await memory().runView(run as unknown as number, firstEntry as unknown as number, context.abortSignal);
+							const view = await memory().runView(run as unknown as number, firstEntry as unknown as number);
 							return { messages: rewriteCompactedRequest(request.messages, first as Extract<Message, { role: "user" }>, view) };
 						}
 					}
@@ -391,7 +391,7 @@ export function memoryExtension({ memory, harness, root, propose, memoryReader =
 						log(`run ${run}: could not place its first message in the request; sending it unchanged`);
 						return undefined;
 					}
-					const view = await memory().runView(run as unknown as number, firstEntry as unknown as number, context.abortSignal);
+					const view = await memory().runView(run as unknown as number, firstEntry as unknown as number);
 					return { messages: rewriteRequest(request.messages, runStart, view) };
 				},
 			}),

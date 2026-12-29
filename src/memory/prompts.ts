@@ -100,9 +100,9 @@ A summary tags each item with its kind: user (the user's words), talk
 (${AGENT}'s replies), tool (${AGENT}'s tool calls), echo (their results), or note
 (memories from before this chat). A short message is its own line, word
 for word. Recent lines cover one message each; the older the messages,
-the more a line covers. A message not summarized yet shows as its start,
-then "(cut: zoom it)", or only as "(not summarized yet: zoom it)". Long
-messages never appear in full, not even the last ones.
+the more a line covers. A message not summarized yet shows whole, or as its
+start and end around "(cut: zoom it)", or only as "(not summarized yet:
+zoom it)". Don't count on seeing a long message in full, even the last.
 
 Navigating: zoom(id, n) opens line id+n into the two lines of n/2
 messages it was made from; zoom(id, 1) gives message id in full. Zoom

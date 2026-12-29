@@ -45,7 +45,6 @@ beforeEach(() => {
 			models,
 			model: { provider: "faux", modelId: "tools" },
 			// No compactor model here: a long run's view goes ahead unsummarized at once rather than after 90 s.
-			memory: { settleMs: 0 },
 			cloud: {
 				start: async (options) => {
 					starts.push(options);

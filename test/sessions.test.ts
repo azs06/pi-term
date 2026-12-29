@@ -36,7 +36,6 @@ beforeEach(() => {
 		return {
 			models,
 			model: { provider: "faux", modelId: "tools" },
-			memory: { settleMs: 0 },
 			github: fakeGitHub,
 			cloud: {
 				start: async (options) => {
@@ -1208,7 +1207,7 @@ describe("session checkout preconditions and unfit machines", () => {
 		setAgentDepsFactory(() => {
 			const models = createModels();
 			models.setProvider(faux.provider);
-			return { models, model: { provider: "faux", modelId: "tools" }, memory: { settleMs: 0 }, github: fakeGitHub };
+			return { models, model: { provider: "faux", modelId: "tools" }, github: fakeGitHub };
 		});
 		const stub = agent("sessions-unfit-no-cloud");
 		const mac = await runner(stub, UNFIT_MAC);
@@ -1366,7 +1365,7 @@ describe("session checkout preconditions and unfit machines", () => {
 		setAgentDepsFactory(() => {
 			const models = createModels();
 			models.setProvider(faux.provider);
-			return { models, model: { provider: "faux", modelId: "tools" }, memory: { settleMs: 0 }, github: reconnectingGitHub };
+			return { models, model: { provider: "faux", modelId: "tools" }, github: reconnectingGitHub };
 		});
 		const stub = agent("sessions-offline-reconnect-precondition");
 		// Connect then disconnect Mac so it's known/asleep, no cloud runner configured.
