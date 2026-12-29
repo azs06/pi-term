@@ -1,0 +1,101 @@
+# Tries the files of a draft release of pt on each platform it is for, with no Node on the PATH (scripts/smoke-pt.ts).
+# scripts/release-sign.ts starts it, and publishes only after it passed (docs/releases.md).
+#
+# Reading a draft takes a token that can write contents, and so change releases and push code. No job here has one:
+# release-sign.ts passes in the address of each file, which GitHub gives out for a few minutes. So all that a
+# compromised run could do is say that a bad build works, or that a good one doesn't: it holds no key and no secret,
+# nothing it makes is used, and release-sign.ts signs only what it built itself.
+name: Test pt release
+# release-sign.ts finds its run by this.
+run-name: pt ${{ inputs.version }} ${{ inputs.manifest }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        required: true
+      commit:
+        description: The commit it was built from
+        required: true
+      manifest:
+        description: The sha256 of manifest.json
+        required: true
+      files:
+        description: The address of manifest.json and each archive, as JSON by name
+        required: true
+
+permissions: {}
+
+jobs:
+  # At once, on the runners that are soonest free: the addresses last minutes, and a Mac may take longer to come.
+  fetch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Download the draft's files
+        env:
+          FILES: ${{ inputs.files }}
+          MANIFEST: ${{ inputs.manifest }}
+        run: |
+          mkdir files && cd files
+          jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$FILES" | while IFS=$'\t' read -r name url; do
+            [[ "$name" =~ ^[a-z0-9][a-z0-9.-]*$ && "$url" == https://* ]] || { echo "not a file of a release: $name" >&2; exit 1; }
+            curl -fsS --retry 3 -o "$name" "$url" || { echo "$name could not be downloaded. Its address may have run out: run release:sign again" >&2; exit 1; }
+          done
+          echo "$MANIFEST  manifest.json" | sha256sum -c
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files
+          path: files
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  test:
+    needs: fetch
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, platform: darwin-arm64 }
+          - { os: ubuntu-24.04, platform: linux-x64 }
+          - { os: ubuntu-24.04-arm, platform: linux-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      # For smoke-pt.ts, as it was when the release was built.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files
+          path: ${{ runner.temp }}/files
+      # The Linux sandbox's programs, and namespaces for them, as in checks.yml.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends bubblewrap passt
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+      - name: The archive is the manifest's
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          cd "$RUNNER_TEMP/files"
+          echo "$MANIFEST  manifest.json" | shasum -a 256 -c
+          jq -e --arg version "$VERSION" --arg commit "$COMMIT" '.version == $version and .commit == $commit' manifest.json
+          name="pt-$VERSION-$PLATFORM.tar.gz"
+          jq -er --arg platform "$PLATFORM" --arg name "$name" '.files[] | select(.platform == $platform and .name == $name) | "\(.sha256)  \(.name)"' manifest.json | shasum -a 256 -c
+          [ "$(wc -c < "$name" | tr -d ' ')" = "$(jq --arg platform "$PLATFORM" '.files[] | select(.platform == $platform) | .size' manifest.json)" ]
+          echo "ARCHIVE=$PWD/$name" >> "$GITHUB_ENV"
+      # The release's own Node runs the script too.
+      - name: The release works without Node on the PATH
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked" && tar -xzf "$ARCHIVE" -C "$RUNNER_TEMP/unpacked"
+          env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$RUNNER_TEMP/unpacked/pt/node/bin/node" scripts/smoke-pt.ts "$ARCHIVE"
