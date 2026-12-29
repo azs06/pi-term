@@ -85,7 +85,11 @@ export function saveLogin(stateDir: string, url: string, { tokenId, token, label
 export function forgetLogin(stateDir: string): void {
 	const url = savedAddress(stateDir);
 	rmSync(join(stateDir, CLI_TOKEN), { force: true });
-	if (url !== undefined) writePrivate(join(stateDir, CLI_JSON), `${JSON.stringify({ url }, null, 2)}\n`);
+	try {
+		if (url !== undefined) writePrivate(join(stateDir, CLI_JSON), `${JSON.stringify({ url }, null, 2)}\n`);
+	} catch {
+		// A full disk. What stays there isn't secret.
+	}
 }
 
 /** The address of the login here, or of the last one. */

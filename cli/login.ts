@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { askForCode, identity, readPaired, RUNNER_TOKEN } from "../runner/pair.ts";
+import { askForCode, identity, readPaired, reasonOf, RUNNER_TOKEN } from "../runner/pair.ts";
 import { runnerOs } from "../runner/platform.ts";
 import { askCli, deviceId, forgetLogin, type Login, loginAddress, LoginEnded, type NewLogin, notCli, readLogin, saveLogin, stateDirOf, TOKEN, workerAddress } from "./auth.ts";
 
@@ -40,15 +40,23 @@ export type LoginIo = {
 	readonly say: (line: string) => void;
 	/** Missing without a terminal to ask in. */
 	readonly ask?: (question: string) => Promise<string>;
+	/**
+	 * Called where stopping at once would leave a login standing unmentioned: the next Ctrl-C aborts this signal instead
+	 * of ending pt, which then says what is left.
+	 */
+	readonly interrupted?: () => AbortSignal;
 	readonly sleep?: (ms: number) => Promise<void>;
 };
 
-const END_TIMEOUT_MS = 10_000;
+const ASK_TIMEOUT_MS = 10_000;
+
+/** For a request the user waits on without a word: it ends in a while, or at Ctrl-C. */
+const patience = (interrupted?: AbortSignal) => AbortSignal.any([AbortSignal.timeout(ASK_TIMEOUT_MS), ...(interrupted ? [interrupted] : [])]);
 
 /** End a login on its server. False when that couldn't be done, so it still stands. */
-async function endLogin(login: Login): Promise<boolean> {
+async function endLogin(login: Login, interrupted?: AbortSignal): Promise<boolean> {
 	try {
-		await askCli(login, "/logout", { method: "POST", body: "{}", signal: AbortSignal.timeout(END_TIMEOUT_MS) });
+		await askCli(login, "/logout", { method: "POST", body: "{}", signal: patience(interrupted) });
 		return true;
 	} catch (error) {
 		return error instanceof LoginEnded;
@@ -57,7 +65,7 @@ async function endLogin(login: Login): Promise<boolean> {
 
 const revokeAt = (url: string) => `Revoke it in ${url}/#settings → Devices`;
 
-export async function login(command: LoginCommand, { env, say, ask, sleep }: LoginIo): Promise<void> {
+export async function login(command: LoginCommand, { env, say, ask, sleep, interrupted }: LoginIo): Promise<void> {
 	const stateDir = stateDirOf(env);
 	const asked = command.address ?? loginAddress(env, stateDir);
 	if (asked === undefined) throw new Error("which PiTerm? Give its address: pt login https://pi.example.com");
@@ -65,7 +73,7 @@ export async function login(command: LoginCommand, { env, say, ask, sleep }: Log
 
 	const before = readLogin(stateDir);
 	if (before !== undefined && !command.force) {
-		const standing = await askCli<{ label: string }>(before, "/whoami", { signal: AbortSignal.timeout(END_TIMEOUT_MS) }).then(
+		const standing = await askCli<{ label: string }>(before, "/whoami", { signal: patience() }).then(
 			({ label }) => ` as ${label}`,
 			(error: Error) => (error instanceof LoginEnded ? undefined : `, though pt ${error.message}`),
 		);
@@ -102,16 +110,17 @@ export async function login(command: LoginCommand, { env, say, ask, sleep }: Log
 
 	const fresh: Login = { url, token: answer.token, label: answer.label };
 	let old: Login | undefined;
+	const stop = interrupted?.();
 	try {
-		if (!warned && (await restrictedNow(fresh, stateDir, env))) await mayGoOn();
+		if (!warned && (await restrictedNow(fresh, stateDir, env, stop))) await mayGoOn();
 		old = readLogin(stateDir);
 		saveLogin(stateDir, url, answer);
 	} catch (error) {
-		if (!(await endLogin(fresh))) say(`The new login still stands. ${revokeAt(url)}`);
-		throw error;
+		if (!(await endLogin(fresh, interrupted?.()))) say(`The new login still stands. ${revokeAt(url)}`);
+		throw stop?.aborted ? new Error("not logged in") : error;
 	}
 	say(`Logged in to ${url} as ${answer.label}.`);
-	if (old !== undefined && !(await endLogin(old))) say(`Could not end the login this replaces${old.label ? ` (${old.label})` : ""}. ${revokeAt(old.url)}`);
+	if (old !== undefined && !(await endLogin(old, interrupted?.()))) say(`Could not end the login this replaces${old.label ? ` (${old.label})` : ""}. ${revokeAt(old.url)}`);
 	const elsewhere = env.PI_TERM_URL?.trim();
 	if (elsewhere && URL.parse(elsewhere)?.origin !== url) say(`PI_TERM_URL is ${elsewhere}, so pt still goes there. Unset it to use this login.`);
 }
@@ -120,44 +129,70 @@ export async function login(command: LoginCommand, { env, say, ask, sleep }: Log
  * Whether PiTerm has this machine as Restricted: runner.json says so only of one paired since it keeps that, and
  * Settings can change it.
  */
-async function restrictedNow(login: Login, stateDir: string, env: LoginIo["env"]): Promise<boolean> {
+async function restrictedNow(login: Login, stateDir: string, env: LoginIo["env"], stop?: AbortSignal): Promise<boolean> {
 	if (!existsSync(join(stateDir, RUNNER_TOKEN))) return false;
 	const self = identity(env, stateDir, { macDefault: process.platform === "darwin" });
-	const rows = await askCli<{ runnerId: string; hostname?: string; restricted?: boolean }[]>(login, "/runners");
+	const rows = await askCli<{ runnerId: string; hostname?: string; restricted?: boolean }[]>(login, "/runners", { signal: patience(stop) });
 	return rows.some((row) => row.restricted === true && ("unpaired" in self ? row.hostname === hostname() : row.runnerId === self.runnerId));
 }
 
-export async function logout(args: readonly string[], { env, say }: LoginIo): Promise<void> {
+export async function logout(args: readonly string[], { env, say, interrupted }: LoginIo): Promise<void> {
 	if (args.some((arg) => arg !== "--local")) throw new Error(LOGOUT_USAGE);
 	const stateDir = stateDirOf(env);
 	const login = readLogin(stateDir);
 	// First of all: whatever happens to the request, this machine no longer has it.
-	forgetLogin(stateDir);
+	let kept: string | undefined;
+	try {
+		forgetLogin(stateDir);
+	} catch (error) {
+		kept = `could not delete its token here (${reasonOf(error)})`;
+	}
+	if (kept !== undefined && (login === undefined || args.length > 0)) throw new Error(`pt ${kept}`);
 	if (login === undefined) return say("Not logged in.");
 	if (args.length > 0) return say(`Logged out here only. The login still stands. ${revokeAt(login.url)}`);
-	if (!(await endLogin(login))) throw new Error(`logged out here, but pt could not end the login at ${login.url}, so it still stands. ${revokeAt(login.url)}`);
+	const ended = await endLogin(login, interrupted?.());
+	if (ended && kept !== undefined) throw new Error(`the login to ${login.url} has ended, but pt ${kept}`);
+	if (!ended) throw new Error(`${kept === undefined ? "logged out here, but pt" : `pt ${kept}, and`} could not end the login at ${login.url}, so it still stands. ${revokeAt(login.url)}`);
 	say(`Logged out of ${login.url}.`);
 }
 
-/** Ctrl-C, or the end of the input, is no answer. */
+/** What stops pt, with its exit code then. */
+const SIGNALS = new Map([["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const);
+
+/** Ctrl-C, the end of the input or a closed terminal is no answer. */
 function askHere(question: string): Promise<string> {
 	const rl = createInterface({ input: process.stdin, output: process.stdout });
 	return new Promise<string>((resolve) => {
 		rl.once("SIGINT", () => rl.close());
 		rl.once("close", () => resolve(""));
+		// Linux: a terminal that closed can't be set back.
+		rl.on("error", () => resolve(""));
+		for (const signal of SIGNALS.keys()) process.once(signal, () => rl.close());
 		rl.question(question, resolve);
 	}).finally(() => rl.close());
 }
 
 export async function run([command, ...args]: readonly string[]): Promise<void> {
+	let stop: AbortController | undefined;
+	let stopped: number | undefined;
 	// Handled, a signal waits for the files being written: unhandled, it could leave a token in a temporary one.
-	for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) process.once(signal, () => process.exit(code));
-	const io: LoginIo = { env: process.env, say: (line) => console.log(line), ...(process.stdin.isTTY && { ask: askHere }) };
+	for (const [signal, code] of SIGNALS) {
+		process.on(signal, () => {
+			stopped = code;
+			if (stop === undefined) process.exit(code);
+			// With the terminal closed there is no one to tell what is left, so what is under way gets its time.
+			if (signal !== "SIGHUP") stop.abort();
+		});
+	}
+	const interrupted = () => (stop = new AbortController()).signal;
+	// Nor may writing to a terminal that closed stop pt before the login is ended.
+	for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+	const io: LoginIo = { env: process.env, say: (line) => console.log(line), interrupted, ...(process.stdin.isTTY && { ask: askHere }) };
 	try {
 		await (command === "logout" ? logout(args, io) : login(parseLogin(args), io));
-		process.exit(0);
+		process.exit(stopped ?? 0);
 	} catch (error) {
 		console.error(error instanceof Error ? error.message : String(error));
-		process.exit(1);
+		process.exit(stopped ?? 1);
 	}
 }

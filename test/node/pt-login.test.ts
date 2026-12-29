@@ -1,15 +1,16 @@
 /** `pt login`, `pt logout` and what pt does with the login: the real program against a stand-in for the Worker's /cli. */
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { LOGIN_CLOSED, workerAddress } from "../../cli/auth.ts";
-import { login, type LoginIo, parseLogin } from "../../cli/login.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LOGIN_CLOSED, saveLogin, workerAddress } from "../../cli/auth.ts";
+import { login, type LoginIo, logout, parseLogin } from "../../cli/login.ts";
 import { CLI_LOGIN_ENDED } from "../../src/cli-auth.ts";
+import { DEVICE_REMOVED_CLOSE } from "../../src/clients.ts";
 
 const TOKEN = (n: number) => `ptc_${String(n).repeat(16)}.${"a".repeat(64)}`;
 
@@ -28,7 +29,7 @@ afterEach(() => {
 	rmSync(home, { recursive: true, force: true });
 });
 
-type Answer = { status?: number; body?: unknown; headers?: Record<string, string> } | "drop";
+type Answer = { status?: number; body?: unknown; headers?: Record<string, string> } | "drop" | "hang";
 type Asked = { method: string; path: string; body: any; headers: IncomingHttpHeaders };
 /** An answer for a route, `undefined` for the Worker's usual one. */
 type Route = (asked: Asked, count: number) => Answer | undefined;
@@ -63,6 +64,7 @@ async function worker(routes: Record<string, Route> = {}, sockets: { close?: num
 			const count = seen.filter((each) => each.path === asked.path).length;
 			const answer = routes[asked.path]?.(asked, count) ?? usual(asked, count);
 			if (answer === "drop") return void request.socket.destroy();
+			if (answer === "hang") return;
 			response.writeHead(answer.status ?? 200, { "content-type": "application/json", ...answer.headers }).end(typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body ?? {}));
 		});
 	});
@@ -176,6 +178,13 @@ describe("pt login", () => {
 		expect(readdirSync(state())).toEqual(["device-id"]);
 	});
 
+	it("follows no redirect with the claim's secret", async () => {
+		const other = await worker();
+		const fake = await worker({ "/cli/login/poll": (_, count) => (count === 1 ? { status: 307, headers: { location: `${other.url}/cli/login/poll` }, body: "" } : { status: 404, body: { status: "gone" } }) });
+		expect((await pt(["login", fake.url])).code).toBe(1);
+		expect(other.seen).toEqual([]);
+	});
+
 	it("says what is in the way when PiTerm doesn't answer at /cli", async () => {
 		for (const [answer, words] of [
 			[{ status: 302, headers: { location: "https://team.cloudflareaccess.com/" }, body: "" }, /Cloudflare Access answered.*Run scripts\/setup-access\.ts again/],
@@ -222,6 +231,46 @@ describe("pt login", () => {
 		const again = await pt(["login"]);
 		expect(again.code, again.out).toBe(0);
 		expect(saved("cli-token")).toContain(TOKEN(2));
+		const limited = await worker({ "/cli/whoami": () => ({ status: 429, body: { error: "too many wrong tokens" } }) });
+		loggedIn(limited);
+		expect((await pt(["login"])).code).toBe(0);
+	});
+
+	it("keeps the old login when the new one can't be saved, and ends the new one", async () => {
+		const fake = await worker();
+		loggedIn(fake);
+		rmSync(state("cli.json"));
+		mkdirSync(state("cli.json"));
+		await expect(login(parseLogin([fake.url, "--force"]), { env: { PI_TERM_HOME: state() }, say: () => {}, sleep: async () => {} })).rejects.toThrow(/cli\.json/);
+		expect(saved("cli-token")).toContain(TOKEN(9));
+		expect([...fake.live]).toEqual([TOKEN(9)]);
+	});
+
+	it("replaces the token's file in one step", () => {
+		mkdirSync(state(), { recursive: true });
+		writeFileSync(state("cli-token"), "old");
+		linkSync(state("cli-token"), state("same-file"));
+		saveLogin(state(), "https://pi.example.com", { tokenId: "1".repeat(16), token: TOKEN(1), label: "Studio", createdAt: 1, expiresAt: 2 });
+		expect(saved("cli-token")).toContain(TOKEN(1));
+		expect(saved("same-file")).toBe("old");
+	});
+
+	it("says when PI_TERM_URL still takes pt elsewhere", async () => {
+		const fake = await worker();
+		expect((await pt(["login", fake.url], { PI_TERM_URL: "https://other.example" })).out).toContain("PI_TERM_URL is https://other.example, so pt still goes there. Unset it");
+		expect((await pt(["login", "--force"], { PI_TERM_URL: `${fake.url}/` })).out).not.toContain("PI_TERM_URL");
+	});
+
+	it("says so on Ctrl-C while ending the login it replaces", async () => {
+		const fake = await worker({ "/cli/logout": () => "hang" });
+		loggedIn(fake);
+		const run = start(["login", "--force"]);
+		await expect.poll(() => fake.paths().at(-1), { timeout: 10_000 }).toBe("POST /cli/logout");
+		run.child.kill("SIGINT");
+		expect(await run.code).toBe(130);
+		expect(run.out).toContain("Logged in to");
+		expect(run.out).toContain("Could not end the login this replaces (Studio 9). Revoke it in");
+		expect(saved("cli-token")).toContain(TOKEN(1));
 	});
 
 	it("says so when the login it replaces could not be ended", async () => {
@@ -264,6 +313,58 @@ describe("pt login", () => {
 			await login(parseLogin([fake.url, "--yes"]), agreed);
 			expect(agreed.said.join("\n")).toContain("paired as Restricted");
 			expect(saved("cli-token")).toBeDefined();
+		});
+
+		it("ends the login it was given when interrupted before keeping it, or says that it stands", async () => {
+			writeFileSync(state("runner.json"), JSON.stringify({ id: "box" }));
+			const fake = await worker({ "/cli/runners": () => "hang", "/cli/logout": (_, count) => (count === 1 ? undefined : "hang") });
+			const interrupted = async (...at: string[]) => {
+				const run = start(["login", fake.url]);
+				for (const path of at) {
+					await expect.poll(() => fake.paths().at(-1), { timeout: 10_000 }).toBe(path);
+					run.child.kill("SIGINT");
+				}
+				expect(await run.code).toBe(130);
+				expect(saved("cli-token")).toBeUndefined();
+				return run.out;
+			};
+			const ended = await interrupted("GET /cli/runners");
+			expect(ended).toMatch(/\nnot logged in\n$/);
+			expect(ended).not.toContain("still stands");
+			expect(fake.live.size).toBe(0);
+			expect(await interrupted("GET /cli/runners", "POST /cli/logout")).toContain(`The new login still stands. Revoke it in ${fake.url}/#settings → Devices\nnot logged in\n`);
+		});
+
+		it("still ends the login it was given when its terminal closes at the question", async () => {
+			writeFileSync(state("runner.json"), JSON.stringify({ id: "box" }));
+			const fake = await worker({ "/cli/runners": () => ({ body: [{ runnerId: "box", restricted: true }] }) });
+			// Node has no terminals of its own to give a child.
+			const terminal = `
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0: os.execv(sys.argv[1], sys.argv[1:])
+seen = b""
+while b"[y/N]" not in seen: seen += os.read(fd, 4096)
+os.close(fd)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))`;
+			const child = spawn("python3", ["-c", terminal, process.execPath, join(import.meta.dirname, "../../cli/pt.ts"), "login", fake.url], { env: { HOME: home, PATH: process.env.PATH, TERM: "xterm" }, stdio: "ignore" });
+			children.push(child);
+			expect(await new Promise((resolve) => child.on("close", resolve))).toBe(129);
+			expect(fake.live.size).toBe(0);
+			expect(saved("cli-token")).toBeUndefined();
+		});
+
+		it("doesn't wait for ever to hear whether the machine is Restricted", async () => {
+			writeFileSync(state("runner.json"), JSON.stringify({ id: "box" }));
+			const fake = await worker({ "/cli/runners": () => "hang" });
+			const timeout = AbortSignal.timeout.bind(AbortSignal);
+			const soon = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms === 10_000 ? 1_000 : ms));
+			try {
+				await expect(login(parseLogin([fake.url]), io())).rejects.toThrow(/could not reach/);
+			} finally {
+				soon.mockRestore();
+			}
+			expect(fake.live.size).toBe(0);
 		});
 	});
 });
@@ -309,22 +410,58 @@ describe("pt with a login", () => {
 		expect(await signedInAs()).toEqual(["/runners", "Bearer old"]);
 	});
 
+	it("sends a sign-in that names no address only where PI_TERM_URL points", async () => {
+		const fake = await worker();
+		loggedIn(fake);
+		const env = { CF_ACCESS_CLIENT_ID: "id", CF_ACCESS_CLIENT_SECRET: "env" };
+		writeFileSync(state("access-service-token.json"), JSON.stringify({ clientId: "id", clientSecret: "saved" }));
+		expect((await pt(["status"], env)).code).toBe(0);
+		expect(fake.paths()).toEqual(["GET /cli/runners"]);
+		expect(fake.seen[0]?.headers["cf-access-client-id"]).toBeUndefined();
+		rmSync(state("cli-token"));
+		expect((await pt(["status"], env)).out).toContain("not signed in");
+		expect(fake.seen).toHaveLength(1);
+	});
+
 	it("does what a login can't with a stronger sign-in for that address, else says to use the app", async () => {
 		const fake = await worker();
 		loggedIn(fake);
 		const commands = [["pair", "ABCD-2345", "--personal", "--yes"], ["runner-token", "box"], ["revoke-runner", "box"], ["machines", "primary", "box"]];
-		writeFileSync(state("token"), "old\n");
 		for (const command of commands) {
-			// The old token doesn't say whose it is, so it isn't sent to the login's address on a guess.
 			const ran = await pt(command);
 			expect(ran.code).toBe(1);
 			expect(ran.out).toMatch(/^a CLI login can't .*\. Do it in the app: http\S+\/#settings → Machines\n$/);
 		}
+		// The old token doesn't say whose it is, so it isn't sent to the login's address on a guess.
+		writeFileSync(state("token"), "old\n");
+		expect((await pt(commands[2]!)).out).toBe(`a CLI login can't revoke a machine's credential. Do it in the app: ${fake.url}/#settings → Machines, or set PI_TERM_URL=${fake.url} to use the other sign-in pt has\n`);
 		expect(fake.seen).toEqual([]);
 		for (const command of commands) await pt(command, { PI_TERM_URL: fake.url });
-// The first ends there: this Worker's answer names no machine.
+		// The first ends there: this Worker's answer names no machine.
 		expect(fake.paths()).toEqual(["POST /pairing/check", "POST /runner-tokens", "DELETE /runner-tokens", "GET /runners"]);
 		expect(new Set(fake.seen.map((each) => each.headers.authorization))).toEqual(new Set(["Bearer old"]));
+	});
+
+	it("doesn't send someone with a login to pt login when it is another sign-in that is refused", async () => {
+		const no = () => ({ status: 302, headers: { location: "https://team.cloudflareaccess.com/" }, body: "" });
+		const fake = await worker({ "/runners": no, "/runner-tokens?runner=box": no });
+		loggedIn(fake);
+		writeFileSync(state("token"), "old\n");
+		const env = { PI_TERM_URL: fake.url };
+		expect(await pt(["revoke-runner", "box"], env)).toEqual({ code: 1, out: `a CLI login can't revoke a machine's credential, and ${fake.url} refused the other sign-in pt has. Do it in the app: ${fake.url}/#settings → Machines\n` });
+		expect((await pt(["status"], { ...env, CF_ACCESS_CLIENT_ID: "id", CF_ACCESS_CLIENT_SECRET: "bad" })).out).toMatch(/refused the service token in CF_ACCESS_CLIENT_ID .*unset them to use your CLI login\n$/);
+		rmSync(state("cli-token"));
+		expect((await pt(["status"], env)).out).toBe(`not signed in to ${fake.url}. Run: pt login ${fake.url}\n`);
+	});
+
+	it("mints a machine's credential with another sign-in, and notes a Restricted one for pt login", async () => {
+		const fake = await worker({ "/runner-tokens": () => ({ body: { token: "ptr_x", caps: { relay: false } } }) });
+		loggedIn(fake);
+		writeFileSync(state("token"), "old\n");
+		writeFileSync(state("runner.json"), JSON.stringify({ id: "box" }));
+		const ran = await pt(["runner-token", "box", "--restricted"], { PI_TERM_URL: fake.url });
+		expect(ran.code, ran.out).toBe(0);
+		expect(JSON.parse(saved("runner.json")!)).toEqual({ id: "box", restricted: true });
 	});
 
 	it("moves a chat over /cli", async () => {
@@ -343,7 +480,7 @@ describe("pt with a login", () => {
 		const limited = await worker({ "/cli/runners": () => ({ status: 429, body: { error: "unauthorized: too many wrong tokens" } }) });
 		loggedIn(limited);
 		expect(await pt(["status"])).toMatchObject({ code: 1, out: expect.stringMatching(/doesn't know this login.*Run: pt login/) });
-		expect(LOGIN_CLOSED.has(CLI_LOGIN_ENDED)).toBe(true);
+		expect(LOGIN_CLOSED).toEqual(new Set([DEVICE_REMOVED_CLOSE, CLI_LOGIN_ENDED]));
 		for (const close of LOGIN_CLOSED) {
 			for (const args of [[], ["send", "hi"]]) {
 				const fake = await worker({}, { close });
@@ -378,6 +515,51 @@ describe("pt logout", () => {
 		expect(await pt(["logout"])).toEqual({ code: 0, out: "Not logged in.\n" });
 		expect(await pt(["status"])).toEqual({ code: 1, out: `not signed in to ${fake.url}. Run: pt login ${fake.url}\n` });
 		expect((await pt(["login"])).code).toBe(0);
+	});
+
+	it("is a command after --chat too, never a message, and a login that had ended is no failure", async () => {
+		const fake = await worker();
+		loggedIn(fake);
+		fake.live.clear();
+		expect(await pt(["--chat", "Main", "logout"])).toEqual({ code: 0, out: `Logged out of ${fake.url}.\n` });
+		expect(saved("cli-token")).toBeUndefined();
+		expect((await pt(["--chat=Main", "login"])).code).toBe(0);
+		expect(fake.paths()).not.toContain("WS /cli/client");
+	});
+
+	it("says the login still stands when interrupted while ending it", async () => {
+		const fake = await worker({ "/cli/logout": () => "hang" });
+		loggedIn(fake);
+		const run = start(["logout"]);
+		await expect.poll(() => fake.paths(), { timeout: 10_000 }).toEqual(["POST /cli/logout"]);
+		run.child.kill("SIGINT");
+		expect(await run.code).toBe(130);
+		expect(run.out).toContain(`so it still stands. Revoke it in ${fake.url}/#settings → Devices`);
+	});
+
+	it("ends the login even when its files can't be changed, and says what is left here", async () => {
+		const fake = await worker();
+		loggedIn(fake);
+		const said: string[] = [];
+		const io: LoginIo = { env: { PI_TERM_HOME: state() }, say: (line) => said.push(line) };
+		// Not a file, so it can't be written over: as on a full disk, the token goes all the same.
+		rmSync(state("cli.json"));
+		mkdirSync(state("cli.json"));
+		await logout([], io);
+		expect(said).toEqual([`Logged out of ${fake.url}.`]);
+		expect(fake.live.size).toBe(0);
+		expect(saved("cli-token")).toBeUndefined();
+
+		rmSync(state("cli.json"), { recursive: true });
+		loggedIn(fake);
+		chmodSync(state(), 0o500);
+		try {
+			// Root may write anywhere.
+			if (process.getuid?.() !== 0) await expect(logout([], io)).rejects.toThrow(/has ended, but pt could not delete .*cli-token/);
+		} finally {
+			chmodSync(state(), 0o700);
+		}
+		if (process.getuid?.() !== 0) expect(fake.live.size).toBe(0);
 	});
 
 	it("deletes the token when the server can't be reached, saying the login still stands, and with --local doesn't ask it", async () => {

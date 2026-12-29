@@ -37,7 +37,7 @@ import { createInterface } from "node:readline";
 import { answerPath, emptyState, inFocus, machineLabel, macRunner, reduce, severalMachines, transcript } from "../public/app/state.js";
 import { VERSION } from "../runner/version.ts";
 import { UPDATE_REQUIRED } from "../src/runner/protocol.ts";
-import { askCli, authFor, deviceId, endedText, LOGIN_CLOSED, savedAddress, stateDirOf } from "./auth.ts";
+import { askCli, authFor, deviceId, endedText, LOGIN_CLOSED, readLogin, savedAddress, stateDirOf } from "./auth.ts";
 import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
 import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, moveText, parseMachines, StatusLines } from "./machines.ts";
 import { submissionOutcome } from "./outcome.ts";
@@ -66,18 +66,29 @@ const terminal = { write: (text: string) => void process.stdout.write(text), bol
 /** The CLI login requests go with, or, with none, the headers of another sign-in. */
 let login = auth.login;
 let headers = login === undefined ? auth.headers() : {};
+let refused = `not signed in to ${baseUrl}. Run: ${signIn}`;
+// Only the variables come before a login for this address, and `pt login` again would change nothing.
+if (login === undefined && readLogin(stateDir)?.url === URL.parse(baseUrl)?.origin) {
+	refused = `${baseUrl} refused the service token in CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET. Correct them, or unset them to use your CLI login`;
+}
 if (login === undefined && Object.keys(headers).length === 0 && savedAddress(stateDir) !== undefined) {
-	console.error(`not signed in to ${baseUrl}. Run: ${signIn}`);
+	console.error(refused);
 	process.exit(1);
 }
 
 /** A CLI login can't do `what`: go on with another sign-in, if there is one. */
 function beyondLogin(what: string): void {
 	if (login === undefined) return;
+	const inApp = `Do it in the app: ${baseUrl}/#settings → Machines`;
 	const other = auth!.headers();
-	if (Object.keys(other).length === 0) throw new Error(`a CLI login can't ${what}. Do it in the app: ${baseUrl}/#settings → Machines`);
+	if (Object.keys(other).length === 0) {
+		// One that names no address isn't sent to the login's on a guess (cli/auth.ts), but the user can say it is for it.
+		const unused = Object.keys(authFor({ ...process.env, PI_TERM_URL: baseUrl }, stateDir)!.headers()).length > 0;
+		throw new Error(`a CLI login can't ${what}. ${inApp}${unused ? `, or set PI_TERM_URL=${baseUrl} to use the other sign-in pt has` : ""}`);
+	}
 	login = undefined;
 	headers = other;
+	refused = `a CLI login can't ${what}, and ${baseUrl} refused the other sign-in pt has. ${inApp}`;
 }
 
 /** Plain headers only: a Headers object or an entry list would not survive the spread over the defaults. */
@@ -87,7 +98,7 @@ async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
 	if (login !== undefined) return askCli<T>(login, path, init);
 	const response = await fetch(`${baseUrl}${path}`, { ...init, headers: { ...headers, ...(init.headers ?? {}) }, redirect: "manual" });
 	if (response.status === 401 || response.status === 403 || response.status === 302) {
-		throw new Error(`not signed in to ${baseUrl}. Run: ${signIn}`);
+		throw new Error(refused);
 	}
 	if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`);
 	return (await response.json()) as T;
