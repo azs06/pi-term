@@ -58,7 +58,10 @@ export function answerPeer(peer: Socket, status: () => RunnerStatus, control: Co
 	// One that only looked whether anything answers is gone before it is told.
 	peer.on("error", () => {});
 	const limit = setTimeout(() => peer.destroy(), 1_000);
-	peer.once("close", () => clearTimeout(limit));
+	peer.once("close", () => {
+		clearTimeout(limit);
+		clearTimeout(quiet);
+	});
 	let text = "";
 	let asked = false;
 	const settle = () => {
@@ -195,7 +198,11 @@ export async function drainRunner(stateDir: string, reachMs = REACH_MS): Promise
 			socket.on("data", (chunk) => {
 				const lines = (text += chunk).split("\n");
 				text = lines.pop()!;
-				for (const line of lines) busy = JSON.parse(line) as readonly string[];
+				try {
+					for (const line of lines) busy = JSON.parse(line) as readonly string[];
+				} catch {
+					socket.destroy();
+				}
 				if (busy === undefined) return;
 				clearTimeout(late);
 				resolve({ busy: () => busy!, held: () => held, end: () => socket.destroy() });

@@ -111,6 +111,7 @@ for (const text of ["drain\\n", "${"0".repeat(64)} drain\\n", "${"0".repeat(64)}
 });`,
 	);
 	const tried = await sh(`${JSON.stringify(process.execPath)} ask.mjs`);
+	expect(tried).toMatchObject({ ok: true, value: { exitCode: 0 } });
 	expect(tried.out.trim().split("\n")).toHaveLength(3);
 	if (process.platform === "linux") expect(tried.out).toMatch(/^(ENOENT\n|EACCES\n|ECONNREFUSED\n)+$/);
 	expect(log.match(/taking no new work/g)?.length ?? 0).toBe(1);

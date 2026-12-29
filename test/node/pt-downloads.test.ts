@@ -187,6 +187,10 @@ describe("pt runtime sandbox", () => {
 		await addTools(linux, state(), machine(manifest));
 		expect(readdirSync(data("sandbox-tools")).sort()).toEqual([manifest.version, "old"].sort());
 		expect(readFileSync(join(folder(manifest), "pasta"), "utf8")).toBe("the pasta");
+		// One that a killed download left half done.
+		rmSync(join(folder(manifest), "pasta"));
+		await addTools(linux, state(), machine(manifest));
+		expect(readFileSync(join(folder(manifest), "pasta"), "utf8")).toBe("the pasta");
 		// The runner that is up isn't told: these aren't its.
 		expect(readdirSync(state())).toEqual(before);
 	});

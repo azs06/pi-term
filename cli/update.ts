@@ -18,7 +18,7 @@ import { newestUrl, releaseUrl } from "./release-address.ts";
 import { acceptRelease, MANIFEST, RELEASE_KEYS, type ReleaseKey, SIGNATURE } from "./releases.ts";
 import { checkMachine, startUp } from "./runtime.ts";
 import { compareVersions, parseVersion } from "./semver.ts";
-import { currentRelease, DATA, type Host, type Manager, managerFor, readService, type Release, runtimeHome, type Service, type ServiceState, thisHost } from "./service.ts";
+import { currentRelease, DATA, type Host, type Manager, managerFor, readService, type Release, runtimeHome, type Service, serviceFile, type ServiceState, thisHost } from "./service.ts";
 import { addVersion, lock, makeStage, prepareSwitch, prune, readHistory, releaseIn, unlock, versionBefore, writeHistory } from "./versions.ts";
 
 export const UPDATE_USAGE = `usage: pt update [<version>] [--now]
@@ -132,7 +132,8 @@ async function finish(host: UpdateHost, stage: string, options: UpdateOptions, s
 	const left = trying?.to === basename(installed.root) ? trying : undefined;
 	const runs = typeof runner.answer === "object" ? runner.answer.root : undefined;
 	if (runner.how === "none" || runs === installed.root || (runs === undefined && left === undefined)) {
-		if (left !== undefined) settled(host, installed);
+		// Also of a switch that was killed before `current` moved.
+		if (trying !== undefined) settled(host, installed);
 		return runner;
 	}
 	say(`pt ${installed.version} is installed, but this machine's runner doesn't run it yet.`);
@@ -155,8 +156,8 @@ async function rollBack(host: UpdateHost, stage: string, options: UpdateOptions,
 	const to = versionBefore(home, installed);
 	if (to === undefined) throw new Error(`there is no version before pt ${installed.version} here to go back to`);
 	const runner = await findRunner(host);
-	const { code, out } = await runApart(host, join(to.root, "pt"), ["--version"]);
-	if (code !== 0 || out.trim() !== to.version) throw new Error(`pt ${to.version} doesn't run, so ${installed.version} stays: ${out.trim() || `exit ${code}`}`);
+	const wrong = await startsAs(host, to.root, to.version);
+	if (wrong !== undefined) throw new Error(`pt ${to.version} doesn't run, so ${installed.version} stays: ${wrong}`);
 	await switchTo(host, stage, { from: installed, to }, runner, options, source);
 	say(`Back to pt ${to.version}.`);
 }
@@ -173,30 +174,39 @@ async function getRelease(host: Host, version: string, installed: Release, stage
 	host.say(`Downloading pt ${version} (${Math.round(file.size / 1e6)} MB)...`);
 	const archive = join(stage, "pt.tar.gz");
 	await download(host, `${from}/${file.name}`, archive, file.sha256, file.size);
-	const { code, out } = await runApart(host, "tar", ["-xzf", archive, "-C", stage]);
-	if (code !== 0) throw new Error(`could not unpack pt ${version}: ${out.trim() || `exit ${code}`}`);
+	const { code, all } = await runApart(host, "tar", ["-xzf", archive, "-C", stage]);
+	if (code !== 0) throw new Error(`could not unpack pt ${version}: ${all || `exit ${code}`}`);
 	rmSync(archive);
 	return join(stage, "pt");
 }
 
+/** Undefined when the pt in `root` starts and says it is `version`; else what it does. */
+async function startsAs(host: Host, root: string, version: string): Promise<string | undefined> {
+	// Apart from what a shell may warn of its locale each time it starts.
+	const { code, out, all } = await runApart(host, join(root, "pt"), ["--version"]);
+	return code === 0 && out.trim() === version ? undefined : all || `exit ${code}`;
+}
+
 /** Runs the new pt where it is: it must start, and nothing that works with the installed one may fail with it. */
 async function tryOut(host: Host, staged: string, version: string, installed: Release, stage: string, { stateDir, service }: Runner): Promise<void> {
-	const { code, out } = await runApart(host, join(staged, "pt"), ["--version"]);
-	if (code !== 0 || out.trim() !== version) throw new Error(`pt ${version} doesn't run here, so ${installed.version} stays: ${out.trim() || `exit ${code}`}`);
+	const other = await startsAs(host, staged, version);
+	if (other !== undefined) throw new Error(`pt ${version} doesn't run here, so ${installed.version} stays: ${other}`);
 	const check = async (root: string, scratch: string) => {
-		const { code: ended, out: said } = await runApart(host, join(root, "pt"), ["update", "--self-check", stateDir, join(stage, scratch)], service?.env.PATH);
-		return ended === 0 ? said.split("\n").filter((line) => line !== "") : [`check: ${said.trim().split("\n").at(-1) || `exit ${ended}`}`];
+		const { code, out, all } = await runApart(host, join(root, "pt"), ["update", "--self-check", stateDir, join(stage, scratch)], service?.env.PATH);
+		return { failed: code === 0 ? undefined : all.split("\n").at(-1) || `exit ${code}`, wrong: out.split("\n").filter((line) => line !== "") };
 	};
-	const wrong = await check(staged, "check-new");
+	const { failed, wrong } = await check(staged, "check-new");
+	// Whatever the installed one does: then nothing is known of the new one.
+	if (failed !== undefined) throw new Error(`pt ${version} can't check itself here, so ${installed.version} stays: ${failed}`);
 	if (wrong.length === 0) return;
 	const part = (line: string) => line.slice(0, line.indexOf(":"));
-	const before = (await check(installed.root, "check-old")).map(part);
+	const before = (await check(installed.root, "check-old")).wrong.map(part);
 	const worse = wrong.filter((line) => !before.includes(part(line)));
 	if (worse.length > 0) throw new Error(`pt ${version} doesn't work here, so ${installed.version} stays:\n${worse.join("\n")}`);
 }
 
-/** Runs a program of a release, or tar, without the service manager's care for whose HOME it is. */
-function runApart(host: Host, program: string, args: readonly string[], path = host.env.PATH): Promise<{ readonly code: number | null; readonly out: string }> {
+/** Runs a program of a release, or tar, without the service manager's care for whose HOME it is. `out`: its stdout; `all`: with its stderr. */
+function runApart(host: Host, program: string, args: readonly string[], path = host.env.PATH): Promise<{ readonly code: number | null; readonly out: string; readonly all: string }> {
 	return new Promise((done, fail) => {
 		let child: ChildProcess;
 		// In a group of its own: a Ctrl-C is pt's to act on, and a timeout ends its children too.
@@ -213,21 +223,24 @@ function runApart(host: Host, program: string, args: readonly string[], path = h
 			fail(new Error(`${basename(program)} did not end in ${TRY_MS / 1000} seconds`));
 		}, TRY_MS);
 		const stop = () => {
+			clearTimeout(timer);
 			kill();
 			fail(new Error("interrupted"));
 		};
 		if (host.signal?.aborted) stop();
 		host.signal?.addEventListener("abort", stop, { once: true });
-		let out = "";
-		for (const stream of [child.stdout!, child.stderr!]) stream.on("data", (chunk) => (out += chunk));
+		let [out, all] = ["", ""];
+		child.stdout!.on("data", (chunk) => (out += chunk));
+		for (const stream of [child.stdout!, child.stderr!]) stream.on("data", (chunk) => (all += chunk));
 		child.once("error", (error) => {
 			clearTimeout(timer);
+			host.signal?.removeEventListener("abort", stop);
 			fail(error);
 		});
 		child.once("close", (code) => {
 			clearTimeout(timer);
 			host.signal?.removeEventListener("abort", stop);
-			done({ code, out });
+			done({ code, out, all: all.trim() });
 		});
 	});
 }
@@ -254,7 +267,9 @@ async function findRunner(host: UpdateHost): Promise<Runner> {
 		const { active = false, pid, ended } = (await serviceState(host, manager)) ?? {};
 		// It ended for a reason that is no version's: this machine isn't paired (78), or not any more (0). launchd has it as active.
 		const over = pid === undefined && (ended === "exit 0" || ended === "exit 78");
-		if (active && (typeof answer === "object" ? answer.pid === pid : !over)) return { ...facts, how: "service", pid };
+		// systemd's `failed`: it gave up on it. One that the user stopped didn't end by itself.
+		const failed = ended !== undefined && !over;
+		if ((active || failed) && (typeof answer === "object" ? answer.pid === pid : !over)) return { ...facts, how: "service", pid };
 	}
 	return { ...facts, how: ours ? "hand" : "none" };
 }
@@ -295,7 +310,7 @@ async function switchTo(host: UpdateHost, stage: string, { from, to, begun = fal
 		const { before, rolledBack } = readHistory(home);
 		writeHistory(home, {
 			...(from !== undefined && { trying: { to: basename(to.root), from: basename(from.root), back: rollback } }),
-			...(!begun && from !== undefined && (rollback ? { rolledBack: [...rolledBack, from.version] } : { before: { ...before, [basename(to.root)]: basename(from.root) } })),
+			...(!begun && from !== undefined && (rollback ? { rolledBack: [...new Set([...rolledBack, from.version])] } : { before: { ...before, [basename(to.root)]: basename(from.root) } })),
 		});
 		if (!begun) there();
 		if (how === "service") {
@@ -310,11 +325,17 @@ async function switchTo(host: UpdateHost, stage: string, { from, to, begun = fal
 				back();
 				settled(host, from);
 				try {
-					await startUp({ ...host, interrupted: undefined }, { ...manager, start: manager.restart }, stateDir, undefined, { former: pid ?? "none" });
+					// The new version's runner may still answer while it is ended.
+					const last = await manager.state().catch(() => undefined);
+					const check = (up: Answer) => {
+						if (typeof up === "object" && up.root !== from.root) throw new Error(`the runner that came up is pt ${up.version}, from ${up.root}`);
+					};
+					await startUp({ ...host, interrupted: undefined }, { ...manager, start: manager.restart }, stateDir, check, { former: last?.pid ?? pid ?? "none" });
 				} catch (again) {
 					// It may never have been stopped, if a restart was all that failed.
 					const up = await askRunner(stateDir, REACH_MS);
-					if (typeof up !== "object" || up.root !== from.root) {
+					if (typeof up === "object" && up.root !== from.root) throw new Error(`${why}\npt ${from.version} is in use again, but this machine's runner is pt ${up.version}, from ${up.root}. Does ${serviceFile(host)} name it?`, { cause: again });
+					if (typeof up !== "object") {
 						const already = !begun && answer === undefined ? ", as before this" : "";
 						throw new Error(`${why}\npt ${from.version} is in use again, but its runner doesn't come up either${already}: ${(again as Error).message}. The agent can't use this machine now. Try: pt runtime restart, or: pt doctor`, { cause: again });
 					}
@@ -323,7 +344,7 @@ async function switchTo(host: UpdateHost, stage: string, { from, to, begun = fal
 			}
 		} else if (how === "hand") {
 			const stopped = await stopRunner(stateDir);
-			say(`${stopped ? "The runner started by hand is stopped" : `Stop the runner started by hand (process ${pid})`}. To start it with pt ${to.version}: pt runtime run`);
+			say(`${stopped ? "The runner started by hand is stopped" : `Stop the runner started by hand (process ${pid})`}. To start it again: pt runtime run`);
 		} else if (service?.kind === "checkout") say(`This machine's runner goes on from the checkout ${service.checkout}. To run pt's own copy instead: pt runtime install`);
 		else if (answer !== undefined) say(`This machine's runner is not pt's own copy${typeof answer === "object" ? ` (${answer.root})` : ""}, and goes on.`);
 		settled(host, to);

@@ -153,7 +153,7 @@ it.runIf(allowed)("installs, updates with a call in flight, takes a broken relea
 		await expect.poll(up, { timeout: 30_000 }).toMatchObject({ version: "0.2.0", connected: true });
 		expect(await pt(["update", "--rollback"], { code: 1 })).toContain("no version before pt 0.2.0");
 		await new Promise<void>((done) => server.listen(Number(new URL(at).port), "127.0.0.1", done));
-		expect(await pt(["update", "0.3.0"])).toContain("The runner started by hand is stopped. To start it with pt 0.3.0: pt runtime run");
+		expect(await pt(["update", "0.3.0"])).toContain("The runner started by hand is stopped. To start it again: pt runtime run");
 		expect(await ended).toBe(0);
 	} finally {
 		server.closeAllConnections();

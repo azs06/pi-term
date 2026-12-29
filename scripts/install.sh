@@ -161,8 +161,8 @@ fs.mkdirSync(state, { recursive: true, mode: 0o700 });
 const lock = new (require("node:sqlite").DatabaseSync)(join(state, "update.lock"), { timeout: 10_000 });
 try {
 	lock.exec("BEGIN EXCLUSIVE");
-} catch {
-	throw new Error("pt update is running. Wait until it is done, and run this again");
+} catch (error) {
+	throw error.errcode === 5 ? new Error("pt update is running. Wait until it is done, and run this again") : error;
 }
 const current = join(data, "current");
 let installed;
@@ -225,11 +225,14 @@ if (before !== target) {
 	} catch {
 		// None yet.
 	}
-	const { rolledBack, trying, ...rest } = known;
+	const { rolledBack, trying, ...rest } = Object(known);
 	if (Array.isArray(rolledBack)) rest.rolledBack = rolledBack.filter((each) => each !== version);
 	if (before !== undefined) {
 		// A copy beside a changed one takes its place: what is gone back to is what was before that.
-		const former = installed === version || basename(before) === version ? rest.before?.[basename(before)] : basename(before);
+		// One whose release.json is broken is known by its folder.
+		const name = basename(before);
+		const changed = installed === version || name === version || (installed === undefined && name.startsWith(`${version}.`) && /^[0-9]+$/.test(name.slice(version.length + 1)));
+		const former = changed ? rest.before?.[name] : name;
 		rest.before = { ...rest.before, [basename(folder)]: former };
 		fs.writeFileSync(join(staged, "..", "versions.json"), `${JSON.stringify(rest, null, "\t")}\n`, { mode: 0o600 });
 		fs.renameSync(join(staged, "..", "versions.json"), history);

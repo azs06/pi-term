@@ -218,6 +218,16 @@ it("notes what was in use before, for pt update --rollback", async () => {
 	writeFileSync(data("versions/0.4.0/README"), "changed");
 	expect((await run(release("0.4.0"))).code).toBe(0);
 	expect([readlinkSync(data("current")), history().before["0.4.0.2"]]).toEqual(["versions/0.4.0.2", "0.3.0"]);
+	writeFileSync(data("versions/0.4.0.2/release.json"), "");
+	expect((await run(release("0.4.0"))).code).toBe(0);
+	expect([readlinkSync(data("current")), history().before["0.4.0.3"]]).toEqual(["versions/0.4.0.3", "0.3.0"]);
+	// One that is no history is begun again.
+	writeFileSync(data("versions.json"), "null");
+	expect((await run(release("0.5.0"))).code).toBe(0);
+	expect(history()).toEqual({ before: { "0.5.0": "0.4.0.3" } });
+	// Only a lock that is held is said to be.
+	writeFileSync(at(".config/pi-term/update.lock"), "no database, and longer than the header of one".repeat(9));
+	expect((await run(release("0.6.0"))).err).toContain("Not installed: file is not a database");
 });
 
 it("goes back to an older version only when told to", async () => {

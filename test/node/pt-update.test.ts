@@ -31,13 +31,17 @@ type Kind = {
 	runs?: string;
 	/** What it says at --version. */
 	says?: string;
+	/** What it warns of each time it starts, as a shell may of its locale. */
+	warns?: string;
+	/** How its self-check ends. */
+	ends?: number;
 	/** What its self-check finds. */
 	finds?: string;
 	platform?: string;
 	key?: typeof ours.privateKey;
 };
 /** The pt of a release, in the folder `pt` of a new one. */
-function build(version: string, { runs, says = version, finds = "" }: Kind = {}): string {
+function build(version: string, { runs, says = version, finds = "", warns = "", ends = 0 }: Kind = {}): string {
 	const from = mkdtempSync(join(top, "build-"));
 	mkdirSync(join(from, "pt/node/bin"), { recursive: true });
 	symlinkSync(process.execPath, join(from, "pt/node/bin/node"));
@@ -45,10 +49,11 @@ function build(version: string, { runs, says = version, finds = "" }: Kind = {})
 	writeFileSync(
 		join(from, "pt/pt"),
 		`#!/bin/sh
+printf '${warns}' >&2
 here=$(cd -P -- "$(dirname -- "$0")" && pwd -P)
 case "$1 $2" in
 	"--version ") echo '${says}' ;;
-	"update --self-check") echo "$here $3 $PATH" >>'${top}/checked'; printf '%b' '${finds}' ;;
+	"update --self-check") echo "$here $3 $PATH" >>'${top}/checked'; printf '%b' '${finds}'; exit ${ends} ;;
 	"runtime run") exec '${process.execPath}' '${join(import.meta.dirname, "fixtures/mini-runner.ts")}' "$here/release.json" ;;
 esac
 `,
@@ -208,9 +213,21 @@ describe("pt update", () => {
 		}
 		// What doesn't work with the installed one either is no reason to stay.
 		rmSync(data(), { recursive: true });
-		install("0.2.0", { finds: "network: none, as it was\\n" });
+		install("0.2.0", { finds: "network: none, as it was\\n", ends: 3 });
+		// But for a check that breaks off.
+		publish("0.3.0", { ends: 3 });
+		expect(await pt()).toMatchObject({ code: 1, out: expect.stringContaining("pt 0.3.0 can't check itself here, so 0.2.0 stays: exit 3") });
 		publish("0.3.0", { finds: "network: none\\n" });
 		expect((await pt()).code).toBe(0);
+	});
+
+	it("goes by what a pt says, not by what its shell warns of", async () => {
+		const warns = "sh: warning: setlocale: LC_ALL: cannot change locale\\n";
+		rmSync(data(), { recursive: true });
+		install("0.2.0", { warns });
+		publish("0.3.0", { warns });
+		expect(await pt()).toMatchObject({ code: 0, out: expect.stringContaining("Updated pt 0.2.0 to 0.3.0.") });
+		expect(await pt(["--rollback"])).toMatchObject({ code: 0, out: expect.stringContaining("Back to pt 0.2.0.") });
 	});
 
 	it("goes back by itself when the new runner doesn't come up", async () => {
@@ -262,6 +279,10 @@ describe("a runner that isn't on the installed version", () => {
 		expect(await pt()).toEqual({ code: 0, out: "pt 0.2.0 is the newest." });
 		expect(log()).toEqual(["0.2.0 started"]);
 		expect(readFileSync(data("versions.json"), "utf8")).not.toContain("trying");
+		// A rollback killed before it switched: this one was never left.
+		writeFileSync(data("versions.json"), JSON.stringify({ trying: { to: "0.1.0", from: "0.2.0", back: true }, rolledBack: ["0.2.0"] }));
+		expect((await pt()).code).toBe(0);
+		expect(JSON.parse(readFileSync(data("versions.json"), "utf8"))).toEqual({ before: {}, rolledBack: [] });
 	});
 });
 
@@ -598,6 +619,36 @@ describe("with launchd or systemd played", () => {
 		expect([fake.calls, used()]).toEqual([[], "versions/0.3.0"]);
 	});
 
+	it("starts one again that systemd gave up on, or goes back when that doesn't help", async () => {
+		const fake = machine(fakes.LINUX);
+		const broken = (version: string) => (fake.runs = () => (used().endsWith(version) ? 1 : fake.current()));
+		broken("0.2.0");
+		await fake.run("systemctl", ["--user", "restart", "pi-term-runner.service"]);
+		publish("0.3.0");
+		await update(fake.host, {}, source);
+		expect([used(), fake.pid]).toEqual(["versions/0.3.0", expect.any(Number)]);
+		await fake.end();
+		broken("0.3.0");
+		await fake.run("systemctl", ["--user", "restart", "pi-term-runner.service"]);
+		expect(fake.pid).toBeUndefined();
+		await update(fake.host, { rollback: true }, source);
+		expect([used(), fake.pid]).toEqual(["versions/0.2.0", expect.any(Number)]);
+		// One that the user stopped stays so.
+		await fake.run("systemctl", ["--user", "stop", "pi-term-runner.service"]);
+		await update(fake.host, { version: "0.3.0" }, source);
+		expect([used(), fake.pid]).toEqual(["versions/0.3.0", undefined]);
+	});
+
+	it("doesn't take the runner of another version for the one it went back to", async () => {
+		const fake = machine(fakes.LINUX);
+		await fake.run("systemctl", ["--user", "restart", "pi-term-runner.service"]);
+		// As when the user has the service's file name a version.
+		fake.runs = () => ({ ...fake.current(), version: "0.2.7", root: fakes.data("versions/0.2.7") });
+		publish("0.3.0");
+		await expect(update(fake.host, {}, source)).rejects.toThrow(/came up is pt 0\.2\.7[^]*pt 0\.2\.0 is in use again, but this machine's runner is pt 0\.2\.7, from .*Does .*pi-term-runner\.service name it\?$/);
+		expect(used()).toBe("versions/0.2.0");
+	});
+
 	it("says that the runner goes on when only the restart was refused", async () => {
 		const fake = machine(fakes.LINUX);
 		await fake.run("systemctl", ["--user", "restart", "pi-term-runner.service"]);
@@ -618,7 +669,7 @@ describe("with launchd or systemd played", () => {
 		wsl.answers = answers;
 		await wsl.listen(wsl.current());
 		await update(wsl.host, {}, source);
-		expect(wsl.output()).toContain("To start it with pt 0.3.0: pt runtime run");
+		expect(wsl.output()).toContain("To start it again: pt runtime run");
 		expect(used()).toBe("versions/0.3.0");
 	});
 
@@ -661,7 +712,7 @@ describe("a runner that isn't the service's", () => {
 	it("is stopped when it was started by hand, and the user starts it again", async () => {
 		publish("0.3.0");
 		await start("hand");
-		expect(await pt()).toMatchObject({ code: 0, out: expect.stringContaining("The runner started by hand is stopped. To start it with pt 0.3.0: pt runtime run") });
+		expect(await pt()).toMatchObject({ code: 0, out: expect.stringContaining("The runner started by hand is stopped. To start it again: pt runtime run") });
 		expect([await runner(), log()]).toEqual([undefined, ["0.2.0 started", "0.2.0 drained"]]);
 	});
 

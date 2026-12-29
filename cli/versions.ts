@@ -30,7 +30,7 @@ export function lock(home: string): void {
 		held = new DatabaseSync(join(home, LOCK), { timeout: LOCK_MS });
 		held.exec("BEGIN EXCLUSIVE");
 	} catch (error) {
-		held = undefined;
+		unlock();
 		if ((error as { errcode?: number }).errcode === 5) throw new Error("another pt update, or the install script, is running", { cause: error });
 		throw new Error(`could not lock ${join(home, LOCK)}: ${(error as Error).message}`, { cause: error });
 	}

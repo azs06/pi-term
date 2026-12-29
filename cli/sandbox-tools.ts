@@ -127,7 +127,8 @@ const sha256 = (path: string) => (lstatSync(path, { throwIfNoEntry: false })?.is
  */
 export async function addTools(host: Host, stateDir: string, machine: Machine = thisMachine(undefined)): Promise<void> {
 	const root = join(host.home, SANDBOX_TOOLS_DIR);
-	if (toolsChoice(stateDir) === "system" || !existsSync(root) || !readdirSync(root).some((name) => !name.startsWith(".")) || existsSync(join(root, machine.manifest.version))) return;
+	if (toolsChoice(stateDir) === "system" || !existsSync(root) || !readdirSync(root).some((name) => !name.startsWith("."))) return;
+	// It looks at each file: a folder of theirs may be left from a download that was cut off.
 	await downloadTools(host, undefined, machine);
 }
 
