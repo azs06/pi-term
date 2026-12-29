@@ -350,7 +350,7 @@ export class RunnerServer {
 				const refused = this.access.check(absolute.value, mode);
 				if (refused !== undefined) return denied(refused, absolute.value);
 				const inside = MOVES.has(method) ? this.access.protectedInside(absolute.value) : undefined;
-				if (inside !== undefined) return denied(`${absolute.value} holds ${inside}, which is protected, so it cannot be moved or deleted`, absolute.value);
+				if (inside !== undefined) return denied(`${absolute.value} holds ${inside}, which is protected or granted by itself, so it cannot be moved or deleted`, absolute.value);
 			}
 		}
 		if (method === "createTempDir" && !tempPart(args[0], false)) {

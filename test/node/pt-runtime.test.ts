@@ -9,7 +9,7 @@ import { createServer as createHttp, type Server as HttpServer } from "node:http
 import { type AddressInfo, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { install, logsCommand, parseLogs, start, status, stop, uninstall } from "../../cli/runtime.ts";
 import { type Host, LABEL, logFile, parseService, readService, releasePt, serviceFile, serviceText } from "../../cli/service.ts";
 import { DEFAULT_URL } from "../../runner/pair.ts";
@@ -53,7 +53,7 @@ function release(version: string): void {
 }
 
 /** What a started service does: a runner that answers this at its socket, or one that ends with this code. */
-type Runs = object | "silent" | number;
+type Runs = object | "silent" | "busy" | number;
 
 /** launchd or systemd, holding one service, and the runner it starts. */
 class Fake {
@@ -62,6 +62,9 @@ class Fake {
 	loaded = false;
 	ended: number | undefined;
 	pid: number | undefined;
+	enabled = false;
+	/** systemd's: the unit as it was at the last daemon-reload, which is what it starts. */
+	unit = "";
 	/** The programs' answers that aren't the service manager's own. */
 	answers: Record<string, { code: number; out: string }> = {};
 	/** What a service with this text does when started. */
@@ -91,8 +94,8 @@ class Fake {
 		return { version: basename(root), root, connected: true, runnerId: "mac", url: DEFAULT_URL };
 	}
 
-	async listen(answer: object | "silent", pid = ++this.pids): Promise<number> {
-		this.server = createServer((peer) => peer.on("error", () => {}).end(answer === "silent" ? "" : JSON.stringify({ pid, ...answer })));
+	async listen(answer: object | "silent" | "busy", pid = ++this.pids): Promise<number> {
+		this.server = createServer((peer) => answer === "busy" ? peer.on("error", () => {}) : peer.on("error", () => {}).end(answer === "silent" ? "" : JSON.stringify({ pid, ...answer })));
 		await new Promise<void>((done) => this.server!.listen(this.socket, done));
 		return pid;
 	}
@@ -102,8 +105,7 @@ class Fake {
 		this.server = undefined;
 		if (server !== undefined) await new Promise((done) => server.close(done));
 	}
-	private async begin(): Promise<void> {
-		const text = readFileSync(serviceFile(this.host), "utf8");
+	private async begin(text = readFileSync(serviceFile(this.host), "utf8")): Promise<void> {
 		// The PI_TERM_HOME a service names is where its runner listens.
 		this.socket = join(parseService(this.host, text).env.PI_TERM_HOME ?? state(), "runner.sock");
 		const runs = this.runs(text);
@@ -144,12 +146,14 @@ class Fake {
 			if (line.startsWith("loginctl show-user")) return { code: 0, out: "no" };
 			if (command === "loginctl" || command === "dpkg-query") return { code: command === "loginctl" ? 0 : 1, out: "" };
 			const what = line.replace("systemctl --user ", "").replace(" pi-term-runner.service", "");
-			if (["show-environment", "daemon-reload", "enable"].includes(what)) return { code: 0, out: "" };
+			if (what === "daemon-reload") this.unit = existsSync(serviceFile(this.host)) ? readFileSync(serviceFile(this.host), "utf8") : "";
+			if (what === "enable" || what.startsWith("disable")) this.enabled = what === "enable";
+			if (["show-environment", "daemon-reload", "enable", "disable"].includes(what)) return { code: 0, out: "" };
 			if (what.startsWith("show ")) {
 				const active = this.pid ? "active" : this.ended ? "failed" : "inactive";
-				return { code: 0, out: `ActiveState=${active}\nSubState=x\nMainPID=${this.pid ?? 0}\nExecMainCode=${this.ended === undefined ? 0 : 1}\nExecMainStatus=${this.ended ?? 0}\n` };
+				return { code: 0, out: `ActiveState=${active}\nSubState=x\nMainPID=${this.pid ?? 0}\nExecMainCode=${this.ended === undefined ? 0 : 1}\nExecMainStatus=${this.ended ?? 0}\nUnitFileState=${this.enabled ? "enabled" : "disabled"}\n` };
 			}
-			if (what === "restart") return await this.end(), await this.begin(), { code: 0, out: "" };
+			if (what === "restart") return await this.end(), await this.begin(this.unit || undefined), { code: 0, out: "" };
 			if (what === "stop" || what === "disable --now") return await this.end(), { code: 0, out: "" };
 		}
 		throw new Error(`the test has no stand-in for: ${line}`);
@@ -380,6 +384,42 @@ describe("pt runtime install", () => {
 		}
 	});
 
+	it("waits for a runner that has its socket and is still trying its sandbox", async () => {
+		const fake = new Fake(MAC);
+		fake.runs = () => "busy";
+		const installing = install(fake.host);
+		await vi.waitFor(() => expect(fake.pid).toBeDefined());
+		const { pid } = fake;
+		expect(await status(fake.host)).toBe(true);
+		expect(fake.output()).toContain("Runner: running. It doesn't answer: it may still be starting");
+		await fake.end();
+		fake.pid = await fake.listen(fake.current(), pid);
+		await installing;
+		expect(fake.said.at(-1)).toContain("Installed.");
+	});
+
+	it("puts back a unit that was off as it was: off, and with systemd knowing the old file", async () => {
+		const old = legacy(LINUX);
+		const fake = new Fake(LINUX);
+		await fake.host.run("systemctl", ["--user", "daemon-reload"]);
+		for (const running of [false, true]) {
+			if (running) await fake.host.run("systemctl", ["--user", "restart", "pi-term-runner.service"]);
+			fake.runs = (text) => (text.includes("current/pt") ? 3 : "silent");
+			await expect(install(fake.host)).rejects.toThrow(running ? /back, and running/ : /back as it was/);
+			expect(fake).toMatchObject({ enabled: false, unit: old });
+			expect(fake.pid !== undefined).toBe(running);
+		}
+	});
+
+	it("turns the start at login on again where only that is missing", async () => {
+		const fake = new Fake(LINUX, { PI_TERM_RUNNER: "box" });
+		await install(fake.host);
+		const { pid } = fake;
+		fake.enabled = false;
+		await install(fake.host);
+		expect(fake).toMatchObject({ enabled: true, pid });
+	});
+
 	it("leaves nothing of a first install that failed, or was interrupted", async () => {
 		const fake = new Fake(MAC);
 		fake.runs = () => 1;
@@ -493,40 +533,46 @@ describe("pt runtime on WSL", () => {
 });
 
 describe("pt runtime uninstall", () => {
-	it("removes the service and what was downloaded; keeps pairing, grants, answers and pt itself", async () => {
+	it("removes the service; keeps pairing, grants, pt itself and what it can't download again", async () => {
 		for (const platform of [MAC, LINUX]) {
 			const fake = new Fake(platform, { PI_TERM_RUNNER: "box" });
 			legacy(platform);
 			await install(fake.host);
 			const download = data(platform === MAC ? "browser" : "sandbox-tools");
 			mkdirSync(join(download, "x"), { recursive: true });
-			mkdirSync(state("sandbox/tools"), { recursive: true });
-			for (const name of ["bwrap", "pasta", "mine"]) writeFileSync(state(`sandbox/tools/${name}`), "");
 			writeFileSync(state("screenshot-browser"), "yes\n");
 			await uninstall(fake.host);
 			expect(readdirSync(dirname(file(platform)))).toEqual([]);
 			expect(fake.pid).toBeUndefined();
-			expect(existsSync(download)).toBe(false);
+			expect(existsSync(download)).toBe(true);
+			expect(fake.output()).toContain(`Kept ${download}`);
 			expect(existsSync(data("current/pt"))).toBe(true);
-			for (const kept of ["runner-token", "runner.json", "access.jsonc", "screenshot-browser", "sandbox/tools/mine"]) expect(existsSync(state(kept)), kept).toBe(true);
-			expect(existsSync(state("sandbox/tools/bwrap"))).toBe(platform === MAC);
+			for (const kept of ["runner-token", "runner.json", "access.jsonc", "screenshot-browser"]) expect(existsSync(state(kept)), kept).toBe(true);
 			await uninstall(fake.host);
 			expect(fake.output()).toContain("No service is installed.");
 		}
 	});
 
-	it("deletes nothing through a symlink", async () => {
-		const elsewhere = join(home, "elsewhere");
-		mkdirSync(elsewhere);
-		writeFileSync(join(elsewhere, "mine"), "");
-		symlinkSync(elsewhere, data("browser"));
-		await uninstall(new Fake(MAC).host);
-		expect([existsSync(data("browser")), existsSync(join(elsewhere, "mine"))]).toEqual([false, true]);
-		execFileSync("mv", [data(), join(elsewhere, "pi-term")]);
-		mkdirSync(join(elsewhere, "pi-term/browser"));
-		symlinkSync(join(elsewhere, "pi-term"), data().replace(/\/$/, ""));
-		await uninstall(new Fake(MAC).host);
-		expect(existsSync(join(elsewhere, "pi-term/browser"))).toBe(true);
+	it("saves who an install.sh service was, so that the next install is the same machine", async () => {
+		for (const platform of [MAC, LINUX]) {
+			legacy(platform, { PI_TERM_RUNNER: "studio" });
+			await uninstall(new Fake(platform).host);
+			expect(paired()).toEqual({ id: "studio", url: "https://pi.example.com" });
+			const fake = new Fake(platform);
+			await install(fake.host);
+			expect(fake.output()).toContain('as "studio" for https://pi.example.com');
+			await uninstall(fake.host);
+			rmSync(state("runner.json"));
+		}
+		// One that names another machine is right, and one that can't be read is the user's to mend.
+		for (const [text, said] of [[`{"id":"other"}`, undefined], ["{", 'It was "studio" for https://pi.example.com, which is not saved']] as const) {
+			writeFileSync(state("runner.json"), text);
+			legacy(MAC, { PI_TERM_RUNNER: "studio" });
+			const fake = new Fake(MAC);
+			await uninstall(fake.host);
+			expect(readFileSync(state("runner.json"), "utf8")).toBe(text);
+			if (said !== undefined) expect(fake.output()).toContain(said);
+		}
 	});
 });
 
@@ -620,12 +666,26 @@ describe("pt runtime status", () => {
 			["ActiveState=activating\nSubState=auto-restart\nMainPID=0\nExecMainCode=1\nExecMainStatus=1", "failing (exit 1). systemd"],
 			["ActiveState=activating\nSubState=auto-restart\nMainPID=0\nExecMainCode=2\nExecMainStatus=9", "failing (signal 9)"],
 			["ActiveState=failed\nSubState=failed\nMainPID=0\nExecMainCode=1\nExecMainStatus=78", "isn't paired"],
+			["ActiveState=failed\nSubState=failed\nMainPID=0\nExecMainCode=1\nExecMainStatus=1", "failed (exit 1), and isn't started again"],
 			["ActiveState=inactive\nSubState=dead\nMainPID=0\nExecMainCode=2\nExecMainStatus=15", "Runner: stopped\n"],
+			["ActiveState=inactive\nSubState=dead\nMainPID=0\nExecMainCode=1\nExecMainStatus=1", "Runner: stopped\n"],
+			["ActiveState=inactive\nSubState=dead\nMainPID=0\nExecMainCode=1\nExecMainStatus=0", "Runner: stopped by itself\n"],
 			["ActiveState=active\nSubState=running\nMainPID=7\nExecMainCode=0\nExecMainStatus=0", "Runner: starting"],
 		]) {
 			fake.answers = { "systemctl --user show pi": { code: 0, out }, journalctl: { code: 0, out: "" } };
 			expect((await told(fake)).text).toContain(words);
 		}
+	});
+
+	it("doesn't take a systemd it can't ask for one that isn't running the service", async () => {
+		legacy(LINUX);
+		const fake = new Fake(LINUX);
+		await start(fake.host, false);
+		fake.answers = { "systemctl --user show": { code: 1, out: "Failed to connect to bus" } };
+		const { text } = await told(fake);
+		expect(text).toContain("systemd can't be asked: Failed to connect to bus");
+		expect(text).not.toContain("not as the service");
+		await expect(start(fake.host, true)).rejects.toThrow(/log in through a normal session/);
 	});
 
 	it("adds what PiTerm sees, only for the PiTerm this machine is for", async () => {

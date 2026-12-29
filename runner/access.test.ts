@@ -410,6 +410,74 @@ describe("policy", () => {
 		});
 	});
 
+	describe("a granted folder commands could swap for a symlink", () => {
+		/** Loads the policy with `home` as the home folder; its error, and a shell under it. */
+		const load = (home: string) => {
+			const script = `
+				const { AccessControl } = await import(${JSON.stringify(join(import.meta.dirname, "access.ts"))});
+				const access = new AccessControl(process.env.HOME + "/state/access.jsonc", process.env.HOME + "/state");
+				console.log(JSON.stringify([access.shellPath, access.summary.error ?? ""]));`;
+			const env = { ...process.env, HOME: home };
+			const [shell, error] = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], { env, encoding: "utf8" }).trim().split("\n").at(-1)!) as [string, string];
+			return { error, run: (command: string) => spawnSync(shell, ["-c", command], { cwd: "/", env, encoding: "utf8" }) };
+		};
+
+		sandboxed("stays where it is, with the folders above it, and works as before", async () => {
+			const home = await mkdtemp(join(homedir(), ".pi-term-swap-test-"));
+			try {
+				for (const path of ["one", "code/a/app", "state"]) await mkdir(join(home, path), { recursive: true, mode: 0o700 });
+				await writeFile(join(home, "tool.json"), "{}");
+				await writeFile(join(home, "code/file.json"), "{}");
+				const grants = ["~/one", "~/code", "~/code/a/app", "~/code/file.json"].map((path) => ({ path, access: "read-write" }));
+				await writeFile(join(home, "state/access.jsonc"), JSON.stringify({ folders: grants, toolWritePaths: ["~/tool.json", "~/gone"] }));
+				const { run } = load(home);
+				for (const command of [
+					`rmdir "$HOME/one"`,
+					`mv "$HOME/one" "$HOME/code/moved"`,
+					`mv "$HOME/code/a" "$HOME/code/b"`,
+					`rmdir "$HOME/code/a/app"`,
+					`rm "$HOME/tool.json"`,
+					`ln -s "$HOME" "$HOME/gone"`,
+				]) expect({ command, failed: run(command).status !== 0 }).toEqual({ command, failed: true });
+				for (const command of [
+					`touch "$HOME/one" && echo x > "$HOME/one/f" && mv "$HOME/one/f" "$HOME/code/a/app/f" && rm "$HOME/code/a/app/f"`,
+					`mkdir "$HOME/code/c" && mv "$HOME/code/c" "$HOME/code/a/c" && rmdir "$HOME/code/a/c"`,
+					`echo '{"a":1}' > "$HOME/tool.json"`,
+				]) expect(run(command), command).toMatchObject({ status: 0 });
+				// macOS: a file among the agent's own is saved by replacing it. bubblewrap mounts it, so there it can't be.
+				if (process.platform === "darwin") expect(run(`echo new > "$HOME/code/t" && mv -f "$HOME/code/t" "$HOME/code/file.json"`).status).toBe(0);
+			} finally {
+				await rm(home, { recursive: true, force: true });
+			}
+		});
+
+		it("is refused, with the reason, once it is one", async () => {
+			const home = await mkdtemp(join(homedir(), ".pi-term-swap-test-"));
+			try {
+				for (const path of ["code/real", "elsewhere", "state"]) await mkdir(join(home, path), { recursive: true, mode: 0o700 });
+				await symlink(home, join(home, "code/app"));
+				await symlink(join(home, "elsewhere"), join(home, "code/other"));
+				await symlink(join(home, "code/real"), join(home, "code/inside"));
+				await symlink(join(home, "elsewhere"), join(home, "mine"));
+				const error = async (config: object) => (await writeFile(join(home, "state/access.jsonc"), JSON.stringify(config)), load(home).error);
+				const rw = (...paths: string[]) => paths.map((path) => ({ path, access: "read-write" }));
+				const refused = /leads to .* through the symlink .*code\/(app|other), which the agent can change/;
+				expect(await error({ folders: rw("~/code", "~/code/app") })).toMatch(refused);
+				// The folder around it isn't granted any more, but it leads to where it is itself.
+				expect(await error({ folders: rw("~/code/app") })).toMatch(refused);
+				// Two of them don't vouch for each other.
+				expect(await error({ folders: rw("~/code", "~/code/other", "~/code/other/") })).toMatch(refused);
+				expect(await error({ folders: [...rw("~/code"), { path: "~/code/other", access: "read" }] })).toMatch(refused);
+				expect(await error({ folders: rw("~/code"), toolWritePaths: ["~/code/other"] })).toMatch(refused);
+				expect(await error({ folders: rw("~/code"), toolPaths: ["~/code/other"] })).toMatch(refused);
+				// The user's own links, and one that leads to what is granted anyway.
+				expect(await error({ folders: rw("~/code", "~/mine", "~/code/inside") })).toBe("");
+			} finally {
+				await rm(home, { recursive: true, force: true });
+			}
+		});
+	});
+
 	it("sets the configured variables for commands", () => {
 		const p = policy({ folders: [], shellEnv: { PI_CODING_AGENT_DIR: "~/.pi-agent" } });
 		expect(p.shellEnv).toEqual({ PI_CODING_AGENT_DIR: join(homedir(), ".pi-agent") });
@@ -418,6 +486,7 @@ describe("policy", () => {
 	});
 
 	it("parses comments and trailing commas, keeping // inside strings", () => {
+		expect(parseJsonc(`{ "a": ["x,]", "y, }", /* c */ ], }`)).toEqual({ a: ["x,]", "y, }"] });
 		expect(parseJsonc('{\n // a comment\n "url": "https://x/y", /* block */ "list": [1, 2,],\n}')).toEqual({ url: "https://x/y", list: [1, 2] });
 	});
 

@@ -4,8 +4,8 @@
  */
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
-import { canonical, expandHome, policyFrom, within } from "../runner/access.ts";
+import { delimiter, join, resolve } from "node:path";
+import { canonical, expandHome, linksTo, policyFrom, within } from "../runner/access.ts";
 import { applyGrants, normalizeGrantPath, removeGrant, tildePath } from "../runner/grant.ts";
 import { hostPlatform } from "../runner/platform.ts";
 import { CHECKOUT } from "../runner/root.ts";
@@ -54,11 +54,29 @@ export function parseGrant(args: readonly string[]): GrantCommand {
 }
 
 /** What the user's shells run as they start, outside the sandbox. */
-const STARTUP = [".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".bash_logout", ".config/fish/config.fish"];
+function startupFiles(home: string, env: GrantIo["env"]): string[] {
+	const zsh = [".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout"];
+	const set = (folder: string | undefined, names: readonly string[]) => (folder?.startsWith("/") ? names.map((name) => join(folder, name)) : []);
+	return [
+		...[...zsh, ".bashrc", ".bash_profile", ".bash_login", ".profile", ".bash_logout", ".config/fish/config.fish"].map((name) => join(home, name)),
+		...set(env.ZDOTDIR, zsh),
+		...set(env.XDG_CONFIG_HOME, ["fish/config.fish"]),
+	];
+}
+
+/** Where the user's terminal finds programs: one added there may be run in place of the system's. */
+function programFolders(home: string, env: GrantIo["env"]): string[] {
+	const path = (env.PATH ?? "").split(delimiter).filter((folder) => folder.startsWith("/") && !folder.endsWith("/node_modules/.bin"));
+	return [join(home, ".local/bin"), ...path];
+}
+
+/** Whether `target` holds `path`, or a symlink on the way there, which could be pointed elsewhere. */
+const holds = (target: string, path: string) => [canonical(path), ...linksTo(path)].some((place) => within(place, target));
 
 export type GrantIo = {
 	readonly stateDir: string;
 	readonly home: string;
+	readonly env: Readonly<Record<string, string | undefined>>;
 	/** The code the runner runs from, when that is a checkout: never the agent's to write. */
 	readonly checkout?: string;
 	readonly say: (line: string) => void;
@@ -68,13 +86,18 @@ export type GrantIo = {
 
 /** The folder a path names, every symlink followed, and as it is saved: absolute or `~/...`. */
 function named(given: string, home: string): { readonly target: string; readonly path: string } {
+	// As from an unset variable: it would else mean the folder pt runs in.
+	if (given === "") throw new Error("the path is empty");
 	const target = canonical(resolve(expandHome(given)));
 	const path = tildePath(target, home);
 	if (normalizeGrantPath(path) !== path) throw new Error(`can't grant ${JSON.stringify(path)}: its name ends with a space`);
 	return { target, path };
 }
 
-export async function grant(command: GrantCommand, { stateDir, home, checkout, say, warn, ask }: GrantIo): Promise<void> {
+/** A path as the user knows it, its symlinks not followed. */
+const tildeName = (path: string, home: string) => (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
+
+export async function grant(command: GrantCommand, { stateDir, home, env, checkout, say, warn, ask }: GrantIo): Promise<void> {
 	const file = join(stateDir, "access.jsonc");
 	const text = existsSync(file) ? readFileSync(file, "utf8") : undefined;
 	const policy = text === undefined ? undefined : policyFrom(text, file, stateDir);
@@ -102,12 +125,19 @@ export async function grant(command: GrantCommand, { stateDir, home, checkout, s
 	if (there === undefined && command.short && !/^~|\//.test(command.path)) throw new Error(`no folder ${command.path} here. To make it and grant it: pt grant add ${command.path}`);
 	const access = command.read ? "read" : "read-write";
 	if (access === "read-write" && !policy?.grants.some((each) => each.write && each.path === target)) {
-		const startup = STARTUP.filter((name) => within(canonical(join(home, name)), target));
-		if (startup.length > 0 || within(canonical(join(home, DATA)), target)) {
-			const example = startup.find((name) => existsSync(join(home, name))) ?? startup[0];
-			warn(
-				`With ${path} read-write the sandbox no longer protects you: ${example === undefined ? "a command the agent runs could change what you run outside it" : `a command the agent runs could change ~/${example}, which your next terminal runs outside it`}. Grant the folders you work in instead.`,
-			);
+		const startup = startupFiles(home, env).filter((path) => holds(target, path));
+		const programs = programFolders(home, env).find((path) => holds(target, path));
+		const example = startup.find((path) => existsSync(path)) ?? startup[0];
+		const could =
+			example !== undefined
+				? `change ${tildeName(example, home)}, which your next terminal runs outside it`
+				: programs !== undefined
+					? `put a program in ${tildeName(programs, home)}, where your terminal looks for them`
+					: within(canonical(join(home, DATA)), target)
+						? "change what you run outside it"
+						: undefined;
+		if (could !== undefined) {
+			warn(`With ${path} read-write the sandbox no longer protects you: a command the agent runs could ${could}. Grant the folders you work in instead.`);
 			if (!command.yes) {
 				if (ask === undefined) throw new Error("nothing granted: pass --yes to grant it anyway");
 				if (!saidYes(await ask("Grant it anyway? [y/N] "))) throw new Error("nothing granted");
@@ -130,7 +160,7 @@ export async function run(args: readonly string[]): Promise<void> {
 		const host = { platform: hostPlatform(), home: homedir(), env: process.env };
 		const service = readService(host);
 		// The runner keeps the checkout it runs from read-only, whichever pt is asked.
-		const io: GrantIo = { stateDir: runtimeHome(host, service), home: host.home, checkout: service?.checkout ?? CHECKOUT, say: (line) => console.log(line), warn: (line) => console.error(line), ...(process.stdin.isTTY && { ask: askHere }) };
+		const io: GrantIo = { stateDir: runtimeHome(host, service), home: host.home, env: process.env, checkout: service?.checkout ?? CHECKOUT, say: (line) => console.log(line), warn: (line) => console.error(line), ...(process.stdin.isTTY && { ask: askHere }) };
 		await grant(parseGrant(args), io);
 	} catch (error) {
 		console.error((error as Error).message);

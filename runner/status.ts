@@ -20,13 +20,20 @@ export type RunnerStatus = {
 	readonly trouble?: string;
 };
 
-/** The runner whose state is in `stateDir`; "silent" for one from before it said anything; undefined when none is up. */
-export function askRunner(stateDir: string): Promise<RunnerStatus | "silent" | undefined> {
+/** "silent": a runner from before it said anything. "busy": one that has the socket and doesn't answer, as while it tries its sandbox at the start. */
+export type Answer = RunnerStatus | "silent" | "busy";
+
+/** What the runner whose state is in `stateDir` answers; undefined when none is up. */
+export function askRunner(stateDir: string): Promise<Answer | undefined> {
 	return new Promise((resolve) => {
 		const socket = connect(join(stateDir, RUNNER_SOCK));
 		let up = false;
+		let late = false;
 		let text = "";
-		socket.setTimeout(2_000, () => socket.destroy());
+		socket.setTimeout(2_000, () => {
+			late = true;
+			socket.destroy();
+		});
 		socket.once("connect", () => (up = true));
 		socket.on("data", (chunk) => (text += chunk));
 		// "close" follows.
@@ -36,7 +43,7 @@ export function askRunner(stateDir: string): Promise<RunnerStatus | "silent" | u
 			try {
 				resolve(JSON.parse(text) as RunnerStatus);
 			} catch {
-				resolve("silent");
+				resolve(late ? "busy" : "silent");
 			}
 		});
 	});

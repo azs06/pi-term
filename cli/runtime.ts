@@ -3,21 +3,22 @@
  * runner/install.sh and all of runner/uninstall.sh. The service's file and launchd and systemd are in cli/service.ts.
  */
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { canonical, expandHome, policyFrom } from "../runner/access.ts";
-import { identity, readPaired, RUNNER_JSON, writePrivate } from "../runner/pair.ts";
+import { DEFAULT_URL, identity, readPaired, RUNNER_JSON, writePrivate } from "../runner/pair.ts";
 import { onWindowsDrive, withoutWindowsPath } from "../runner/platform.ts";
-import { askRunner, type RunnerStatus } from "../runner/status.ts";
+import { type Answer, askRunner } from "../runner/status.ts";
 import { VERSION } from "../runner/version.ts";
 import { SIGNALS } from "./ask.ts";
 import { askCli, readLogin, stateDirOf } from "./auth.ts";
 import { type MachineRow, machineLines } from "./machines.ts";
-import { currentRelease, DATA, dataProblem, type Host, logFile, type Manager, managerFor, parseService, readService, type Release, releasePt, runtimeHome, type Service, serviceFile, type ServiceState, serviceText, thisHost, UNIT, type Variables } from "./service.ts";
+import { currentRelease, DATA, type Host, logFile, type Manager, managerFor, parseService, readService, type Release, releasePt, runtimeHome, type Service, serviceFile, type ServiceState, serviceText, thisHost, UNIT, type Variables } from "./service.ts";
 
 export const RUNTIME_USAGE = "usage: pt runtime run | install | uninstall | start | stop | restart | status | logs [-f] [-n <lines>]";
 
-const UP_MS = 30_000;
+/** Trying the sandbox, which is slow on a slow machine, comes before a runner answers. */
+const UP_MS = 60_000;
 /** A runner that answers may still fail as it goes on starting. */
 const SETTLE_MS = 1_500;
 
@@ -34,17 +35,19 @@ async function lastLine(host: Host): Promise<string | undefined> {
 }
 
 /** Start the service, and wait until its runner is up and stays up. Being offline is no failure: it only has to start. */
-async function startUp(host: Host, manager: Manager, stateDir: string, check: (answer: RunnerStatus | "silent") => void = () => {}): Promise<void> {
+async function startUp(host: Host, manager: Manager, stateDir: string, check: (answer: Answer) => void = () => {}): Promise<void> {
 	const before = await lastLine(host);
 	await manager.start();
 	for (let waited = 0; waited < UP_MS; waited += 250) {
 		if (host.interrupted?.()) throw new Error("interrupted");
 		const answer = await askRunner(stateDir);
-		if (answer !== undefined) {
+		// It took askRunner's 2 seconds to know this.
+		if (answer === "busy") waited += 2_000;
+		else if (answer !== undefined) {
 			check(answer);
 			await host.sleep(SETTLE_MS);
 			const later = await askRunner(stateDir);
-			if (later === "silent" ? answer === "silent" : later !== undefined && answer !== "silent" && later.pid === answer.pid) return;
+			if (typeof later === "object" && typeof answer === "object" ? later.pid === answer.pid : later === "silent" && answer === "silent") return;
 		}
 		const { pid, ended } = await manager.state();
 		if (pid === undefined && ended !== undefined && (await askRunner(stateDir)) === undefined) {
@@ -195,13 +198,14 @@ export async function install(host: Host): Promise<void> {
 	const manager = managerFor(host);
 	const before = await manager.state();
 	const running = await askRunner(stateDir);
-	const ours = (answer: RunnerStatus | "silent" | undefined) => typeof answer === "object" && answer.root === release.root && answer.version === release.version;
+	const ours = (answer: Answer | undefined) => typeof answer === "object" && answer.root === release.root && answer.version === release.version;
 	if (running !== undefined && (typeof running === "object" ? running.pid !== before.pid : before.pid === undefined)) {
 		throw new Error(`a runner is running already, not as the service${typeof running === "object" ? ` (process ${running.pid})` : ""}: stop it, and run this again`);
 	}
 	saveIdentity(stateDir, self);
 	warnOfAccess(host, notes === undefined ? access : { ...access, paths: ["~/workspace"] });
 	if (old?.text === text && ours(running)) {
+		if (!before.enabled) await manager.enable(true);
 		host.say("Already installed and running.");
 	} else {
 		await replace(host, manager, { file, text, old, before, stateDir, release, ours, notes });
@@ -218,7 +222,7 @@ type Swap = {
 	readonly before: ServiceState;
 	readonly stateDir: string;
 	readonly release: Release;
-	readonly ours: (answer: RunnerStatus | "silent") => boolean;
+	readonly ours: (answer: Answer) => boolean;
 	readonly notes: ReturnType<typeof notesMove>;
 };
 
@@ -263,8 +267,10 @@ async function replace(host: Host, manager: Manager, { file, text, old, before, 
 			if (old === undefined) await manager.remove();
 			else await manager.stop().catch(() => {});
 			for (const step of undo.toReversed()) step();
-			if (before.active && old !== undefined) {
-				await startUp({ ...host, interrupted: undefined }, manager, stateDir);
+			if (old !== undefined) {
+				if (before.active) await startUp({ ...host, interrupted: undefined }, manager, stateDir);
+				// Starting turned that on, and systemd still has the new file if nothing started the old one.
+				if (!before.active || !before.enabled) await manager.enable(before.enabled);
 			}
 		} catch (again) {
 			throw new Error(`not installed: ${why}. The old service could not be started again either (${(again as Error).message}); its file is ${file}. Try: pt runtime restart`, { cause: again });
@@ -303,7 +309,20 @@ WSL stops this distro soon after its last terminal closes, and the runner with i
       wsl.exe -d ${wsl.distro ?? "<distro>"} --exec sleep infinity`);
 }
 
-/** Removes the service, and what the runner downloaded. Pairing and grants stay, as pt itself does. */
+/**
+ * Before a service of install.sh's goes: its file may be all that says which machine this is, and runner.json is where
+ * the next install looks. A runner.json that names another machine stays as it is.
+ */
+function keepIdentity(host: Host, stateDir: string, { kind, env }: Service): void {
+	const id = env.PI_TERM_RUNNER ?? (host.platform.os === "darwin" ? "mac" : undefined);
+	if (kind !== "checkout" || id === undefined) return;
+	const url = (env.PI_TERM_URL ?? DEFAULT_URL).replace(/\/$/, "");
+	const { paired, error } = readPaired(stateDir);
+	if (error !== undefined || !PLAIN_ID.test(id)) host.say(`It was "${id}" for ${url}, which is not saved${error === undefined ? "" : `: ${error}`}.`);
+	else if (paired === undefined || paired.id === id) saveIdentity(stateDir, { id, url, agent: env.PI_TERM_AGENT ?? "root" });
+}
+
+/** Removes the service. Pairing and grants stay, as pt itself does, and what install.sh downloaded, which pt can't bring back. */
 export async function uninstall(host: Host): Promise<void> {
 	const file = serviceFile(host);
 	const old = readService(host);
@@ -311,33 +330,19 @@ export async function uninstall(host: Host): Promise<void> {
 	const stateDir = runtimeHome(host, old);
 	const manager = managerFor(host);
 	const { active } = old === undefined ? await manager.state().catch(() => ({ active: false })) : { active: true };
+	if (old !== undefined) keepIdentity(host, stateDir, old);
 	if (active) {
 		await manager.remove();
 		host.say("Removed the service.");
 	} else host.say("No service is installed.");
 	rmSync(`${file}.bak`, { force: true });
 
-	const linux = host.platform.os !== "darwin";
-	const downloads = join(host.home, DATA, linux ? "sandbox-tools" : "browser");
-	// Never through a symlink above it; one in its place is removed itself.
-	if (dataProblem(host.home) === undefined && lstatSync(downloads, { throwIfNoEntry: false }) !== undefined) {
-		rmSync(downloads, { recursive: true, force: true });
-		try {
-			rmdirSync(dirname(downloads));
-		} catch {
-			// pt's own releases are in it.
-		}
-		host.say(linux ? "Removed the sandbox tools it downloaded." : "Removed the screenshot browser.");
-	}
-	if (linux) {
-		// The checked copies it ran them from (runner/access.ts), by name: nothing else there is known to be pt's.
-		for (const name of ["bwrap", "pasta", "pasta.avx2"]) rmSync(join(stateDir, "sandbox/tools", name), { force: true });
-		const { out } = await host.run("dpkg-query", ["-W", "-f", "${Status}", "pi-term-sandbox"]).catch(() => ({ out: "" }));
-		if (out === "install ok installed") host.say("The pi-term-sandbox package is still installed. To remove it: sudo apt remove pi-term-sandbox");
-	}
 	const left = await askRunner(stateDir);
 	if (left !== undefined) host.say(`A runner is still running, not as the service${typeof left === "object" ? ` (process ${left.pid})` : ""}.`);
 	host.say(`Kept ${stateDir}: this machine's pairing and grants.`);
+	if (stateDir !== join(host.home, ".config/pi-term") && host.env.PI_TERM_HOME === undefined) host.say(`To install it again with them: PI_TERM_HOME="${stateDir}" pt runtime install`);
+	const downloads = join(host.home, DATA, host.platform.os === "darwin" ? "browser" : "sandbox-tools");
+	if (existsSync(downloads)) host.say(`Kept ${downloads}, which install.sh downloaded and pt can't bring back.`);
 }
 
 /** The service there, for a command that needs one. */
@@ -349,6 +354,7 @@ function installed(host: Host): Service {
 
 export async function start(host: Host, again: boolean): Promise<void> {
 	const stateDir = runtimeHome(host, installed(host));
+	await checkMachine(host);
 	const manager = managerFor(host);
 	const [running, { pid }] = [await askRunner(stateDir), await manager.state()];
 	if (running !== undefined && (typeof running === "object" ? running.pid !== pid : pid === undefined)) {
@@ -361,6 +367,7 @@ export async function start(host: Host, again: boolean): Promise<void> {
 
 export async function stop(host: Host): Promise<void> {
 	const stateDir = runtimeHome(host, installed(host));
+	await checkMachine(host);
 	await managerFor(host).stop();
 	const left = await askRunner(stateDir);
 	if (left !== undefined) throw new Error(`the service is stopped, but another runner is running${typeof left === "object" ? ` (process ${left.pid})` : ""}`);
@@ -391,7 +398,7 @@ export async function status(host: Host & { readonly foreign?: string }): Promis
 
 	if (answer !== undefined) {
 		const asService = known === undefined || (typeof answer === "object" ? answer.pid === known.pid : known.pid !== undefined);
-		if (answer === "silent") say(`Runner: running${asService ? "" : ", not as the service"}. It is from before runners said more`);
+		if (typeof answer === "string") say(`Runner: running${asService ? "" : ", not as the service"}. It ${answer === "silent" ? "is from before runners said more" : "doesn't answer: it may still be starting"}`);
 		else {
 			say(`Runner: running, ${answer.connected ? "connected" : `not connected${answer.trouble === undefined ? "" : `: ${answer.trouble}`}`} (pt ${answer.version}, process ${answer.pid}${asService ? "" : ", not as the service"})`);
 			if (service?.kind === "release" && release !== undefined && answer.root !== release.root) say(`  The service is for pt ${release.version}, and this one runs from ${answer.root}. To switch: pt runtime restart`);
@@ -399,7 +406,7 @@ export async function status(host: Host & { readonly foreign?: string }): Promis
 		}
 	} else if (known === undefined) say("Runner: not running");
 	else if (known.ended === "exit 78") say("Runner: not running: this machine isn't paired");
-	else if (known.ended !== undefined && known.ended !== "exit 0") say(`Runner: failing (${known.ended}). ${nameOf(host)} starts it again every 10 seconds`);
+	else if (known.ended !== undefined && known.ended !== "exit 0") say(known.active ? `Runner: failing (${known.ended}). ${nameOf(host)} starts it again every 10 seconds` : `Runner: failed (${known.ended}), and isn't started again`);
 	else if (known.pid !== undefined) say("Runner: starting");
 	else say(`Runner: stopped${known.ended === undefined ? "" : " by itself"}`);
 	if (answer === undefined && known?.ended !== undefined) {

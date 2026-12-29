@@ -1,6 +1,6 @@
 /** `pt grant` (cli/grant.ts), run as a user does, in a home of its own. */
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -109,8 +109,79 @@ describe("pt grant", () => {
 		expect(pt(["~"])).toMatchObject({ code: 0, err: "" });
 	});
 
+	it("warns of a folder with only a link to a startup file, of ZDOTDIR, and of folders programs are found in", () => {
+		for (const path of ["real", "dots", ".config/zsh", ".local/bin", "tools/bin", "work/node_modules/.bin"]) folder(path);
+		writeFileSync(join(home, "real/zshrc"), "");
+		symlinkSync(join(home, "real/zshrc"), join(home, "dots/zshrc"));
+		symlinkSync(join(home, "dots/zshrc"), join(home, ".zshrc"));
+		const env = { ZDOTDIR: join(home, ".config/zsh"), PATH: `${home}/tools/bin:${home}/work/node_modules/.bin:/usr/bin:/bin` };
+		for (const [path, words] of [
+			["~/dots", "could change ~/.zshrc"],
+			["~/.config/zsh", "could change ~/.config/zsh/.zshenv"],
+			["~/.local/bin", "could put a program in ~/.local/bin"],
+			["~/tools", "could put a program in ~/tools/bin"],
+		]) expect(pt([path], home, env), path).toMatchObject({ code: 1, out: "", err: expect.stringContaining(words) });
+		expect(pt(["~/work"], home, env)).toMatchObject({ code: 0, err: "" });
+	});
+
+	it("takes no empty path for the folder it runs in", () => {
+		const work = folder("work");
+		for (const args of [[""], ["add", ""], ["rm", ""]]) expect(pt(args, work)).toMatchObject({ code: 1, out: "", err: "the path is empty\n" });
+		expect(existsSync(file())).toBe(false);
+	});
+
+	it("loses no change made at the same time", async () => {
+		folder("keep");
+		pt(["~/keep"]);
+		const all = await Promise.all(
+			["rm", ...Array.from({ length: 7 }, (_, i) => `~/r${i}`)].map(
+				(path) =>
+					new Promise<number | null>((done) => {
+						const args = path === "rm" ? ["rm", "~/keep"] : ["add", path];
+						spawn(process.execPath, [join(import.meta.dirname, "../../cli/pt.ts"), "grant", ...args], { cwd: home, env: { HOME: home, PATH: "/usr/bin:/bin" }, stdio: "ignore" }).once("close", done);
+					}),
+			),
+		);
+		expect(all).toEqual(Array(8).fill(0));
+		expect(folders().map((each) => (each as { path: string }).path).sort()).toEqual([...Array.from({ length: 7 }, (_, i) => `~/r${i}`), "~/workspace"]);
+		// One that crashed holds nothing up for long.
+		writeFileSync(`${file()}.lock`, "");
+		utimesSync(`${file()}.lock`, 1, 1);
+		expect(pt(["rm", "~/r0"]).code).toBe(0);
+		expect(readdirSync(dirname(file()))).toEqual(["access.jsonc"]);
+	});
+
+	it("saves no grant for a folder it can't make", () => {
+		writeFileSync(join(home, "a-file"), "");
+		expect(pt(["add", "~/a-file/x"])).toMatchObject({ code: 1, out: "", err: expect.stringContaining("not granted: could not make") });
+		expect(existsSync(file())).toBe(false);
+	});
+
+	it("reads back the name it saved, whatever is in it", () => {
+		folder("x,]");
+		expect(pt(["add", "~/x,]"]).code).toBe(0);
+		expect(pt(["list"]).out).toContain("~/x,]  ");
+		expect(pt(["rm", "~/x,]"]).out).toBe("Removed ~/x,].\n");
+	});
+
+	it("says when a removed folder is still open through another", () => {
+		folder("code/app");
+		pt(["~/code"]);
+		pt(["~/code/app"]);
+		expect(pt(["rm", "~/code/app"])).toMatchObject({ code: 0, out: "Removed ~/code/app.\n", err: expect.stringContaining("can still read and write ~/code/app, through ~/code") });
+	});
+
+	it("changes the file a symlink leads to, and keeps the link", () => {
+		save(`{ "folders": [] }`);
+		renameSync(file(), join(home, "mine.jsonc"));
+		symlinkSync(join(home, "mine.jsonc"), file());
+		expect(pt(["add", "~/x"]).code).toBe(0);
+		expect(lstatSync(file()).isSymbolicLink()).toBe(true);
+		expect(readFileSync(join(home, "mine.jsonc"), "utf8")).toContain("~/x");
+	});
+
 	it("asks in a terminal, and no is the answer to anything but yes", async () => {
-		const io = (answer: string) => ({ stateDir: dirname(file()), home, say: () => {}, warn: () => {}, ask: async () => answer });
+		const io = (answer: string) => ({ stateDir: dirname(file()), home, env: {}, say: () => {}, warn: () => {}, ask: async () => answer });
 		for (const answer of ["", "n", "yep"]) await expect(grant(parseGrant([home]), io(answer))).rejects.toThrow("nothing granted");
 		expect(existsSync(file())).toBe(false);
 		await grant(parseGrant([home]), io("y"));
@@ -140,6 +211,7 @@ describe("pt grant", () => {
 	it("says what is wrong with a broken file, and leaves it", () => {
 		save("{ broken");
 		for (const args of [[], ["~/x"]]) expect(pt(args)).toMatchObject({ code: 1, out: "", err: expect.stringContaining("the agent can use nothing here until this is fixed") });
+		expect(pt(["rm", "~/x"])).toMatchObject({ code: 1, err: expect.stringContaining(`${file()} is not valid JSON`) });
 		expect(text()).toBe("{ broken");
 	});
 

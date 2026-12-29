@@ -244,12 +244,25 @@ export function startsOutside(platform: NodeJS.Platform = process.platform, env:
 }
 
 /** Every symlink on the way to `path`, as far as it exists. */
-function linksTo(path: string): readonly string[] {
+export function linksTo(path: string): readonly string[] {
 	for (let head = path; head !== "/"; head = dirname(head)) {
 		const hops = symlinkHops(head);
 		if (hops !== undefined) return hops.links;
 	}
 	return [];
+}
+
+type Named = Root & { readonly field: string; readonly name: string };
+
+/**
+ * A folder the config names through a symlink that commands may have made: one in a place they write, leading out of
+ * what they were given. Followed, a command could put `~/code/app -> ~` where a granted folder was and be given all of ~.
+ */
+function planted(named: readonly Named[]): (Named & { readonly link: string }) | undefined {
+	const writable = named.filter((each) => each.write);
+	const found = named.map((each) => ({ ...each, link: linksTo(resolve(expandHome(each.name))).find((link) => writable.some(({ path }) => within(link, path))) }));
+	const sure = found.filter(({ link }) => link === undefined);
+	return found.find((each): each is Named & { readonly link: string } => each.link !== undefined && !sure.some((other) => within(each.path, other.path) && (other.write || !each.write)));
 }
 
 /**
@@ -346,9 +359,13 @@ export function parseJsonc(text: string): unknown {
 		} else if (c === "/" && text[i + 1] === "*") {
 			const end = text.indexOf("*/", i + 2);
 			i = end < 0 ? text.length : end + 1;
-		} else out += c;
+		} else {
+			// Here, and not over the whole text at the end, where a string may hold the same.
+			if (c === "}" || c === "]") out = out.replace(/,\s*$/, "");
+			out += c;
+		}
 	}
-	return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
+	return JSON.parse(out);
 }
 
 function denyAll(error: string, stateDir: string, host: HostPlatform): AccessPolicy {
@@ -430,6 +447,14 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 			if (kept !== undefined) throw new Error(`"toolWritePaths": ${path} is read-only (${kept}); commands may not write there`);
 			return real;
 		});
+		const link = planted([
+			...folders.map(({ path, root }) => ({ ...root, field: "folders", name: path })),
+			...strings(config.toolWritePaths, "toolWritePaths").map((name, i) => ({ path: toolWritePaths[i], write: true, field: "toolWritePaths", name })),
+			...strings(config.toolPaths, "toolPaths").map((name) => ({ path: absolute(name), write: false, field: "toolPaths", name })),
+		]);
+		if (link !== undefined) {
+			throw new Error(`"${link.field}": ${link.name} leads to ${link.path} through the symlink ${link.link}, which the agent can change. Name the real folder instead, or remove it`);
+		}
 		if (config.keychain !== undefined && typeof config.keychain !== "boolean") throw new Error(`"keychain" must be true or false`);
 		const keychains = absolute(KEYCHAINS);
 		if (config.keychain === true) {
@@ -542,12 +567,12 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 }
 
 /**
- * A protected or read-only path inside `path`, which moving or deleting `path` would carry out from under its rule (the
- * rules name paths, so after `mv project elsewhere`, `elsewhere/private` would no longer be denied).
+ * A protected, read-only or granted path inside `path`, which moving or deleting `path` would carry out from under its
+ * rule (the rules name paths, so after `mv project elsewhere`, `elsewhere/private` would no longer be denied).
  */
 export function protectedInside(policy: AccessPolicy, path: string): string | undefined {
 	const real = canonical(path);
-	return [...policy.deny, ...policy.readOnly, ...nestedReadOnlyGrants(policy)].find((root) => root !== real && within(root, real));
+	return [...policy.deny, ...policy.readOnly, ...policy.grants.map((grant) => grant.path), ...policy.toolWritePaths].find((root) => root !== real && within(root, real));
 }
 
 /** SBPL string literal. */
@@ -557,9 +582,10 @@ const sb = (path: string) => JSON.stringify(path);
  * The macOS sandbox profile for shell commands (and, with `extraReads`, for the file helper). Later rules override
  * earlier ones: every read is denied, then system folders, granted folders, tool paths, and the temp dirs are opened,
  * then protected paths are closed again. Writes are denied except in read-write grants and the temp dirs, never allowed
- * in read-only paths, and a folder holding a protected or read-only path cannot itself be moved or deleted. Commands
- * that hand work to a process outside the sandbox
- * (AppleScript, `open`, launchd, the keychain CLI) are refused, and the keychain service cannot be reached: reading it
+ * in read-only paths, and a folder holding a protected or read-only path cannot itself be moved or deleted. Nor can a
+ * granted folder, or one holding it, and no symlink can take its place: the next policy would follow it. Commands that
+ * hand work to a process outside the sandbox (AppleScript, `open`, launchd, the keychain CLI) are refused, and the
+ * keychain service cannot be reached: reading it
  * is IPC, not a file read, and git's credential helper would otherwise hand out saved passwords. `keychain` lifts the
  * keychain rules (claude keeps its sign-in there, and reads it with the CLI).
  *
@@ -593,6 +619,16 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 			if (dir === "/") break;
 		}
 	}
+	// What a writable root is named by, down from any other one it is in. A file in a folder commands write is left out:
+	// programs save one by replacing it, and `planted` catches a symlink there.
+	const roots = writable.slice(0, writable.length - policy.scratch.length);
+	const pinned = new Set<string>();
+	for (const root of roots) {
+		const inside = (dir: string) => roots.some((other) => within(dir, other));
+		if (pathKind(root) === "file" && inside(dirname(root))) continue;
+		pinned.add(root);
+		for (let dir = dirname(root); dir !== "/" && inside(dir); dir = dirname(dir)) pinned.add(dir);
+	}
 	// Emit grant write rules parent-before-child so Seatbelt's last-matching-rule semantics enforce most-specific-grant-wins.
 	const orderedGrants = [...policy.grants].sort((a, b) => a.path.length - b.path.length || Number(a.write) - Number(b.write));
 	const grantWriteRules: string[] = [];
@@ -620,6 +656,11 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 		...grantWriteRules,
 		...(baseWritable.length > 0 ? [`(allow file-write* ${baseWritable.map((path) => `(subpath ${sb(path)})`).join(" ")})`] : []),
 	];
+	if (pinned.size > 0) {
+		// Not every write, as for the holders: `tar` and `rsync` set the times and mode of the folder they fill.
+		const names = [...pinned].map((path) => `(literal ${sb(path)})`).join(" ");
+		lines.push(`(deny file-write-unlink ${names})`, `(deny file-write-create (require-all (vnode-type SYMLINK) (require-any ${names})))`);
+	}
 	if (holders.size > 0) lines.push(`(deny file-write* ${[...holders].map((dir) => `(literal ${sb(dir)})`).join(" ")})`);
 	if (policy.readOnly.length > 0) lines.push(`(deny file-write* ${policy.readOnly.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
 	// Only the keychains' own entry matches: the policy refuses the keychain when another protected path overlaps it.
@@ -752,8 +793,8 @@ const depth = (path: string) => (path === "/" ? 0 : path.split("/").length - 1);
  * /dev/null over a file. A missing one inside a read-write mount is masked too (bubblewrap leaves an empty folder on the
  * user's disk for it), or commands could create it; one only under read-only mounts cannot be created, and the runner
  * reloads when it appears. The runner's read-only paths inside a read-write mount are bound read-only over themselves,
- * before the masks. A folder holding a protected or read-only path is mounted over itself: a mount point cannot be
- * renamed or removed, which keeps the path where its rule names it.
+ * before the masks. A folder holding a protected, read-only or read-write granted path is mounted over itself: a mount
+ * point cannot be renamed or removed, which keeps the path where its rule names it.
  *
  * Every namespace is the sandbox's own, the network's too: pasta's (`options.pasta`), or one with only loopback. The
  * host's (`hostNetwork`, the file helper's) would let commands reach its loopback services and its abstract sockets
@@ -848,7 +889,9 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 	const activeNestedReadOnly = nestedReadOnlyExisting.filter((path) => !masks.some((mask) => within(path, mask)));
 	const maskedNestedReadOnly = nestedReadOnlyMissing.filter((path) => !masks.some((mask) => within(path, mask)));
 	const linkNestedReadOnly = nestedReadOnlyLinks.filter((path) => !masks.some((mask) => within(path, mask)));
-	for (const pinned of [...masks, ...kept, ...links, ...activeNestedReadOnly, ...maskedNestedReadOnly, ...linkNestedReadOnly]) {
+	// A granted folder is a mount point itself; those above it, in another one, are not yet.
+	const writableRoots = mounts.filter(shared).map((mount) => mount.path);
+	for (const pinned of [...writableRoots, ...masks, ...kept, ...links, ...activeNestedReadOnly, ...maskedNestedReadOnly, ...linkNestedReadOnly]) {
 		for (let dir = dirname(pinned); mounts.some((mount) => shared(mount) && covers(mount, dir)); dir = dirname(dir)) {
 			if (effectivelyWritable(dir)) add(dir, true);
 			if (dir === "/") break;

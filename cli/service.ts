@@ -272,6 +272,8 @@ export function currentRelease(home: string): Release {
 export type ServiceState = {
 	/** Started, and started again when it fails. */
 	readonly active: boolean;
+	/** Whether it starts at login. launchd starts whatever has its file there. */
+	readonly enabled: boolean;
 	readonly pid?: number;
 	/** How it last ended by itself: `exit 1`, `signal 9`. */
 	readonly ended?: string;
@@ -281,6 +283,8 @@ export type Manager = {
 	readonly state: () => Promise<ServiceState>;
 	/** Starts it from its file as that is now, stopping it first if need be. */
 	readonly start: () => Promise<void>;
+	/** Has it start at login, or not, from its file as that is now; one that runs goes on. */
+	readonly enable: (on: boolean) => Promise<void>;
 	/** Resolves once it has stopped. It starts again at the next login. */
 	readonly stop: () => Promise<void>;
 	/** Stops it for good and deletes its file. */
@@ -297,22 +301,30 @@ export function managerFor(host: Host): Manager {
 	const file = serviceFile(host);
 	if (host.platform.os !== "darwin") {
 		const state = async (): Promise<ServiceState> => {
-			const { out } = await host.run("systemctl", ["--user", "show", UNIT, "--property=ActiveState,SubState,MainPID,ExecMainCode,ExecMainStatus"]);
+			const { code, out } = await host.run("systemctl", ["--user", "show", UNIT, "--property=ActiveState,SubState,MainPID,ExecMainCode,ExecMainStatus,UnitFileState"]);
+			// It answers for a unit that isn't there too, but not without a session to ask in (su, cron).
+			if (code !== 0) throw new Error(out.trim() || `systemctl show: exit ${code}`);
 			const read = Object.fromEntries(out.split("\n").map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1).trim()]));
-			const failed = read.ActiveState === "failed" || read.SubState === "auto-restart";
-			// 1 is CLD_EXITED. A runner told to stop ends by a signal, which is no failure.
+			const failed = read.ActiveState === "failed" || read.SubState?.startsWith("auto-restart");
+			// 1 is CLD_EXITED. A unit that was stopped keeps how its runner last ended, which says nothing of it now; only
+			// one that ended well by itself is inactive without being stopped.
 			const exited = read.ExecMainCode === "1";
 			return {
 				active: ["active", "activating", "reloading"].includes(read.ActiveState),
+				enabled: read.UnitFileState === "enabled",
 				...(Number(read.MainPID) > 0 && { pid: Number(read.MainPID) }),
-				...((failed || exited) && { ended: `${exited ? "exit" : "signal"} ${read.ExecMainStatus}` }),
+				...((failed || (exited && read.ExecMainStatus === "0")) && { ended: `${exited ? "exit" : "signal"} ${read.ExecMainStatus}` }),
 			};
+		};
+		const enable = async (on: boolean) => {
+			await must("systemctl", "--user", "daemon-reload");
+			await must("systemctl", "--user", on ? "enable" : "disable", UNIT);
 		};
 		return {
 			state,
+			enable,
 			start: async () => {
-				await must("systemctl", "--user", "daemon-reload");
-				await must("systemctl", "--user", "enable", UNIT);
+				await enable(true);
 				await must("systemctl", "--user", "restart", UNIT);
 			},
 			stop: () => must("systemctl", "--user", "stop", UNIT),
@@ -327,12 +339,12 @@ export function managerFor(host: Host): Manager {
 	const domain = `gui/${host.uid}`;
 	const state = async (): Promise<ServiceState> => {
 		const { code, out } = await host.run("launchctl", ["print", `${domain}/${LABEL}`]);
-		if (code !== 0) return { active: false };
+		if (code !== 0) return { active: false, enabled: true };
 		const read = (key: string) => new RegExp(`^\\t${key} = (.+)$`, "m").exec(out)?.[1];
 		const pid = Number(read("pid"));
 		const signal = read("last terminating signal");
 		const exit = /^\d+/.exec(read("last exit code") ?? "")?.[0];
-		return { active: true, ...(pid > 0 && { pid }), ...(signal !== undefined ? { ended: `signal ${signal}` } : exit !== undefined && { ended: `exit ${exit}` }) };
+		return { active: true, enabled: true, ...(pid > 0 && { pid }), ...(signal !== undefined ? { ended: `signal ${signal}` } : exit !== undefined && { ended: `exit ${exit}` }) };
 	};
 	const stop = async () => {
 		await host.run("launchctl", ["bootout", `${domain}/${LABEL}`]);
@@ -345,6 +357,7 @@ export function managerFor(host: Host): Manager {
 	return {
 		state,
 		stop,
+		enable: async () => {},
 		start: async () => {
 			if ((await state()).active) await stop();
 			await must("launchctl", "bootstrap", domain, file);
