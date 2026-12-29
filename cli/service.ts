@@ -63,11 +63,14 @@ function runProgram(command: string, args: readonly string[], limitMs?: number):
 		const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], detached: true });
 		let out = "";
 		for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (out += chunk));
-		child.once("error", (error) => fail(new Error(`could not run ${command}: ${error.message}`)));
 		const timer = limitMs === undefined ? undefined : setTimeout(() => {
 			child.kill("SIGKILL");
 			fail(new Error(`${command} did not answer in ${limitMs / 1000} seconds`));
 		}, limitMs);
+		child.once("error", (error) => {
+			clearTimeout(timer);
+			fail(new Error(`could not run ${command}: ${error.message}`));
+		});
 		child.once("close", (code) => {
 			clearTimeout(timer);
 			done({ code, out });

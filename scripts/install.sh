@@ -80,17 +80,18 @@ make_folders() {
 	[ -w "$HOME/.local/bin" ] || fail "you can't write in $HOME/.local/bin. Was it made with sudo?"
 	if [ -e "$data/current" ] && [ ! -L "$data/current" ]; then fail "$data/current is no symlink: move it away, and run this again"; fi
 	quoted=$(printf '%s' "$data/current/pt" | LC_ALL=C sed "s/'/'\\\\''/g")
+	begins="exec '$quoted' \"\$@\""
 	starts="#!/bin/sh
 # Starts the pt that is installed. Written by its install.sh.
-exec '$quoted' \"\$@\""
+$begins"
 	if [ -L "$launcher" ] || { [ -e "$launcher" ] && ! is_ours; }; then
 		fail "$launcher is another program, or was changed: move it away, and run this again"
 	fi
 }
 
-# Whether the launcher that is there has no line of anybody else's.
+# Whether the launcher that is there starts pt, and has no line of anybody else's.
 is_ours() {
-	[ -f "$launcher" ] && [ -r "$launcher" ] && ! LC_ALL=C grep -qvxF -e "$starts" "$launcher"
+	[ -f "$launcher" ] && [ -r "$launcher" ] && LC_ALL=C grep -qxF -e "$begins" "$launcher" && ! LC_ALL=C grep -qvxF -e "$starts" "$launcher"
 }
 
 clean_up() {
@@ -161,7 +162,7 @@ try {
 } catch {
 	// None, or a broken one.
 }
-if (typeof installed === "string" && compare(version, installed) < 0 && downgrade !== "yes") {
+if (/^[0-9]+[.][0-9]+[.][0-9]+([-+]|$)/.test(installed) && compare(version, installed) < 0 && downgrade !== "yes") {
 	throw new Error(`pt ${installed} is installed, which is newer than ${version}. To go back to ${version}: --downgrade (... | sh -s -- --downgrade)`);
 }
 

@@ -210,6 +210,10 @@ it("goes back to an older version only when told to", async () => {
 	expect(pt()).toBe("0.10.0");
 	expect((await run(older, { args: ["--downgrade"] })).code).toBe(0);
 	expect(pt()).toBe("0.9.0");
+	// One whose version is none isn't newer.
+	writeFileSync(data("current/release.json"), `{ "version": "test" }`);
+	expect((await run(release("0.8.0"))).code).toBe(0);
+	expect(pt()).toBe("0.8.0");
 	expect((await run(older, { args: ["--nonsense"] })).err).toContain("unknown option --nonsense");
 });
 
@@ -291,6 +295,11 @@ it("goes through no symlink, and over no program that isn't pt's", async () => {
 	writeFileSync(at(".local/bin/pt"), `#!/bin/sh\nexport HTTPS_PROXY=http://proxy:1\nexec '${data("current/pt")}' "$@"\n`, { mode: 0o755 });
 	expect(await run(script)).toMatchObject({ code: 1, err: expect.stringContaining("was changed: move it away") });
 	expect(readFileSync(at(".local/bin/pt"), "utf8")).toContain("HTTPS_PROXY");
+	for (const theirs of ["", "#!/bin/sh\n"]) {
+		writeFileSync(at(".local/bin/pt"), theirs);
+		expect(await run(script)).toMatchObject({ code: 1, err: expect.stringContaining("is another program") });
+		expect(readFileSync(at(".local/bin/pt"), "utf8")).toBe(theirs);
+	}
 	rmSync(at(".local/bin/pt"));
 	symlinkSync(process.execPath, at(".local/bin/pt"));
 	expect((await run(script)).code).toBe(1);

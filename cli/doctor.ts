@@ -163,6 +163,10 @@ async function lookAround(host: Facts["host"], io: DoctorIo, say: Say): Promise<
 }
 
 const AGAIN = "Run the install script again";
+/** What sets up the service: only an installed release can, and a checkout has its own script. */
+const serviceStep = ({ release, checkout }: Facts) => (release !== undefined ? "pt runtime install" : checkout !== undefined ? inShell(join(checkout, "runner/install.sh")) : "the install script of a pt release, then: pt runtime install");
+const pairStep = ({ release, checkout }: Facts, url: string, ofRelease: string) => (release === undefined && checkout !== undefined ? `PI_TERM_URL=${url} ${inShell(join(checkout, "runner/install.sh"))} --pair` : ofRelease);
+
 const launcherOf = ({ home }: Pick<Host, "home">) => join(home, ".local/bin/pt");
 
 /** What is wrong with ~/.local/bin/pt, and the step that helps. */
@@ -170,7 +174,8 @@ function launcherProblem(host: Host): string | undefined {
 	const launcher = launcherOf(host);
 	const stat = lstatSync(launcher, { throwIfNoEntry: false });
 	if (stat === undefined) return `${launcher} is missing. ${AGAIN}`;
-	const wrong = !stat.isFile() ? "is no regular file, so the sandbox can't protect it" : unreadable(launcher) !== undefined || !readFileSync(launcher, "utf8").includes(join(DATA, "current/pt")) ? "is another program" : undefined;
+	if (stat.isFile() && unreadable(launcher) !== undefined) return `You can't read ${launcher}. Run: ${reopen(launcher, host)}`;
+	const wrong = !stat.isFile() ? "is no regular file, so the sandbox can't protect it" : stat.size > 4096 || !readFileSync(launcher, "utf8").includes(join(DATA, "current/pt")) ? "is another program" : undefined;
 	if (wrong !== undefined) return `${launcher} ${wrong}. Move it away. ${AGAIN}`;
 	return runnable(launcher) ? undefined : `${launcher} can't be run: chmod 755 ${inShell(launcher)}`;
 }
@@ -233,7 +238,7 @@ async function login({ host: { env }, restricted }: Facts, say: Say): Promise<vo
 			const { expiresAt } = await askCli<{ expiresAt?: number }>(auth.login, "/whoami", { signal: AbortSignal.timeout(NETWORK_MS) });
 			// It moves on with every use, up to a year after the login.
 			const days = expiresAt === undefined ? undefined : Math.floor((expiresAt - Date.now()) / 86_400_000);
-			if (days !== undefined && days < 14) say("warning", `Your login to ${auth.url} ends in ${days} days. To renew it: pt login --force`);
+			if (days !== undefined && days < 14) say("warning", `Your login to ${auth.url} ends in ${days < 1 ? "less than a day" : days === 1 ? "a day" : `${days} days`}. To renew it: pt login --force`);
 			else say("ok", `Logged in to ${auth.url}`);
 		} catch (error) {
 			say("problem", (error as Error).message.replace(/^./, (first) => first.toUpperCase()));
@@ -265,21 +270,22 @@ async function ask(address: string, headers: Record<string, string>): Promise<Re
 	}
 }
 
-async function runner({ host, service, stateDir, answer, release, runs }: Facts, say: Say): Promise<void> {
-	if (!runs) return say("note", "No runner here. To let the agent use this machine: pt onboard <address>");
+async function runner(facts: Facts, say: Say): Promise<void> {
+	const { host, service, stateDir, answer, release, runs } = facts;
+	if (!runs) return say("note", `No runner here. To let the agent use this machine: ${pairStep(facts, "<address>", "pt onboard <address>")}`);
 	await checkMachine(host, service !== undefined && host.foreign === undefined).catch((error: Error) => say(answer === undefined ? "problem" : "warning", error.message));
 
 	const linux = host.platform.os !== "darwin";
 	const state = host.foreign === undefined ? await managerFor(host).state().catch((error: Error) => error) : new Error(host.foreign);
 	const known = state instanceof Error ? undefined : state;
 	if (service?.kind === "checkout") {
-		if (existsSync(join(service.checkout!, "runner/main.ts"))) say("note", `Its service runs from the checkout ${service.checkout}. To run pt's own copy instead: pt runtime install`);
-		else say("problem", `Its service runs from ${service.checkout}, which is gone. Run: pt runtime install`);
-	} else if (service?.kind === "other") say(answer === undefined ? "problem" : "warning", `${serviceFile(host)} is no service of pt's, or was changed by hand. Move it away, then run: pt runtime install`);
+		if (existsSync(join(service.checkout!, "runner/main.ts"))) say("note", `Its service runs from the checkout ${service.checkout}${release === undefined ? "" : ". To run pt's own copy instead: pt runtime install"}`);
+		else say("problem", `Its service runs from ${service.checkout}, which is gone. Run: ${serviceStep(facts)}`);
+	} else if (service?.kind === "other") say(answer === undefined ? "problem" : "warning", `${serviceFile(host)} is no service of pt's, or was changed by hand. Move it away, then run: ${serviceStep(facts)}`);
 	if (service !== undefined && state instanceof Error) say("warning", `Its service can't be asked: ${state.message}`);
-	if (service !== undefined && known?.enabled === false) say("warning", "It doesn't start at login. Run: pt runtime install");
+	if (service !== undefined && known?.enabled === false) say("warning", `It doesn't start at login. Run: ${serviceStep(facts)}`);
 	if (service !== undefined && linux && known !== undefined && !(await lingers(host))) say("warning", `Runner: ${noLinger(host)}`);
-	if (service !== undefined && host.platform.wsl !== undefined) say("note", "WSL stops this distro, and the runner with it, soon after its last terminal closes. How to keep it running: pt runtime install says");
+	if (service !== undefined && host.platform.wsl !== undefined) say("note", `WSL stops this distro, and the runner with it, soon after its last terminal closes. How to keep it running: ${release === undefined ? "docs/runner-linux-wsl.md" : "pt runtime install"} says`);
 
 	const self = whoAnswers(host, stateDir, service, answer);
 	const paired = "unpaired" in self ? undefined : self;
@@ -302,7 +308,7 @@ async function runner({ host, service, stateDir, answer, release, runs }: Facts,
 	const help = () => {
 		if (up) return answer.connected || answer.trouble !== undefined ? "" : `. It may still be connecting${lasts}`;
 		if (answer !== undefined) return offline ? `, and PiTerm doesn't hear it${lasts}` : answer === "busy" ? lasts : "";
-		if (service === undefined) return `. To start it: pt runtime run${known === undefined ? "" : ", or from login on: pt runtime install"}`;
+		if (service === undefined) return `. To start it: pt runtime run${known === undefined ? "" : `, or from login on: ${serviceStep(facts)}`}`;
 		// The runner found no pairing, and nothing starts it again once there is one. What is missing now is said above.
 		if (known?.ended === "exit 78") return paired === undefined ? "" : ". Run: pt runtime start";
 		return known?.active || (known?.ended !== undefined && known.ended !== "exit 0") ? ". Why: pt runtime logs" : ". Run: pt runtime start";
@@ -317,13 +323,14 @@ async function runner({ host, service, stateDir, answer, release, runs }: Facts,
 		const idle = existsSync(join(stateDir, ACCESS_TOKEN)) && Object.keys(accessHeaders(service?.env ?? host.env, stateDir, url!)).length === 0;
 		say("problem", `Cloudflare Access answered at ${url}/runner, not PiTerm. Run scripts/setup-access.ts again: it opens /runner for machines${idle ? `. ${join(stateDir, ACCESS_TOKEN)} isn't sent, as it doesn't name that address as its "url"` : ""}`);
 	} else if (there !== undefined && there.status !== 426) say("problem", `${url}/runner answered ${there.status}, not PiTerm. Is the address right?`);
-	if (row === "unknown") say("problem", `PiTerm ${UNKNOWN_MACHINE}. Run: pt onboard --re-pair`);
+	if (row === "unknown") say("problem", `PiTerm ${UNKNOWN_MACHINE}. Run: ${pairStep(facts, url!, "pt onboard --re-pair")}`);
 	else if (row?.needsUpdate) say("problem", `PiTerm no longer works with pt ${row.version ?? "this old"}: install a newer one`);
 	else if (row?.newVersion !== undefined) say("note", `pt ${row.newVersion} is out`);
 }
 
 function access({ host, stateDir, runs }: Facts, say: Say): void {
-	if (!runs) return;
+	// One that can't be read is said with the files.
+	if (!runs || unreadable(join(stateDir, "access.jsonc")) !== undefined) return;
 	const { file, text, paths, error } = granted(stateDir);
 	if (text === undefined) return say("problem", `The agent can use nothing here: there is no ${file}. Run: pt grant ~/workspace`);
 	if (error === undefined) say("ok", `The agent may use ${paths.join(", ") || "no folder"}`);
@@ -342,6 +349,7 @@ async function sandbox({ stateDir, service, runs, host }: Facts, say: Say, io: D
 	// WSL 1 is said with the runner, and has none.
 	if (!runs || host.platform.os === "other" || host.platform.wsl?.version === 1) return;
 	const file = join(stateDir, "access.jsonc");
+	if (unreadable(file) !== undefined) return;
 	const policy = policyFrom(existsSync(file) ? readFileSync(file, "utf8") : undefined, file, stateDir);
 	if (policy.shell === "container") return say("ok", "Commands run in this container, without a sandbox of their own");
 	if (host.platform.os === "darwin" && io.sandbox === undefined) {

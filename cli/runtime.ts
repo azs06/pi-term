@@ -482,8 +482,8 @@ export async function status(host: Host & { readonly foreign?: string }): Promis
 	} catch (error) {
 		broken = (error as Error).message;
 	}
-	if (service === undefined) say(known?.active ? `Service: its file is gone, but ${nameOf(host)} still has it. To install it again: pt runtime install` : "Service: not installed");
-	else if (service.kind === "checkout") say(`Service: installed, from the checkout ${service.checkout}. To run pt's own copy instead: pt runtime install`);
+	if (service === undefined) say(known?.active ? `Service: its file is gone, but ${nameOf(host)} still has it${release === undefined ? "" : ". To install it again: pt runtime install"}` : "Service: not installed");
+	else if (service.kind === "checkout") say(`Service: installed, from the checkout ${service.checkout}${release === undefined ? "" : ". To run pt's own copy instead: pt runtime install"}`);
 	else if (service.kind === "other") say(`Service: ${serviceFile(host)} is no service of pt's, or was changed by hand`);
 	else say(release === undefined ? `Service: broken: ${broken}` : `Service: installed, pt ${release.version}`);
 	if (state instanceof Error) say(`  ${nameOf(host)} can't be asked: ${state.message}`);

@@ -152,6 +152,10 @@ describe("the install", () => {
 		expect(another).toContain("is another program");
 		expect(another).not.toContain("your PATH");
 		writeFileSync(launcher, `#!/bin/sh\nexec '${data("current/pt")}' "$@"\n`);
+		if (process.getuid?.() !== 0) {
+			chmodSync(launcher, 0);
+			expect((await run({ host: { uid: process.getuid!() } })).text).toContain(`You can't read ${launcher}. Run: chmod u+rwX ${launcher}`);
+		}
 		chmodSync(launcher, 0o644);
 		const { text } = await run();
 		expect(text).toContain(`can't be run: chmod 755 ${launcher}`);
@@ -317,6 +321,31 @@ describe("the runner", () => {
 		expect(await run({ fake })).toMatchObject({ healthy: false, text: expect.stringContaining(`runs from ${root}, which is gone. Run: pt runtime install`) });
 	});
 
+	it("isn't told to use a release's commands where none is installed", async () => {
+		const fake = await whole(WSL(2));
+		answers[`${PITERM}/cli/runners`] = () => json([]);
+		rmSync(data("current"));
+		const root = join(home, "src/pi-term");
+		mkdirSync(join(root, "runner"), { recursive: true });
+		writeFileSync(join(root, "runner/main.ts"), "");
+		writeFileSync(serviceFile(fake.host), `[Service]\nExecStart=/usr/bin/node ${root}/runner/main.ts\n`);
+		fake.enabled = false;
+		const seen = [(await run({ fake, checkout: root })).text];
+		expect(seen[0]).toContain(`doesn't start at login. Run: ${root}/runner/install.sh`);
+		expect(seen[0]).toContain(`Run: PI_TERM_URL=${PITERM} ${root}/runner/install.sh --pair`);
+		await fake.end();
+		writeFileSync(serviceFile(fake.host), "[Service]\nExecStart=/usr/bin/true\n");
+		seen.push((await run({ fake, checkout: root })).text);
+		rmSync(serviceFile(fake.host));
+		seen.push((await run({ fake, checkout: root })).text);
+		rmSync(state(), { recursive: true });
+		seen.push((await run({ fake, checkout: root })).text);
+		for (const text of seen) expect(text).not.toMatch(/pt runtime install|pt onboard/);
+		// From elsewhere, the release comes first.
+		pair();
+		expect((await run({ fake })).text).toContain("the install script of a pt release, then: pt runtime install");
+	});
+
 	it("is for an address that is none, or that another site answers at", async () => {
 		pair();
 		answers[`${PITERM}/runner`] = () => new Response("hello", { status: 200 });
@@ -422,6 +451,7 @@ it.runIf(process.getuid?.() !== 0)("goes on when files can't be read", async () 
 	expect(healthy).toBe(false);
 	for (const file of ["runner.json", "access.jsonc", "cli-token"]) expect(text).toContain(`You can't read ${state(file)}. Run: chmod u+rwX ${state(file)}`);
 	expect(text).toContain("Runner: running, connected");
+	expect(text).not.toContain("Could not check");
 	// It isn't damaged, as far as can be told.
 	expect(text).not.toContain("pt login");
 
