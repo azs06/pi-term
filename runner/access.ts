@@ -319,14 +319,25 @@ function pastReaches(stateDir: string): readonly Reach[] {
 	const file = join(stateDir, REACHES);
 	const text = readText(file);
 	if (text === undefined && pathKind(file) !== "missing") throw new Error(`${file} cannot be read`);
-	return text === undefined ? [] : (JSON.parse(text) as Reach[]);
+	if (text === undefined) return [];
+	const texts = (value: unknown): boolean => Array.isArray(value) && value.every((each) => typeof each === "string");
+	const reach = (value: Partial<Reach> | null): boolean => Array.isArray(value?.grants) && value.grants.every((root: Partial<Root> | null) => typeof root?.path === "string" && typeof root.write === "boolean") && texts(value.always);
+	let past: unknown;
+	try {
+		past = JSON.parse(text);
+	} catch {
+		// Said below.
+	}
+	if (!Array.isArray(past) || !past.every(reach)) throw new Error(`${file} is damaged: put back a copy, or delete it once no folder you ever granted holds a symlink you don't know`);
+	return past as Reach[];
 }
 
 function rememberReach(policy: AccessPolicy, stateDir: string): void {
 	const all = reachOf(policy);
 	const writable = all.grants.filter((grant) => grant.write);
 	const grants = all.grants.filter((grant) => grant.write || writable.some((other) => within(grant.path, other.path))).map(({ path, write }) => ({ path, write }));
-	const reach: Reach = { grants, always: all.always };
+	// In one order, so that the same reach is kept once.
+	const reach: Reach = { grants: grants.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : Number(a.write) - Number(b.write))), always: [...new Set(all.always)].sort() };
 	if (writable.length + reach.always.length === 0) return;
 	const past = pastReaches(stateDir);
 	if (past.some((each) => JSON.stringify(each) === JSON.stringify(reach))) return;
@@ -558,7 +569,8 @@ export function policyFrom(text: string | undefined, file: string, stateDir: str
 		// A symlink on the way to a protected path: pointed elsewhere, it would take the protection along at the next load.
 		// Those of the system's own (`runtime`) lie in root's folders.
 		for (const { name, real, links } of shell === "container" ? [] : denied.filter((each) => !runtime.includes(each.name) && !wslRules.includes(each.name))) {
-			const loose = links.filter((each) => plantable(each, [now]));
+			// One in a protected folder is out of commands' reach, whatever is granted around it.
+			const loose = links.filter((each) => !deny.some((root) => within(dirname(each), root)) && plantable(each, [now]));
 			if (process.platform !== "linux") readOnly.push(...loose.filter((each) => !readOnly.includes(each)));
 			// bubblewrap can't mount over a symlink. It matters where commands would then see what it led to, or the runner
 			// go by what is in it.

@@ -586,8 +586,21 @@ describe("policy", () => {
 				await grant({ folders: [rw("~/code")] });
 				expect(load(home).policy.toolPaths).not.toContain(join(home, "secret"));
 				// Not knowing is no reason to trust.
-				await writeFile(join(home, "state/sandbox/reaches.json"), "{");
-				expect(load(home)).toMatchObject({ error: expect.stringContaining("JSON"), policy: { grants: [] } });
+				for (const text of ["{", "{}", "null", "[null]", "[{}]", '[{"grants":"x","always":[]}]', '[{"grants":[{"path":"/x"}],"always":[]}]', '[{"grants":[],"always":[1]}]']) {
+					await writeFile(join(home, "state/sandbox/reaches.json"), text);
+					expect(load(home), text).toMatchObject({ error: expect.stringContaining("reaches.json is damaged"), policy: { grants: [] } });
+				}
+			}));
+
+		it("is remembered once, in whatever order the config names the folders", () =>
+			withHome(async (home, grant) => {
+				await grant({ folders: [rw("~/code"), rw("~/other")] });
+				load(home);
+				const file = join(home, "state/sandbox/reaches.json");
+				const before = await readFile(file, "utf8");
+				await grant({ folders: [rw("~/other"), rw("~/code")] });
+				load(home);
+				expect(await readFile(file, "utf8")).toBe(before);
 			}));
 
 		it("is not the temp folder either", () =>
@@ -622,6 +635,9 @@ describe("policy", () => {
 				const { policy, error } = load(home);
 				expect(error).toBe("");
 				expect(denial(policy, join(home, "code/access.jsonc"), "write", "cfg")).toContain("protected");
+				// All of ~ granted: the link itself is in the state folder, which stays out of reach.
+				await writeFile(join(home, "code/access.jsonc"), JSON.stringify({ folders: [rw("~")] }));
+				expect(load(home).error).toBe("");
 			}));
 
 		sandboxed("is not followed by the next command either, where it was missing", () =>
