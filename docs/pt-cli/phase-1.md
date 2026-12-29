@@ -135,7 +135,7 @@ nothing: a hacked repo would build the backdoor, and hashes do not show it. CI n
 - **`install.sh`:** only the stamping is here (`scripts/install-template.ts` has the contract). The script came with PR 2.4.
 - **Licences** are in the archive's `LICENSES.txt`. Code that a package copied into itself shows only in the licence files that package has, at its top or beside that code. jiti, which holds Babel without its licence, is left out: only pi's extensions need it, and the runner has none. bubblewrap and pasta are not in the archive.
 - **Repeatable:** the same commit gave the same archives, byte for byte, in two folders on macOS arm64, on Linux arm64, and on Linux x64 under emulation, all with Node 24.24.0. Another Node version may compress them differently; the tar inside stays the same.
-- **The keys are in `pt` only once something in it imports `cli/releases.ts`**, which `pt update` (PR 1.5) will be the first to do.
+- **The keys are in `pt` only once something in it imports `cli/releases.ts`**, which `pt update` (PR 1.5) was the first to do.
 
 ## 5. Updating
 
@@ -162,6 +162,18 @@ command cannot either; the docs give the one-line fix: `ln -sfn versions/<previo
 (`runner/status.ts`, since PR 2.3). It gains two requests: drain and stop. They need a secret made at each start and kept in the state folder,
 which the agent cannot read: Seatbelt starts from "allow", so a file rule alone may not stop a command from *connecting*. PR 5
 tests that too. It must never be a TCP port, which commands on a Mac may be able to reach.
+
+**As built (PR 1.5;** `cli/update.ts`, `cli/versions.ts`, `runner/status.ts`**):**
+
+- **The newest version** is read from `cli/release.json` on the repo's `main` (raw.githubusercontent.com): the file PiTerm goes by, no login, one small request. GitHub's API allows 60 requests an hour without a login and lists the `deploy-*` releases too. PiTerm's own answer would need a login, and most machines have none. Whatever the file says, only a signed manifest of the version it names, newer than the installed one, is taken: a wrong or old answer can only hide an update. `repo` in `cli/release.json` says whose; it is there before the first release now, and `release-sign.ts` refuses a wrong one.
+- **The lock** is SQLite's on `update.lock` (`node:sqlite`): a lock of the kernel's, which ends with its process. Node has no other. `install.sh` takes it while it puts its version in place.
+- **The self-check** is `pt update --self-check`, run by the new version from staging: `access.jsonc`, the bubblewrap and pasta it would use, and the file helper in the real sandbox, with a scratch state folder. If it finds something, the installed version is asked the same: only what is worse counts, so a machine whose sandbox is broken already can still be updated. On Linux it also downloads the sandbox tools the new version pins, beside the old ones, where the machine uses pi-term's.
+- **Drain and stop** are one line on `runner.sock`: `<secret> drain` or `<secret> stop`. The secret is in `runner-secret` (0600, new at each start). On a Mac a command can connect, but can't read it; on Linux the socket isn't there for it. Anybody else is told the status and cut off within a second. A drain is held by its connection, and for 5 minutes at most, so a pt that is killed or suspended can't leave it. File reads that began go on; everything new is refused with words that say to try again in a minute, and a model request goes on to the next machine or the cloud. A check of the sign-ins is waited for too: it may be renewing one.
+- **The restart** is one command, `launchctl kickstart -k` or `systemctl restart`, not a stop and a start: a pt killed in between would leave the machine without its runner until the next login. Only where launchd refuses it does the longer way follow. The service's file is not written.
+- **`versions.json`** notes which version was in use before which, written before the switch, by `install.sh` too. So a rollback goes to what was in use before, also after a failed update. It also notes an update whose runner hasn't been seen up yet: the next `pt update` ends that first. A version that was rolled back is only installed again when it is named.
+- **Before the switch** the new files are flushed to disk and the link back is made, so neither a power cut nor a full disk can leave `current` broken.
+- **`PROTOCOL` stays 1**, and `minProtocol` 0: nothing was added between Worker and runner. A refused call is an ordinary failed call, which every Worker knows. A runner from before this can't be drained; `pt update` says so and restarts it.
+- **Not done:** a runner that came up and fails a minute later isn't noticed; `pt doctor` names `--rollback` then. After a SIGKILL between the switch and the check, nobody takes a broken version back until `pt update` runs again.
 
 ## 6. The cloud machine
 

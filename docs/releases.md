@@ -29,7 +29,11 @@ Before it asks, it shows the keys the new `pt` trusts. Compare both with the one
 
 Then commit `cli/release.json` and merge it. From then on **Add machine** gives this release's install command, Settings and `pt machines` say which machines have an older version, and every pull request is tried against this release (`.github/workflows/last-pt.yml`).
 
-A version such as `0.3.0-rc.1` is published as a pre-release, and machines are not told of it.
+Machines don't update by themselves. On each one that `pt` was installed on, run `pt update` once `cli/release.json` is merged: it reads that file from `main` on GitHub (which may lag 5 minutes), then takes the release if its signature is right. If a release turns out bad: `pt update --rollback` on the machines that have it, and publish a newer one. The cloud machine and checkouts don't use releases.
+
+`cli/release.json` names this repo as `repo`, which is where `pt update` looks. In a fork, change it before the first release; the command refuses another repo than its own.
+
+A version such as `0.3.0-rc.1` is published as a pre-release, and machines are not told of it. To try it: `pt update 0.3.0-rc.1`.
 
 The tags are `pt-v<version>`. GitHub's "latest" release stays with the `deploy-*` releases, so nothing of `pt` may use "latest".
 

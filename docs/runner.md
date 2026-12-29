@@ -22,7 +22,7 @@ An installed `pt` brings the runner with it, and runs it as a service without th
 
 ```bash
 pt onboard https://pi.example.com   # pair this machine, grant its folders, start its runner
-pt runtime install        # start at login, restart after a crash; again after an update or a new PATH
+pt runtime install        # start at login, restart after a crash; again after a new PATH
 pt runtime status         # is it up, connected, and which version; exit 1 if it isn't up
 pt runtime logs -f        # -n <lines> for more or fewer than 100
 pt runtime start | stop | restart
@@ -30,6 +30,8 @@ pt runtime uninstall      # keeps ~/.config/pi-term: pairing and grants
 pt runtime run            # in the foreground
 pt runtime browser install | remove            # macOS: the browser for screenshots
 pt runtime sandbox [auto | system | bundled]   # Linux and WSL: bubblewrap and pasta
+pt update                 # to the newest release; --check only looks, --now doesn't wait
+pt update --rollback      # back to the version in use before
 pt doctor                 # what is right and wrong here, and what helps
 ```
 
@@ -41,6 +43,12 @@ pt doctor                 # what is right and wrong here, and what helps
 - It is no login: `pt login` is approved by itself, and a Restricted machine needs none.
 - **A machine paired long ago** may have no address in `runner.json`. Its service goes on working, as an `install.sh` service names it. Where nothing does, the runner stops and says what to run: `pt onboard --no-service https://pi.example.com`. If you gave a wrong address there, correct `url` in `runner.json`.
 - The browser is the build `install.sh` pins, from Google's own storage, checked against a sha256 in `cli/browser.ts` before it is unpacked. Google publishes none: it is of the file as downloaded, whose md5 was the one Google's storage gives.
+
+- **`pt update`** takes only a release that is signed with a key this `pt` has, newer than the installed one. It tries it before use, waits up to 2 minutes for what the agent does on this machine, and has the service start again. If the new runner isn't up in 30 seconds, the old version comes back, and `pt` says why. Meanwhile the agent is told to try again in a minute. Stopped anywhere, run it again.
+  - A runner started with `pt runtime run` is stopped, for you to start again. One that runs from a checkout goes on; update that with git.
+  - The last two versions stay, and any that a process still runs from.
+  - `pt update 0.3.0` takes that version, also a pre-release, or one you rolled back.
+  - If the installed `pt` can't start at all, so neither can `pt update --rollback`, go back by hand, then run `pt runtime restart` (`ls ~/.local/share/pi-term/versions` lists them): `ln -sfn versions/<previous> ~/.local/share/pi-term/current`
 
 - The service runs `~/.local/share/pi-term/current/pt runtime run`. Its file names no repo, version or address: `runner.json` says which machine this is, and for which PiTerm.
 - **Over an `install.sh` service** it goes on as the same machine. Its id, address and agent go into `runner.json` where that lacks them; its `PATH` (with your shell's folders added) and other variables stay. The old file is kept beside the new one as `.bak`. If the new runner doesn't start, the old service comes back, and `pt` says so.

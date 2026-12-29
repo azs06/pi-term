@@ -351,8 +351,8 @@ what the Worker still works with; tests change it.
   deployed image is new enough.
 - **Close code 4004**, update required: a runner logs it once and tries again every 15 minutes. The Worker doesn't send it
   to runners yet. A `pt` older than `versions.minPt` gets it with the words to print, and exits 1.
-- **The newest release** is `cli/release.json`, committed after publishing one; `{ "version": null }` until then. A machine on an
-  older one is listed with it (`newVersion`), never one on a dev version (`0.0.0-dev…`), nor the cloud machine.
+- **The newest release** is `cli/release.json`, committed after publishing one; `"version": null` until then. A machine on an
+  older one is listed with it (`newVersion`) and `pt update`, never one on a dev version (`0.0.0-dev…`), nor the cloud machine.
 
 ## Risks
 
