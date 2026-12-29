@@ -5,7 +5,6 @@ import { BACKGROUND_CONTEXT, withAbortSignal, withCancel } from "@earendil-works
 import { cleanupSessionResources, getSupportedThinkingLevels, type ImageContent, type Models, type TextContent, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
-import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
@@ -74,6 +73,7 @@ import { type Transcriber, validAudio, workersAiTimedTranscriber, workersAiTrans
 import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { mistralWithV5 } from "./mistral-models.ts";
+import { googleWithHelium, withFlashPrice } from "./gemini-models.ts";
 import { opencodeGoClientProvider } from "./opencode-go-models.ts";
 import { type ChatMachine, CLIENT_TAG, ClientHub, loginEndedSocket, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus, type SandboxResult, type TaggedMessage } from "./clients.ts";
 import type { CloudUsage } from "./cloud/awake.ts";
@@ -107,7 +107,7 @@ import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterM
 import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension, trimMainContext } from "./memory/extension.ts";
-import { DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
+import { type CompactorFallback, DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
 import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, protocolOf, RECOVERED_NOTES, RESTARTING, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, SKILLS_DIR, type SkillsSyncFrame, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { olderThan, supported, versions } from "./runner/versions.ts";
 import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
@@ -295,8 +295,8 @@ export const FALLBACK_MODEL: ModelRef = { provider: "deepseek", modelId: "deepse
 export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-6" };
 /**
  * The same Flash through an OpenCode Go subscription (OPENCODE_API_KEY), tried before DeepSeek's own key when set: its
- * calls come out of the plan's allowance. Memory's compactor stays on DeepSeek's key while there is one (its Flash can
- * turn reasoning off, Go's can't), and uses this one without it (compactorFrom).
+ * calls come out of the plan's allowance. Memory's compactor stays on DeepSeek's key while there is one,
+ * and uses this one without it (compactorFrom).
  */
 export const GO_FALLBACK_MODEL: ModelRef = { provider: "opencode-go", modelId: "deepseek-v4.1-flash" };
 
@@ -342,8 +342,7 @@ export const COMPACTOR_SESSION_ID = "pi-term-memory";
 /**
  * The memory compactor's model from COMPACTOR_MODEL and COMPACTOR_REASONING, else memory's default (DeepSeek Flash,
  * no reasoning). Without DEEPSEEK_API_KEY the default is the same Flash on OpenCode Go when OPENCODE_API_KEY is set
- * (GO_FALLBACK_MODEL): it can't turn reasoning off, so it thinks as DeepSeek's API does by default, but it summarizes,
- * where DeepSeek's own would fail every line and each turn would wait out memory's settle timeout. A model the
+ * (GO_FALLBACK_MODEL), where DeepSeek's own would fail every line. A model the
  * Worker can't serve (a typo, Claude without ANTHROPIC_API_KEY, DeepSeek without DEEPSEEK_API_KEY) keeps the default:
  * the compactor would retry it forever, summarizing nothing. Claude Haiku 5.5 was checked as the compactor and put facts from <chat> into its lines
  * about twice as often as Flash; see docs/compactor-eval.md.
@@ -371,6 +370,21 @@ export function compactorFrom(
 		else console.error(`COMPACTOR_REASONING ${level} is not off or one of ${THINKING_LEVELS.join(", ")}; using ${compactorReasoning ?? "off"}`);
 	}
 	return { compactor, compactorReasoning, compactorSessionId: compactor.provider === "opencode-go" ? COMPACTOR_SESSION_ID : undefined };
+}
+
+/**
+ * What summarizes when the compactor's provider fails or refuses the account, of the models whose key is set:
+ * Mistral 5 Flash, then Flash on OpenCode Go, nearly as fast but with more slips (docs/compactor-eval.md, round 4), then
+ * Gemini Helium, at 13 times Mistral's price.
+ */
+export function compactorFallbacks(env: Pick<Env, "DEEPSEEK_API_KEY">, models: Pick<Models, "getModel">, compactor: ModelRef): CompactorFallback[] {
+	const order: CompactorFallback[] = [
+		...(env.DEEPSEEK_API_KEY?.trim() ? [DEFAULT_MEMORY_OPTIONS.compactor] : []),
+		{ provider: "mistral", modelId: "mistral-5-flash", reasoning: "low" },
+		{ ...GO_FALLBACK_MODEL, sessionId: COMPACTOR_SESSION_ID },
+		{ provider: "google", modelId: "gemini-helium", reasoning: "low" },
+	];
+	return order.filter((each) => (each.provider !== compactor.provider || each.modelId !== compactor.modelId) && models.getModel(each.provider, each.modelId) !== undefined);
 }
 
 /** The deployment's TIMEZONE if Intl knows it, else UTC (a bad name would make every scheduled time throw). */
@@ -1137,58 +1151,6 @@ export const cloudTiming = { startMs: 180_000, flushMs: 60_000, keepFlushMs: 120
 
 type FlushAnswer = Omit<NotesFlushed, "type" | "id">;
 
-/**
- * Google's provider with Gemini Helium. The bundled pi-ai catalog lists Hydrogen but not yet Helium, so Helium is
- * carried with Hydrogen's metadata until the catalog includes it itself.
- */
-function googleWithHelium(): ReturnType<typeof googleProvider> {
-	const provider = googleProvider();
-	const models = provider.getModels();
-	if (models.some((each) => each.id === "gemini-helium")) return provider;
-	const hydrogen = models.find((each) => each.id === "gemini-4-hydrogen");
-	if (!hydrogen) {
-		console.error("Gemini Helium: the bundled pi-ai catalog no longer lists gemini-4-hydrogen, so Helium is not offered");
-		return provider;
-	}
-	// Helium's price and limits match Hydrogen's (Google's docs: $1.50 in / $7.50 out per million tokens, 1M context,
-	// 64K output, text and image input, thinking low through xhigh).
-	const helium = {
-		...hydrogen,
-		id: "gemini-helium",
-		name: "Gemini Helium",
-		cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
-	};
-	return {
-		...provider,
-		getModels: () => [...provider.getModels(), helium],
-		getAllModels: () => [...(provider.getAllModels?.() ?? provider.getModels()), helium],
-	};
-}
-
-/**
- * Gemini 3.8 Flash and 3.6 Flash cost twice as much from January 1, 2027 (Google's price page, read 2026-12-24): per
- * million tokens $1.50 in, $7.50 out and $0.15 cached, from $0.75, $3.75 and $0.075. Google names the day only: taken as
- * midnight Pacific time, when its daily limits reset.
- */
-const FLASH_IDS: ReadonlySet<string> = new Set(["gemini-3.8-flash", "gemini-3.6-flash"]);
-const FLASH_INPUT_2026 = 0.75;
-const FLASH_COST_2027 = { input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 0 };
-const FLASH_2027_AT = Date.UTC(2027, 0, 1, 8);
-
-/**
- * Google's provider with that price from that day on, also in an instance that was running before it. Only in place of
- * the old price, which the bundled pi-ai catalog has: once a newer catalog has another, the catalog's holds.
- */
-export function withFlashPrice(provider: ReturnType<typeof googleProvider>): ReturnType<typeof googleProvider> {
-	const priced = <T extends { readonly id: string; readonly cost: { readonly input: number } }>(models: readonly T[]): readonly T[] =>
-		Date.now() < FLASH_2027_AT ? models : models.map((each) => (FLASH_IDS.has(each.id) && each.cost.input === FLASH_INPUT_2026 ? { ...each, cost: FLASH_COST_2027 } : each));
-	return {
-		...provider,
-		getModels: () => priced(provider.getModels()),
-		getAllModels: () => priced(provider.getAllModels?.() ?? provider.getModels()),
-	};
-}
-
 /** Builds the model registry. Tests replace it to run on the faux provider. */
 export let createAgentDeps = (env: Env): AgentDeps => {
 	const models = createModels({
@@ -1214,6 +1176,7 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	if (go) models.setProvider(opencodeGoClientProvider());
 	const flash = go ? [GO_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL];
 	const fallbacks = env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, ...flash] : flash;
+	const memory = compactorFrom(env, models);
 	return {
 		models,
 		// A new chat or agent starts on a model the Worker's own keys answer, with no machine awake (the owner's decision,
@@ -1223,7 +1186,7 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 		jobModel: env.ANTHROPIC_API_KEY ? JOB_MODEL : flash[0],
 		// Nothing stands in for Opus when the key is missing: an advisor is a stronger model or it isn't one (ADVISOR_MODEL alone).
 		advisorModel: env.ANTHROPIC_API_KEY ? ADVISOR_MODEL : undefined,
-		memory: compactorFrom(env, models),
+		memory: { ...memory, compactorFallbacks: compactorFallbacks(env, models, memory.compactor) },
 	};
 };
 
@@ -2503,10 +2466,14 @@ export class AgentDO extends DurableObject<Env> {
 			// One made before Main compacted its long runs (docs/threads.md §6).
 			if ((await this.harness.snapshot(AgentDoc, this.root.id, context))?.compaction?.enabled !== true) await this.root.configure({ compaction: AUTO_COMPACT }, context);
 			// One compactor session per agent (COMPACTOR_SESSION_ID).
-			const compactorSessionId = memoryOptions?.compactorSessionId === undefined ? undefined : `${memoryOptions.compactorSessionId}-${ctx.id.toString()}`;
-			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
+			const ownSession = (id: string | undefined) => (id === undefined ? undefined : `${id}-${ctx.id.toString()}`);
+			const compactorSessionId = ownSession(memoryOptions?.compactorSessionId);
+			const fallbackCompactors = memoryOptions?.compactorFallbacks?.map((each) => ({ ...each, sessionId: ownSession(each.sessionId) }));
+			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, compactorFallbacks: fallbackCompactors, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
 			this.clients.cloudAlert = () => this.cloudAlert();
 			this.clients.memorySpend = () => this.memory.compactorSpend;
+			this.clients.memoryAlert = () => this.memory.alert;
+			this.memory.onAlert = () => this.clients.broadcastMemoryAlert();
 			this.memory.onCall = (reply) => {
 				const call = callFrom(reply, "memory", Date.now(), viaMac);
 				if (call !== undefined) this.usage.record(call);

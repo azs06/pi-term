@@ -1,11 +1,25 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Api, AssistantMessage, Context, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-durable";
 import { entryToMessages, type LogKind } from "./log.ts";
-import { COMPACT, compactRequest } from "./prompts.ts";
+import { compactRequest } from "./prompts.ts";
 import { localIso, localTime, zonedTime } from "../jobs/schedule.ts";
 import { MemoryStore } from "./store.ts";
+import { type CompactorFallback, CompactorError, LINE, summarize } from "./summarize.ts";
 import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, viewBefore } from "./view.ts";
+
+/** What the app warns of (the `memory_alert` frame): a provider that refuses the account, and the one used instead. */
+export type MemoryAlert = { readonly provider: string; readonly reason: "credit" | "key"; readonly using?: string };
+
+/** Why a provider refused, when it is the account's doing: trying again soon gives the same answer. */
+export function accountRefusal(error: string): MemoryAlert["reason"] | undefined {
+	if (/^\W*402\b|insufficient[ _](balance|credit|funds|quota)|credit balance|out of credit|exceeded your current quota/i.test(error)) return "credit";
+	if (/^\W*40[13]\b|invalid[ _]api[ _]key|api key not valid|unauthorized/i.test(error)) return "key";
+	return undefined;
+}
+
+export { cutBytes } from "./summarize.ts";
+export type { CompactorFallback };
 
 export type MemoryOptions = {
 	/** Target bytes of one summary line (spec NODE). */
@@ -33,6 +47,11 @@ export type MemoryOptions = {
 	readonly compactorReasoning?: ThinkingLevel;
 	/** The session id each compactor call carries, for a provider that takes none without one (OpenCode Go). */
 	readonly compactorSessionId?: string;
+	/** Tried in order, at once, when the compactor's call fails. */
+	readonly compactorFallbacks?: readonly CompactorFallback[];
+	/** How long a model that failed is passed over, and one whose provider refused the account. */
+	readonly downMs: number;
+	readonly refusedMs: number;
 	/** Reasoning for one more try when a line is still over `node` after `tries` (none: keep the shortest). */
 	readonly lastTryReasoning?: ThinkingLevel;
 	/** The integration a tool is from, by its name: its results are logged as a count, not kept (src/memory/log.ts). */
@@ -51,22 +70,22 @@ export function messageDate(at: number, timeZone: string): string {
 }
 
 export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
-	node: 512,
+	...LINE,
 	// Every turn sends the view: at 128 KB, ~35K tokens a message. Folding to 24 KB, the 8 KB above are the new lines
 	// sent uncached between folds.
 	view: 32_000,
 	floor: 24_000,
 	jobs: 8,
-	tries: 3,
 	retryMs: 10_000,
 	settleMs: 90_000,
 	stallMs: 10 * 60_000,
+	downMs: 60_000,
+	refusedMs: 10 * 60_000,
 	// Checked 2026-10-12 on 53 real stretches (docs/compactor-eval.md): with the <stretch> tags, the filler scale line and
 	// 8 KB of context, Flash without reasoning wrote as few false lines as at high (once it summarized the context
 	// instead of the message), at a seventh of the cost. It overshoots the size more often, hence the last try at high.
 	context: 8_000,
 	compactor: { provider: "deepseek", modelId: "deepseek-flash" },
-	lastTryReasoning: "high",
 };
 
 /** Messages recall lists by default and at most, and the bytes of its lines at most (a hit is cut to a snippet). */
@@ -122,21 +141,7 @@ export function snippet(text: string, words: readonly string[]): string {
 
 const context = BACKGROUND_CONTEXT;
 const nodeKey = (l: number, i: number) => `${l}:${i}`;
-
-/** Cut text to at most `limit` UTF-8 bytes without splitting a character. */
-export function cutBytes(text: string, limit: number): string {
-	const encoded = new TextEncoder().encode(text);
-	if (encoded.byteLength <= limit) return text;
-	return new TextDecoder().decode(encoded.slice(0, limit)).replace(/�$/, "");
-}
-
-function assistantText(message: AssistantMessage): string {
-	return message.content
-		.filter((block) => block.type === "text")
-		.map((block) => (block as { text: string }).text)
-		.join("")
-		.trim();
-}
+const modelKey = ({ provider, modelId }: ModelRef) => `${provider}/${modelId}`;
 
 export class Memory {
 	readonly store: MemoryStore;
@@ -149,6 +154,10 @@ export class Memory {
 	private generation = 0;
 	private spend = 0;
 	private lastProgressAt = Date.now();
+	/** Models that failed, by `modelKey`, until they next answer. In memory only: a new instance tries each again. */
+	private readonly down = new Map<string, { readonly until: number; readonly refused: boolean }>();
+	/** The refusals the app was told of, kept so that a restart doesn't hide them. */
+	private refusals: Record<string, MemoryAlert["reason"]>;
 
 	constructor(
 		storage: DurableObjectStorage,
@@ -160,6 +169,7 @@ export class Memory {
 		this.store = new MemoryStore(storage);
 		this.view = this.store.view() ?? refold(this.store.total, this.store, options.view, options.floor);
 		this.spend = Number(this.store.meta("compactor_spend") ?? 0);
+		this.refusals = JSON.parse(this.store.meta("compactor_refusals") ?? "{}") as Record<string, MemoryAlert["reason"]>;
 	}
 
 	/**
@@ -302,6 +312,7 @@ export class Memory {
 							this.reported.add(k);
 							this.log(`node ${l}:${i} failed (retrying every ${this.options.retryMs / 1000}s): ${String(error)}`);
 						}
+						if (this.allRefused) this.notify(); // a turn waiting on its view goes ahead
 						if (this.stalled) {
 							this.busy.delete(k); // no timer: a stalled compactor waits for activity
 							this.notify();
@@ -336,38 +347,75 @@ export class Memory {
 		const contextEnd = l === 0 ? i : (i + 1) * 2 ** l;
 		const chat = renderBare(viewBefore(this.view, contextEnd), this.store, this.options.context);
 		const messages = compactRequest(lines ?? source, chat, limit);
-		const model = this.compactorModel();
-		const tries: string[] = [];
-		const { tries: most, lastTryReasoning } = this.options;
-		for (;;) {
-			const last = tries.length === most;
-			const reply = await this.models().completeSimple(model, { systemPrompt: COMPACT, messages } satisfies Context, {
-				reasoning: last ? lastTryReasoning : this.options.compactorReasoning,
-				sessionId: this.options.compactorSessionId,
-			});
-			if (reply.stopReason === "error" || reply.stopReason === "aborted") throw new Error(reply.errorMessage ?? reply.stopReason);
-			this.addSpend(reply);
-			const line = assistantText(reply);
-			if (!line) throw new Error("empty summary");
-			tries.push(line);
-			const size = bytes(line);
-			if (size <= limit || tries.length > most || (tries.length === most && lastTryReasoning === undefined)) break;
-			messages.push(reply, {
-				role: "user",
-				content: `That line is ${size} bytes; the limit is ${limit}. It must end where it is cut here:\n${cutBytes(line, limit)}| ← LIMIT`,
-				timestamp: Date.now(),
-			});
+		let failure: unknown;
+		for (const compactor of this.compactorsToTry()) {
+			if (generation !== this.generation) return;
+			try {
+				put(
+					await summarize(this.models(), compactor, messages, this.options, (reply) => {
+						this.answered(compactor);
+						this.addSpend(reply);
+					}),
+				);
+				return;
+			} catch (error) {
+				failure = error;
+				if (error instanceof CompactorError) this.failed(compactor, error.message);
+			}
 		}
-		const shortest = tries.reduce((a, b) => (bytes(b) < bytes(a) ? b : a));
-		put(shortest);
+		throw failure;
 	}
 
-	private compactorModel(): Model<Api> {
-		const { provider, modelId } = this.options.compactor;
-		const model = this.models().getModel(provider, modelId);
-		if (model === undefined) throw new Error(`compactor model ${provider}/${modelId} is not available`);
-		return model;
+	/** The compactor, then what stands in for it. */
+	private get compactors(): readonly CompactorFallback[] {
+		const { compactor, compactorReasoning, compactorSessionId, compactorFallbacks = [] } = this.options;
+		return [{ ...compactor, reasoning: compactorReasoning, sessionId: compactorSessionId }, ...compactorFallbacks];
 	}
+
+	/** Those not passed over just now; all of them when that leaves none. */
+	private compactorsToTry(): readonly CompactorFallback[] {
+		const up = this.compactors.filter((each) => (this.down.get(modelKey(each))?.until ?? 0) <= Date.now());
+		return up.length > 0 ? up : this.compactors;
+	}
+
+	/** Every provider refused the account when last asked: waiting for a summary is no use. */
+	private get allRefused(): boolean {
+		return this.compactors.every((each) => this.down.get(modelKey(each))?.refused === true);
+	}
+
+	private failed(compactor: CompactorFallback, message: string): void {
+		const key = modelKey(compactor);
+		const reason = accountRefusal(message);
+		const wait = reason === undefined ? this.options.downMs : this.options.refusedMs;
+		if (!this.down.has(key)) this.log(`${key} failed, passed over for ${wait / 1000}s: ${message}`);
+		this.down.set(key, { until: Date.now() + wait, refused: reason !== undefined });
+		if (reason !== undefined && this.refusals[key] !== reason) this.setRefusals({ ...this.refusals, [key]: reason });
+	}
+
+	private answered(compactor: CompactorFallback): void {
+		const key = modelKey(compactor);
+		this.down.delete(key);
+		if (this.refusals[key] === undefined) return;
+		const { [key]: _, ...rest } = this.refusals;
+		this.setRefusals(rest);
+	}
+
+	private setRefusals(refusals: Record<string, MemoryAlert["reason"]>): void {
+		this.refusals = refusals;
+		this.store.setMeta("compactor_refusals", JSON.stringify(refusals));
+		this.onAlert();
+	}
+
+	/** The first provider in the order that refuses the account, until it answers again. */
+	get alert(): MemoryAlert | undefined {
+		const refused = this.compactors.find((each) => this.refusals[modelKey(each)] !== undefined);
+		if (refused === undefined) return undefined;
+		const using = this.compactors.find((each) => this.refusals[modelKey(each)] === undefined)?.provider;
+		return { provider: refused.provider, reason: this.refusals[modelKey(refused)]!, ...(using !== undefined && { using }) };
+	}
+
+	/** Called when `alert` may have changed (the AgentDO tells the app). */
+	onAlert: () => void = () => {};
 
 	private addSpend(reply: AssistantMessage): void {
 		this.spend += reply.usage?.cost?.total ?? 0;
@@ -422,7 +470,7 @@ export class Memory {
 		const cut = this.store.firstIndexFromEntry(firstEntry);
 		this.resume();
 		const settled = await this.settle(cut, signal);
-		if (!settled) this.log(`run ${run}: view not fully summarized after ${this.options.settleMs / 1000}s; going ahead`);
+		if (!settled) this.log(`run ${run}: view not fully summarized; going ahead`);
 		const view = renderSplit(viewBefore(this.view, cut), this.store, this.store.settled());
 		this.store.setRunView(run, view);
 		return view;
@@ -433,6 +481,7 @@ export class Memory {
 		const done = () => allBuilt(viewBefore(this.view, cut), this.store);
 		if (done()) return Promise.resolve(true);
 		this.pump();
+		if (this.allRefused) return Promise.resolve(false);
 		return new Promise((resolve) => {
 			const finish = (result: boolean) => {
 				clearTimeout(timer);
@@ -440,7 +489,10 @@ export class Memory {
 				signal?.removeEventListener("abort", aborted);
 				resolve(result);
 			};
-			const check = () => done() && finish(true);
+			const check = () => {
+				if (done()) finish(true);
+				else if (this.allRefused) finish(false);
+			};
 			const aborted = () => finish(false);
 			const timer = setTimeout(() => finish(false), this.options.settleMs);
 			this.waiters.add(check);

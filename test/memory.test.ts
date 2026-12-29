@@ -3,10 +3,10 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { MEMORY_HEAD_KIND, rewriteCompactedRequest, trimMainContext } from "../src/memory/extension.ts";
-import { type MemoryOptions, messageDate, recallMoment } from "../src/memory/memory.ts";
+import { accountRefusal, type Memory, type MemoryOptions, messageDate, recallMoment } from "../src/memory/memory.ts";
 
 type Msg = { role: string; content: unknown; sections?: Record<string, string> };
 
@@ -230,6 +230,64 @@ it("goes ahead with placeholders when the compactor cannot keep up, instead of w
 	expect((await ask(stub, "Are you there?")).status).toBe("done");
 	expect(Date.now() - started).toBeLessThan(4_000);
 	expect(viewOf(requests[1])).toContain("0+1|(not summarized yet: zoom it)");
+});
+
+/** `compactor` refuses for want of credit; `spare` answers `text`, or refuses too. */
+function withSpare(text?: string) {
+	const spare = fauxProvider({ provider: `fauxs-${compactorCount}`, models: [{ id: "s" }] });
+	const first = compactor;
+	const refuse = () => fauxAssistantMessage("", { stopReason: "error", errorMessage: '402: {"message":"Insufficient Balance"}' });
+	first.setResponses(Array.from({ length: 50 }, () => refuse));
+	spare.setResponses(Array.from({ length: 50 }, () => (text === undefined ? refuse : () => fauxAssistantMessage(text))));
+	memoryOptions = { ...memoryOptions, retryMs: 10_000, settleMs: 60_000, compactorFallbacks: [{ provider: spare.provider.id, modelId: "s" }] };
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		for (const each of [main, first, spare]) models.setProvider(each.provider);
+		return { models, model: { provider: "faux", modelId: "main" }, memory: memoryOptions };
+	});
+	return { first, spare };
+}
+const alertOf = (stub: DurableObjectStub) => runInDurableObject(stub, (instance) => (instance as unknown as { memory: Memory }).memory.alert);
+const long = (what: string) => `${what}: ${"words ".repeat(200)}`;
+
+it("summarizes with the next model at once when the first is out of credit, passes the first over, and says so until it answers", async () => {
+	memoryOptions = { ...memoryOptions, refusedMs: 1_500 };
+	const { first, spare } = withSpare("user: sent a long message");
+	main.setResponses([reply("Ok."), reply("Still here."), reply("And here."), reply("Bye.")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-fallback"));
+	const started = Date.now();
+	await ask(stub, long("One"));
+	expect((await ask(stub, long("Two"))).status).toBe("done");
+	expect(viewOf(requests[1])).toContain("0+1|user: sent a long message");
+	expect((await ask(stub, "Three")).status).toBe("done");
+	expect(Date.now() - started).toBeLessThan(5_000); // not one retryMs
+	expect(first.state.callCount).toBeLessThan(spare.state.callCount + 1);
+	expect(await alertOf(stub)).toEqual({ provider: first.provider.id, reason: "credit", using: spare.provider.id });
+
+	// Topped up: the first is asked again once its time is over, and the warning goes.
+	first.setResponses(Array.from({ length: 50 }, () => () => fauxAssistantMessage("user: from the first again")));
+	await new Promise((resolve) => setTimeout(resolve, 1_600));
+	await ask(stub, long("Four"));
+	await vi.waitFor(async () => expect(await alertOf(stub)).toBeUndefined(), 3_000);
+});
+
+it("answers without waiting when every provider refuses the account", async () => {
+	const { first } = withSpare();
+	main.setResponses([reply("Ok."), reply("Still here.")]);
+	const stub = env.AGENT.get(env.AGENT.idFromName("memory-refused"));
+	const started = Date.now();
+	await ask(stub, long("One"));
+	expect((await ask(stub, "Two")).status).toBe("done");
+	expect(Date.now() - started).toBeLessThan(5_000);
+	expect(viewOf(requests[1])).toContain("0+1|(not summarized yet: zoom it)");
+	expect(await alertOf(stub)).toEqual({ provider: first.provider.id, reason: "credit" });
+});
+
+it("tells an account's refusal from a passing failure", () => {
+	expect(accountRefusal('402: {"message":"Insufficient Balance"}')).toBe("credit");
+	expect(accountRefusal("You exceeded your current quota, please check your plan and billing details")).toBe("credit");
+	expect(accountRefusal("401 Unauthorized")).toBe("key");
+	for (const passing of ["429: rate limited", "500: internal error, request 402", "fetch failed"]) expect(accountRefusal(passing)).toBeUndefined();
 });
 
 it("keeps answering when the transcript far exceeds the model's context window (compaction is off)", async () => {
