@@ -1707,7 +1707,6 @@
 	text-align: right;
 }
 
-/* Nothing here moves: the one thing that blinks is a running shell command's cursor */
 .item.working {
 	display: flex;
 	align-items: center;

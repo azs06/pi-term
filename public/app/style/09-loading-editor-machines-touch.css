@@ -111,6 +111,39 @@
 	}
 }
 
+/* Something is happening: the dot swells and a ring leaves it; a live thought, which stands in for it, has its icon beat */
+@media (prefers-reduced-motion: no-preference) {
+	.item.working .status-dot {
+		position: relative;
+		animation: working-beat var(--duration-pulse) var(--ease-loop) infinite;
+	}
+	.item.working .status-dot::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		border-radius: 50%;
+		background: var(--color-success-mark);
+		animation: working-ring var(--duration-pulse) var(--ease-loop) infinite;
+	}
+	.item.thinking[data-live="true"]:has(+ .item.working) summary .work-icon {
+		animation: working-beat var(--duration-pulse) var(--ease-loop) infinite;
+	}
+}
+@keyframes working-beat {
+	50% {
+		transform: scale(1.25);
+	}
+}
+@keyframes working-ring {
+	from {
+		opacity: 0.5;
+	}
+	to {
+		opacity: 0;
+		transform: scale(2.75);
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
 	/* Reduced motion turns every animation off (tokens.css), the fade-in too: shown at once instead. */
 	.chat-skeleton,
