@@ -155,6 +155,13 @@ const compare = (a, b) => {
 	// A release comes after its pre-releases.
 	return all(mine[0], its[0]) || (mine[1].length && its[1].length ? all(mine[1], its[1]) : its[1].length - mine[1].length);
 };
+// Held until this process ends, as pt update does (cli/versions.ts).
+const lock = new (require("node:sqlite").DatabaseSync)(join(data, "update.lock"), { timeout: 10_000 });
+try {
+	lock.exec("BEGIN EXCLUSIVE");
+} catch {
+	throw new Error("pt update is running. Wait until it is done, and run this again");
+}
 const current = join(data, "current");
 let installed;
 try {
@@ -208,6 +215,20 @@ try {
 }
 const link = join(staged, "..", "current");
 if (before !== target) {
+	// For pt update --rollback, as cli/versions.ts has it.
+	const history = join(data, "versions.json");
+	let known = {};
+	try {
+		known = JSON.parse(fs.readFileSync(history, "utf8"));
+	} catch {
+		// None yet.
+	}
+	const { rolledBack, trying, ...rest } = known;
+	if (before !== undefined) {
+		rest.before = { ...rest.before, [basename(folder)]: basename(before) };
+		fs.writeFileSync(join(staged, "..", "versions.json"), `${JSON.stringify(rest, null, "\t")}\n`, { mode: 0o600 });
+		fs.renameSync(join(staged, "..", "versions.json"), history);
+	}
 	fs.symlinkSync(target, link);
 	fs.renameSync(link, current);
 	console.log("new");

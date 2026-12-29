@@ -11,7 +11,7 @@ import { bundledRunFrom } from "../runner/access.ts";
 import { writePrivate } from "../runner/pair.ts";
 import { sandboxChoice } from "../runner/root.ts";
 import { sandboxReport } from "../runner/sandbox-report.ts";
-import { assetName, sandboxToolsManifest, type SandboxToolsManifest, toolArch, type ToolsChoice, toolsChoice } from "../runner/sandbox-tools.ts";
+import { assetName, SANDBOX_TOOLS_DIR, sandboxToolsManifest, type SandboxToolsManifest, toolArch, type ToolsChoice, toolsChoice } from "../runner/sandbox-tools.ts";
 import { download, noteChange, removeDownloads, staging } from "./download.ts";
 import type { Host } from "./service.ts";
 
@@ -121,8 +121,18 @@ function source({ env }: Host, file: string, url: string): string {
 
 const sha256 = (path: string) => (lstatSync(path, { throwIfNoEntry: false })?.isFile() ? createHash("sha256").update(readFileSync(path)).digest("hex") : undefined);
 
-/** pi-term's bwrap and pasta for this machine, where the runner looks for them. True: one was not there yet. */
-async function downloadTools(host: Host, stateDir: string, { manifest, arch }: Machine): Promise<boolean> {
+/**
+ * For a pt that `pt update` is about to switch to (cli/self-check.ts): where the runner uses pi-term's copies, the ones this
+ * pt pins, beside those there are, which the machine may go back to.
+ */
+export async function addTools(host: Host, stateDir: string, machine: Machine = thisMachine(undefined)): Promise<void> {
+	const root = join(host.home, SANDBOX_TOOLS_DIR);
+	if (toolsChoice(stateDir) === "system" || !existsSync(root) || !readdirSync(root).some((name) => !name.startsWith(".")) || existsSync(join(root, machine.manifest.version))) return;
+	await downloadTools(host, undefined, machine);
+}
+
+/** pi-term's bwrap and pasta for this machine, where the runner looks for them. True: one was not there yet. Without `stateDir`, other versions stay. */
+async function downloadTools(host: Host, stateDir: string | undefined, { manifest, arch }: Machine): Promise<boolean> {
 	const cpu = toolArch(arch);
 	if (cpu === undefined) throw new Error(`there are none for this processor (${arch})`);
 	return staging(host.home, "sandbox-tools", async (stage, root) => {
@@ -143,14 +153,14 @@ async function downloadTools(host: Host, stateDir: string, { manifest, arch }: M
 				chmodSync(join(stage, name), 0o755);
 				if (lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) rmSync(target, { recursive: true });
 				renameSync(join(stage, name), target);
-				noteChange(stateDir);
+				if (stateDir !== undefined) noteChange(stateDir);
 				changed = true;
 			}
 			chmodSync(target, 0o755);
 		}
 		// pasta runs <itself>.avx2 where there is one.
 		rmSync(join(folder, "pasta.avx2"), { recursive: true, force: true });
-		for (const old of readdirSync(root).filter((each) => each !== manifest.version && join(root, each) !== stage)) rmSync(join(root, old), { recursive: true, force: true });
+		for (const old of readdirSync(root).filter((each) => stateDir !== undefined && each !== manifest.version && join(root, each) !== stage)) rmSync(join(root, old), { recursive: true, force: true });
 		return changed;
 	});
 }

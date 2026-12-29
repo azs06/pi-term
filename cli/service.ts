@@ -296,6 +296,11 @@ export type Manager = {
 	readonly state: () => Promise<ServiceState>;
 	/** Starts it from its file as that is now, stopping it first if need be. */
 	readonly start: () => Promise<void>;
+	/**
+	 * Starts it again as it is known, for an update. launchd or systemd do all of it: should pt be killed halfway, the
+	 * machine isn't left without its runner, as it could be between a stop and a start of pt's own.
+	 */
+	readonly restart: () => Promise<void>;
 	/** Has it start at login, or not, from its file as that is now; one that runs goes on. */
 	readonly enable: (on: boolean) => Promise<void>;
 	/** Resolves once it has stopped. It starts again at the next login. */
@@ -340,6 +345,7 @@ export function managerFor(host: Host): Manager {
 				await enable(true);
 				await must("systemctl", "--user", "restart", UNIT);
 			},
+			restart: () => must("systemctl", "--user", "restart", UNIT),
 			stop: () => must("systemctl", "--user", "stop", UNIT),
 			remove: async () => {
 				// Not there, or no session to ask in: the file goes all the same, as runner/uninstall.sh has it.
@@ -367,13 +373,17 @@ export function managerFor(host: Host): Manager {
 			await host.sleep(250);
 		}
 	};
+	const start = async () => {
+		if ((await state()).active) await stop();
+		await must("launchctl", "bootstrap", domain, file);
+	};
 	return {
 		state,
 		stop,
 		enable: async () => {},
-		start: async () => {
-			if ((await state()).active) await stop();
-			await must("launchctl", "bootstrap", domain, file);
+		start,
+		restart: async () => {
+			if ((await host.run("launchctl", ["kickstart", "-k", `${domain}/${LABEL}`])).code !== 0) await start();
 		},
 		remove: async () => {
 			await stop();

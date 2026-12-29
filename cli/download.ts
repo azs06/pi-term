@@ -10,18 +10,22 @@ import { DATA, dataProblem, type Host } from "./service.ts";
 /** Nothing arriving for this long: the network is gone. How long a whole download takes is up to the network. */
 const STALLED_MS = 60_000;
 
-/** `from`, an address or an absolute path, as the new file `to`, if it is the pinned one; else no file, and it throws. */
-export async function download({ signal }: Pick<Host, "signal">, from: string, to: string, sha256: string): Promise<void> {
+/** `from`, an address or an absolute path, as the new file `to`, if it is the pinned one; else no file, and it throws. `size`: what it has, where that is known. */
+export async function download({ signal }: Pick<Host, "signal">, from: string, to: string, sha256: string, size?: number): Promise<void> {
 	const stalled = new AbortController();
 	const timer = setTimeout(() => stalled.abort(new Error("nothing came for a minute")), STALLED_MS);
 	const hash = createHash("sha256");
+	let bytes = 0;
 	const file = openSync(to, "wx", 0o600);
 	try {
 		for await (const chunk of await open(from, AbortSignal.any([stalled.signal, ...(signal ? [signal] : [])]))) {
 			timer.refresh();
+			bytes += chunk.length;
+			if (size !== undefined && bytes > size) throw new Error(`it is larger than the ${size} bytes expected`);
 			hash.update(chunk);
 			writeFileSync(file, chunk);
 		}
+		if (size !== undefined && bytes !== size) throw new Error(`it has ${bytes} bytes, expected ${size}`);
 		const actual = hash.digest("hex");
 		if (actual !== sha256) throw new Error(`it is not the pinned file: sha256 ${actual}, expected ${sha256}`);
 	} catch (error) {
@@ -30,6 +34,20 @@ export async function download({ signal }: Pick<Host, "signal">, from: string, t
 	} finally {
 		clearTimeout(timer);
 		closeSync(file);
+	}
+}
+
+/** What is at `from`, which has at most `most` bytes. */
+export async function fetchSmall({ signal }: Pick<Host, "signal">, from: string, most = 65_536): Promise<Buffer> {
+	const chunks: Uint8Array[] = [];
+	try {
+		for await (const chunk of await open(from, AbortSignal.any([AbortSignal.timeout(STALLED_MS / 2), ...(signal ? [signal] : [])]))) {
+			chunks.push(chunk);
+			if (chunks.reduce((sum, { length }) => sum + length, 0) > most) throw new Error("too long");
+		}
+		return Buffer.concat(chunks);
+	} catch (error) {
+		throw signal?.aborted ? new Error("interrupted") : new Error(`could not read ${from} (${reasonOf(error)})`, { cause: error });
 	}
 }
 

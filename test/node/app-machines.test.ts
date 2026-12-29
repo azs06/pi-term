@@ -349,7 +349,7 @@ describe("a machine's version", () => {
 	it("is in `pt machines`", () => {
 		expect(machineLines([{ ...MAC, version: "0.3.0" }, OLD, CLOUD], undefined, NOW)).toEqual([
 			"  Mac (mac)  online  primary, macOS, 0.3.0",
-			"  Linux box (box)  needs update  Linux, 0.1.0 (0.3.0 available)",
+			"  Linux box (box)  needs update  Linux, 0.1.0 (0.3.0 available: pt update)",
 			"  Cloud (cloud)  online",
 		]);
 	});

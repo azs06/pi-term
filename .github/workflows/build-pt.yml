@@ -62,4 +62,4 @@ jobs:
         run: shellcheck scripts/install.sh
       # The file helper's confinement, asked past the runner's own checks, the service's file, and onboarding. checks.yml runs them on Linux.
       - if: runner.os == 'macOS'
-        run: npx vitest run -c vitest.node.config.ts runner/bundle.test.ts test/node/pt-runtime.test.ts test/node/pt-runtime-release.test.ts test/node/pt-downloads.test.ts test/node/pt-onboard.test.ts test/node/pt-doctor.test.ts test/node/pt-onboard-e2e.test.ts
+        run: npx vitest run -c vitest.node.config.ts runner/bundle.test.ts test/node/pt-runtime.test.ts test/node/pt-runtime-release.test.ts test/node/pt-downloads.test.ts test/node/pt-onboard.test.ts test/node/pt-doctor.test.ts test/node/pt-onboard-e2e.test.ts test/node/pt-update.test.ts test/node/runner-drain.test.ts

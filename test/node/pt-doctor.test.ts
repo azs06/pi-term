@@ -368,7 +368,23 @@ describe("the runner", () => {
 		answers[`${PITERM}/cli/runners`] = () => json([]);
 		expect(await run({ fake })).toMatchObject({ healthy: false, bad: [expect.stringContaining("doesn't know this machine. Its credential may have been revoked. Run: pt onboard --re-pair")] });
 		answers[`${PITERM}/cli/runners`] = () => json([{ runnerId: "studio", online: false, needsUpdate: true, version: "0.1.0" }]);
-		expect(await run({ fake })).toMatchObject({ healthy: false, bad: [expect.stringContaining("no longer works with pt 0.1.0")] });
+		expect(await run({ fake })).toMatchObject({ healthy: false, bad: [expect.stringContaining("no longer works with pt 0.1.0: run pt update")] });
+	});
+
+	it("can be updated, where it is pt's own, and gone back from", async () => {
+		const fake = await whole();
+		answers[`${PITERM}/cli/runners`] = () => json([{ runnerId: "studio", online: true, version: "0.2.0", newVersion: "0.3.0" }]);
+		// What a killed update leaves is no trouble.
+		mkdirSync(data(".staging.99999999"));
+		writeFileSync(data("update.lock"), "");
+		expect(await run({ fake })).toMatchObject({ healthy: true, text: expect.stringContaining("note     pt 0.3.0 is out. Run: pt update"), bad: [] });
+		writeFileSync(data("versions.json"), JSON.stringify({ before: { [VERSION]: "0.2.0" }, rolledBack: "0.3.0" }));
+		expect((await run({ fake })).text).toContain("pt 0.3.0 is out, and was rolled back here");
+		await fake.end();
+		fake.ended = 1;
+		expect((await run({ fake })).text).toContain("Why: pt runtime logs. To go back to pt 0.2.0: pt update --rollback");
+		writeFileSync(serviceFile(fake.host), "[Service]\nExecStart=/usr/bin/node /src/pi-term/runner/main.ts\n");
+		expect((await run({ fake })).text).toMatch(/pt 0\.3\.0 is out$/m);
 	});
 
 	it("has a service that is another's, or can't be asked about", async () => {

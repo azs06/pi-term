@@ -97,7 +97,7 @@ describe.each(shells)("in %s", (shell) => {
 		expect(readlinkSync(data("current"))).toBe("versions/0.2.0");
 		const launcher = lstatSync(at(".local/bin/pt"));
 		expect([launcher.isFile(), launcher.mode & 0o777]).toEqual([true, 0o755]);
-		expect(readdirSync(data(".")).sort()).toEqual(["browser", "current", "versions"]);
+		expect(readdirSync(data(".")).sort()).toEqual(["browser", "current", "update.lock", "versions"]);
 
 		const inode = lstatSync(data("versions/0.2.0")).ino;
 		const again = await run(script, { shell, env: { PATH: `${at(".local/bin")}:${process.env.PATH}` } });
@@ -132,7 +132,7 @@ describe.each(shells)("in %s", (shell) => {
 	});
 });
 
-it.each(["curl", "tar", "pt", "node", "rename1", "rename2", "rename3"])("stopped at %s, leaves what works and can run again", async (step) => {
+it.each(["curl", "tar", "pt", "node", "rename1", "rename2", "rename3", "rename4"])("stopped at %s, leaves what works and can run again", async (step) => {
 	const tools = mkdtempSync(join(top, "tools-"));
 	const mark = join(tools, "mark");
 	writeFileSync(join(tools, step), `#!/bin/sh\n: >"$MARK"\nexec sleep 60\n`, { mode: 0o755 });
@@ -150,7 +150,7 @@ it.each(["curl", "tar", "pt", "node", "rename1", "rename2", "rename3"])("stopped
 		const { code } = await running;
 		expect(code, signal).toBe({ SIGINT: 130, SIGTERM: 143, SIGKILL: null }[signal]);
 		if (signal !== "SIGKILL") expect(staged(), signal).toEqual([]);
-		expect(pt(), signal).toBe(step === "rename3" ? "0.2.0" : "0.1.0");
+		expect(pt(), signal).toBe(step === "rename4" ? "0.2.0" : "0.1.0");
 		expect((await run(script)).code, signal).toBe(0);
 		expect(pt()).toBe("0.2.0");
 		expect(staged()).toEqual([]);
@@ -202,6 +202,16 @@ it("installs nothing it can't check, or that doesn't run here", async () => {
 		expect(existsSync(at(".local/bin/pt")), what).toBe(false);
 	}
 }, 30_000);
+
+it("notes what was in use before, for pt update --rollback", async () => {
+	for (const version of ["0.2.0", "0.3.0"]) expect((await run(release(version))).code).toBe(0);
+	writeFileSync(data("versions.json"), JSON.stringify({ ...JSON.parse(readFileSync(data("versions.json"), "utf8")), rolledBack: "0.4.0" }));
+	// The same again changes nothing.
+	expect((await run(release("0.3.0"))).code).toBe(0);
+	expect(JSON.parse(readFileSync(data("versions.json"), "utf8"))).toEqual({ before: { "0.3.0": "0.2.0" }, rolledBack: "0.4.0" });
+	expect((await run(release("0.4.0"))).code).toBe(0);
+	expect(JSON.parse(readFileSync(data("versions.json"), "utf8"))).toEqual({ before: { "0.3.0": "0.2.0", "0.4.0": "0.3.0" } });
+});
 
 it("goes back to an older version only when told to", async () => {
 	expect((await run(release("0.10.0"))).code).toBe(0);

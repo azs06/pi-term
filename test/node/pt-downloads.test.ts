@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { browserBuild, type Build, installBrowser, removeBrowser } from "../../cli/browser.ts";
 import { download } from "../../cli/download.ts";
 import { parseDownloads, setUpDownloads } from "../../cli/runtime.ts";
-import { type Machine, setUpSandbox } from "../../cli/sandbox-tools.ts";
+import { addTools, type Machine, setUpSandbox } from "../../cli/sandbox-tools.ts";
 import type { Host } from "../../cli/service.ts";
 import { sandboxChoice } from "../../runner/root.ts";
 import { assetName, sandboxToolsManifest, type SandboxToolsManifest } from "../../runner/sandbox-tools.ts";
@@ -174,6 +174,21 @@ describe("pt runtime sandbox", () => {
 		expect(existsSync(data("sandbox-tools"))).toBe(false);
 		expect((await setUpSandbox(linux, state(), undefined, undefined, answer)).changed).toBe(false);
 		expect(readFileSync(state("sandbox-tools"), "utf8")).toBe("system\n");
+	});
+
+	it("has the tools of a new pt beside the old ones, which it may go back to", async () => {
+		const { env, manifest } = pinned();
+		const linux = host("linux", env);
+		// The system's are used.
+		await addTools(linux, state(), machine(manifest));
+		expect(existsSync(data("sandbox-tools"))).toBe(false);
+		mkdirSync(data("sandbox-tools/old"), { recursive: true });
+		const before = readdirSync(state());
+		await addTools(linux, state(), machine(manifest));
+		expect(readdirSync(data("sandbox-tools")).sort()).toEqual([manifest.version, "old"].sort());
+		expect(readFileSync(join(folder(manifest), "pasta"), "utf8")).toBe("the pasta");
+		// The runner that is up isn't told: these aren't its.
+		expect(readdirSync(state())).toEqual(before);
 	});
 
 	it("comes back with install after uninstall removed it", async () => {

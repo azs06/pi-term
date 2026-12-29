@@ -89,11 +89,16 @@ export class Fake {
 
 	current(): object {
 		const root = realpathSync(data("current"));
-		return { version: basename(root), root, connected: true, runnerId: paired()?.id ?? "mac", url: paired()?.url ?? URL };
+		return { ...JSON.parse(readFileSync(join(root, "release.json"), "utf8")), root, connected: true, runnerId: paired()?.id ?? "mac", url: paired()?.url ?? URL };
 	}
 
 	async listen(answer: object | "silent" | "busy", pid = ++this.pids): Promise<number> {
-		this.server = createServer((peer) => answer === "busy" ? peer.on("error", () => {}) : peer.on("error", () => {}).end(answer === "silent" ? "" : JSON.stringify({ pid, ...answer })));
+		this.server = createServer({ allowHalfOpen: answer === "busy" }, (peer) => {
+			peer.on("error", () => {});
+			// It doesn't even hang up on who did, for longer than anybody waits.
+			if (answer === "busy") setTimeout(() => peer.destroy(), 2_500);
+			else peer.end(answer === "silent" ? "" : JSON.stringify({ pid, ...answer }));
+		});
 		await new Promise<void>((done) => this.server!.listen(this.socket, done));
 		return pid;
 	}
@@ -101,7 +106,8 @@ export class Fake {
 		this.pid = undefined;
 		const { server } = this;
 		this.server = undefined;
-		if (server !== undefined) await new Promise((done) => server.close(done));
+		// The socket is gone at once. One that asked a busy runner still waits.
+		server?.close();
 	}
 	private async begin(text = readFileSync(serviceFile(this.host), "utf8")): Promise<void> {
 		// The PI_TERM_HOME a service names is where its runner listens.
@@ -128,6 +134,12 @@ export class Fake {
 			if (line === `launchctl print ${target}`) {
 				if (!this.loaded) return { code: 113, out: "Could not find service" };
 				return { code: 0, out: `${target} = {\n\tstate = running\n${this.pid ? `\tpid = ${this.pid}\n` : ""}\tlast exit code = ${this.ended ?? "(never exited)"}\n}` };
+			}
+			if (line === `launchctl kickstart -k ${target}`) {
+				if (!this.loaded) return { code: 113, out: "Could not find service" };
+				await this.end();
+				await this.begin();
+				return { code: 0, out: "" };
 			}
 			if (line === `launchctl bootout ${target}`) {
 				if (!this.loaded) return { code: 3, out: "No such process" };

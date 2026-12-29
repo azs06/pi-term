@@ -257,6 +257,10 @@ async function release(version: string, { root, stateDir, dryRun, keyFile = join
 	};
 	if (!holds(MAIN, commit)) throw new Error(`${commit} is not on origin/main${dryRun ? ", as last fetched" : ""}: merge it first`);
 
+	// Where the new pt looks for the next one.
+	const named = (JSON.parse(file(RELEASE_JSON)) as { repo?: string }).repo;
+	if (named !== repo) stop(`${RELEASE_JSON} ${named === undefined ? 'has no "repo"' : `says "repo": "${named}"`}, but this is ${repo}: pt update would not find the next release`);
+
 	// The keys: this one must be known to the new pt, and below, to those out there.
 	const keys = readPublicKeys(file(PUBLIC_KEYS));
 	const key = existsSync(keyFile) ? readKey(keyFile) : undefined;
@@ -271,8 +275,8 @@ async function release(version: string, { root, stateDir, dryRun, keyFile = join
 	const recorded = JSON.parse(git("show", `${MAIN}:${RELEASE_JSON}`)) as { version: string | null; commit?: string };
 	const hub = dryRun ? undefined : hubFor(repo);
 	const releases = (await hub?.releases()) ?? [];
-	const named = releases.filter((each) => each.tag_name === tag);
-	const published = named.find((each) => !each.draft);
+	const tagged = releases.filter((each) => each.tag_name === tag);
+	const published = tagged.find((each) => !each.draft);
 	if (hub !== undefined && published !== undefined) {
 		const manifest = await complete(hub, published, version, keys, (each) => stampInstall(git("show", `${each.commit}:${INSTALL_TEMPLATE}`), each, releaseUrl(repo, version)));
 		say(`pt ${version} is already published: ${published.html_url}`);
@@ -295,8 +299,8 @@ async function release(version: string, { root, stateDir, dryRun, keyFile = join
 	}
 	const at = await hub?.tag(tag);
 	if (at !== undefined && at !== commit) throw new Error(`there is a tag ${tag} on another commit (${at}): delete it, or take another version`);
-	let draft: GitHubRelease | undefined = named[0];
-	if (named.length > 1 || (draft !== undefined && !draft.body?.includes(MARK))) throw new Error(`there is a draft of ${tag} that this command didn't make: delete it on GitHub. ${draft.html_url}`);
+	let draft: GitHubRelease | undefined = tagged[0];
+	if (tagged.length > 1 || (draft !== undefined && !draft.body?.includes(MARK))) throw new Error(`there is a draft of ${tag} that this command didn't make: delete it on GitHub. ${draft.html_url}`);
 
 	// The build, from the commit alone.
 	say(`Building pt ${version} from ${git("log", "-1", "--format=%h %s", commit).trim()}`);

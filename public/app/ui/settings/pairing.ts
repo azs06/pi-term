@@ -79,7 +79,7 @@ export function machineRows(runners: readonly Runner[]): { id: string; name: str
 		return {
 			id: runner.runnerId,
 			name: machineLabel([...runners], runner.runnerId),
-			about: [runner.primary && "Primary", runner.restricted ? "Restricted" : "Personal", platformLabel(runner.os), machineState(runner), versionLabel(runner)].filter(Boolean).join(" · "),
+			about: [runner.primary && "Primary", runner.restricted ? "Restricted" : "Personal", platformLabel(runner.os), machineState(runner), versionLabel(runner) && `${versionLabel(runner)}${runner.newVersion ? ": pt update" : ""}`].filter(Boolean).join(" · "),
 			...(folders !== undefined && { folders }),
 			...(sessionHint !== undefined && { sessionHint }),
 		};

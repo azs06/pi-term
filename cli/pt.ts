@@ -10,6 +10,7 @@
  *   pt runtime run         run this machine's runner in the foreground, as the service does (runner/main.ts)
  *   pt runtime <command>   install, uninstall, start, stop, restart, status, logs: that service (cli/runtime.ts);
  *                          browser, sandbox: what it downloads
+ *   pt update              put the newest release in place, or go back to the one before (cli/update.ts)
  *   pt doctor              what is right and wrong here, and what helps (cli/doctor.ts)
  *
  * Everything else is the client's (cli/client.ts), which connects as it loads.
@@ -23,6 +24,7 @@ if (args.length === 1 && args[0] === "--version") console.log(VERSION);
 else if (command[0] === "login" || command[0] === "logout") await (await import("./login.ts")).run(command);
 else if (args[0] === "onboard") await (await import("./onboard.ts")).run(args.slice(1));
 else if (args[0] === "grant") await (await import("./grant.ts")).run(args.slice(1));
+else if (args[0] === "update") await (await import("./update.ts")).run(args.slice(1));
 else if (args[0] === "doctor") await (await import("./doctor.ts")).run(args.slice(1));
 else if (args[0] !== "runtime") await import("./client.ts");
 else if (args.length === 2 && args[1] === "run") await import("../runner/main.ts");

@@ -26,6 +26,11 @@ export const RUNTIME_USAGE = `usage: pt runtime run | install | uninstall | star
 
 /** Trying the sandbox, which is slow on a slow machine, comes before a runner answers. */
 const UP_MS = 60_000;
+/**
+ * One that launchd restarted may be started only 10 seconds after the last start (ThrottleInterval), and until then launchd
+ * says how the one before ended.
+ */
+const THROTTLE_MS = 12_000;
 /** A runner that answers may still fail as it goes on starting. */
 const SETTLE_MS = 1_500;
 
@@ -53,30 +58,34 @@ async function lastLine(host: Host): Promise<string | undefined> {
 	}
 }
 
-/** Start the service, and wait until its runner is up and stays up. Being offline is no failure: it only has to start. */
-async function startUp(host: Host, manager: Manager, stateDir: string, check: (answer: Answer) => void = () => {}): Promise<void> {
+/**
+ * Start the service, and wait until its runner is up and stays up. Being offline is no failure: it only has to start.
+ * `former`: the process that ran before, with `manager.start` a restart: neither its last answers nor its end count.
+ */
+export async function startUp(host: Host, manager: Pick<Manager, "start" | "state">, stateDir: string, check: (answer: Answer) => void = () => {}, { upMs = UP_MS, former }: { readonly upMs?: number; readonly former?: number | "none" } = {}): Promise<void> {
 	const before = await lastLine(host);
 	await manager.start();
-	for (let waited = 0; waited < UP_MS; waited += 250) {
+	for (let waited = 0; waited < upMs; waited += 250) {
 		if (host.interrupted?.()) throw new Error("interrupted");
 		const answer = await askRunner(stateDir);
 		// It took askRunner's 2 seconds to know this.
 		if (answer === "busy") waited += 2_000;
-		else if (answer !== undefined) {
+		else if (answer !== undefined && (typeof answer !== "object" || answer.pid !== former)) {
 			check(answer);
 			await host.sleep(SETTLE_MS);
 			const later = await askRunner(stateDir);
 			if (typeof later === "object" && typeof answer === "object" ? later.pid === answer.pid : later === "silent" && answer === "silent") return;
 		}
 		const { pid, ended } = await manager.state();
-		if (pid === undefined && ended !== undefined && (await askRunner(stateDir)) === undefined) {
+		const early = former !== undefined && host.platform.os === "darwin" && waited < THROTTLE_MS;
+		if (!early && pid === undefined && ended !== undefined && (await askRunner(stateDir)) === undefined) {
 			const line = await lastLine(host);
 			// The last word of the runner before it says nothing of this one.
 			throw new Error(`the runner stopped at once (${ended})${line === undefined || line === before ? "" : `: ${line}`}`);
 		}
 		await host.sleep(250);
 	}
-	throw new Error(`the runner did not come up in ${UP_MS / 1000} seconds`);
+	throw new Error(`the runner did not come up in ${upMs / 1000} seconds`);
 }
 
 /** Refuses a machine that can't run the runner, or its service, before anything is changed. */

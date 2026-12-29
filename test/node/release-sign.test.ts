@@ -41,7 +41,7 @@ beforeEach(async () => {
 	git("config", "remote.origin.url", "https://github.com/example/pt.git");
 	git("config", `url.${join(dir, "origin.git")}.insteadOf`, "https://github.com/example/pt.git");
 	put(".gitignore", ".pt\n");
-	put("cli/release.json", `{ "version": null }\n`);
+	put("cli/release.json", `{ "version": null, "repo": "example/pt" }\n`);
 	put("cli/release-keys.json", `{ "keys": [] }\n`);
 	put("scripts/install.sh", TEMPLATE);
 	await newKeys();
@@ -175,7 +175,7 @@ describe("scripts/release-sign.ts", () => {
 		hub.tags.set("pt-v0.2.0", "b".repeat(40));
 		await expect(run().done).rejects.toThrow("on another commit");
 		// Though GitHub knows of none, this checkout does.
-		put("cli/release.json", JSON.stringify({ version: "0.5.0", commit: git("rev-parse", "HEAD") }));
+		put("cli/release.json", JSON.stringify({ version: "0.5.0", commit: git("rev-parse", "HEAD"), repo: "example/pt" }));
 		commit();
 		await expect(run("0.5.0-rc.1").done).rejects.toThrow("not newer than 0.5.0");
 		expect(hub.releases).toEqual([]);
@@ -196,6 +196,13 @@ describe("scripts/release-sign.ts", () => {
 		expect(existsSync(join(dir, "ran"))).toBe(false);
 	});
 
+	it("isn't made where the new pt would look for the next one elsewhere", async () => {
+		put("cli/release.json", `{ "version": null, "repo": "example/other" }\n`);
+		commit();
+		await expect(run().done).rejects.toThrow("but this is example/pt: pt update would not find the next release");
+		expect(hub.requests).toEqual([]);
+	});
+
 	it("doesn't undo the last release by building a commit without it", async () => {
 		const old = git("rev-parse", "HEAD");
 		put("fix.txt", "x");
@@ -208,7 +215,7 @@ describe("scripts/release-sign.ts", () => {
 		// GitHub knows it, though main doesn't say so yet; then main does.
 		await expect(run("0.3.0").done).rejects.toThrow("doesn't contain pt 0.2.0's");
 		git("checkout", "-q", "main");
-		put("cli/release.json", JSON.stringify({ version: "0.2.0", protocol: 1, commit: git("rev-parse", "HEAD") }));
+		put("cli/release.json", JSON.stringify({ version: "0.2.0", protocol: 1, commit: git("rev-parse", "HEAD"), repo: "example/pt" }));
 		commit();
 		git("checkout", "-q", old);
 		hub.releases.length = 0;

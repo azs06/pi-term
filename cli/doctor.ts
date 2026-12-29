@@ -20,6 +20,7 @@ import { inShell } from "./onboard.ts";
 import { checkMachine, granted, lingers, noLinger, runnerLines, UNKNOWN_MACHINE, warnOfAccess, whoAnswers } from "./runtime.ts";
 import { readReport } from "./sandbox-tools.ts";
 import { currentRelease, DATA, dataProblem, type Host, managerFor, readService, type Release, runtimeHome, type Service, serviceFile, thisHost } from "./service.ts";
+import { readHistory, versionBefore } from "./versions.ts";
 
 /** `problem`: it keeps pt or the runner from working, and `pt doctor` exits 1. */
 export type Level = "ok" | "note" | "warning" | "problem";
@@ -311,7 +312,9 @@ async function runner(facts: Facts, say: Say): Promise<void> {
 		if (service === undefined) return `. To start it: pt runtime run${known === undefined ? "" : `, or from login on: ${serviceStep(facts)}`}`;
 		// The runner found no pairing, and nothing starts it again once there is one. What is missing now is said above.
 		if (known?.ended === "exit 78") return paired === undefined ? "" : ". Run: pt runtime start";
-		return known?.active || (known?.ended !== undefined && known.ended !== "exit 0") ? ". Why: pt runtime logs" : ". Run: pt runtime start";
+		if (!known?.active && (known?.ended === undefined || known.ended === "exit 0")) return ". Run: pt runtime start";
+		const earlier = service.kind === "release" && release !== undefined ? versionBefore(host.home, release) : undefined;
+		return `. Why: pt runtime logs${earlier === undefined ? "" : `. To go back to pt ${earlier.version}: pt update --rollback`}`;
 	};
 	say(answer === undefined || (up ? !answer.connected : offline) ? "problem" : !up || more.length > 0 ? "warning" : "ok", [`${first}${help()}`, ...more.map((line) => line.trim())].join("\n"));
 	if (pairingWaits(stateDir)) say("warning", "A new pairing waits for the runner to start again: pt runtime restart");
@@ -323,9 +326,11 @@ async function runner(facts: Facts, say: Say): Promise<void> {
 		const idle = existsSync(join(stateDir, ACCESS_TOKEN)) && Object.keys(accessHeaders(service?.env ?? host.env, stateDir, url!)).length === 0;
 		say("problem", `Cloudflare Access answered at ${url}/runner, not PiTerm. Run scripts/setup-access.ts again: it opens /runner for machines${idle ? `. ${join(stateDir, ACCESS_TOKEN)} isn't sent, as it doesn't name that address as its "url"` : ""}`);
 	} else if (there !== undefined && there.status !== 426) say("problem", `${url}/runner answered ${there.status}, not PiTerm. Is the address right?`);
+	// Only pt's own copy is updated by it.
+	const update = service?.kind !== "checkout" && release !== undefined;
 	if (row === "unknown") say("problem", `PiTerm ${UNKNOWN_MACHINE}. Run: ${pairStep(facts, url!, "pt onboard --re-pair")}`);
-	else if (row?.needsUpdate) say("problem", `PiTerm no longer works with pt ${row.version ?? "this old"}: install a newer one`);
-	else if (row?.newVersion !== undefined) say("note", `pt ${row.newVersion} is out`);
+	else if (row?.needsUpdate) say("problem", `PiTerm no longer works with pt ${row.version ?? "this old"}: ${update ? "run pt update" : "install a newer one"}`);
+	else if (row?.newVersion !== undefined) say("note", `pt ${row.newVersion} is out${!update ? "" : readHistory(host.home).rolledBack === row.newVersion ? ", and was rolled back here" : ". Run: pt update"}`);
 }
 
 function access({ host, stateDir, runs }: Facts, say: Say): void {
