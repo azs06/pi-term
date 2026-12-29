@@ -14,6 +14,29 @@ That writes as few false lines as Flash at high, for about a quarter of the cost
 cheap, but less faithful on every prompt. `COMPACTOR_MODEL` and `COMPACTOR_REASONING` (README, "Memory") switch the
 model or reasoning without a code change.
 
+## Round 4: what stands in for DeepSeek
+
+Checked 2026-12-30, after DeepSeek's credit ran out and every turn waited on summaries that failed. `npm run eval:memory`:
+20 made-up stretches (`evals/memory-samples.ts`), twice per model, through production's request and loop. Blind judges
+then read the lines in two sittings, each over fresh letters: the first with Go's thinking Flash, the second with Helium.
+
+| Compactor | Median | 9 in 10 within | $ per line | Lines with a false memory (of 40; serious ones in brackets) | Coverage (1–5) |
+|---|---|---|---|---|---|
+| **Mistral 5 Flash, low** | 2.5 s | 5.5 s | 0.0005 | 3 (1), 3 (1) | 4.4, 4.6 |
+| Mistral 5 Flash, high | 4.1 s | 16.4 s | 0.0009 | not judged | |
+| Flash on OpenCode Go, not thinking | 1.8 s | 5.4 s | 0.0003 | 8 (1), 10 (1) | 4.5, 4.5 |
+| Flash on OpenCode Go | 6.2 s | 14.0 s | 0.0011 | 2 (0) | 4.9 |
+| Flash "fast" on OpenCode Go | 4.7 s | 18.1 s | 0.0010* | not judged | |
+| Gemini Helium, low | 3.0 s | 4.6 s | 0.0063 | 5 (2) | 4.6 |
+
+\* At the plain one's price; Go doesn't list its own here.
+
+- **The order is Mistral, Go's Flash without thinking, Helium.** Go's is the model and setting memory uses on DeepSeek itself. Helium is last for its price: 13 times Mistral's.
+- **Go's Flash can be told not to think** (`thinking: disabled`), though pi-ai's catalog says it can't.
+- **Every fact the fixed checks ask for was kept by every model,** and their three flags were false alarms (since fixed): the samples tell a broken model from a working one, not two good ones apart.
+- **Small numbers.** One judge per line in a sitting, no second opinion on a flag, and shorter contexts (about 1 KB) than the live chat's 8 KB. Not comparable with the rounds below.
+- **Not run:** DeepSeek's own API (no credit).
+
 ## Round 3: prompt, context and reasoning
 
 - **Samples.** 53 stretches: round 1's 39 plus 6 long replies and 8 merges with the user's words.

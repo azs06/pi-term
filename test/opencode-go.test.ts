@@ -1,6 +1,7 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, expect, it, vi } from "vitest";
 import { COMPACTOR_SESSION_ID, compactorFrom, createAgentDeps, FALLBACK_MODEL, GO_FALLBACK_MODEL, JOB_MODEL, MODEL_CHOICES } from "../src/agent-do.ts";
+import { summarize } from "../src/memory/summarize.ts";
 import { callFrom } from "../src/usage/ledger.ts";
 
 const workerDeps = (env: object) => createAgentDeps(env as Parameters<typeof createAgentDeps>[0]);
@@ -73,7 +74,7 @@ it("keeps memory's compactor on DeepSeek's own key while it is set, and on Go's 
 	expect(error).toHaveBeenCalledWith("COMPACTOR_MODEL deepseek/deepseek-flash is not a model this Worker can use; memory is summarized by opencode-go/deepseek-v4.1-flash");
 });
 
-it("summarizes on Go's Flash with the compactor's session id, thinking by default and at high on the last try, keeping only the text", async () => {
+it("summarizes on Go's Flash with the compactor's session id, told not to think until the last try at high, and leaves a chat's thinking alone", async () => {
 	const bodies: Record<string, unknown>[] = [];
 	const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
 		bodies.push(JSON.parse(String(init?.body)));
@@ -87,17 +88,14 @@ it("summarizes on Go's Flash with the compactor's session id, thinking by defaul
 	});
 	vi.stubGlobal("fetch", fetcher);
 	const { models } = workerDeps({ OPENCODE_API_KEY: "go-test" });
-	const model = models.getModel(GO_FALLBACK_MODEL.provider, GO_FALLBACK_MODEL.modelId)!;
-	const context = { systemPrompt: "Summarize.", messages: [{ role: "user" as const, content: "hi", timestamp: 1 }] };
-	for (const reasoning of [undefined, "high" as const]) {
-		const reply = await models.completeSimple(model, context, { reasoning, sessionId: "pi-term-memory-abc" });
-		expect(reply.errorMessage).toBeUndefined();
-		expect(reply.content.filter((block) => block.type === "text")).toEqual([{ type: "text", text: "user: asks for a short line" }]);
-	}
+	const compactor = { ...GO_FALLBACK_MODEL, sessionId: "pi-term-memory-abc" };
+	const messages = [{ role: "user" as const, content: "hi", timestamp: 1 }];
+	// 5 bytes is too few for the reply, so it is asked again, then once more at high.
+	const line = await summarize(models, compactor, messages, { node: 5, tries: 1, lastTryReasoning: "high" }, () => {});
+	expect(line).toBe("user: asks for a short line");
+	await models.completeSimple(models.getModel(GO_FALLBACK_MODEL.provider, GO_FALLBACK_MODEL.modelId)!, { messages }, { sessionId: "pi-term-memory-abc" });
 	for (const [, init] of fetcher.mock.calls) expect(new Headers(init?.headers).get("x-opencode-session")).toBe("pi-term-memory-abc");
-	// No way to turn Go's Flash's thinking off: nothing is sent, and DeepSeek's default applies.
-	expect(bodies[0]).not.toHaveProperty("thinking");
-	expect(bodies[1]).toMatchObject({ thinking: { type: "enabled" } });
+	expect(bodies.map((body) => body.thinking)).toEqual([{ type: "disabled" }, { type: "enabled" }, undefined]);
 });
 
 it("streams a reply with the key and the conversation's session id, stamped `opencode-go`, which Usage counts", async () => {

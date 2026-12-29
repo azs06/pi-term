@@ -31,6 +31,12 @@ function assistantText(message: AssistantMessage): string {
 		.trim();
 }
 
+/**
+ * Flash on OpenCode Go thinks unless told not to, and pi-ai's catalog says it can't be told. It can (docs/compactor-eval.md):
+ * the line comes in a third of the time. Here and not in the provider, as a chat with no level set should think.
+ */
+const thinksUnasked = ({ provider, modelId }: CompactorFallback) => provider === "opencode-go" && modelId === "deepseek-v4.1-flash";
+
 /** One line from one model, the shortest of its tries. `onReply`: each reply that was paid for. */
 export async function summarize(models: Models, compactor: CompactorFallback, request: readonly Message[], options: LineOptions, onReply: (reply: AssistantMessage) => void): Promise<string> {
 	const model = models.getModel(compactor.provider, compactor.modelId);
@@ -40,9 +46,14 @@ export async function summarize(models: Models, compactor: CompactorFallback, re
 	const tries: string[] = [];
 	for (;;) {
 		const last = tries.length === most;
+		const reasoning = last ? lastTryReasoning : compactor.reasoning;
 		let reply: AssistantMessage;
 		try {
-			reply = await models.completeSimple(model, { systemPrompt: COMPACT, messages } satisfies Context, { reasoning: last ? lastTryReasoning : compactor.reasoning, sessionId: compactor.sessionId });
+			reply = await models.completeSimple(model, { systemPrompt: COMPACT, messages } satisfies Context, {
+				reasoning,
+				sessionId: compactor.sessionId,
+				...(reasoning === undefined && thinksUnasked(compactor) && { onPayload: (payload: unknown) => ({ ...(payload as object), thinking: { type: "disabled" } }) }),
+			});
 		} catch (error) {
 			throw new CompactorError(error instanceof Error ? error.message : String(error));
 		}

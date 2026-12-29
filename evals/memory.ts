@@ -32,25 +32,10 @@ const MODELS: Record<string, CompactorFallback & { readonly key: string }> = {
 	helium: { provider: "google", modelId: "gemini-helium", reasoning: "low", key: "GEMINI_API_KEY" },
 	"gemini-flash": { provider: "google", modelId: "gemini-3.8-flash", reasoning: "low", key: "GEMINI_API_KEY" },
 	go: { provider: "opencode-go", modelId: "deepseek-v4.1-flash", sessionId: "pi-term-memory-eval", key: "OPENCODE_API_KEY" },
-	/** Not in pi-ai's catalog (goVariants): its price here is the plain one's. */
-	"go-fast": { provider: "opencode-go", modelId: "deepseek-v4.1-flash-fast", sessionId: "pi-term-memory-eval", key: "OPENCODE_API_KEY" },
-	/** The plain one asked not to think, which the catalog says it can't do. */
-	"go-off": { provider: "go-off", modelId: "deepseek-v4.1-flash", sessionId: "pi-term-memory-eval", key: "OPENCODE_API_KEY" },
 	deepseek: { provider: "deepseek", modelId: "deepseek-flash", key: "DEEPSEEK_API_KEY" },
 	haiku: { provider: "anthropic", modelId: "claude-haiku-5-5", reasoning: "medium", key: "ANTHROPIC_API_KEY" },
 };
 const PARALLEL = 3;
-
-/** OpenCode Go with the fast Flash, and again as "go-off", whose Flash is sent thinking disabled. */
-function goVariants() {
-	const go = opencodeGoClientProvider();
-	const flash = go.getModels().find((each) => each.id === "deepseek-v4.1-flash")!;
-	const off = { ...flash, provider: "go-off", thinkingLevelMap: { ...flash.thinkingLevelMap, off: undefined } };
-	return [
-		{ ...go, getModels: () => [...go.getModels(), { ...flash, id: "deepseek-v4.1-flash-fast" }] },
-		{ ...go, id: "go-off", getModels: () => [off] },
-	];
-}
 
 export type Line = { readonly sample: string; readonly run: number; readonly model: string; readonly text: string; readonly error?: string; readonly ms: number; readonly cost: number; readonly calls: number };
 
@@ -88,7 +73,7 @@ async function main(argv: readonly string[]): Promise<void> {
 	const missing = [...new Set(chosen.map((each) => each.key).filter((key) => !vars[key]?.trim()))];
 	if (missing.length > 0) throw new Error(`add ${missing.join(" and ")} to .dev.vars`);
 	const models = createModels({ authContext: { env: async (name) => vars[name], fileExists: async () => false } });
-	for (const provider of [deepseekProvider(), claudeProvider(), withFlashPrice(googleWithHelium()), mistralWithV5(), ...goVariants()]) models.setProvider(provider);
+	for (const provider of [deepseekProvider(), claudeProvider(), withFlashPrice(googleWithHelium()), mistralWithV5(), opencodeGoClientProvider()]) models.setProvider(provider);
 
 	let spent = 0;
 	const lines: Line[] = [];

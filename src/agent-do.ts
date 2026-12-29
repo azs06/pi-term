@@ -295,8 +295,8 @@ export const FALLBACK_MODEL: ModelRef = { provider: "deepseek", modelId: "deepse
 export const CLAUDE_FALLBACK_MODEL: ModelRef = { provider: "anthropic", modelId: "claude-sonnet-5-6" };
 /**
  * The same Flash through an OpenCode Go subscription (OPENCODE_API_KEY), tried before DeepSeek's own key when set: its
- * calls come out of the plan's allowance. Memory's compactor stays on DeepSeek's key while there is one (its Flash can
- * turn reasoning off, Go's can't), and uses this one without it (compactorFrom).
+ * calls come out of the plan's allowance. Memory's compactor stays on DeepSeek's key while there is one,
+ * and uses this one without it (compactorFrom).
  */
 export const GO_FALLBACK_MODEL: ModelRef = { provider: "opencode-go", modelId: "deepseek-v4.1-flash" };
 
@@ -342,8 +342,7 @@ export const COMPACTOR_SESSION_ID = "pi-term-memory";
 /**
  * The memory compactor's model from COMPACTOR_MODEL and COMPACTOR_REASONING, else memory's default (DeepSeek Flash,
  * no reasoning). Without DEEPSEEK_API_KEY the default is the same Flash on OpenCode Go when OPENCODE_API_KEY is set
- * (GO_FALLBACK_MODEL): it can't turn reasoning off, so it thinks as DeepSeek's API does by default, but it summarizes,
- * where DeepSeek's own would fail every line and each turn would wait out memory's settle timeout. A model the
+ * (GO_FALLBACK_MODEL), where DeepSeek's own would fail every line. A model the
  * Worker can't serve (a typo, Claude without ANTHROPIC_API_KEY, DeepSeek without DEEPSEEK_API_KEY) keeps the default:
  * the compactor would retry it forever, summarizing nothing. Claude Haiku 5.5 was checked as the compactor and put facts from <chat> into its lines
  * about twice as often as Flash; see docs/compactor-eval.md.
@@ -374,16 +373,16 @@ export function compactorFrom(
 }
 
 /**
- * What summarizes when the compactor's provider fails or refuses the account, of the models whose key is set. By speed,
- * as a turn waits on it: Go's Flash is last, as it always thinks first. Only DeepSeek's Flash was evaluated
- * (docs/compactor-eval.md), so it is used again as soon as it answers.
+ * What summarizes when the compactor's provider fails or refuses the account, of the models whose key is set:
+ * Mistral 5 Flash, then Flash on OpenCode Go, nearly as fast but with more slips (docs/compactor-eval.md, round 4), then
+ * Gemini Helium, at 13 times Mistral's price.
  */
 export function compactorFallbacks(env: Pick<Env, "DEEPSEEK_API_KEY">, models: Pick<Models, "getModel">, compactor: ModelRef): CompactorFallback[] {
 	const order: CompactorFallback[] = [
 		...(env.DEEPSEEK_API_KEY?.trim() ? [DEFAULT_MEMORY_OPTIONS.compactor] : []),
 		{ provider: "mistral", modelId: "mistral-5-flash", reasoning: "low" },
-		{ provider: "google", modelId: "gemini-3.8-flash", reasoning: "low" },
 		{ ...GO_FALLBACK_MODEL, sessionId: COMPACTOR_SESSION_ID },
+		{ provider: "google", modelId: "gemini-helium", reasoning: "low" },
 	];
 	return order.filter((each) => (each.provider !== compactor.provider || each.modelId !== compactor.modelId) && models.getModel(each.provider, each.modelId) !== undefined);
 }
