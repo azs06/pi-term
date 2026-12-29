@@ -1,6 +1,7 @@
 /* Approving mints nothing here: pt collects its token itself (src/cli-auth.ts), so none reaches this page. */
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
 import { ago } from "../../state.js";
@@ -104,9 +105,10 @@ function CliLoginSheet({ open, onClose }: { open: boolean; onClose: () => void }
 		void run(async () => {
 			const seen = await ask<PairClaim>("check", code);
 			if (seen.approved) throw new Error("This code was approved already.");
-			setClaim(seen);
+			// Shown first: what isn't there yet takes no focus.
+			flushSync(() => setClaim(seen));
 			// Before its buttons, so that what asks and the warning are read first.
-			requestAnimationFrame(() => review.current?.focus());
+			review.current?.focus();
 		});
 	};
 	const approve = (event: FormEvent<HTMLFormElement>) => {
@@ -127,8 +129,8 @@ function CliLoginSheet({ open, onClose }: { open: boolean; onClose: () => void }
 		});
 	const back = () => {
 		setFailure(undefined);
-		setClaim(undefined);
-		requestAnimationFrame(() => codeField.current?.focus());
+		flushSync(() => setClaim(undefined));
+		codeField.current?.focus();
 	};
 
 	const error = (

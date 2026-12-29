@@ -221,6 +221,7 @@ describe("Settings → Devices", () => {
 		const { asked } = server([laptop]);
 		await render();
 		act(() => host.querySelector<HTMLButtonElement>("#cli-login-add")!.click());
+		await frame();
 		const form = host.querySelector<HTMLFormElement>("#cli-login-code")!;
 		act(() => form.requestSubmit());
 		expect(form.querySelector(".connector-error")!.textContent).toContain("eight letters and digits");
@@ -233,7 +234,6 @@ describe("Settings → Devices", () => {
 		expect(review.querySelector(".pair-warning")!.textContent).toContain("Only approve a code your own terminal is showing");
 		expect(asked.map((a) => a.url)).toEqual(["/cli-logins/check"]);
 		// Focus goes to the review, named and described by what asks and the warning, not past them; Back, to the code.
-		await frame();
 		expect(document.activeElement).toBe(review);
 		expect(["aria-labelledby", "aria-describedby"].flatMap((name) => review.getAttribute(name)!.split(" ")).map((id) => host.querySelector(`#${id}`)?.textContent)).toEqual(["Approve this login?", expect.stringContaining("studio · macOS"), expect.stringContaining("chat and approve requests")]);
 		await act(async () => review.querySelector<HTMLButtonElement>(button)!.click());
@@ -246,12 +246,12 @@ describe("Settings → Devices", () => {
 		server([laptop]);
 		await render();
 		act(() => host.querySelector<HTMLButtonElement>("#cli-login-add")!.click());
+		await frame();
 		const form = host.querySelector<HTMLFormElement>("#cli-login-code")!;
 		act(() => type(form.querySelector("input")!, "abcd 2345"));
 		await act(async () => form.requestSubmit());
 		await flush();
 		act(() => host.querySelector<HTMLButtonElement>("#cli-login-back")!.click());
-		await frame();
 		expect(document.activeElement).toBe(form.querySelector("input"));
 	});
 
