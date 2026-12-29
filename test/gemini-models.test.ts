@@ -1,7 +1,8 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { afterEach, expect, it, vi } from "vitest";
-import { compactorFrom, createAgentDeps, FALLBACK_MODEL, MODEL_CHOICES, withFlashPrice } from "../src/agent-do.ts";
+import { compactorFrom, createAgentDeps, FALLBACK_MODEL, MODEL_CHOICES } from "../src/agent-do.ts";
+import { withFlashPrice } from "../src/gemini-models.ts";
 import { callFrom } from "../src/usage/ledger.ts";
 
 const workerDeps = (env: object) => createAgentDeps(env as Parameters<typeof createAgentDeps>[0]);
@@ -115,6 +116,17 @@ it("streams a reply with Gemini Helium under its own id, billed at Hydrogen's pr
 	const call = callFrom(reply, "chat", 0, (provider) => provider === "openai" || provider === "openai-codex");
 	expect(call).toMatchObject({ model: "google/gemini-helium", input: 1000, output: 20, id: "resp_gem_1" });
 	expect(call?.cost).toBeCloseTo((1000 * 1.5 + 20 * 7.5) / 1e6, 10);
+});
+
+it("sends Gemini Helium the thinking level it was asked for, its lowest when none is", async () => {
+	const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => geminiStream("ok"));
+	vi.stubGlobal("fetch", fetcher);
+	const { models } = workerDeps({ GEMINI_API_KEY: "gem-test" });
+	const model = models.getModel("google", "gemini-helium")!;
+	const context = { messages: [{ role: "user" as const, content: "hi", timestamp: 1 }] };
+	for (const reasoning of ["low", "high", "xhigh", undefined] as const) await models.completeSimple(model, context, { reasoning });
+	const sent = fetcher.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).generationConfig.thinkingConfig);
+	expect(sent).toEqual([{ includeThoughts: true, thinkingLevel: "LOW" }, { includeThoughts: true, thinkingLevel: "HIGH" }, { includeThoughts: true, thinkingLevel: "XHIGH" }, { thinkingLevel: "LOW" }]);
 });
 
 it("accepts COMPACTOR_MODEL=google/<id> when GEMINI_API_KEY is set and ignores it without the key", () => {

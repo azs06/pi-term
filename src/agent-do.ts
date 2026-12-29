@@ -5,7 +5,6 @@ import { BACKGROUND_CONTEXT, withAbortSignal, withCancel } from "@earendil-works
 import { cleanupSessionResources, getSupportedThinkingLevels, type ImageContent, type Models, type TextContent, type ThinkingLevel, type ToolCall } from "@earendil-works/pi-ai";
 import { createModels, type MutableModels } from "@earendil-works/pi-ai/models";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
-import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ZAI_MODELS } from "@earendil-works/pi-ai/providers/zai.models";
@@ -74,6 +73,7 @@ import { type Transcriber, validAudio, workersAiTimedTranscriber, workersAiTrans
 import { claudeProvider } from "./claude-models.ts";
 import { OPENAI_API_PROVIDER, openaiApiProvider } from "./openai-models.ts";
 import { mistralWithV5 } from "./mistral-models.ts";
+import { googleWithHelium, withFlashPrice } from "./gemini-models.ts";
 import { opencodeGoClientProvider } from "./opencode-go-models.ts";
 import { type ChatMachine, CLIENT_TAG, ClientHub, loginEndedSocket, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus, type SandboxResult, type TaggedMessage } from "./clients.ts";
 import type { CloudUsage } from "./cloud/awake.ts";
@@ -1151,58 +1151,6 @@ function webAccess(env: Env): WebAccess {
 export const cloudTiming = { startMs: 180_000, flushMs: 60_000, keepFlushMs: 120_000, mintMs: 15_000 };
 
 type FlushAnswer = Omit<NotesFlushed, "type" | "id">;
-
-/**
- * Google's provider with Gemini Helium. The bundled pi-ai catalog lists Hydrogen but not yet Helium, so Helium is
- * carried with Hydrogen's metadata until the catalog includes it itself.
- */
-function googleWithHelium(): ReturnType<typeof googleProvider> {
-	const provider = googleProvider();
-	const models = provider.getModels();
-	if (models.some((each) => each.id === "gemini-helium")) return provider;
-	const hydrogen = models.find((each) => each.id === "gemini-4-hydrogen");
-	if (!hydrogen) {
-		console.error("Gemini Helium: the bundled pi-ai catalog no longer lists gemini-4-hydrogen, so Helium is not offered");
-		return provider;
-	}
-	// Helium's price and limits match Hydrogen's (Google's docs: $1.50 in / $7.50 out per million tokens, 1M context,
-	// 64K output, text and image input, thinking low through xhigh).
-	const helium = {
-		...hydrogen,
-		id: "gemini-helium",
-		name: "Gemini Helium",
-		cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
-	};
-	return {
-		...provider,
-		getModels: () => [...provider.getModels(), helium],
-		getAllModels: () => [...(provider.getAllModels?.() ?? provider.getModels()), helium],
-	};
-}
-
-/**
- * Gemini 3.8 Flash and 3.6 Flash cost twice as much from January 1, 2027 (Google's price page, read 2026-12-24): per
- * million tokens $1.50 in, $7.50 out and $0.15 cached, from $0.75, $3.75 and $0.075. Google names the day only: taken as
- * midnight Pacific time, when its daily limits reset.
- */
-const FLASH_IDS: ReadonlySet<string> = new Set(["gemini-3.8-flash", "gemini-3.6-flash"]);
-const FLASH_INPUT_2026 = 0.75;
-const FLASH_COST_2027 = { input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 0 };
-const FLASH_2027_AT = Date.UTC(2027, 0, 1, 8);
-
-/**
- * Google's provider with that price from that day on, also in an instance that was running before it. Only in place of
- * the old price, which the bundled pi-ai catalog has: once a newer catalog has another, the catalog's holds.
- */
-export function withFlashPrice(provider: ReturnType<typeof googleProvider>): ReturnType<typeof googleProvider> {
-	const priced = <T extends { readonly id: string; readonly cost: { readonly input: number } }>(models: readonly T[]): readonly T[] =>
-		Date.now() < FLASH_2027_AT ? models : models.map((each) => (FLASH_IDS.has(each.id) && each.cost.input === FLASH_INPUT_2026 ? { ...each, cost: FLASH_COST_2027 } : each));
-	return {
-		...provider,
-		getModels: () => priced(provider.getModels()),
-		getAllModels: () => priced(provider.getAllModels?.() ?? provider.getModels()),
-	};
-}
 
 /** Builds the model registry. Tests replace it to run on the faux provider. */
 export let createAgentDeps = (env: Env): AgentDeps => {
