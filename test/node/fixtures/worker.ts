@@ -15,7 +15,7 @@ setAgentDepsFactory(() => {
 		const last = messages.at(-1);
 		const text = typeof last?.content === "string" ? last.content : (last?.content as { text?: string }[] | undefined)?.map((part) => part.text ?? "").join("\n") ?? "";
 		if (last?.role === "toolResult") return fauxAssistantMessage(`Result: ${text}`);
-		const [, name, args] = /^(bash|use_machine) (\{.*\})$/m.exec(text) ?? [];
+		const [, name, args] = /^(bash|read|write|use_machine) (\{.*\})$/m.exec(text) ?? [];
 		return name === undefined ? fauxAssistantMessage("Hello from the agent.") : fauxAssistantMessage([fauxToolCall(name, JSON.parse(args!))], { stopReason: "toolUse" });
 	};
 	faux.setResponses(Array.from({ length: 50 }, () => ({ messages }) => answer(messages as never)));

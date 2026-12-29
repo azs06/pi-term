@@ -1,0 +1,41 @@
+# The last released pt against this branch's Worker (scripts/last-pt.ts): the Worker deploys on every merge, and the
+# machines out there don't update with it. A failure means that the change breaks them: keep the old way too, or raise
+# the minimum on purpose (docs/pt-cli/phase-1.md, section 3). Read-only token, no secrets: it runs code from the agent's PRs.
+name: Last released pt
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: last-pt-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  last-pt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: release
+        run: |
+          version="$(jq -r '.version // empty' cli/release.json)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          [ -n "$version" ] || echo "::notice::Skipped: no pt is released yet (cli/release.json)"
+      - if: steps.release.outputs.version != ''
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      # The Linux sandbox's programs, and namespaces for them, as in checks.yml.
+      - if: steps.release.outputs.version != ''
+        run: |
+          npm ci
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends bubblewrap passt
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+      - if: steps.release.outputs.version != ''
+        run: node scripts/last-pt.ts
