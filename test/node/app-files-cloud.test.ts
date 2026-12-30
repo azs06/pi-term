@@ -23,6 +23,7 @@ Object.defineProperty(globalThis, "localStorage", {
 vi.mock("react-dom", () => ({ flushSync: (fn: () => void) => fn() }));
 
 const { files, loadTree, openFile, saveCloudFile, deleteCloudEntry, restoreCloudBatch } = await import("../../public/app/ui/projects/folders.ts");
+const { writerLabel } = await import("../../public/app/ui/projects/WorkspaceUndo.tsx");
 
 function resetStore() {
 	files.setState({
@@ -173,7 +174,7 @@ describe("Files view Cloud + Machine state", () => {
 		expect(seenHeaders?.get("x-expected-mtime")).toBe("500");
 		expect(seenHeaders?.get("x-expected-size")).toBe("3");
 
-		// Overwrite without expected succeeds and updates fileMeta.
+		// Overwrite without expected succeeds, passes parents=1 (so it recreates even if deleted), and updates fileMeta.
 		await saveCloudFile(`${CLOUD_ROOT}/a.md`, "new");
 		expect(files.getState().fileMeta).toEqual({ mtimeMs: 900, size: 3 });
 
@@ -182,5 +183,58 @@ describe("Files view Cloud + Machine state", () => {
 		expect(batch).toBe("batch-1");
 		const restored = await restoreCloudBatch(batch);
 		expect(restored).toEqual([`${CLOUD_ROOT}/a.md`]);
+	});
+
+	it("maps workspace version authors to agent name, You for user, and nothing when unknown", () => {
+		const agents = [
+			{ id: "7f9a0000-0000-4000-8000-000000000001", name: "Researcher" },
+			{ id: "7f9a0000-0000-4000-8000-000000000002", name: "Writer" },
+		];
+		expect(writerLabel("user", agents)).toBe("You");
+		expect(writerLabel("7f9a0000-0000-4000-8000-000000000001", agents)).toBe("Researcher");
+		expect(writerLabel("deleted-agent-uuid", agents)).toBeUndefined();
+		expect(writerLabel("chat 12", agents)).toBeUndefined();
+	});
+
+	it("recreates a file when overwriting after it was deleted (409 -> Overwrite with parents=1)", async () => {
+		let exists = true;
+		let lastPutUrl: URL | undefined;
+		mockFetch((url, init) => {
+			if (url.pathname === "/workspace/list") {
+				return Response.json({
+					path: CLOUD_ROOT,
+					entries: exists ? [{ name: "gone.md", path: `${CLOUD_ROOT}/gone.md`, kind: "file", size: 4, mtimeMs: 700 }] : [],
+					more: false,
+				});
+			}
+			if (url.pathname === "/workspace/read") {
+				return exists
+					? Response.json({ path: `${CLOUD_ROOT}/gone.md`, text: "orig", size: 4, mtimeMs: 700 })
+					: Response.json({ error: "not found" }, { status: 404 });
+			}
+			if (url.pathname === "/workspace/file" && init?.method === "PUT") {
+				lastPutUrl = url;
+				const headers = new Headers(init.headers);
+				if (headers.has("x-expected-mtime") && !exists) {
+					return Response.json({ error: "changed since it was opened", code: "CONFLICT" }, { status: 409 });
+				}
+				exists = true;
+				return Response.json({ path: `${CLOUD_ROOT}/gone.md`, size: 9, mtimeMs: 1200 });
+			}
+			return Response.json({ error: "offline" }, { status: 503 });
+		});
+
+		await loadTree({ hasPairedMachine: false });
+		await openFile(`${CLOUD_ROOT}/gone.md`, undefined, { scope: "cloud" });
+		const meta = files.getState().fileMeta!;
+		// File deleted while open:
+		exists = false;
+		await expect(saveCloudFile(`${CLOUD_ROOT}/gone.md`, "recreated", meta)).rejects.toBeInstanceOf(WorkspaceConflictError);
+		// Overwrite without expected recreates the file with parents=1:
+		await saveCloudFile(`${CLOUD_ROOT}/gone.md`, "recreated");
+		expect(exists).toBe(true);
+		expect(lastPutUrl?.searchParams.get("parents")).toBe("1");
+		expect(files.getState().body).toEqual({ kind: "text", text: "recreated" });
+		expect(files.getState().fileMeta).toEqual({ mtimeMs: 1200, size: 9 });
 	});
 });

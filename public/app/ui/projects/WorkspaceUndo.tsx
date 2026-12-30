@@ -1,6 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
 import { ago, sizeLabel } from "../../state.js";
+import { type AgentRecord, agentsQuery } from "../../store/queries.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { CLOSE_ICON } from "../common/icons.ts";
@@ -20,7 +22,15 @@ function shortPath(path: string, base: string): string {
 	return path.startsWith(prefix) ? path.slice(prefix.length) : path.startsWith(`${CLOUD_ROOT}/`) ? path.slice(CLOUD_ROOT.length + 1) : path;
 }
 
+export function writerLabel(by: string, agents: readonly Pick<AgentRecord, "id" | "name">[]): string | undefined {
+	if (by === "user") return "You";
+	const name = agents.find((agent) => agent.id === by)?.name?.trim();
+	return name || undefined;
+}
+
 export function HistoryDialog({ path, open, onClose }: { path: string; open: boolean; onClose: () => void }) {
+	const { data: agentsData } = useQuery(agentsQuery);
+	const agents = agentsData?.agents ?? [];
 	const [versions, setVersions] = useState<readonly WorkspaceVersion[] | undefined>();
 	const [error, setError] = useState<string | undefined>();
 	const [preview, setPreview] = useState<{ id: number; text?: string; error?: string; loading?: boolean } | undefined>();
@@ -90,14 +100,14 @@ export function HistoryDialog({ path, open, onClose }: { path: string; open: boo
 					<ul className="workspace-undo-list">
 						{versions?.map((v) => {
 							const active = preview?.id === v.id;
+							const author = writerLabel(v.by, agents);
+							const meta = [sizeLabel(v.size), author].filter(Boolean).join(" · ");
 							return (
 								<li key={v.id} className="workspace-undo-item">
 									<div className="workspace-undo-row">
 										<button type="button" className="workspace-undo-pick" aria-expanded={active} onClick={() => void openPreview(v.id)}>
 											<span className="workspace-undo-primary">{ago(v.at)}</span>
-											<small className="workspace-undo-meta">
-												{sizeLabel(v.size)} · {v.by}
-											</small>
+											<small className="workspace-undo-meta">{meta}</small>
 										</button>
 										<button type="button" className="action-pill" disabled={restoring !== undefined} onClick={() => void restore(v.id)}>
 											{restoring === v.id ? "…" : "Restore"}
@@ -125,6 +135,8 @@ export function HistoryDialog({ path, open, onClose }: { path: string; open: boo
 }
 
 export function DeletedDialog({ path, open, onClose }: { path: string; open: boolean; onClose: () => void }) {
+	const { data: agentsData } = useQuery(agentsQuery);
+	const agents = agentsData?.agents ?? [];
 	const [batches, setBatches] = useState<readonly WorkspaceDeletedBatch[] | undefined>();
 	const [error, setError] = useState<string | undefined>();
 	const [restoring, setRestoring] = useState<string | undefined>();
@@ -179,7 +191,8 @@ export function DeletedDialog({ path, open, onClose }: { path: string; open: boo
 						{batches?.map((item) => {
 							const names = item.sample.map((p) => shortPath(p, path)).join(", ");
 							const label = item.count > item.sample.length ? `${names}, +${item.count - item.sample.length}` : names;
-							const meta = [item.size !== undefined ? sizeLabel(item.size) : `${item.count} files`, ago(item.at), item.by].join(" · ");
+							const author = writerLabel(item.by, agents);
+							const meta = [item.size !== undefined ? sizeLabel(item.size) : `${item.count} files`, ago(item.at), author].filter(Boolean).join(" · ");
 							return (
 								<li key={item.batch} className="workspace-undo-item">
 									<div className="workspace-undo-row">

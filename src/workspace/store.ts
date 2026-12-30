@@ -305,14 +305,13 @@ export class FileStore {
 		const check = () => {
 			if (writer.ended?.() === true) throw new StoreError("aborted", "The command was stopped", path);
 			if (options.exclusive === true && this.row(this.resolve(path, false)) !== undefined) throw new StoreError("invalid", `${path} already exists`, path, "EEXIST");
-			const real = this.target(path, parents);
 			if (options.expected !== undefined) {
-				const current = this.row(real);
+				const current = this.row(this.resolve(path));
 				if (current === undefined || current.kind !== "file" || current.mtime !== options.expected.mtimeMs || current.size !== options.expected.size) {
 					throw new StoreError("invalid", `${path} changed since it was opened`, path, "CONFLICT");
 				}
 			}
-			return real;
+			return this.target(path, parents);
 		};
 		check();
 		const held = content instanceof Uint8Array ? content : await this.receive(content, path);

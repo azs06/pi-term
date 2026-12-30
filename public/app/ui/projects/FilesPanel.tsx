@@ -17,6 +17,7 @@ import {
 	BACK_ICON,
 	CHEVRON_DOWN_ICON as CHEVRON_DOWN,
 	CHEVRON_RIGHT_ICON as CHEVRON_RIGHT,
+	CLOCK_ICON,
 	CLOUD_ICON,
 	DEVICE_ICON,
 	DOWNLOAD_ICON,
@@ -1211,6 +1212,7 @@ function FileReaderView({
 	onRename?: () => void;
 }) {
 	const isCloud = scope === "cloud";
+	const narrow = useMediaQuery(MEDIA.narrow);
 	const crumbs = useMemo(() => splitBreadcrumbs(path, roots), [path, roots]);
 	const mode = textMode(path);
 	const lang = useMemo(() => codeLanguage(path), [path]);
@@ -1282,6 +1284,16 @@ function FileReaderView({
 	const openFileMenu = (button: HTMLElement) => {
 		openMenu(
 			<>
+				{narrow && onHistory && (
+					<MenuRow
+						icon={CLOCK_ICON}
+						label="History"
+						onClick={() => {
+							closeMenu();
+							onHistory();
+						}}
+					/>
+				)}
 				{onRename && (
 					<MenuRow
 						icon={PENCIL_ICON}
@@ -1419,7 +1431,7 @@ function FileReaderView({
 												<Icon path={PENCIL_ICON} />
 											</button>
 										)}
-										{onHistory && (
+										{!narrow && onHistory && (
 											<button type="button" className="action-pill" onClick={onHistory}>
 												History
 											</button>

@@ -638,7 +638,7 @@ export async function saveCloudFile(
 	text: string,
 	expected?: { mtimeMs: number; size: number },
 ): Promise<{ size?: number; mtimeMs?: number }> {
-	const saved = await workspaceSave(path, text, { ...(expected && { expected }) });
+	const saved = await workspaceSave(path, text, expected ? { expected } : { parents: true });
 	const s = files.getState();
 	if (s.selection?.kind === "file" && s.selection.scope === "cloud" && trimSlash(s.selection.path) === trimSlash(path)) {
 		files.setState({
@@ -647,7 +647,7 @@ export async function saveCloudFile(
 			...(saved.mtimeMs !== undefined && saved.size !== undefined && { fileMeta: { mtimeMs: saved.mtimeMs, size: saved.size } }),
 		});
 	}
-	void reloadCloudDirs([parentOfPath(path)]);
+	void reloadCloudDirs([parentOfPath(path), CLOUD_ROOT]);
 	return saved;
 }
 

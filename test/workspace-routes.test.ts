@@ -152,6 +152,27 @@ describe("/workspace/* routes", () => {
 		const saved = await worker.fetch(req(`/workspace/file?path=${encodeURIComponent(docPath)}`, { method: "PUT", body: "# Plan\nuser-final" }, agent), testEnv);
 		expect(saved.status).toBe(200);
 
+		// Saving over a file that was deleted (even along with its parent folder) answers 409; Overwrite recreates it.
+		const gonePath = `${ROOT}/ephemeral/draft.md`;
+		expect(
+			(await worker.fetch(req(`/workspace/file?path=${encodeURIComponent(gonePath)}&parents=1`, { method: "PUT", body: "initial" }, agent), testEnv)).status,
+		).toBe(200);
+		const goneRead = (await (await worker.fetch(req(`/workspace/read?path=${encodeURIComponent(gonePath)}`, {}, agent), testEnv)).json()) as { size: number; mtimeMs: number };
+		expect((await worker.fetch(req(`/workspace/file?path=${encodeURIComponent(`${ROOT}/ephemeral`)}&recursive=1`, { method: "DELETE" }, agent), testEnv)).status).toBe(200);
+		const delConflict = await worker.fetch(
+			req(
+				`/workspace/file?path=${encodeURIComponent(gonePath)}`,
+				{ method: "PUT", headers: { "x-expected-mtime": String(goneRead.mtimeMs), "x-expected-size": String(goneRead.size) }, body: "recreated" },
+				agent,
+			),
+			testEnv,
+		);
+		expect(delConflict.status).toBe(409);
+		expect(await delConflict.json()).toMatchObject({ code: "CONFLICT" });
+		const recreated = await worker.fetch(req(`/workspace/file?path=${encodeURIComponent(gonePath)}&parents=1`, { method: "PUT", body: "recreated" }, agent), testEnv);
+		expect(recreated.status).toBe(200);
+		expect(((await (await worker.fetch(req(`/workspace/read?path=${encodeURIComponent(gonePath)}`, {}, agent), testEnv)).json()) as { text: string }).text).toBe("recreated");
+
 		// Versions list & version preview & restore.
 		const versionsRes = (await (await worker.fetch(req(`/workspace/versions?path=${encodeURIComponent(docPath)}`, {}, agent), testEnv)).json()) as { versions: { id: number; by: string }[] };
 		expect(versionsRes.versions.length).toBe(2);
