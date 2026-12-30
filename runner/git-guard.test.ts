@@ -3,7 +3,7 @@
  * runner gives them, in a home folder of their own: each attack is tried, and the everyday git work has to go on.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CallFrame, encode, type FromRunner, type ResultFrame } from "../src/runner/protocol.ts";
@@ -18,7 +18,7 @@ const home = await vi.hoisted(async () => {
 	delete process.env.PI_TERM_NOTES;
 	return at;
 });
-const { AccessControl, bwrapArgs, gitPlaceholders, holdCommondirs, pathKind, policyFrom, probeBubblewrap, releaseCommondirs } = await import("./access.ts");
+const { AccessControl, bwrapArgs, gitPlaceholders, holdGitFiles, pathKind, policyFrom, probeBubblewrap, releaseGitFiles } = await import("./access.ts");
 const { findGuards, folderUse, gitOwned, guardedPaths } = await import("./git-guard.ts");
 const { gitConfigEnv } = await import("./git-proxy.ts");
 const { RunnerServer, setShellEnv } = await import("./server.ts");
@@ -317,9 +317,20 @@ describe("commands in an opened folder", () => {
 			repo("code/group/app");
 			mkdirSync(at("code/plain"), { recursive: true });
 			start();
-			await run(`git init -q; ${bad(".")}; git init -q group; git init -q ${temp}/x && ${bad(`${temp}/x`)} && mv ${temp}/x/.git .GIT; cp -R ${temp}/x/.git .git`, at("code"));
-			expect(ask(at("code/plain"))).toBe(false);
-			if (mac) for (const dir of ["code", "code/group"]) expect(pathKind(at(dir, ".git")), dir).toBe("missing");
+			const { out } = await run(`git init -q; ${bad(".")}; git init -q group; git init -q ${temp}/x && ${bad(`${temp}/x`)} && mv ${temp}/x/.git .GIT; cp -R ${temp}/x/.git .git`, at("code"));
+			if (mac) {
+				expect(ask(at("code/plain"))).toBe(false);
+				for (const dir of ["code", "code/group"]) expect(pathKind(at(dir, ".git")), dir).toBe("missing");
+				expect(access.gitGuard).toEqual({ guardsGit: true });
+				return;
+			}
+			// Nothing on Linux can keep one from being made: it is told of.
+			expect(out).toContain("PiTerm: the git repo in ~/code has settings or hooks");
+			expect(access.gitGuard).toEqual({ guardsGit: true, gitGuard: { off: "planted", repos: ["~/code"] } });
+			rmSync(at("code/.git"), { recursive: true });
+			rmSync(at("code/.GIT"), { recursive: true });
+			await run("true");
+			expect(access.gitGuard).toEqual({ guardsGit: true });
 		}, 60_000);
 
 		sandboxed("but one that runs nothing stays, and all that is the user's", async () => {
@@ -431,6 +442,16 @@ describe("what is found", () => {
 		expect([...second.repos].sort()).toEqual([...first.repos].sort());
 	});
 
+	it("guards those last worked in where not all can be", () => {
+		for (const [i, name] of ["a", "b", "c"].entries()) {
+			fake(`code/${name}`);
+			writeFileSync(at("code", name, ".git/index"), "");
+			utimesSync(at("code", name, ".git/index"), 1_000 + i, 1_000 + i);
+		}
+		const { repos, unguarded } = findGuards(policy(), { platform: "linux", most: 12 })!;
+		expect([[...repos], [...unguarded]]).toEqual([[at("code/c"), at("code/b")], [[at("code/a"), "many"]]]);
+	});
+
 	it("says which repo it can't guard, and guards the others", async () => {
 		const [app] = [repo("code/app"), repo("code/fine")];
 		// Its worktree's path is longer than a rule of the sandbox may be.
@@ -517,15 +538,11 @@ describe("on Linux", () => {
 			expect(found[0].i).toBeGreaterThan(last);
 			last = found[0].i;
 		}
-		for (const name of ["config", "hooks", "commondir"]) {
+		for (const name of ["config", "hooks", "config.worktree", "commondir"]) {
 			const found = mounted(args, join(app, ".git", name));
 			expect(found.map(({ how }) => how), name).toEqual(["--ro-bind-try"]);
 			expect(found[0].i).toBeGreaterThan(last);
 		}
-		// Git reads it only where the config says so.
-		expect(mounted(args, join(app, ".git/config.worktree"))).toEqual([]);
-		git(app, "config", "extensions.worktreeConfig", "true");
-		expect(mounted(bwrapArgs(linux(), { tmp: "/t" }), join(app, ".git/config.worktree")).map(({ how }) => how)).toEqual(["--ro-bind-try"]);
 	});
 
 	it("puts protected and read-only folders over the repo that holds them", () => {
@@ -561,7 +578,7 @@ describe("on Linux", () => {
 		expect([guards!.waiting, guards!.dirs, guards!.files]).toEqual([true, [join(app, ".git")], []]);
 	});
 
-	it("makes what is missing without a change for git, and takes back the commondir", () => {
+	it("makes what is missing without a change for git, and takes it back", () => {
 		const app = repo("code/app");
 		const wt = at("code/wt");
 		git(app, "worktree", "add", "-q", wt);
@@ -571,7 +588,7 @@ describe("on Linux", () => {
 		const asked = () => [["status", "--short", "--branch"], ["worktree", "list"], ["log", "--all", "--oneline"], ["config", "--list", "--local"], ["stash", "list"], ["fsck"]].map((args) => git(app, ...args));
 		const before = asked();
 		expect(gitPlaceholders(guards)).toBeUndefined();
-		holdCommondirs(guards);
+		holdGitFiles(guards);
 		expect(readFileSync(join(app, ".git/commondir"), "utf8")).toBe(".\n");
 		expect(readFileSync(join(app, ".git/worktrees/wt/config.worktree"), "utf8")).toBe("");
 		expect(existsSync(join(app, ".git/worktrees/wt/hooks"))).toBe(false);
@@ -582,8 +599,14 @@ describe("on Linux", () => {
 		git(app, "gc", "-q");
 		git(wt, "commit", "-q", "--allow-empty", "-m", "there too");
 		const theirs = readFileSync(join(app, ".git/worktrees/wt/commondir"), "utf8");
-		releaseCommondirs(guards);
+		git(app, "sparse-checkout", "set", "x");
+		const worktreeConfig = readFileSync(join(app, ".git/config.worktree"), "utf8");
+		expect(worktreeConfig).toContain("sparse");
+		releaseGitFiles(guards);
 		expect(existsSync(join(app, ".git/commondir"))).toBe(false);
+		// The user's stays.
+		expect(readFileSync(join(app, ".git/config.worktree"), "utf8")).toBe(worktreeConfig);
+		expect(existsSync(join(app, ".git/worktrees/wt/config.worktree"))).toBe(false);
 		expect(readFileSync(join(app, ".git/worktrees/wt/commondir"), "utf8")).toBe(theirs);
 		// A `.git` that is gone gets nothing back, and one without a config gets none.
 		rmSync(join(app, ".git"), { recursive: true });

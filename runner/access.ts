@@ -1047,7 +1047,7 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 			if (dir === "/") break;
 		}
 	}
-	const git = policy.git ?? { dirs: [], files: [], pins: [], own: [] };
+	const git = policy.git ?? { dirs: [], files: [], pins: [] };
 	// Only here, past what compares each mount with every other: there may be hundreds.
 	for (const pin of git.pins) add(pin, true);
 	// Drives a mount above would show, each a folder (a file or link at a letter is no drive's mount point) not already
@@ -1156,16 +1156,13 @@ export function denyPlaceholders(
 }
 
 /**
- * On Linux, what bubblewrap needs there to hold git's own files: an empty `hooks` where a repo has none, and an empty
- * `config.worktree` where its config turns that on, which change nothing for git. Never a `config`: without one it is no repo. Returns why one could not be made.
+ * On Linux, an empty `hooks` in the repos that have none, for bubblewrap to hold: it changes nothing for git. Never a
+ * `config`: without one it is no repo. Returns why one could not be made.
  */
-export function gitPlaceholders(git: Pick<GitGuards, "dirs" | "files"> | undefined): string | undefined {
-	const named = (git?.files ?? []).filter((path) => basename(path) === "config.worktree").map(dirname);
-	for (const dir of new Set([...(git?.dirs ?? []), ...named])) {
+export function gitPlaceholders(git: Pick<GitGuards, "dirs"> | undefined): string | undefined {
+	for (const dir of git?.dirs ?? []) {
 		try {
-			if (pathKind(dir) !== "dir") continue;
-			if (git!.dirs.includes(dir) && pathKind(join(dir, "hooks")) === "missing") mkdirSync(join(dir, "hooks"));
-			if (named.includes(dir) && pathKind(join(dir, "config.worktree")) === "missing") writeFileSync(join(dir, "config.worktree"), "", { flag: "wx" });
+			if (pathKind(dir) === "dir" && pathKind(join(dir, "hooks")) === "missing") mkdirSync(join(dir, "hooks"));
 		} catch (error) {
 			// What the runner may not create, commands may not either, and the user may have made or deleted it by now.
 			if (["EEXIST", "ENOENT", "EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
@@ -1175,28 +1172,39 @@ export function gitPlaceholders(git: Pick<GitGuards, "dirs" | "files"> | undefin
 	return undefined;
 }
 
-/** A `commondir` that says what is so without one: this git folder. */
-const SAME_FOLDER = ".\n";
-
 /**
- * On Linux, a `commondir` in the repos that have none, while commands run: bubblewrap can't keep a missing file from
- * being made, and an empty one breaks git. Gone again after (`releaseCommondirs`), as it makes a repo look like a
- * linked worktree to some tools.
+ * On Linux, files that say what is so without them, in the repos that have none, while commands run: bubblewrap can't
+ * keep a missing file from being made. A `commondir` that names its own folder (an empty one breaks git), and an empty
+ * `config.worktree`, which git reads once `git sparse-checkout` was used. Gone again after (`releaseGitFiles`), as they
+ * are the user's repos, and the first makes one look like a linked worktree to some tools.
  */
-export function holdCommondirs(git: Pick<GitGuards, "dirs"> | undefined): void {
-	for (const dir of git?.dirs ?? []) {
+const heldFiles = (git: Pick<GitGuards, "dirs" | "files"> | undefined): [string, string][] => [
+	...(git?.dirs ?? []).flatMap((dir): [string, string][] => [
+		[join(dir, "commondir"), ".\n"],
+		[join(dir, "config.worktree"), ""],
+	]),
+	// A linked worktree's.
+	...(git?.files ?? []).filter((path) => basename(path) === "config.worktree").map((path): [string, string] => [path, ""]),
+];
+
+export function holdGitFiles(git: Pick<GitGuards, "dirs" | "files"> | undefined): void {
+	for (const [path, text] of heldFiles(git)) {
 		try {
-			writeFileSync(join(dir, "commondir"), SAME_FOLDER, { flag: "wx" });
+			writeFileSync(path, text, { flag: "wx" });
 		} catch {
 			// There already, or not for commands to make either.
 		}
 	}
 }
 
-export function releaseCommondirs(git: Pick<GitGuards, "dirs"> | undefined): void {
-	for (const dir of git?.dirs ?? []) {
-		const path = join(dir, "commondir");
-		if (pathKind(path) === "file" && readText(path) === SAME_FOLDER) rmSync(path, { force: true });
+export function releaseGitFiles(git: Pick<GitGuards, "dirs" | "files"> | undefined): void {
+	for (const [path, text] of heldFiles(git)) {
+		try {
+			const stat = lstatSync(path, { throwIfNoEntry: false });
+			if (stat?.isFile() && stat.size === text.length && readFileSync(path, "utf8") === text) rmSync(path);
+		} catch {
+			// In a folder that is closed now: the next look finds it (`AccessControl.guard`).
+		}
 	}
 }
 
@@ -2042,6 +2050,8 @@ export class AccessControl {
 			this.writeSandbox(looked);
 		}
 		this.current = looked;
+		// Left in a folder that was closed, or by a runner that was killed.
+		if (process.platform === "linux" && this.running.size === 0) releaseGitFiles(looked.git);
 		this.lookForPlanted();
 		if (JSON.stringify(looked.summary) !== JSON.stringify(policy.summary) || JSON.stringify([...(looked.git?.unguarded ?? [])]) !== JSON.stringify([...(policy.git?.unguarded ?? [])])) this.onChange(looked.summary);
 		return this.current;
@@ -2115,7 +2125,7 @@ export class AccessControl {
 		this.running.add(command);
 		this.watch ??= setInterval(() => this.lookForPlanted(), PLANTED_MS).unref();
 		const { git } = this.current;
-		if (process.platform === "linux") holdCommondirs(git);
+		if (process.platform === "linux") holdGitFiles(git);
 		return () => {
 			try {
 				this.lookForPlanted();
@@ -2128,7 +2138,7 @@ export class AccessControl {
 				}
 			}
 			if (git?.waiting || this.current.git?.waiting) this.looked.lasts = 0;
-			if (process.platform === "linux" && this.running.size === 0) for (const each of new Set([git, this.current.git])) releaseCommondirs(each);
+			if (process.platform === "linux" && this.running.size === 0) for (const each of new Set([git, this.current.git])) releaseGitFiles(each);
 		};
 	}
 

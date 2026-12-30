@@ -27,10 +27,10 @@ export const COPIES = "pi-term-sessions";
 const DEPTH = 3;
 /**
  * What the sandbox can take of paths kept as they are, as each makes every command start later. macOS: 1000 repos (3
- * each). Linux: 120 repos (5 mounts each), reckoned from how bubblewrap reads the mount table again for each mount, not
- * measured.
+ * each). Linux: 30 repos (6 mounts each), as bubblewrap reads the mount table again for each mount: they cost a command
+ * 0.14 s on a fast machine, 50 would 0.35 s and 100 1.3 s, and a Raspberry Pi takes about four times as long.
  */
-const MOST = { linux: 600, other: 3_000 };
+const MOST = { linux: 180, other: 3_000 };
 /** Longer paths don't fit a Seatbelt rule (1023 bytes), which would refuse the whole profile. */
 const LONGEST = 900;
 
@@ -38,10 +38,8 @@ const LONGEST = 900;
 export type Unguarded = "many" | "windows";
 
 export type GitGuards = {
-	/** The git folders whose `own` stay as they are, there or not. */
+	/** The git folders whose `GIT_OWN` stay as they are, there or not. */
 	readonly dirs: readonly string[];
-	/** `GIT_OWN`; on Linux, where each is a mount, without `config.worktree`, which is in `files` where the config turns it on. */
-	readonly own: readonly string[];
 	/** Other files and folders that stay as they are, with all that is in them. */
 	readonly files: readonly string[];
 	/** The folders above those, inside the opened ones: they can't be moved, or the rules would name nothing. */
@@ -117,7 +115,7 @@ export function smallFile(path: string): string {
 }
 
 /** One repo's part of the guards. */
-type Unit = { readonly at: string; readonly depth: number; readonly project: boolean; readonly dirs: Set<string>; readonly files: Set<string>; readonly trees?: ReadonlyMap<string, string> };
+type Unit = { readonly at: string; readonly depth: number; readonly project: boolean; readonly used?: number; readonly dirs: Set<string>; readonly files: Set<string>; readonly trees?: ReadonlyMap<string, string> };
 
 /** Follows what belongs to one `.git`. Whatever can't be looked into stays as it is, whole: a command may have closed it to hide it. */
 class Look {
@@ -185,11 +183,8 @@ class Look {
 		if (basename(dirname(dir)) === "worktrees") return this.worktree(dir);
 		this.dirs.add(dir);
 		for (const name of GIT_OWN) this.own(join(dir, name));
-		// Git reads it only where the config says so, which stays as it is.
-		const each = !this.linux || (this.tried(join(dir, "config"), () => /worktreeconfig|include/i.test(smallFile(join(dir, "config")))) ?? false);
-		if (this.linux && each) this.file(join(dir, "config.worktree"));
 		this.common(dir);
-		for (const name of this.folders(join(dir, "worktrees"))) this.worktree(join(dir, "worktrees", name), each);
+		for (const name of this.folders(join(dir, "worktrees"))) this.worktree(join(dir, "worktrees", name));
 		this.modules(join(dir, "modules"), 5);
 		// A submodule's own `.git` file, which may lie deeper than repos are looked for.
 		const tree = this.tried(join(dir, "config"), () => /^\s*worktree\s*=\s*(.+?)\s*$/m.exec(smallFile(join(dir, "config")))?.[1]);
@@ -201,10 +196,9 @@ class Look {
 		if (to) this.gitDir(canonical(resolve(dir, to)));
 	}
 
-	private worktree(dir: string, each = true): void {
+	private worktree(dir: string): void {
 		if (this.files.has(join(dir, "commondir")) || !this.opened(dir)) return;
 		for (const name of WORKTREE_OWN) {
-			if (name === "config.worktree" && !each) continue;
 			this.file(join(dir, name));
 			this.own(join(dir, name));
 		}
@@ -239,6 +233,15 @@ class Look {
 type Visit = { readonly path: string; readonly depth: number; readonly hidden: boolean };
 /** A folder with a repo in it, and the name its `.git` has; or without one, a folder that couldn't be read. */
 type Found = { readonly git?: string; readonly depth: number; readonly hidden: boolean; readonly stamp?: string; readonly unit?: Unit };
+
+/** When a repo was last worked in: those come first where not all can be guarded. */
+function usedAt(dir: string): number {
+	try {
+		return lstatSync(join(dir, "index"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+	} catch {
+		return 0;
+	}
+}
 
 /** Whether one of the folders above `path` is `one`. */
 function above(path: string, one: (dir: string) => boolean): boolean {
@@ -303,7 +306,7 @@ export function findGuards(policy: AccessPolicy, options: GuardOptions = {}): Gi
 		if (unit === undefined) {
 			const look = new Look(opened, linux);
 			const project = look.entry(join(path, git));
-			unit = { at: path, depth, project: project && !hidden, dirs: look.dirs, files: look.files, trees: look.trees };
+			unit = { at: path, depth, project: project && !hidden, used: usedAt(join(path, git)), dirs: look.dirs, files: look.files, trees: look.trees };
 		}
 		units.push(unit);
 		found.set(path, { git, depth, hidden, ...(stamp !== undefined && { stamp, unit }) });
@@ -317,8 +320,7 @@ export function findGuards(policy: AccessPolicy, options: GuardOptions = {}): Gi
 	for (const [path, { depth, hidden }] of options.found ?? []) if (!found.has(path) && opened(path) && canonical(path) === path) visit(path, depth, hidden);
 	for (const path of options.links ?? []) if (!found.has(path) && opened(path) && canonical(path) === path) visit(path, DEPTH, true);
 
-	units.sort((a, b) => Number(b.depth < 0) - Number(a.depth < 0) || Number(known?.has(b.at) ?? false) - Number(known?.has(a.at) ?? false) || a.depth - b.depth || (a.at < b.at ? -1 : 1));
-	const names = linux ? GIT_OWN.filter((name) => name !== "config.worktree") : GIT_OWN;
+	units.sort((a, b) => Number(b.depth < 0) - Number(a.depth < 0) || Number(known?.has(b.at) ?? false) - Number(known?.has(a.at) ?? false) || (b.used ?? 0) - (a.used ?? 0) || a.depth - b.depth || (a.at < b.at ? -1 : 1));
 	const [dirs, files, pins, repos] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
 	const unguarded = new Map<string, Unguarded>();
 	let waiting = false;
@@ -344,7 +346,7 @@ export function findGuards(policy: AccessPolicy, options: GuardOptions = {}): Gi
 		}
 		if (unit.dirs.size + unit.files.size === 0) continue;
 		const fresh = (from: ReadonlySet<string>, had: ReadonlySet<string>) => [...from].filter((path) => !had.has(path));
-		const rules = (dir: string) => (!linux && basename(dir) === ".git" ? 1 : names.length);
+		const rules = (dir: string) => (!linux && basename(dir) === ".git" ? 1 : GIT_OWN.length);
 		const cost = fresh(unit.dirs, dirs).reduce((sum, dir) => sum + rules(dir), 0) + fresh(unit.files, files).length + fresh(above, pins).length;
 		if (used + cost > most || (!linux && [...unit.dirs, ...unit.files].some((path) => Buffer.byteLength(path) > LONGEST))) {
 			unguarded.set(unit.at, "many");
@@ -368,7 +370,6 @@ export function findGuards(policy: AccessPolicy, options: GuardOptions = {}): Gi
 		if (!above.some((each) => trees.has(each))) for (const each of above) tops.add(each);
 	}
 	return {
-		own: names,
 		trees: [...trees].map(([at, dir]) => ({ at, dir })),
 		tops: [...tops],
 		apart: [...new Set(own)].filter((path) => [...repos].some((repo) => within(path, repo))),
@@ -385,7 +386,7 @@ export function findGuards(policy: AccessPolicy, options: GuardOptions = {}): Gi
 }
 
 /** Every path that stays as it is. */
-export const guardedPaths = ({ dirs, files, own }: Pick<GitGuards, "dirs" | "files" | "own">): string[] => [...dirs.flatMap((dir) => own.map((name) => join(dir, name))), ...files];
+export const guardedPaths = ({ dirs, files }: Pick<GitGuards, "dirs" | "files">): string[] => [...dirs.flatMap((dir) => GIT_OWN.map((name) => join(dir, name))), ...files];
 
 /** A name as a disk that ignores case takes it: macOS's also takes `ſ` for `s`, the Kelvin sign for `k`, and `ﬁ` for `fi`. */
 const folded = (name: string) => name.normalize("NFKC").toLowerCase();
@@ -460,7 +461,7 @@ function regexes(paths: readonly string[], after: string, room = LONGEST + 100):
  * there would be asked by the repo's `git status`. Nor can a `.git` be made in the folders above. Those above git's own
  * files can still be touched and have their mode set, as `tar` and `rsync` do.
  */
-export function guardRules({ dirs, files, pins, own, tops, apart }: GitGuards): string[] {
+export function guardRules({ dirs, files, pins, tops, apart }: GitGuards): string[] {
 	// What a regex would take for something else, or can't hold.
 	const odd = (path: string, after: string) => !/^[ !#-[\]-~]+$/.test(path) || Buffer.byteLength(quoted(path) + after) > LONGEST;
 	const filters = (kind: string, paths: readonly string[], after: string, name = "") => [
@@ -471,7 +472,7 @@ export function guardRules({ dirs, files, pins, own, tops, apart }: GitGuards): 
 	const repos = [...usual].filter((path) => !above(path, (each) => usual.has(each)));
 	const inRepo = (path: string) => above(path, (each) => usual.has(each)) && !apart.some((each) => within(path, each));
 	const covered = (dir: string) => inRepo(dir) && (basename(dir) === ".git" || /\/\.git\/modules\/./.test(dir));
-	const rest = guardedPaths({ dirs: dirs.filter((dir) => !covered(dir)), files, own });
+	const rest = guardedPaths({ dirs: dirs.filter((dir) => !covered(dir)), files });
 	const names = `(${GIT_OWN.map(anyCase).join("|")})(/|$)`;
 	const git = anyCase(".git");
 	const nested = `/(.*/)?${git}/(${anyCase("modules")}/.+/)?${names}`;
