@@ -964,7 +964,7 @@ export function RepoCard({ project, open, onFold }: { project: Project; open: bo
 	// the same list and order the Sessions card draws, at a computer's count (the rail is a computer's only).
 	const listed = useQuery({ ...sessionsQuery(project.id), enabled: false }).data ?? project.sessions ?? [];
 	const sessionPrs = new Set(orderSessions(listed).slice(0, SESSIONS_SHOWN).flatMap((session) => (session.pr ? [session.pr] : [])));
-	// Cloned only on another machine: the card lists it there, and doesn't say no machine has it.
+	// Cloned only on another machine: the card lists it there.
 	const others = project.repo ? otherClonesOf(project.repo, git) : [];
 	return (
 		<>
@@ -986,7 +986,7 @@ export function RepoCard({ project, open, onFold }: { project: Project; open: bo
 				) : prs && prs.length > 0 ? (
 					<PullRequestList repo={project.repo ?? ghProject?.repo ?? ""} prs={prs} sessionPrs={sessionPrs} openTotal={openTotal} openMore={livePrs?.more} />
 				) : others.length > 0 ? null : (
-					<p className="project-note">No runner has a clone of it yet, and there are no open pull requests.</p>
+					<p className="project-note">No open pull requests.</p>
 				)}
 				<OtherCheckouts repo={project.repo} others={others} />
 				<ProjectDeploys repo={project.repo} />
