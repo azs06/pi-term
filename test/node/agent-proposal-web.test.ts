@@ -39,6 +39,7 @@ describe("a proposed agent's card", () => {
 
 	it("says where one with a shell works", () => {
 		const works = (agent: object) => agentProposalRows({ ...proposed, ...agent }, choices).find((row: { label: string }) => row.label === "Works on")?.text;
+		expect(works({ extensions: ["claude-code"], place: "cloud" })).toBe("Cloud workspace");
 		expect(works({ extensions: ["coding-tools"], place: "cloud" })).toBe("Cloud workspace");
 		expect(works({ extensions: ["coding-tools"] })).toBe("Primary machine");
 		expect(works({ place: "cloud" })).toBeUndefined();

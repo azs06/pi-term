@@ -163,7 +163,7 @@ import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
 import { reactionsExtension, threadReactionsExtension } from "./reactions.ts";
-import { type ConversationRow, type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, mentionAnswerLast, plainText, PURGE_PENDING_KEY, PURGE_SINCE_KEY, seenKey, unreadMarkKey } from "./conversations/conversations.ts";
+import { type ConversationRow, type ConversationSummary, Conversations, LAST_PREFIX, lastKey, lastOf, mentionAnswerLast, plainText, PURGE_PENDING_KEY, PURGE_SINCE_KEY, SEEN_CHECKED_KEY, seenKey, unreadMarkKey } from "./conversations/conversations.ts";
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
@@ -982,7 +982,7 @@ type StickyCheckout = { readonly dir: string; readonly direct?: true; readonly l
 
 /** Where a conversation's pin is kept; the root's key predates other conversations. */
 const PIN_PREFIX = "pinned-runner";
-/** Whether Main's first place was decided (startInCloudIfNew). */
+/** Main's first place: "new" on an install's very first start, true once it was decided (startInCloudIfNew). */
 const PLACE_DECIDED_KEY = "main-place-decided";
 /** CI checks that failed last on a branch, so a later pass is news: `github-ci:<repo>|<branch>|<check>`. */
 const GITHUB_CI_PREFIX = "github-ci:";
@@ -2710,6 +2710,8 @@ export class AgentDO extends DurableObject<Env> {
 			const t2 = mark();
 			await this.reapplyChats();
 			const t3 = mark();
+			// Told before anything marks this install as begun, and kept, should this start not end.
+			if (ctx.storage.kv.get(SEEN_CHECKED_KEY) === undefined && ctx.storage.kv.get(PLACE_DECIDED_KEY) === undefined) ctx.storage.kv.put(PLACE_DECIDED_KEY, "new");
 			await this.conversations.repairSeen();
 			const t4 = mark();
 			await this.threads.restore();
@@ -6127,10 +6129,12 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async startInCloudIfNew(): Promise<void> {
 		const kv = this.ctx.storage.kv;
-		if (kv.get(PLACE_DECIDED_KEY) !== undefined) return;
+		const decided = kv.get<true | "new">(PLACE_DECIDED_KEY);
+		if (decided === true) return;
 		// Any other chat counts too, deleted ones as well: an install may be used through threads or agents alone.
 		const chats = this.ctx.storage.sql.exec("SELECT 1 FROM pt_conversations WHERE id <> ? LIMIT 1", ROOT_CONVERSATION_ID as unknown as number).toArray().length > 0;
-		const used = chats || this.machines().length > 0 || (await this.conversations.last(ROOT_CONVERSATION_ID)) !== undefined;
+		// One that ran before is in use, whatever is left of it: its chats may all have been deleted.
+		const used = decided !== "new" || chats || this.machines().length > 0 || (await this.conversations.last(ROOT_CONVERSATION_ID)) !== undefined;
 		if (!used && this.conversations.mainPlace() === undefined) this.conversations.setMainPlace(this.newPlace);
 		kv.put(PLACE_DECIDED_KEY, true);
 	}

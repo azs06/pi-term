@@ -616,12 +616,18 @@ describe("a new install", () => {
 		await inside(threaded, (instance) => instance.conversations.create("thread"));
 		for (const stub of [paired, chatted, threaded])
 			await inside(stub, async (instance, state) => {
-				// As before this setting existed.
-				state.storage.kv.delete("main-place-decided");
+				state.storage.kv.put("main-place-decided", "new");
 				instance.newPlace = "cloud";
 				await instance.startInCloudIfNew();
 				expect(instance.conversations.mainPlace()).toBeUndefined();
 			});
+		// One whose chats are all gone: it ran before this setting existed.
+		await inside(started(), async (instance, state) => {
+			state.storage.kv.delete("main-place-decided");
+			instance.newPlace = "cloud";
+			await instance.startInCloudIfNew();
+			expect(instance.conversations.mainPlace()).toBeUndefined();
+		});
 	});
 
 	it("makes a new agent in the cloud, unless a machine or the primary is asked for", async () => {
