@@ -10,6 +10,7 @@ on:
       - runner/**
       - src/runner/protocol.ts
       - public/app/state.js
+      - src/failures.ts
       - scripts/install.sh
       - scripts/install-template.ts
       - scripts/build-pt.ts

@@ -369,6 +369,7 @@ it("tells an account's refusal from a passing failure", () => {
 	expect(accountRefusal('402: {"message":"Insufficient Balance"}')).toBe(true);
 	expect(accountRefusal("You exceeded your current quota, please check your plan and billing details")).toBe(true);
 	expect(accountRefusal("401 Unauthorized")).toBe(true);
+	for (const whose of ["", "workspace "]) expect(accountRefusal(`400: You have reached your specified ${whose}API usage limits.`)).toBe(true);
 	expect(accountRefusal('429: {"type":"GoUsageLimitError","message":"Monthly usage limit reached"}')).toBe(true);
 	for (const passing of ["429: rate limited", "500: internal error, request 402", "fetch failed"]) expect(accountRefusal(passing)).toBe(false);
 });

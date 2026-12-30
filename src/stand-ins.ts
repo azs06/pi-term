@@ -15,7 +15,7 @@ export type StandIn = ModelRef & { readonly reasoning?: ThinkingLevel; readonly 
 
 /** Whether a provider's error is the account's doing (no credit, a bad key): trying again soon gives the same answer. */
 export function accountRefusal(error: string): boolean {
-	return /^\W*40[123]\b|insufficient[ _](balance|credit|funds|quota)|credit balance|out of credit|exceeded your current quota|quota exceeded|UsageLimitError|reached your specified api usage limit|monthly usage limit reached|invalid[ _]api[ _]key|api key not valid|unauthorized/i.test(error);
+	return /^\W*40[123]\b|insufficient[ _](balance|credit|funds|quota)|credit balance|out of credit|exceeded your current quota|quota exceeded|UsageLimitError|reached your specified (workspace )?api usage limit|monthly usage limit reached|invalid[ _]api[ _]key|api key not valid|unauthorized/i.test(error);
 }
 
 /** How long a model that failed is passed over, and one whose provider refused the account. */
