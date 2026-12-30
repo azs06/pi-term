@@ -347,17 +347,18 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 			try {
 				const inCloud = cloud !== undefined && (await (api.env as { machine?: (context: unknown) => Promise<string | undefined> }).machine?.(context)) === WORKSPACE;
 				if (inCloud) {
-					if (/^file:/i.test(url) || /^https?:\/\/(?:localhost|127\.|\[::1\]|0\.0\.0\.0)/i.test(url)) return out("The cloud workspace's screenshots open web pages only: publish the page with app, then take the screenshot of its preview link.", true);
-					let shots: Awaited<ReturnType<CloudShot>>;
+					if (/^file:/i.test(url) || /^https?:\/\/(?:localhost|127\.[\d.]+|\[::1\]|0\.0\.0\.0)(?:[:/?#]|$)/i.test(url)) return out("The cloud workspace's screenshots open web pages only: publish the page with app, then take the screenshot of its preview link.", true);
+					const late = AbortSignal.timeout((full ? FULL_PAGE_SECONDS + 10 : 60) * 1000);
+					const signal = context.abortSignal ? AbortSignal.any([context.abortSignal, late]) : late;
 					try {
-						shots = await cloud({ url, width, height, full, png: saveTo !== undefined });
+						const { engine } = await cloud({ url, width, height, full, png: saveTo !== undefined }, async (name, bytes) => {
+							const wrote = await api.env!.writeFile(`${dir}/${name}`, bytes, context);
+							if (!wrote.ok) throw new Error(wrote.error.message);
+						}, signal);
+						if (engine === "kitesurf") drawnBy = "\nDrawn by Kitesurf, a light browser: small differences in fonts and spacing are its own, not the page's, and it draws no video or WebGL.";
 					} catch (error) {
-						return out(`Could not take the screenshot: ${error instanceof Error ? error.message : String(error)}`, true);
-					}
-					if (shots.engine === "kitesurf") drawnBy = "\nDrawn by Kitesurf, a light browser: small differences in fonts and spacing are its own, not the page's.";
-					for (const [name, bytes] of Object.entries(shots.files)) {
-						const wrote = await api.env.writeFile(`${dir}/${name}`, bytes, context);
-						if (!wrote.ok) return out(`Could not take the screenshot: ${wrote.error.message}`, true);
+						const why = late.aborted ? `it took too long${full ? "; try without full_page" : ""}` : error instanceof Error ? error.message : String(error);
+						return out(`Could not take the screenshot: ${why}`, true);
 					}
 				}
 				const ran = inCloud ? undefined : await api.env.exec(screenshotCommand(url, width, height, dir, full, saveTo !== undefined), { timeout: full ? FULL_PAGE_SECONDS + 10 : 60, onOutput: (text) => (errors = (errors + text).slice(-2000)) }, context);
@@ -456,7 +457,7 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 						: page.pane
 							? `${args.url} at ${width}×${height}: the page itself doesn't scroll, so this is its viewport only. A pane inside it scrolls, and what is below the fold of that pane is not shown:`
 							: `The whole page ${args.url} at ${width} px wide, ${page.height} px tall, top to bottom in ${page.parts} part${page.parts === 1 ? "" : "s"} of up to ${FULL_PAGE_PART} px${page.cut ? " (it is longer: cut after the last part)" : ""}${leftNote}:`;
-				return { output: [{ type: "text" as const, text: `${head}${drawnBy}${keptText()}` }, ...images] };
+				return { output: [{ type: "text" as const, text: `${head}${inCloud && page !== undefined && page.height <= height ? "\nThe page is no taller than the window: if a pane inside it scrolls, only what shows of that pane is here." : ""}${drawnBy}${keptText()}` }, ...images] };
 			} finally {
 				await removeScratch(api.env, dir);
 			}

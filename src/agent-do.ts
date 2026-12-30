@@ -804,7 +804,7 @@ function workspaceText(hasCloud: boolean): string {
 		`A python3 script is given its folder's files (up to 12 MB) and any it names; what it changed is saved when it ends.`,
 		...toolUseText(),
 		`To show the user an image, video, or audio file, embed it in your reply with Markdown image syntax and its absolute path, written so: ![chart](/file?runner=${WORKSPACE}&path=${WORKSPACE_ROOT}/chart.png), with spaces and symbols in the path percent-encoded. A path alone is not shown.`,
-		`The screenshot tool and drawing an SVG for view_image need a machine. To look at a page you made, publish it with app and open its preview link with the browser tool, if you have them.`,
+		`To look at a page you made, publish it with app and take a screenshot of its preview link. Drawing an SVG for view_image needs a machine.`,
 	].join("\n");
 }
 
@@ -1921,7 +1921,7 @@ export class AgentDO extends DurableObject<Env> {
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL, async (conversationId, context) => ((await this.machineFor(conversationId, context.abortSignal)) === WORKSPACE ? this.workspaceEnv(conversationId) : undefined)) : undefined;
 			// With several machines, a kept screenshot is embedded by the machine that has it (`/file?runner=`).
 			const shots = cloudShots ?? (env.BROWSER ? cloudShot(env.BROWSER) : undefined);
-			const screenshot = screenshotExtension((runnerId, path) => (runnerId === undefined || this.single() ? markdownPath(path) : machineFilePath(runnerId, path)), [watchVideoTool(env.AI ? workersAiTimedTranscriber(env.AI) : undefined)], shots);
+			const screenshot = screenshotExtension((runnerId, path) => (runnerId === undefined || (runnerId !== WORKSPACE && this.single()) ? markdownPath(path) : machineFilePath(runnerId, path)), [watchVideoTool(env.AI ? workersAiTimedTranscriber(env.AI) : undefined)], shots);
 			this.baseImageMakers = images;
 			const imageTools = images.length > 0 && env.FILES && env.PUBLIC_URL ? imagesExtension((conversationId) => this.imageMakersFor(conversationId), env.FILES, env.PUBLIC_URL) : undefined;
 			const files = filesExtension(
