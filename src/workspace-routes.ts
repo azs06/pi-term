@@ -83,6 +83,15 @@ function userWriter(): Writer {
 	return { by: "user", batch: crypto.randomUUID() };
 }
 
+const OUTSIDE = "Path must stay inside ~/workspace";
+
+/** Refuses a path that a link takes out of ~/workspace; `last`: when the change follows a link at the path itself too. */
+async function outside(workspace: DurableObjectStub<WorkspaceDO>, path: string, last: boolean): Promise<Response | undefined> {
+	const real = await workspace.resolved(path, last);
+	if (!real.ok) return fail(real.error);
+	return isInside(real.value, ROOT) ? undefined : Response.json({ error: OUTSIDE }, { status: 403 });
+}
+
 export async function workspaceRoute(request: Request, url: URL, workspace: DurableObjectStub<WorkspaceDO>): Promise<Response> {
 	const sub = url.pathname.slice("/workspace".length);
 
@@ -90,7 +99,9 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 
 	if (request.method === "GET" && sub === "/list") {
 		const path = workspacePath(url.searchParams.get("path") ?? ROOT);
-		if (path === undefined) return Response.json({ error: "Path must stay inside ~/workspace" }, { status: 403 });
+		if (path === undefined) return Response.json({ error: OUTSIDE }, { status: 403 });
+		const away = await outside(workspace, path, true);
+		if (away !== undefined) return away;
 		const listed = await workspace.list(path);
 		if (!listed.ok) return fail(listed.error);
 		const visible = listed.value.filter((entry) => !entry.name.startsWith("."));
@@ -106,11 +117,11 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 
 	if (request.method === "GET" && sub === "/read") {
 		const path = workspacePath(url.searchParams.get("path"));
-		if (path === undefined) return Response.json({ error: "Path must stay inside ~/workspace" }, { status: 403 });
+		if (path === undefined) return Response.json({ error: OUTSIDE }, { status: 403 });
 		const opened = await workspace.open(path);
 		if (!opened.ok) return fail(opened.error);
 		const { entry, blob } = opened.value;
-		if (!isInside(entry.path, ROOT)) return Response.json({ error: "Path must stay inside ~/workspace" }, { status: 403 });
+		if (!isInside(entry.path, ROOT)) return Response.json({ error: OUTSIDE }, { status: 403 });
 		if (entry.size > MAX_TEXT_BYTES) return Response.json({ error: `too large to show here (${Math.round(entry.size / 1024)} KB)` }, { status: 413 });
 		const read = await workspace.readBlob(blob, 0, entry.size);
 		if (!read.ok) return fail(read.error);
@@ -121,11 +132,11 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 
 	if ((request.method === "GET" || request.method === "HEAD") && sub === "/raw") {
 		const path = workspacePath(url.searchParams.get("path"));
-		if (path === undefined) return new Response("Path must stay inside ~/workspace", { status: 403 });
+		if (path === undefined) return new Response(OUTSIDE, { status: 403 });
 		const stat = await workspace.stat(path);
 		if (!stat.ok) return new Response(stat.error.message, { status: errorStatus(stat.error) });
 		const entry = stat.value;
-		if (!isInside(entry.path, ROOT)) return new Response("Path must stay inside ~/workspace", { status: 403 });
+		if (!isInside(entry.path, ROOT)) return new Response(OUTSIDE, { status: 403 });
 		if (entry.kind !== "file") return new Response("not a file", { status: 404 });
 
 		const name = nameOf(path);
@@ -143,7 +154,9 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 		});
 		if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
 
-		const range = byteRange(request.headers.get("range"), entry.size);
+		// A download carried on after the file changed gets the whole new file, not its end on the old start.
+		const ifRange = request.headers.get("if-range");
+		const range = byteRange(ifRange === null || ifRange === etag ? request.headers.get("range") : null, entry.size);
 		if (range === "unsatisfiable") {
 			headers.set("content-range", `bytes */${entry.size}`);
 			return new Response("That range is outside the file.", { status: 416, headers });
@@ -155,12 +168,18 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 
 		const streamed = await workspace.stream(path, range === undefined ? undefined : { offset: range.start, length });
 		if (!streamed.ok) return new Response(streamed.error.message, { status: errorStatus(streamed.error) });
+		const now = streamed.value.entry;
+		if (now.size !== entry.size || now.mtimeMs !== entry.mtimeMs) {
+			// Written between the two reads: the headers above are for the file before.
+			await streamed.value.body.cancel();
+			return new Response("The file changed. Try again.", { status: 503, headers: { "retry-after": "1" } });
+		}
 		return new Response(length === 0 ? null : streamed.value.body, { status: range === undefined ? 200 : 206, headers });
 	}
 
 	if (request.method === "GET" && sub === "/versions") {
 		const path = workspacePath(url.searchParams.get("path"));
-		if (path === undefined) return Response.json({ error: "Path must stay inside ~/workspace" }, { status: 403 });
+		if (path === undefined) return Response.json({ error: OUTSIDE }, { status: 403 });
 		const result = await workspace.versions(path, 50);
 		if (!result.ok) return fail(result.error);
 		return Response.json({ versions: result.value.filter((v) => v.path === path) });
@@ -182,7 +201,7 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 
 	if (request.method === "GET" && sub === "/deleted") {
 		const path = workspacePath(url.searchParams.get("path") ?? ROOT);
-		if (path === undefined) return Response.json({ error: "Path must stay inside ~/workspace" }, { status: 403 });
+		if (path === undefined) return Response.json({ error: OUTSIDE }, { status: 403 });
 		const result = await workspace.deletedBatches(path, 100);
 		if (!result.ok) return fail(result.error);
 		return Response.json({ batches: result.value });
@@ -194,7 +213,7 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 		const refused = mutationOriginRefusal(request);
 		if (refused !== undefined) return Response.json({ error: refused }, { status: 403 });
 		const path = workspacePath(url.searchParams.get("path"));
-		if (path === undefined || path === ROOT) return Response.json({ error: "Path must stay inside ~/workspace" }, { status: 403 });
+		if (path === undefined || path === ROOT) return Response.json({ error: OUTSIDE }, { status: 403 });
 		const declared = request.headers.get("content-length");
 		if (declared !== null) {
 			const bytes = parseNonNegInt(declared);
@@ -209,6 +228,8 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 			if (mtimeMs === undefined || size === undefined) return Response.json({ error: "invalid expected version" }, { status: 400 });
 			expected = { mtimeMs, size };
 		}
+		const away = await outside(workspace, path, true);
+		if (away !== undefined) return away;
 		const exclusive = url.searchParams.get("exclusive") === "1";
 		const parents = url.searchParams.get("parents") === "1";
 		const content: Uint8Array | ReadableStream<Uint8Array> =
@@ -234,7 +255,9 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 		const refused = mutationOriginRefusal(request);
 		if (refused !== undefined) return Response.json({ error: refused }, { status: 403 });
 		const path = workspacePath(url.searchParams.get("path"));
-		if (path === undefined || path === ROOT) return Response.json({ error: "Path must stay inside ~/workspace" }, { status: 403 });
+		if (path === undefined || path === ROOT) return Response.json({ error: OUTSIDE }, { status: 403 });
+		const away = await outside(workspace, path, false);
+		if (away !== undefined) return away;
 		const writer = userWriter();
 		const recursive = url.searchParams.get("recursive") === "1";
 		const removed = await workspace.remove(path, writer, { recursive });
@@ -252,7 +275,9 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 
 		if (sub === "/mkdir") {
 			const path = workspacePath(typeof body.path === "string" ? body.path : null);
-			if (path === undefined || path === ROOT) return Response.json({ error: "Path must stay inside ~/workspace" }, { status: 403 });
+			if (path === undefined || path === ROOT) return Response.json({ error: OUTSIDE }, { status: 403 });
+			const away = await outside(workspace, path, true);
+			if (away !== undefined) return away;
 			const made = await workspace.mkdir(path, body.recursive === true);
 			if (!made.ok) return fail(made.error);
 			return Response.json({ path });
@@ -262,9 +287,12 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 			const from = workspacePath(typeof body.from === "string" ? body.from : null);
 			const to = workspacePath(typeof body.to === "string" ? body.to : null);
 			if (from === undefined || to === undefined || from === ROOT || to === ROOT) {
-				return Response.json({ error: "Path must stay inside ~/workspace" }, { status: 403 });
+				return Response.json({ error: OUTSIDE }, { status: 403 });
 			}
-			const moved = await workspace.rename(from, to, userWriter());
+			const away = (await outside(workspace, from, false)) ?? (await outside(workspace, to, false));
+			if (away !== undefined) return away;
+			// Never over something already there.
+			const moved = await workspace.rename(from, to, userWriter(), { exclusive: true });
 			if (!moved.ok) return fail(moved.error);
 			return Response.json({ from, to });
 		}

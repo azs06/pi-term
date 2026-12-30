@@ -63,11 +63,16 @@ export function workspaceRawUrl(path: string, download = false): string {
 	return `/workspace/raw?${params.toString()}`;
 }
 
+/** Whether a request was refused because of what is there already ("EEXIST"), or still inside ("ENOTEMPTY"). */
+export function refusedFor(error: unknown, code: "EEXIST" | "ENOTEMPTY"): boolean {
+	return error instanceof Error && (error as { code?: unknown }).code === code;
+}
+
 async function readJson<T>(response: Response): Promise<T> {
 	const body = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
 	if (!response.ok) {
 		if (response.status === 409 && body.code === "CONFLICT") throw new WorkspaceConflictError(body.error ?? "Changed since opened");
-		throw new Error(body.error ?? `${response.status}`);
+		throw Object.assign(new Error(body.error ?? `${response.status}`), { code: body.code });
 	}
 	return body as T;
 }

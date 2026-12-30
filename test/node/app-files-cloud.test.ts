@@ -22,7 +22,8 @@ Object.defineProperty(globalThis, "localStorage", {
 // Mock react-dom flushSync so folders.ts runs cleanly in Node without a DOM.
 vi.mock("react-dom", () => ({ flushSync: (fn: () => void) => fn() }));
 
-const { files, loadTree, openFile, saveCloudFile, deleteCloudEntry, restoreCloudBatch } = await import("../../public/app/ui/projects/folders.ts");
+const { files, loadTree, openFile, openFolder, saveCloudFile, setUnsaved, deleteCloudEntry, restoreCloudBatch, uploadCloudFiles } = await import("../../public/app/ui/projects/folders.ts");
+const { confirming, confirmNow, dismissConfirm } = await import("../../public/app/ui/common/confirm.ts");
 const { writerLabel } = await import("../../public/app/ui/projects/WorkspaceUndo.tsx");
 
 function resetStore() {
@@ -236,5 +237,65 @@ describe("Files view Cloud + Machine state", () => {
 		expect(lastPutUrl?.searchParams.get("parents")).toBe("1");
 		expect(files.getState().body).toEqual({ kind: "text", text: "recreated" });
 		expect(files.getState().fileMeta).toEqual({ mtimeMs: 1200, size: 9 });
+	});
+
+	it("keeps an open machine file and its folders when the machine goes away, and an open cloud file when the cloud can't be read", async () => {
+		let down = "";
+		mockFetch((url) => {
+			if (url.pathname.startsWith("/workspace/") && down === "cloud") return Response.json({ error: "cloud down" }, { status: 500 });
+			if (url.pathname === "/workspace/list") return Response.json({ path: CLOUD_ROOT, entries: [{ name: "c.md", path: `${CLOUD_ROOT}/c.md`, kind: "file", size: 1, mtimeMs: 1 }], more: false });
+			if (url.pathname === "/workspace/read") return Response.json({ path: `${CLOUD_ROOT}/c.md`, text: "c", size: 1, mtimeMs: 1 });
+			if (down === "mac") return Response.json({ error: "asleep" }, { status: 503 });
+			if (url.searchParams.has("read")) return Response.json({ text: "mine" });
+			if (url.searchParams.has("path")) return Response.json({ path: "/Users/me/w", entries: [], more: false });
+			return Response.json({ machine: "Mac", runnerId: "mac", roots: [{ path: "/Users/me/w", access: "read-write" }] });
+		});
+		await loadTree({ hasPairedMachine: true });
+		await openFile("/Users/me/w/a.md");
+		down = "mac";
+		await loadTree({ hasPairedMachine: true });
+		expect(files.getState()).toMatchObject({ refreshError: "asleep", machineLost: true, machine: "Mac", selection: { kind: "file", scope: "machine", path: "/Users/me/w/a.md" }, body: { kind: "text", text: "mine" } });
+		expect(files.getState().roots).toHaveLength(1);
+
+		down = "";
+		await loadTree({ hasPairedMachine: true });
+		expect(files.getState().refreshError).toBeUndefined();
+		await openFile(`${CLOUD_ROOT}/c.md`, undefined, { scope: "cloud" });
+		down = "cloud";
+		await loadTree({ hasPairedMachine: true });
+		expect(files.getState()).toMatchObject({ refreshError: "cloud down", machineLost: false, cloudVisible: true, selection: { kind: "file", scope: "cloud" }, body: { kind: "text", text: "c" } });
+	});
+
+	it("asks before showing anything else over unsaved edits", async () => {
+		mockFetch((url) => (url.pathname === "/workspace/read" ? Response.json({ path: url.searchParams.get("path"), text: "t", size: 1, mtimeMs: 1 }) : Response.json({ path: CLOUD_ROOT, entries: [], more: false })));
+		const at = () => files.getState().selection?.path;
+		await openFile(`${CLOUD_ROOT}/a.md`, undefined, { scope: "cloud" });
+		setUnsaved({ path: `${CLOUD_ROOT}/a.md`, name: "a.md" });
+		await openFile(`${CLOUD_ROOT}/b.md`, undefined, { scope: "cloud" });
+		expect(at()).toBe(`${CLOUD_ROOT}/a.md`);
+		expect(confirming.getState().ask?.title).toBe("Discard unsaved changes?");
+		dismissConfirm();
+		openFolder(CLOUD_ROOT, { scope: "cloud" });
+		expect(at()).toBe(`${CLOUD_ROOT}/a.md`);
+		await confirmNow();
+		expect(at()).toBe(CLOUD_ROOT);
+		await openFile(`${CLOUD_ROOT}/b.md`, undefined, { scope: "cloud" });
+		expect(at()).toBe(`${CLOUD_ROOT}/b.md`);
+	});
+
+	it("uploads nothing over a file that is there until told to", async () => {
+		const puts: string[] = [];
+		mockFetch((url, init) => {
+			if (init?.method !== "PUT") return Response.json({ path: CLOUD_ROOT, entries: [], more: false });
+			const exclusive = url.searchParams.has("exclusive");
+			puts.push(`${url.searchParams.get("path")!.split("/").at(-1)} ${exclusive}`);
+			if (exclusive && url.searchParams.get("path")!.endsWith("a.md")) return Response.json({ error: "already exists", code: "EEXIST" }, { status: 409 });
+			return Response.json({ path: "x" });
+		});
+		const picked = [new File(["1"], "a.md"), new File(["2"], "b.md")];
+		const taken = await uploadCloudFiles(CLOUD_ROOT, picked);
+		expect(taken).toEqual([picked[0]]);
+		expect(await uploadCloudFiles(CLOUD_ROOT, taken, true)).toEqual([]);
+		expect(puts).toEqual(["a.md true", "b.md true", "a.md false"]);
 	});
 });

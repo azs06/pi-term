@@ -8,9 +8,11 @@ import { createStore } from "zustand/vanilla";
 import { app } from "../../store/app.ts";
 import type { BrowseFile, BrowseFolder, BrowseRoots, Repo } from "../../store/projects.ts";
 import { authHeaders } from "../../store/queries.ts";
+import { askToConfirm } from "../common/confirm.ts";
 import { type BrowseEntry, type BrowseRoot, findReadme, mediaKind, owningRoot, pickRepoChangeFocus, rootKey, trimSlash } from "./files.ts";
 import {
 	CLOUD_ROOT,
+	refusedFor,
 	workspaceDelete,
 	workspaceList,
 	workspaceMkdir,
@@ -56,6 +58,8 @@ export type FilesStore = {
 	error?: string;
 	/** Non-fatal refresh error while previously loaded data stays on screen. */
 	refreshError?: string;
+	/** The machine is what could not be refreshed (its badge says offline), not only the cloud. */
+	machineLost?: boolean;
 	/** Whether the Worker exposes `/workspace/*` and whether the Cloud section is shown (has files/deleted or no machine paired). */
 	cloudAvailable: boolean;
 	cloudVisible: boolean;
@@ -301,17 +305,23 @@ export async function loadTree(options: { hasPairedMachine?: boolean } = {}): Pr
 	const cloudList = cloudOk ? cloudOutcome.value : undefined;
 	const cloudHasContent = cloudList !== undefined && (cloudList.entries.length > 0 || cloudList.hasDeleted === true);
 	// Shown only when it holds files/deleted items or no personal machine is paired (or user interacted with Cloud this session).
-	const cloudVisible = cloudOk && (cloudHasContent || !hasPairedMachine || prevState.cloudPinned);
+	// One that can't be read now keeps what was loaded, and the file open in it.
+	const keepCloud = !cloudOk && prevState.listed && prevState.cloudVisible;
+	const cloudVisible = keepCloud || (cloudOk && (cloudHasContent || !hasPairedMachine || prevState.cloudPinned));
 
 	const machineOk = machineOutcome.status === "fulfilled";
 	const machineResult = machineOk ? machineOutcome.value : undefined;
-	const nextMachine = machineResult?.machine || undefined;
-	const runnerId = machineResult?.runnerId || undefined;
-	const roots = (machineResult?.roots ?? []).map((r) => ({
-		...r,
-		path: trimSlash(r.path),
-		...(r.resolvedPath && { resolvedPath: trimSlash(r.resolvedPath) }),
-	}));
+	// A file open on a machine that just went away stays readable, with its folders as they were.
+	const keepMachine = !machineOk && cloudVisible && prevState.listed && prevState.roots.length > 0 && prevState.selection?.kind === "file" && prevState.selection.scope === "machine";
+	const nextMachine = keepMachine ? prevState.machine : machineResult?.machine || undefined;
+	const runnerId = keepMachine ? prevState.runnerId : machineResult?.runnerId || undefined;
+	const roots = keepMachine
+		? prevState.roots
+		: (machineResult?.roots ?? []).map((r) => ({
+				...r,
+				path: trimSlash(r.path),
+				...(r.resolvedPath && { resolvedPath: trimSlash(r.resolvedPath) }),
+			}));
 
 	// Neither Cloud nor any machine root is available: fall back to AloneState.
 	if (!cloudVisible && roots.length === 0) {
@@ -344,7 +354,7 @@ export async function loadTree(options: { hasPairedMachine?: boolean } = {}): Pr
 		}
 		const msg = errorText(machineOutcome.reason);
 		if (prevState.listed && prevState.selection?.kind === "file" && prevState.body.kind !== "pick") {
-			files.setState({ refreshError: msg, cloudAvailable: cloudOk, cloudVisible: false });
+			files.setState({ refreshError: msg, machineLost: true, cloudAvailable: cloudOk, cloudVisible: false });
 			return;
 		}
 		fileSeq += 1;
@@ -413,7 +423,8 @@ export async function loadTree(options: { hasPairedMachine?: boolean } = {}): Pr
 	files.setState({
 		status: "ready",
 		error: undefined,
-		refreshError: undefined,
+		refreshError: keepMachine ? errorText((machineOutcome as PromiseRejectedResult).reason) : keepCloud ? errorText((cloudOutcome as PromiseRejectedResult).reason) : undefined,
+		machineLost: keepMachine,
 		cloudAvailable: cloudOk,
 		cloudVisible,
 		cloudExpanded: baseCloudExpanded,
@@ -433,7 +444,7 @@ export async function loadTree(options: { hasPairedMachine?: boolean } = {}): Pr
 	});
 
 	// Refresh expanded machine directories.
-	if (roots.length > 0) {
+	if (roots.length > 0 && !keepMachine) {
 		const toLoad = new Set<string>();
 		for (const root of roots) {
 			const key = rootKey(root);
@@ -520,8 +531,32 @@ function expandAncestors(dirPath: string, roots: readonly BrowseRoot[], current:
 	return next;
 }
 
+/** The cloud file with edits not saved yet, if one is open: showing anything else asks first. */
+let unsaved: { path: string; name: string } | undefined;
+
+export function setUnsaved(edit: { path: string; name: string } | undefined): void {
+	unsaved = edit;
+}
+
+/** Whether `go` has to wait for the person to give up their edits (asked here). */
+function asksFirst(scope: FileScope, path: string, go: () => unknown): boolean {
+	if (unsaved === undefined || (scope === "cloud" && path === unsaved.path)) return false;
+	askToConfirm({
+		title: "Discard unsaved changes?",
+		body: `Your edits to ${unsaved.name} will be lost.`,
+		keep: "Keep editing",
+		action: "Discard",
+		run: () => {
+			unsaved = undefined;
+			void go();
+		},
+	});
+	return true;
+}
+
 export function openFolder(rawPath: string, { switchPhoneView = false, focusHeader = false, scope = "machine" }: { switchPhoneView?: boolean; focusHeader?: boolean; scope?: FileScope } = {}): void {
 	const path = trimSlash(rawPath);
+	if (asksFirst(scope, path, () => openFolder(path, { switchPhoneView, focusHeader, scope }))) return;
 	fileSeq += 1;
 	const s = files.getState();
 	const roots = scope === "cloud" ? CLOUD_ROOTS : s.roots;
@@ -548,6 +583,7 @@ export async function openFile(
 	{ focusHeader = false, preferDiff = false, keepPhoneTree = false, scope = "machine" }: { focusHeader?: boolean; preferDiff?: boolean; keepPhoneTree?: boolean; scope?: FileScope } = {},
 ): Promise<void> {
 	const path = trimSlash(rawPath);
+	if (asksFirst(scope, path, () => openFile(path, factsOverride, { focusHeader, preferDiff, keepPhoneTree, scope }))) return;
 	const seq = ++fileSeq;
 	const gen = generation;
 	const state = files.getState();
@@ -624,13 +660,25 @@ export async function createCloudFolder(dirPath: string, name: string): Promise<
 	return full;
 }
 
-export async function uploadCloudFiles(dirPath: string, picked: readonly File[]): Promise<void> {
+/** Uploads into a folder; the files whose name is taken there come back, not uploaded, unless `replace`. */
+export async function uploadCloudFiles(dirPath: string, picked: readonly File[], replace = false): Promise<File[]> {
 	const base = trimSlash(dirPath);
-	for (const file of picked) {
-		await workspaceSave(`${base}/${file.name}`, file);
+	const taken: File[] = [];
+	try {
+		for (const file of picked) {
+			try {
+				await workspaceSave(`${base}/${file.name}`, file, { exclusive: !replace });
+			} catch (error) {
+				if (!refusedFor(error, "EEXIST")) throw error;
+				taken.push(file);
+			}
+		}
+	} finally {
+		// Those before a failed one are there.
+		files.setState({ cloudPinned: true, cloudVisible: true });
+		await reloadCloudDirs([base, CLOUD_ROOT]);
 	}
-	files.setState({ cloudPinned: true, cloudVisible: true });
-	await reloadCloudDirs([base, CLOUD_ROOT]);
+	return taken;
 }
 
 export async function saveCloudFile(
@@ -689,6 +737,7 @@ export async function restoreCloudVersion(id: number): Promise<string> {
 
 export async function restoreCloudBatch(batch: string): Promise<string[]> {
 	const { paths } = await workspaceRestoreBatch(batch);
+	if (paths.length === 0) throw new Error("Nothing could be restored.");
 	files.setState({ cloudPinned: true, cloudVisible: true });
 	const parents = paths.map(parentOfPath);
 	await reloadCloudDirs([CLOUD_ROOT, ...parents]);

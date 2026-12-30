@@ -497,7 +497,7 @@ export class FileStore {
 		this.sql.exec("UPDATE nodes SET mtime = ? WHERE path = ?", Math.round(mtimeMs), this.need(path).path);
 	}
 
-	rename(source: string, destination: string, writer: Writer): void {
+	rename(source: string, destination: string, writer: Writer, options: { exclusive?: boolean } = {}): void {
 		const row = this.need(source, false);
 		const to = this.resolve(destination, false);
 		if (to === row.path) return;
@@ -507,6 +507,7 @@ export class FileStore {
 		this.storage.transactionSync(() => {
 			const there = this.row(to);
 			if (there !== undefined) {
+				if (options.exclusive === true) throw new StoreError("invalid", `${destination} already exists`, destination, "EEXIST");
 				if (there.kind === "directory") {
 					if (row.kind !== "directory") throw new StoreError("is_directory", `${destination} is a folder`, destination);
 					if (this.sql.exec("SELECT 1 FROM nodes WHERE parent = ? LIMIT 1", to).toArray().length > 0) throw new StoreError("invalid", `${destination} is not empty`, destination, "ENOTEMPTY");

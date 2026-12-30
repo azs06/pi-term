@@ -212,8 +212,12 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 	truncate(path: string, size: number, writer: Writer): Promise<Reply<void>> {
 		return this.change(() => this.store.truncate(path, size, writer));
 	}
-	rename(from: string, to: string, writer: Writer): Promise<Reply<void>> {
-		return this.change(() => this.store.rename(from, to, writer));
+	rename(from: string, to: string, writer: Writer, options?: { exclusive?: boolean }): Promise<Reply<void>> {
+		return this.change(() => this.store.rename(from, to, writer, options));
+	}
+	/** Where a path leads once its links are followed (`last`: the final name's too), whether or not anything is there. */
+	resolved(path: string, last: boolean): Promise<Reply<string>> {
+		return reply(() => this.store.resolve(path, last));
 	}
 	mkdir(path: string, recursive: boolean): Promise<Reply<void>> {
 		return this.change(() => this.store.mkdir(path, { recursive }));

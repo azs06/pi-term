@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type DragEvent, Fragment, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type DragEvent, Fragment, type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { readCodeWrap, writeCodeWrap } from "../../lib/code-blocks.ts";
 import { markdown } from "../../lib/markdown.ts";
@@ -90,13 +90,14 @@ import {
 	setChangedOnly,
 	setFileView,
 	setFilter,
+	setUnsaved,
 	toggleFolder,
 	treeList,
 	uploadCloudFiles,
 } from "./folders.ts";
 import { diffNote, drawPatch } from "./patch.ts";
 import { fileFacts, textMode } from "./viewing.ts";
-import { CLOUD_ROOT, WorkspaceConflictError, workspaceRawUrl } from "./workspaceApi.ts";
+import { CLOUD_ROOT, refusedFor, WorkspaceConflictError, workspaceRawUrl } from "./workspaceApi.ts";
 import { DeletedDialog, HistoryDialog, NamePromptDialog } from "./WorkspaceUndo.tsx";
 
 type DiffAnswer = { diff?: string; cut?: boolean };
@@ -131,6 +132,7 @@ export function FilesPanel() {
 		status,
 		error,
 		refreshError,
+		machineLost,
 		cloudVisible,
 		cloudExpanded,
 		cloudDirs,
@@ -236,7 +238,7 @@ export function FilesPanel() {
 
 	// No badges for Cloud; keep the machine status badge only when browsing a machine.
 	const badge =
-		refreshError || (!cloudVisible && status === "error") ? (
+		(refreshError && machineLost) || (!cloudVisible && status === "error") ? (
 			<span id="tree-machine" className="files-machine-badge is-off">
 				<span className="files-machine-dot" aria-hidden="true" />
 				<span>{machine ? `${machine} · offline` : "Offline"}</span>
@@ -258,9 +260,22 @@ export function FilesPanel() {
 	const handleUploadFiles = async (dirPath: string, fileList: FileList | File[]) => {
 		const picked = [...fileList];
 		if (!picked.length) return;
+		const uploaded = (done: readonly File[]) => {
+			if (done.length > 0) toast("success", done.length === 1 ? `Uploaded ${done[0]!.name}` : `Uploaded ${done.length} files`);
+		};
 		try {
-			await uploadCloudFiles(dirPath, picked);
-			toast("success", picked.length === 1 ? `Uploaded ${picked[0]!.name}` : `Uploaded ${picked.length} files`);
+			const taken = await uploadCloudFiles(dirPath, picked);
+			uploaded(picked.filter((file) => !taken.includes(file)));
+			if (taken.length === 0) return;
+			askToConfirm({
+				title: taken.length === 1 ? `Replace ${taken[0]!.name}?` : `Replace ${taken.length} files?`,
+				body: taken.length === 1 ? "" : taken.map((file) => file.name).join(", "),
+				action: "Replace",
+				run: async () => {
+					await uploadCloudFiles(dirPath, taken, true);
+					uploaded(taken);
+				},
+			});
 		} catch (err) {
 			toast("error", err instanceof Error ? err.message : String(err));
 		}
@@ -906,15 +921,17 @@ function DirectoryView({
 		const name = path.split("/").at(-1) || path;
 		const run = async () => {
 			const batch = await deleteCloudEntry(path, true);
-			toast("info", `Deleted ${name}`, { label: "Undo", run: () => void restoreCloudBatch(batch) });
+			toast("info", `Deleted ${name}`, { label: "Undo", run: () => undoDelete(batch) });
 		};
-		if (entries.length === 0) {
+		// Known to be empty: nothing to ask about. The server refuses if it holds files not listed here (.env), and then it asks.
+		if (dir?.status === "ready" && entries.length === 0) {
 			try {
-				await run();
+				await deleteCloudEntry(path, false);
+				toast("info", `Deleted ${name}`);
+				return;
 			} catch (err) {
-				toast("error", err instanceof Error ? err.message : String(err));
+				if (!refusedFor(err, "ENOTEMPTY")) return toast("error", err instanceof Error ? err.message : String(err));
 			}
-			return;
 		}
 		askToConfirm({
 			title: `Delete ${name}?`,
@@ -1188,6 +1205,11 @@ function DirRow({ scope, entry, gitIndex }: { scope: FileScope; entry: BrowseEnt
 	);
 }
 
+/** The Undo on a delete's toast. */
+function undoDelete(batch: string): void {
+	restoreCloudBatch(batch).catch((error: unknown) => toast("error", error instanceof Error ? error.message : String(error)));
+}
+
 function FileReaderView({
 	scope,
 	path,
@@ -1220,6 +1242,8 @@ function FileReaderView({
 	const [wrap, setWrap] = useState(() => readCodeWrap(() => localStorage));
 	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState("");
+	// The text and version the edit started from: a refresh meanwhile shows a newer one, which Save must not overwrite.
+	const [base, setBase] = useState<{ text: string; meta?: { mtimeMs: number; size: number } }>({ text: "" });
 	const [saving, setSaving] = useState(false);
 	const [conflict, setConflict] = useState(false);
 	const [saveError, setSaveError] = useState<string | undefined>();
@@ -1227,10 +1251,23 @@ function FileReaderView({
 	const discard = useDiscardFile(path);
 
 	const textContent = body.kind === "text" ? body.text : undefined;
-	const dirty = editing && textContent !== undefined && draft !== textContent;
+	const dirty = editing && draft !== base.text;
+
+	useLayoutEffect(() => {
+		if (!dirty) return;
+		setUnsaved({ path: trimSlash(path), name: crumbs.name });
+		const leaving = (event: BeforeUnloadEvent) => event.preventDefault();
+		window.addEventListener("beforeunload", leaving);
+		return () => {
+			setUnsaved(undefined);
+			window.removeEventListener("beforeunload", leaving);
+		};
+	}, [dirty, path, crumbs.name]);
 
 	const startEdit = () => {
-		if (textContent === undefined) return;
+		// Without its version (still loading) a save could not tell that the file changed.
+		if (textContent === undefined || fileMeta === undefined) return;
+		setBase({ text: textContent, meta: fileMeta });
 		setDraft(textContent);
 		setConflict(false);
 		setSaveError(undefined);
@@ -1250,7 +1287,7 @@ function FileReaderView({
 		setSaving(true);
 		setSaveError(undefined);
 		try {
-			await saveCloudFile(path, draft, overwrite ? undefined : fileMeta);
+			await saveCloudFile(path, draft, overwrite ? undefined : base.meta);
 			setConflict(false);
 			setEditing(false);
 			toast("success", "Saved");
@@ -1275,7 +1312,7 @@ function FileReaderView({
 	const deleteFileNow = async () => {
 		try {
 			const batch = await deleteCloudEntry(path, false);
-			toast("info", `Deleted ${crumbs.name}`, { label: "Undo", run: () => void restoreCloudBatch(batch) });
+			toast("info", `Deleted ${crumbs.name}`, { label: "Undo", run: () => undoDelete(batch) });
 		} catch (err) {
 			toast("error", err instanceof Error ? err.message : String(err));
 		}

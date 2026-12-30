@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker, { type Env, workspaceStub } from "../src/index.ts";
 import { ROOT } from "../src/workspace/paths.ts";
@@ -247,5 +247,32 @@ describe("/workspace/* routes", () => {
 		expect(htmlRaw.status).toBe(200);
 		expect(htmlRaw.headers.get("content-disposition")).toContain("attachment");
 		expect(htmlRaw.headers.get("content-security-policy")).toContain("sandbox");
+	});
+
+	it("never follows a link out of ~/workspace, nor renames over something there", async () => {
+		const testEnv = authedEnv();
+		const agent = `ws-links-${crypto.randomUUID()}`;
+		const stub = env.WORKSPACE!.get(env.WORKSPACE!.idFromName(agent));
+		const writer = { by: "agent", batch: "b" };
+		const bytes = (text: string) => new TextEncoder().encode(text);
+		await stub.write("/tmp/away/keep.txt", bytes("keep"), writer, { parents: true });
+		for (const name of ["a.md", "b.md"]) await stub.write(`${ROOT}/${name}`, bytes(name), writer);
+		await runInDurableObject(stub, (instance) => (instance as unknown as { store: { symlink(target: string, path: string): void } }).store.symlink("/tmp/away", `${ROOT}/l`));
+		const at = (path: string) => `path=${encodeURIComponent(`${ROOT}/${path}`)}`;
+		const send = async (path: string, init?: RequestInit) => (await worker.fetch(req(path, init, agent), testEnv)).status;
+		const post = (path: string, body: unknown) => send(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+		expect(await send(`/workspace/list?${at("l")}`)).toBe(403);
+		expect(await send(`/workspace/file?${at("l/new.txt")}`, { method: "PUT", body: "x" })).toBe(403);
+		expect(await send(`/workspace/file?${at("l/keep.txt")}`, { method: "DELETE" })).toBe(403);
+		expect(await post("/workspace/mkdir", { path: `${ROOT}/l/d` })).toBe(403);
+		expect(await post("/workspace/rename", { from: `${ROOT}/a.md`, to: `${ROOT}/l/a.md` })).toBe(403);
+		expect(await post("/workspace/rename", { from: `${ROOT}/l/keep.txt`, to: `${ROOT}/k.txt` })).toBe(403);
+		expect((await stub.stat("/tmp/away/keep.txt")).ok).toBe(true);
+
+		expect(await post("/workspace/rename", { from: `${ROOT}/a.md`, to: `${ROOT}/b.md` })).toBe(409);
+		expect(await (await worker.fetch(req(`/workspace/read?${at("b.md")}`, {}, agent), testEnv)).json()).toMatchObject({ text: "b.md" });
+		// The link itself can go.
+		expect(await send(`/workspace/file?${at("l")}`, { method: "DELETE" })).toBe(200);
 	});
 });
