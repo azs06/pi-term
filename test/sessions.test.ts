@@ -747,6 +747,11 @@ describe("session helpers", () => {
 		expect(checkoutPath({ ...record, conversationId: 10, branch: "pi/a-b" }, CLOUD, true)?.dir).not.toBe(checkoutPath({ ...record, conversationId: 11, branch: "pi/a/b" }, CLOUD, true)?.dir);
 		// Home granted whole holds ~/workspace, but the checkout goes beside it, not in it.
 		expect(checkoutPath(record, { ...MAC, workspace: "/Users/test/workspace", defaultCwd: undefined, access: { folders: [{ path: "~", access: "read-write" }] } }, false)?.dir).toBe("/Users/test/pi-term-sessions/me/app/9-pi-x");
+		// ~/pi-term-sessions wherever it is open, though the tools start elsewhere or another folder has that name.
+		for (const path of ["~", "~/pi-term-sessions"]) {
+			const opened = { folders: [{ path: "~/old/pi-term-sessions", access: "read-write" as const }, { path: "~/code", access: "read-write" as const }, { path, access: "read-write" as const }] };
+			expect(checkoutPath(record, { ...MAC, defaultCwd: "/Users/test/code", access: opened }, false)?.dir).toBe("/Users/test/pi-term-sessions/me/app/9-pi-x");
+		}
 		expect(checkoutPath(record, { ...MAC, access: { folders: [{ path: "~/notes", access: "read" }] } }, false)).toBeUndefined();
 		// Never the synced notes folder, even listed first; the folder the tools start in is preferred.
 		const synced = { ...MAC, workspace: "/Users/test/workspace", defaultCwd: "/Users/test/src/app", access: { folders: [{ path: "~/workspace", access: "read-write" as const }, { path: "~/code", access: "read-write" as const }, { path: "~/src", access: "read-write" as const }] } };

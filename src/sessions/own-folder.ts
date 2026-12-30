@@ -241,7 +241,8 @@ export function ownScript(record: Pick<SessionRecord, "repo" | "branch" | "base"
 			? [`[ -e "$dir/.git" ] || refuse gone "it is gone"`]
 			: [
 					...(mode.make === "new" ? [`if [ -e "$dir" ] || [ -L "$dir" ]; then refuse other "there is something else"; fi`] : [`if [ ! -e "$dir/.git" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then refuse other "there is no clone of $(printf %s ${quote(record.repo)})"; fi`]),
-					...cloneLines(url),
+					// The user's own from here on, to use offline too: with every file of its history.
+					...cloneLines(url, true),
 				]),
 		`cd "$dir" 2>/dev/null || refuse gone "it can't be opened"`,
 		`[ "$(norm_origin)" = ${quote(`https://github.com/${repo}`)} ] || refuse other ${quote(`there is no clone of ${record.repo}`)}`,
@@ -285,39 +286,42 @@ export function ownScript(record: Pick<SessionRecord, "repo" | "branch" | "base"
 	].join("\n");
 }
 
-/** Pushes from a clone whose origin has an SSH alias go to GitHub's address, so git doesn't note them on origin's branch. */
-const heardPush = (repo: string, branch: string) => `! aliased || g fetch --quiet --no-tags --no-recurse-submodules --refmap= ${quote(`https://github.com/${repo}.git`)} ${quote(`+refs/heads/${branch}:refs/remotes/origin/${branch}`)} >/dev/null 2>&1`;
-
 /** The folder's changed files as a run leaves them (`readFiles`). */
-export function noteScript(dir: string, repo: string, branch: string): string {
-	return [LIB, `cd ${quote(dir)} || exit 3`, "files", heardPush(repo, branch), "echo noted"].join("\n");
+export function noteScript(dir: string): string {
+	return [LIB, `cd ${quote(dir)} || exit 3`, "files", "echo noted"].join("\n");
 }
 
 /**
- * Switch the folder back to the branch it was on, once its session is finished: only from the session's branch, with
- * nothing uncommitted, every commit pushed, and no file in the way. Its last line is `returned`, or `left` with why.
+ * Switch the folder back to the branch it was on, once its session is finished or gone from it: only from the session's
+ * branch, with nothing uncommitted and no file in the way. Commits not pushed are no reason to stay: the branch keeps
+ * them. Its last line is `returned`; `stays` with why, to try again later; or `left` with why: the session's branch
+ * isn't checked out there any more.
  */
-export function returnScript(dir: string, repo: string, branch: string, was: string): string {
+export function returnScript(dir: string, branch: string, was: string): string {
 	return [
 		LIB,
 		`left() { printf 'left\\t%s\\n' "$1"; exit 0; }`,
+		`stays() { printf 'stays\\t%s\\n' "$1"; exit 0; }`,
 		`branch=${quote(branch)}; was=${quote(was)}`,
-		`cd ${quote(dir)} 2>/dev/null || left gone`,
+		`cd ${quote(dir)} 2>/dev/null && [ -e .git ] || left gone`,
+		// A rebase has no branch checked out until it ends.
+		`! under_way || stays "a merge or rebase is under way in it"`,
 		`[ "$(git symbolic-ref -q HEAD)" = "refs/heads/$branch" ] || left "on another branch"`,
-		`w=$(not_free first); [ -z "$w" ] || left "$w"`,
-		heardPush(repo, branch),
-		`n=$(g rev-list -n 1 HEAD --not --remotes=origin 2>/dev/null) || left "git can't read it"`,
-		`[ -z "$n" ] || left "it has commits not pushed"`,
-		`g show-ref --verify --quiet "refs/heads/$was" || left "$was is gone"`,
-		`w=$(switch "refs/heads/$was" "$was" --) || left "$w"`,
+		`w=$(not_free first); [ -z "$w" ] || stays "$w"`,
+		`g show-ref --verify --quiet "refs/heads/$was" || stays "$was is gone"`,
+		`w=$(switch "refs/heads/$was" "$was" --) || stays "$w"`,
 		"echo returned",
 	].join("\n");
 }
 
-export function returned(out: string): boolean | undefined {
-	const last = out.trim().split("\n").at(-1) ?? "";
-	return last === "returned" ? true : last.startsWith("left\t") ? false : undefined;
+/** What a returnScript came to; undefined when it didn't run to its end. */
+export function returned(out: string): "returned" | "stays" | "left" | undefined {
+	const word = (out.trim().split("\n").at(-1) ?? "").split("\t")[0];
+	return word === "returned" || word === "stays" || word === "left" ? word : undefined;
 }
+
+/** Whether a branch is one PiTerm names itself (Sessions.newBranch), so never one the user was on. */
+export const madeByPiTerm = (branch: string): boolean => branch.startsWith("pi/");
 
 export function refusal(out: string): { readonly why: string; readonly text: string } | undefined {
 	const line = out.split("\n").findLast((each) => each.startsWith("refused "));
@@ -346,11 +350,13 @@ export function readFiles(out: string): Files | undefined {
 	return { head, files, ...(/^more$/m.test(out) && { more: true as const }) };
 }
 
-/** What a session's state on a runner is, while it is in the user's folder. KV `own-folder:<runner>:<conversation>`. */
+/**
+ * What a session's state on a runner is, while it is in the user's folder, and after it until the folder is off the
+ * session's branch (then without `run`, `files` and `theirs`). KV `own-folder:<runner>:<conversation>`.
+ */
 export type OwnFolder = {
 	readonly dir: string;
 	readonly branch: string;
-	readonly repo: string;
 	/** The branch the folder was on, to switch back to. */
 	readonly was?: string;
 	/** The run that is, or was last, working there; `files` is noted at its end. */

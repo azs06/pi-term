@@ -189,7 +189,7 @@ import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/file
 import { fetchRepoContext } from "./projects/github.ts";
 import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, type ProjectKind, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
-import { chooseFolder, cloneRoots, type CopyWhy, findScript, folderExtras, type Found, GUARD_OFF, guardFields, guardOff, guardsGit, hasRule, isAliased, noteScript, type OwnFolder, ownScript, parseFound, readFiles, refusal, REFUSED, removalWidens, returned, returnScript, shownFolder, userChanges, wasBranch, writable } from "./sessions/own-folder.ts";
+import { chooseFolder, cloneRoots, type CopyWhy, findScript, folderExtras, type Found, GUARD_OFF, guardFields, guardOff, guardsGit, hasRule, isAliased, madeByPiTerm, noteScript, type OwnFolder, ownScript, parseFound, readFiles, refusal, REFUSED, removalWidens, returned, returnScript, shownFolder, userChanges, wasBranch, writable } from "./sessions/own-folder.ts";
 import { branchWords, checkoutPath, expandHelloPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, stageReader, validBranch, withoutStages } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
 import { activityExtension } from "./activity/extension.ts";
@@ -1070,7 +1070,7 @@ type StickyCheckout = {
 const OWN_FOLDER_PREFIX = "own-folder:";
 const ownFolderKey = (runnerId: string, conversationId: number) => `${OWN_FOLDER_PREFIX}${runnerId}:${conversationId}`;
 /** What a session's agent must read before anything more of its turn runs, with that turn's calls (heldTurn): a restart must not lose it. */
-type HeldTurn = { readonly text: string; readonly calls: readonly string[] };
+type HeldTurn = { /** Its first words, which the app shows under the step: to the user. */ readonly said: string; readonly text: string; readonly calls: readonly string[] };
 const heldTurnKey = (conversationId: number) => `session-held:${conversationId}`;
 /** The clone a project's sessions last used on a runner. */
 const lastCloneKey = (projectId: string, runnerId: string) => `project-clone:${projectId}:${runnerId}`;
@@ -7830,7 +7830,10 @@ export class AgentDO extends DurableObject<Env> {
 		const hello = link?.alive ? link.hello : undefined;
 		if (hello === undefined) return undefined;
 		let out = "";
-		const env = new RemoteExecutionEnv(runnerId, hello.defaultCwd ?? hello.home ?? "/", () => this.link(runnerId));
+		// Where the command itself starts: a coding session's in its checkout, once that is decided.
+		const session = this.conversations.isSession(conversationId) ? this.sessions.get(conversationId as unknown as number) : undefined;
+		const at = session === undefined ? undefined : this.resolvedCheckoutPath(conversationId, runnerId, session, hello);
+		const env = new RemoteExecutionEnv(runnerId, (at?.undecided ? undefined : at?.path?.dir) ?? hello.defaultCwd ?? hello.home ?? "/", () => this.link(runnerId));
 		const result = await env.exec(probe, { timeout: 15, onOutput: (text) => (out += text) }, context).catch(() => undefined);
 		return result?.ok && result.value.exitCode === 0 && out.trim() !== "" ? out.trim() : undefined;
 	}
@@ -12326,11 +12329,14 @@ export class AgentDO extends DurableObject<Env> {
 				const placed = await copy(why, because, bring ? dir : undefined);
 				if (!placed.result.ok) return placed;
 				const state = kv.get<OwnFolder>(stateKey);
-				if ((why === "chosen" || why === "planted") && state !== undefined) void this.returnFolder(runnerId, id, state).catch((error: unknown) => console.warn(`folder not switched back: ${String(error)}`));
-				else kv.delete(stateKey);
+				if (state !== undefined) {
+					// Kept until the folder is off this session's branch: nothing else knows the user's.
+					kv.put(stateKey, { dir: state.dir, branch: state.branch, ...(state.was !== undefined && { was: state.was }) } satisfies OwnFolder);
+					void this.returnFolder(runnerId, id, state).catch((error: unknown) => console.warn(`folder not switched back: ${String(error)}`));
+				}
 				this.releaseDirectCheckout(conversationId, runnerId, dir);
 				const came = bring && placed.result.alone !== true ? `The commits on ${session.branch} came along.` : `Only what was pushed of ${session.branch} is in it: the branch couldn't be brought from there.`;
-				this.holdTurn(conversationId, calls, `This session no longer works in ${dir}, the user's own folder: ${because}. It now works in a copy, ${placed.dir}, ${placed.result.ready}. ${came} Anything not committed is still in ${dir}: leave that folder alone, and tell the user if work of yours was left there.`);
+				this.holdTurn(conversationId, calls, `Moved to a copy: ${because.replace(/\bit\b/, "your folder").replace("the user's", "your")}.`, `This session no longer works in ${dir}, the user's own folder: ${because}. It now works in a copy, ${placed.dir}, ${placed.result.ready}. ${came} Anything not committed is still in ${dir}: leave that folder alone, and tell the user if work of yours was left there.`);
 				return placed;
 			};
 			const root = matchingWritableRoot(dir, hello);
@@ -12349,15 +12355,17 @@ export class AgentDO extends DurableObject<Env> {
 			const { ran, out, was } = await this.folderTurn(runnerId, dir, async () => {
 				const tried = await this.runCheckout(conversationId, runnerId, root, ownScript(session, dir, { again: true, fetch: connected }));
 				if (!tried.ran.ok || tried.ran.value.exitCode !== 0) return { ...tried, was: undefined };
-				const before = kv.get<OwnFolder>(stateKey) ?? ({ dir, branch: session.branch, repo: session.repo } satisfies OwnFolder as OwnFolder);
+				const before = kv.get<OwnFolder>(stateKey) ?? ({ dir, branch: session.branch } satisfies OwnFolder as OwnFolder);
 				const was = wasBranch(tried.out);
+				const users = was === undefined ? undefined : this.usersBranch(runnerId, session, dir, was);
 				// Looked at again within a run (the runner reconnected): the changes there are the run's.
 				const changes = before.run !== undefined && before.run === run ? undefined : userChanges(before, readFiles(tried.out));
 				const theirs = changes?.theirs ?? before.theirs ?? [];
-				const from = was ?? before.was;
-				kv.put(stateKey, { dir, branch: session.branch, repo: session.repo, ...(from !== undefined && { was: from }), ...(run !== undefined && { run }), ...(theirs.length > 0 && { theirs }) } satisfies OwnFolder);
+				const from = users ?? before.was;
+				kv.put(stateKey, { dir, branch: session.branch, ...(from !== undefined && { was: from }), ...(run !== undefined && { run }), ...(theirs.length > 0 && { theirs }) } satisfies OwnFolder);
+				this.dropOtherStates(runnerId, id, dir);
 				if (changes?.text !== undefined) {
-					if (changes.news === true) this.holdTurn(conversationId, calls, changes.text);
+					if (changes.news === true) this.holdTurn(conversationId, calls, "The folder may have changed since the last run, so the agent looks at that first.", changes.text);
 					else this.noticeFor(conversationId, changes.text);
 				}
 				return { ...tried, was };
@@ -12391,13 +12399,15 @@ export class AgentDO extends DurableObject<Env> {
 		// The branch to go back to is kept before the switch: if the runner goes away after it, nothing else knows it.
 		const earlier = kv.get<OwnFolder>(stateKey);
 		const on = choice.make === true ? (session.base === "HEAD" ? undefined : session.base) : looked?.clones.find((each) => each.path === dir)?.branch;
-		const back = earlier?.dir === dir && earlier.was !== undefined ? earlier.was : on === session.branch ? undefined : on;
+		const back = earlier?.dir === dir && earlier.was !== undefined ? earlier.was : on === undefined ? undefined : this.usersBranch(runnerId, session, dir, on);
 		const { ran, out } = await this.folderTurn(runnerId, dir, async () => {
-			kv.put(stateKey, { dir, branch: session.branch, repo: session.repo, ...(back !== undefined && { was: back }) } satisfies OwnFolder);
+			kv.put(stateKey, { dir, branch: session.branch, ...(back !== undefined && { was: back }) } satisfies OwnFolder);
 			const tried = await this.runCheckout(conversationId, runnerId, root, ownScript(session, dir, { fetch: true, ...(made !== undefined && { make: made }) }));
 			if (tried.ran.ok && tried.ran.value.exitCode === 0) {
-				const was = wasBranch(tried.out) ?? back;
-				kv.put(stateKey, { dir, branch: session.branch, repo: session.repo, ...(was !== undefined && { was }), ...(run !== undefined && { run }) } satisfies OwnFolder);
+				const on = wasBranch(tried.out);
+				const was = (on === undefined ? undefined : this.usersBranch(runnerId, session, dir, on)) ?? back;
+				kv.put(stateKey, { dir, branch: session.branch, ...(was !== undefined && { was }), ...(run !== undefined && { run }) } satisfies OwnFolder);
+				this.dropOtherStates(runnerId, id, dir);
 				kv.put(stickyKey, { dir, direct: true, ...(chosen ? { localPath: set } : { found: true as const }), ...(isAliased(tried.out) && { aliased: true as const }) } satisfies StickyCheckout);
 				kv.put(lastCloneKey(project.id, runnerId), dir);
 			} else if (tried.ran.ok) {
@@ -12447,11 +12457,11 @@ export class AgentDO extends DurableObject<Env> {
 		return parseFound(out, hello);
 	}
 
-	/** Hold the rest of this turn's calls: they were written before the agent knew `text` (heldTurn). */
-	private holdTurn(conversationId: ConversationId, calls: readonly string[], text: string): void {
+	/** Hold the rest of this turn's calls: they were written before the agent knew `text` (heldTurn). `said`: that for the user, in a line. */
+	private holdTurn(conversationId: ConversationId, calls: readonly string[], said: string, text: string): void {
 		// Not in a turn: said with the next result.
 		if (calls.length === 0) return this.noticeFor(conversationId, text);
-		this.ctx.storage.kv.put(heldTurnKey(conversationId as unknown as number), { text, calls } satisfies HeldTurn);
+		this.ctx.storage.kv.put(heldTurnKey(conversationId as unknown as number), { said, text, calls } satisfies HeldTurn);
 	}
 
 	/**
@@ -12462,7 +12472,7 @@ export class AgentDO extends DurableObject<Env> {
 		const key = heldTurnKey(conversationId as unknown as number);
 		const held = this.ctx.storage.kv.get<HeldTurn>(key);
 		if (held === undefined) return undefined;
-		if ((await this.turnCalls(conversationId)).some((call) => held.calls.includes(call))) return `Not run yet, as you should know this first. ${held.text} Then call it again if it still fits.`;
+		if ((await this.turnCalls(conversationId)).some((call) => held.calls.includes(call))) return `${held.said} Not run yet, as you should know this first. ${held.text} Then call it again if it still fits.`;
 		this.ctx.storage.kv.delete(key);
 		return undefined;
 	}
@@ -12483,7 +12493,7 @@ export class AgentDO extends DurableObject<Env> {
 				const now = kv.get<OwnFolder>(key);
 				// Only a run that worked there: another says nothing of whose the changes since are.
 				if (now?.run === undefined || (await this.currentRun(conversationId)) === now.run) return;
-				const out = await this.inFolder(runnerId, now.dir, noteScript(now.dir, now.repo, now.branch));
+				const out = await this.inFolder(runnerId, now.dir, noteScript(now.dir));
 				const files = out === undefined || !/^noted$/m.test(out) ? undefined : readFiles(out);
 				if (files === undefined) return;
 				const { run: _run, ...rest } = now;
@@ -12515,22 +12525,51 @@ export class AgentDO extends DurableObject<Env> {
 		return session === undefined || state === "merged" || state === "closed";
 	}
 
-	/** Switch back the folders of this runner's finished sessions (docs/folder-access.md); one still at work waits for its run's end. */
+	/** The session works in another folder than this one of the user's now. */
+	private leftFolder(runnerId: string, id: number, dir: string): boolean {
+		const sticky = this.ctx.storage.kv.get<StickyCheckout>(sessionCheckoutKey(id, runnerId));
+		return sticky !== undefined && (sticky.direct !== true || sticky.dir !== dir);
+	}
+
+	/** What is kept of other sessions in this folder. */
+	private otherStates(runnerId: string, id: number, dir: string): [string, OwnFolder][] {
+		return [...this.ctx.storage.kv.list<OwnFolder>({ prefix: `${OWN_FOLDER_PREFIX}${runnerId}:` })].filter(([key, state]) => state.dir === dir && key !== ownFolderKey(runnerId, id));
+	}
+
+	/** This session has the folder now, and with it the branch to go back to (usersBranch). */
+	private dropOtherStates(runnerId: string, id: number, dir: string): void {
+		for (const [key] of this.otherStates(runnerId, id, dir)) this.ctx.storage.kv.delete(key);
+	}
+
+	/**
+	 * The branch to go back to from a folder a session finds on `on`. One another session left it on stands for the
+	 * user's before that; a branch of PiTerm's that nothing is known of, for the one the session starts from.
+	 */
+	private usersBranch(runnerId: string, session: SessionRecord, dir: string, on: string): string | undefined {
+		const before = this.otherStates(runnerId, session.conversationId, dir).find(([, state]) => state.branch === on && state.was !== undefined)?.[1].was;
+		const was = before ?? (on === session.branch ? undefined : on);
+		return was !== undefined && madeByPiTerm(was) ? (session.base === "HEAD" ? undefined : session.base) : was;
+	}
+
+	/** Switch back the folders on this runner that sessions are finished with, or left for a copy (docs/folder-access.md); one still at work waits for its run's end. */
 	private async returnFolders(runnerId: string): Promise<void> {
 		for (const [key, state] of [...this.ctx.storage.kv.list<OwnFolder>({ prefix: `${OWN_FOLDER_PREFIX}${runnerId}:` })]) {
 			const id = Number(key.slice(key.lastIndexOf(":") + 1));
-			if (this.sessionFinished(id)) await this.returnFolder(runnerId, id, state, true);
+			if (this.sessionFinished(id) || this.leftFolder(runnerId, id, state.dir)) await this.returnFolder(runnerId, id, state);
 		}
 	}
 
-	/** `finished`: only while the session still is, asked again once it is this script's turn. */
-	private async returnFolder(runnerId: string, id: number, { dir, branch }: OwnFolder, finished = false): Promise<void> {
+	/**
+	 * Whether the session is done with the folder is asked again once it is this script's turn. One that can't be switched
+	 * back yet (uncommitted changes, say) is tried again at the next occasion, while it is on the session's branch.
+	 */
+	private async returnFolder(runnerId: string, id: number, { dir, branch }: OwnFolder): Promise<void> {
 		const kv = this.ctx.storage.kv;
 		const key = ownFolderKey(runnerId, id);
 		await this.folderTurn(runnerId, dir, async () => {
 			const state = kv.get<OwnFolder>(key);
 			if (state === undefined) return;
-			if (finished) {
+			if (!this.leftFolder(runnerId, id, dir)) {
 				// A deleted chat's run is stopping: its end isn't heard, so this looks again.
 				if ((await this.currentRun(id as unknown as ConversationId)) !== undefined) {
 					if (this.sessions.listing(id) === undefined) setTimeout(() => void this.returnFolders(runnerId).catch(() => undefined), 10_000);
@@ -12539,11 +12578,12 @@ export class AgentDO extends DurableObject<Env> {
 				if (!this.sessionFinished(id)) return;
 			}
 			const owner = kv.get<DirectCheckoutOwner>(directCheckoutKey(runnerId, dir))?.conversationId;
-			const taken = owner !== undefined && owner !== id;
-			if (!taken && state.was !== undefined && state.was !== branch) {
-				const answer = returned((await this.inFolder(runnerId, dir, returnScript(dir, state.repo, branch, state.was))) ?? "");
-				// Asleep, or it went away: once more when it connects. A folder closed since is left as it is.
-				if (answer === undefined && matchingWritableRoot(dir, this.helloOf(runnerId)) !== undefined) return;
+			// Another session has it: that one takes this state over, or leaves the folder as it was.
+			if (owner !== undefined && owner !== id) return;
+			if (state.was !== undefined && state.was !== branch) {
+				const answer = returned((await this.inFolder(runnerId, dir, returnScript(dir, branch, state.was))) ?? "");
+				// No answer: asleep, or the folder is closed to agents now.
+				if (answer === undefined || answer === "stays") return;
 			}
 			kv.delete(key);
 			this.releaseDirectCheckout(id as unknown as ConversationId, runnerId, dir);
@@ -12613,7 +12653,7 @@ export class AgentDO extends DurableObject<Env> {
 						...(!guardsGit(hello) && { why: guardOff(hello) ?? "outdated" }),
 						...(choice !== undefined && !("off" in choice) && !copy && !busy && !dirty && { folder: shownFolder(choice.dir, hello) }),
 						clones: clones.map((each) => {
-							const why = guardOff(hello, each.path);
+							const why = guardOff(hello, each.path) ?? (this.directCheckoutConflict(-1 as unknown as ConversationId, runnerId, each.path) !== undefined ? "busy" : each.dirty ? "dirty" : undefined);
 							return { ...each, path: shownFolder(each.path, hello), ...(why !== undefined && { why }) };
 						}),
 						copy,

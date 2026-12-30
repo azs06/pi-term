@@ -52,13 +52,12 @@ const write = (path: string, text: string) => writeFileSync(join(clone, path), t
 const read = (path: string) => readFileSync(join(clone, path), "utf8");
 const first = (mode: Parameters<typeof ownScript>[2] = { fetch: true }, record = session, dir = clone) => sh(ownScript(record, dir, mode));
 const again = (record = session) => sh(ownScript(record, clone, { again: true }));
-const note = async () => readFiles((await sh(noteScript(clone, session.repo, session.branch))).out);
+const note = async () => readFiles((await sh(noteScript(clone))).out);
 const commit = async (path: string, text: string, message = "work") => {
 	write(path, text);
 	await git(clone, "add", "-f", path);
 	await git(clone, "commit", "-q", "-m", message);
 };
-const push = (...args: string[]) => git(clone, "push", "-q", ...args);
 
 beforeAll(async () => {
 	root = realpathSync(mkdtempSync(join(tmpdir(), "pi-term-own-")));
@@ -236,6 +235,9 @@ describe("taking the folder", () => {
 		expect(exit).toBe(0);
 		expect(wasBranch(out)).toBe("main");
 		expect(await branchOf(dir)).toBe("pi/fix");
+		// Theirs to use offline: every file of the history is there.
+		expect(await git(dir, "config", "--get-regexp", "^(remote.origin.(promisor|partialclonefilter)|extensions.partialclone)$").catch(() => "")).toBe("");
+		expect(await git(dir, "rev-list", "--objects", "--all", "--missing=print").then((all) => all.split("\n").filter((each) => each.startsWith("?")))).toEqual([]);
 		const taken = join(code, "taken");
 		mkdirSync(taken);
 		expect(refusal((await first({ make: "new" }, session, taken)).out)?.why).toBe("other");
@@ -285,7 +287,7 @@ describe("before each run", () => {
 		expect(next.theirs).toEqual(["a.txt", "user.txt"]);
 		expect(next.news).toBeUndefined();
 		// The run's end was never noted (the runner went away): any of them may be the user's.
-		expect(userChanges({ dir: clone, branch: "pi/fix", repo: session.repo }, readFiles((await again()).out)).text).toMatch(/may be the user's/);
+		expect(userChanges({ dir: clone, branch: "pi/fix" }, readFiles((await again()).out)).text).toMatch(/may be the user's/);
 		await git(clone, "add", ".");
 		await git(clone, "commit", "-q", "-m", "user's");
 		expect(userChanges(state, readFiles((await again()).out)).text).toMatch(/not any more: .*read git log/);
@@ -373,43 +375,56 @@ describe("before each run", () => {
 });
 
 describe("when the session is finished", () => {
-	const back = async (was = "dev") => sh(returnScript(clone, session.repo, "pi/fix", was));
+	const back = async (was = "dev") => sh(returnScript(clone, "pi/fix", was));
 	beforeEach(async () => {
 		expect((await first()).code).toBe(0);
 	});
 
-	it("goes back once everything is pushed", async () => {
+	it("goes back with commits not pushed, which stay on the session's branch", async () => {
 		await commit("mine.txt", "m");
-		expect(returned((await back()).out)).toBe(false);
-		expect(await branchOf(clone)).toBe("pi/fix");
-		await push("origin", "HEAD:pi/pushed");
-		expect(returned((await back()).out)).toBe(true);
+		const tip = await git(clone, "rev-parse", "HEAD");
+		expect(returned((await back()).out)).toBe("returned");
 		expect(await branchOf(clone)).toBe("dev");
-		expect(await git(clone, "rev-parse", "-q", "--verify", "pi/fix")).not.toBe("");
+		expect(await git(clone, "rev-parse", "pi/fix")).toBe(tip);
+		expect(existsSync(join(clone, "mine.txt"))).toBe(false);
+	});
+
+	it("stays in a merge or rebase, and goes back once that is over", async () => {
+		await commit("a.txt", "mine");
+		await git(clone, "checkout", "-q", "-b", "other", "main");
+		await commit("a.txt", "other");
+		await git(clone, "checkout", "-q", "pi/fix");
+		for (const kind of ["merge", "rebase"]) {
+			await sh(`git ${kind} other`, clone);
+			expect(returned((await back()).out)).toBe("stays");
+			await git(clone, kind, "--abort");
+		}
+		expect(returned((await back()).out)).toBe("returned");
 	});
 
 	it("stays with anything uncommitted, on another branch, or when the old branch is gone", async () => {
 		write("user.txt", "x");
-		expect(returned((await back()).out)).toBe(false);
+		expect(returned((await back()).out)).toBe("stays");
+		expect(read("user.txt")).toBe("x");
 		rmSync(join(clone, "user.txt"));
-		expect(returned((await back("no-such")).out)).toBe(false);
+		expect(returned((await back("no-such")).out)).toBe("stays");
 		await git(clone, "checkout", "-q", "main");
-		expect(returned((await back()).out)).toBe(false);
+		expect(returned((await back()).out)).toBe("left");
 		expect(await branchOf(clone)).toBe("main");
 	});
 
 	it("stays when an ignored file would be written over", async () => {
 		await git(clone, "branch", "env", "origin/pi/env");
 		write(".env", "mine");
-		expect(returned((await back("env")).out)).toBe(false);
+		expect(returned((await back("env")).out)).toBe("stays");
 		expect(read(".env")).toBe("mine");
 		mkdirSync(join(clone, "build"));
 		write("build/out", "o");
-		expect(returned((await back()).out)).toBe(true);
+		expect(returned((await back()).out)).toBe("returned");
 		expect(read("build/out")).toBe("o");
 	});
 
-	it("takes an origin with an SSH alias: found, fetched and gone back from once pushed to GitHub's address", async () => {
+	it("takes an origin with an SSH alias: found and fetched", async () => {
 		await git(clone, "checkout", "-q", "dev");
 		await git(clone, "remote", "set-url", "origin", "git@github.com-work:me/source.git");
 		await git(clone, "update-ref", "-d", "refs/remotes/origin/pi/remote");
@@ -418,11 +433,6 @@ describe("when the session is finished", () => {
 		expect(exit).toBe(0);
 		expect(isAliased(out)).toBe(true);
 		expect(await git(clone, "rev-parse", "origin/pi/remote")).not.toBe("");
-		await commit("alias.txt", "x");
-		expect(returned((await back()).out)).toBe(false);
-		await push("https://github.com/Me/Source.git", "HEAD");
-		expect(returned((await back()).out)).toBe(true);
-		await git(bare, "update-ref", "-d", "refs/heads/pi/fix");
 		await git(clone, "remote", "set-url", "origin", "git@github.community:me/source.git");
 		expect((await find())?.clones).toEqual([]);
 	});
