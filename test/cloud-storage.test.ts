@@ -555,7 +555,7 @@ describe("cloud storage routes, tool, busy guards, and forced save", () => {
 		});
 		const midBusy = await call(stub, "/sandbox/storage/clean", "POST", { scope: "all" });
 		expect(midBusy.status).toBe(409);
-		expect(midBusy.body.error).toContain("started using the cloud machine");
+		expect(midBusy.body.error).toContain("started using the sandbox");
 		expect(seen.some((cmd) => cmd.includes("PI_CLEAN_NM_REMOVED"))).toBe(false);
 		expect(seen2.some((cmd) => cmd.includes("PI_CLEAN_NM_REMOVED"))).toBe(false);
 		await inside(stub, (instance) => instance.earlyStarts.delete(77));

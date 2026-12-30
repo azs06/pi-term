@@ -29,26 +29,26 @@ export type MachineEntry = {
 	name: string;
 	hostname?: string;
 	state: "online" | "offline" | "unknown";
-	/** The state in words: online, disconnected, stopped (the cloud machine), checking (the app is offline). */
+	/** The state in words: online, asleep, checking (the app is offline). */
 	label: string;
 	primary?: boolean;
 	restricted?: boolean;
 	platform?: string;
-	/** "Needs update", or "last seen 3h ago" for one of several machines that is disconnected and has been seen. */
+	/** "Needs update", or "last seen 3h ago" for one of several machines that is asleep and has been seen. */
 	seen?: string;
 };
 
 /**
  * The sidebar's list: only paired local machines that have connected at least once (never-connected tokens are hidden
  * here, staying in Settings → Runners), followed by the sandbox. When no local machine has ever connected, the
- * list shows the sandbox alone ("stopped" while on standby, "online" while awake) instead of a phantom Mac.
+ * list shows the sandbox alone ("asleep" while on standby, "online" while awake) instead of a phantom Mac.
  */
 export function deriveMachines(runners: readonly Runner[], connected: boolean, now = Date.now()): MachineEntry[] {
 	const seenOwn = ownMachines([...runners]).filter((runner) => runner.online || runner.state !== "never");
 	const cloud = runners.find((runner) => runner.runnerId === "cloud");
 	if (seenOwn.length === 0) {
 		const state = !connected ? "unknown" : cloud?.online ? "online" : "offline";
-		const label = !connected ? "checking" : cloud?.online ? "online" : "stopped";
+		const label = !connected ? "checking" : cloud?.online ? "online" : "asleep";
 		return [{ id: "cloud", name: "Sandbox", ...(cloud?.hostname !== undefined && { hostname: cloud.hostname }), state, label }];
 	}
 	const several = seenOwn.length > 1;
@@ -56,7 +56,7 @@ export function deriveMachines(runners: readonly Runner[], connected: boolean, n
 	return listed.map((runner) => {
 		const id = runner.runnerId;
 		const state = !connected ? "unknown" : runner.online ? "online" : "offline";
-		const label = !connected ? "checking" : runner.online ? "online" : id === "cloud" ? "stopped" : runner.needsUpdate ? machineState(runner) : "disconnected";
+		const label = !connected ? "checking" : runner.online ? "online" : id !== "cloud" && runner.needsUpdate ? machineState(runner) : "asleep";
 		const entry: MachineEntry = { id, name: machineLabel([...runners], id), hostname: runner.hostname, state, label, ...(state === "offline" && runner.needsUpdate && { seen: label }) };
 		if (!several || id === "cloud") return entry;
 		return {

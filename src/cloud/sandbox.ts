@@ -162,7 +162,7 @@ export class SandboxSettings {
 		if (value !== "cloudflare") {
 			const entry = providers[value];
 			if (entry === undefined) throw new SandboxInputError(`Set up ${PROVIDERS[value].label} first.`);
-			if (this.source(value, entry) === undefined) throw new SandboxInputError(REMOTE_PROVIDERS[value].startsFrom === "template" ? `${PROVIDERS[value].label} doesn't have its copy of the machine yet.` : NO_IMAGE);
+			if (this.source(value, entry) === undefined) throw new SandboxInputError(REMOTE_PROVIDERS[value].startsFrom === "template" ? `${PROVIDERS[value].label} doesn't have its copy of the sandbox yet.` : NO_IMAGE);
 		}
 		this.kv.put(KEY, { ...rest, chosen: value, providers } satisfies Stored);
 	}
@@ -315,7 +315,7 @@ export class SandboxSettings {
 	}
 }
 
-const NO_IMAGE = "The machine's image isn't published where other providers can get it.";
+const NO_IMAGE = "The sandbox's image isn't published where other providers can get it.";
 
 /** A provider's refusal is the user's to read, not a fault here. */
 async function explained<T>(ask: () => Promise<T>): Promise<T> {

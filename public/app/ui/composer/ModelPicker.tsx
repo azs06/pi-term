@@ -22,7 +22,7 @@ function options(choices: Choice[], current: string, path: Path, relay: Readonly
 			return {
 				value: choice.value,
 				text: `${choice.label} · ${path.state}`,
-				title: `${choice.value}: ${path.why}, so ${path.standIn ?? "a fallback"} answers ${path.until ?? "until it can run there"}${path.reason ? ` (${path.said === "Your machine" ? "your machine" : "the Mac"} said: ${path.reason})` : ""}`,
+				title: `${choice.value}: ${path.why}, so ${path.standIn ?? "a fallback"} answers ${path.until ?? "until it can run there"}${path.reason ? ` (${path.said === "Your runner" ? "your runner" : "the Mac"} said: ${path.reason})` : ""}`,
 			};
 		}
 		const by = choice.value === current && path.kind === "mac" ? path.machine : relay?.[choice.value];

@@ -68,7 +68,7 @@ export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView
 	if (rows.length === 0) return ["no runners paired (pt runner-token <id> pairs one)"];
 	return rows.map((row) => {
 		const id = row.runnerId === machineName(row) ? "" : ` (${row.runnerId})`;
-		const state = row.online ? "online" : row.needsUpdate ? "needs update" : row.runnerId === "cloud" ? "stopped" : row.state === "never" ? "never connected" : "asleep";
+		const state = row.online ? "online" : row.needsUpdate ? "needs update" : row.state === "never" && row.runnerId !== "cloud" ? "never connected" : "asleep";
 		const marks = [row.primary ? "default" : "", row.restricted ? "restricted" : "", row.os ? (PLATFORMS[row.os] ?? row.os) : "", row.version ? `${row.version}${row.newVersion ? ` (${row.newVersion} available: pt update)` : ""}` : "", !row.online && !row.needsUpdate && row.lastSeenAt !== undefined && row.state !== "never" ? `last seen ${ago(row.lastSeenAt, now)}` : ""].filter(Boolean);
 		// An agent without files and shell (locked "tools") has no machine of its own to mark.
 		const here = chat?.work === row.runnerId && chat.locked !== "tools" ? "*" : " ";

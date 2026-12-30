@@ -255,10 +255,10 @@ describe("folders store", () => {
 		await openFile("/workspace/note.md");
 		expect(files.getState().body).toEqual({ kind: "text", text: "from mac" });
 
-		machine = "Cloud";
+		machine = "Sandbox";
 		fileContent = "from cloud";
 		await loadTree();
-		expect(files.getState().machine).toBe("Cloud");
+		expect(files.getState().machine).toBe("Sandbox");
 		expect(files.getState().selection).toEqual({ kind: "dir", scope: "machine", path: "/workspace" });
 		expect(files.getState().body).toEqual({ kind: "pick" });
 	});
@@ -422,7 +422,7 @@ describe("folders store", () => {
 			runnerId: "mac",
 			repos: [repos[0]!],
 			github: [],
-			others: [{ runnerId: "cloud", name: "Cloud", repos: [repos[1]!] }],
+			others: [{ runnerId: "cloud", name: "Sandbox", repos: [repos[1]!] }],
 		};
 		expect(reposForBrowseMachine(git, "mac", "mac")).toEqual([repos[0]]);
 		expect(reposForBrowseMachine(git, "cloud", "cloud")).toEqual([repos[1]]);

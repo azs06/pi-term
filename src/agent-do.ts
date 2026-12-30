@@ -750,7 +750,7 @@ function machineExtension(
 			? undefined
 			: defineTool({
 					name: "cloud_machine",
-					description: `Check on the cloud machine, wake it, or inspect and free its disk space. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). PiTerm tries one start a run by itself; once a start has failed, PiTerm stops using the machine (status says so) and start no longer wakes it: it asks the user to approve one more start, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they deny it, unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most). size picks how big it is for the work at hand, and is only for this start; leave it out for the size the user chose, which suits most work. "tiny" for a light task (notes, text, a small script, a git change): only worth it before the machine is up, so call this before your first tool that uses a machine. "large" when the work needs it (a big build or test suite, heavy data or browser work, or a command that ran out of memory). One that is up is never made smaller; for a larger size its work is saved and it restarts, which takes a minute or so and ends the processes on it, and is refused while another chat uses it. storage: read-only report of disk used/free, ~/cloud size, node_modules, package caches, coding sessions, and the last saved copy or save failure (when stopped, reports last known figures without waking it). clean: removes only re-downloadable files (untracked node_modules with a sibling package.json under ~/cloud/sessions and clones, and npm, uv and Go caches — never session folders, source, .git, .tmp-repos, projects, recovered-notes, ~/.local, git-tracked node_modules or node_modules without a package.json) and forces a full save of ~/cloud; refused while another chat, coding session or background process uses the machine, or if ~/cloud wasn't restored. After cleaning, run npm ci (or reinstall packages) again before building or running projects.`,
+					description: `Check on the cloud machine, wake it, or inspect and free its disk space. status: whether it is up, starting or stopped and since when, why its last start failed, whether this run's tools use it, and whether the user's computer is online. start: for a run whose tools use the cloud machine, start it if it is not up and wait for it (up to ${Math.round(cloudTiming.startMs / 60_000)} minutes). PiTerm tries one start a run by itself, and a failed one once more in a later run (three a day at most). Otherwise, once a start has failed, PiTerm stops using the machine (status says so) and start asks the user to approve one more, in the app, and waits for their answer (from any chat; the user may also ask you to). Call it once: don't call it again while they decide, or after they deny it, unless they ask. The machine is billed while it runs; it stops a few minutes after your turn ends (after 2 hours at most). size picks how big it is for the work at hand, and is only for this start; leave it out for the size the user chose, which suits most work. "tiny" for a light task (notes, text, a small script, a git change): only worth it before the machine is up, so call this before your first tool that uses a machine. "large" when the work needs it (a big build or test suite, heavy data or browser work, or a command that ran out of memory). One that is up is never made smaller; for a larger size its work is saved and it restarts, which takes a minute or so and ends the processes on it, and is refused while another chat uses it. storage: read-only report of disk used/free, ~/cloud size, node_modules, package caches, coding sessions, and the last saved copy or save failure (when stopped, reports last known figures without waking it). clean: removes only re-downloadable files (untracked node_modules with a sibling package.json under ~/cloud/sessions and clones, and npm, uv and Go caches — never session folders, source, .git, .tmp-repos, projects, recovered-notes, ~/.local, git-tracked node_modules or node_modules without a package.json) and forces a full save of ~/cloud; refused while another chat, coding session or background process uses the machine, or if ~/cloud wasn't restored. After cleaning, run npm ci (or reinstall packages) again before building or running projects.`,
 					parameters: Type.Object({
 						action: Type.Union([Type.Literal("status"), Type.Literal("start"), Type.Literal("storage"), Type.Literal("clean")], {
 							description: "status: machine status; start: wake it (after a failed start, ask the user) and wait; storage: inspect disk and ~/cloud usage (read-only); clean: remove untracked node_modules and package caches, then force a full save",
@@ -822,10 +822,10 @@ function machineText(machines: readonly ListedMachine[], macHello: RunnerHello |
 		rule,
 		!hasCloud
 			? `If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying.`
-			: `If the user's computer goes offline during a task, PiTerm moves the task to the cloud machine at its next tool call, and that result says so: don't wait for the computer or retry there. A chat put on the computer on purpose (a coding session started there, a move the user made or approved) stays instead, and its tools fail "offline" until it is awake or the user moves the chat. If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. PiTerm has already tried the cloud machine once; it starts it again only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
+			: `If the user's computer goes offline during a task, PiTerm moves the task to the cloud machine at its next tool call, and that result says so: don't wait for the computer or retry there. A chat put on the computer on purpose (a coding session started there, a move the user made or approved) stays instead, and its tools fail "offline" until it is awake or the user moves the chat. If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. PiTerm has already tried the cloud machine in this run. A failed start is tried once more by itself, in a later run (three a day at most), and otherwise only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
 		...(unavailable === undefined
 			? []
-			: [`The cloud machine failed to start (${new Date(unavailable.at).toISOString()}: ${unavailable.reason}), so PiTerm does not use it until the user approves a wake. A chat whose work is there waits for it: its tools fail, and never move to the user's computer by themselves. Other chats' tools run on the user's computer, or fail while it is asleep. cloud_machine with action "start" asks the user to approve one start.`]),
+			: [`The cloud machine failed to start (${new Date(unavailable.at).toISOString()}: ${unavailable.reason}). PiTerm tries it once more by itself, in a later run (three a day at most), and otherwise does not use it until the user approves a wake. A chat whose work is there waits for it: its tools fail, and never move to the user's computer by themselves. Other chats' tools run on the user's computer, or fail while it is asleep. cloud_machine with action "start" asks the user to approve one start.`]),
 		embedText(mac),
 	);
 	return lines.join("\n");
@@ -881,10 +881,10 @@ function severalMachinesText(machines: readonly ListedMachine[], cloud: RunnerHe
 		`Other paths fail with "permission_denied": do not try to work around it; tell the user, who can grant a folder in that machine's runner access config.`,
 		!hasCloud
 			? `If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying.`
-			: `If a task's machine goes offline during it, PiTerm moves the task to the cloud machine at its next tool call, and that result says so: don't wait for the machine or retry there. A chat put on its machine on purpose (a coding session started there, a move the user made or approved) stays instead, and its tools fail "offline" until it is awake or the user moves the chat. If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. PiTerm has already tried the cloud machine once; it starts it again only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
+			: `If a task's machine goes offline during it, PiTerm moves the task to the cloud machine at its next tool call, and that result says so: don't wait for the machine or retry there. A chat put on its machine on purpose (a coding session started there, a move the user made or approved) stays instead, and its tools fail "offline" until it is awake or the user moves the chat. If a tool fails with an "offline" error, the machine this task uses is unreachable: tell the user instead of retrying, with the reason the error gives. PiTerm has already tried the cloud machine in this run. A failed start is tried once more by itself, in a later run (three a day at most), and otherwise only with the user's approval: cloud_machine with action "start" asks them (once; then wait for their answer).`,
 		...(unavailable === undefined
 			? []
-			: [`The cloud machine failed to start (${new Date(unavailable.at).toISOString()}: ${unavailable.reason}), so PiTerm does not use it until the user approves a wake. A chat whose work is there waits for it: its tools fail, and never move to another machine by themselves. Other chats' tools run on their own machines, or fail while those are asleep. cloud_machine with action "start" asks the user to approve one start.`]),
+			: [`The cloud machine failed to start (${new Date(unavailable.at).toISOString()}: ${unavailable.reason}). PiTerm tries it once more by itself, in a later run (three a day at most), and otherwise does not use it until the user approves a wake. A chat whose work is there waits for it: its tools fail, and never move to another machine by themselves. Other chats' tools run on their own machines, or fail while those are asleep. cloud_machine with action "start" asks the user to approve one start.`]),
 		embedText(primary?.hello),
 	);
 	return lines.join("\n");
@@ -898,6 +898,7 @@ function toolUseText(): string[] {
 	return [
 		`Read files with read (offset and limit for part of a long one; grep in bash to find where), not cat, head or sed: bash keeps only the end of long output. Change existing files with edit, which fails when its text doesn't match, where sed -i or a script can silently change nothing or too much; write is for new files. Use bash to run things, to search, and for git.`,
 		`Tool calls in one reply run at the same time: a call that needs another's result (a file it creates, say) goes in your next reply. If you have view_image, a reply with it runs its calls in order instead, so a command and view_image of the image it saves can share one.`,
+		`When you write to the user, use the app's names: "the sandbox" is the cloud machine; "runners" are their own machines, and the "default runner" the primary; "Auto" is the cloud workspace, borrowing a machine when a step needs one.`,
 	];
 }
 
@@ -3107,7 +3108,7 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json({
 					machine: runnerId === CLOUD_RUNNER ? "cloud" : hello.hostname,
 					runnerId,
-					...(several && { name: runnerId === CLOUD_RUNNER ? "Cloud" : this.machineShown(runnerId) }),
+					...(several && { name: runnerId === CLOUD_RUNNER ? "Sandbox" : this.machineShown(runnerId) }),
 					repos: withPrs,
 					github: gitHubProjects(prs, repos),
 					...(several && { others }),
@@ -3154,7 +3155,7 @@ export class AgentDO extends DurableObject<Env> {
 				if (url.searchParams.get("runner") === null && Number.isSafeInteger(chat) && chat > 0 && this.inWorkspace(chat as ConversationId)) {
 					const hello = { home: WORKSPACE_HOME, access: { folders: [{ path: `~/${WORKSPACE_FOLDER}`, access: "read-write" }] } } as unknown as RunnerHello;
 					try {
-						return Response.json(await browse(this.workspaceEnv(), hello, "Cloud workspace", url.searchParams.get("path"), url.searchParams.has("read")));
+						return Response.json(await browse(this.workspaceEnv(), hello, "Cloud", url.searchParams.get("path"), url.searchParams.has("read")));
 					} catch (error) {
 						return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: error instanceof BrowseError ? error.status : 500 });
 					}
@@ -3164,7 +3165,7 @@ export class AgentDO extends DurableObject<Env> {
 				const hello = runnerId === undefined ? undefined : this.link(runnerId)?.hello;
 				const env = runnerId === undefined ? undefined : new RemoteExecutionEnv(runnerId, hello?.home ?? "/", () => this.link(runnerId));
 				try {
-					const machine = runnerId === CLOUD_RUNNER ? "cloud machine" : runnerId !== undefined && !this.single() ? this.machineShown(runnerId) : (hello?.hostname ?? "Mac");
+					const machine = runnerId === CLOUD_RUNNER ? "Sandbox" : runnerId !== undefined && !this.single() ? this.machineShown(runnerId) : (hello?.hostname ?? "Mac");
 					const result = await browse(env, hello, machine, url.searchParams.get("path"), url.searchParams.has("read"));
 					// The roots say which machine listed them, so the app's later reads (and its /file links) ask that one.
 					return Response.json("roots" in result && runnerId !== undefined ? { ...result, runnerId } : result);
@@ -3216,7 +3217,7 @@ export class AgentDO extends DurableObject<Env> {
 				// With several machines, which one a helper's tools use: where they last ran, else where its chat's work is.
 				const where = (conversationId: ConversationId) => {
 					const runnerId = this.ctx.storage.kv.get<string>(lastMachineKey(conversationId)) ?? this.workMachine(conversationId);
-					return runnerId === CLOUD_RUNNER ? "cloud machine" : this.machineLabel(runnerId);
+					return runnerId === CLOUD_RUNNER ? "Sandbox" : this.machineLabel(runnerId);
 				};
 				return Response.json({
 					runs: this.background.running().map(({ id, title, task, machine, startedAt, deliverTo, conversationId }) => ({ id, title, task, machine, startedAt, ...(deliverTo === undefined ? {} : { deliverTo }), ...(machine && !this.single() && { where: where(conversationId) }) })),
@@ -3861,7 +3862,7 @@ export class AgentDO extends DurableObject<Env> {
 		for (const id of this.plugins?.ids() ?? []) {
 			if (record.extensions.includes(id) && !this.plugins!.ready(id)) found.push({ kind: "integration", text: `its integration ${id} isn't set up` });
 		}
-		if (record.whenMacSleeps === "wait" && viaMac(record.model.provider) && !this.relayServes(record.model)) found.push({ kind: "machine", text: "its model runs on your machine, which is offline, and it is set to wait for it" });
+		if (record.whenMacSleeps === "wait" && viaMac(record.model.provider) && !this.relayServes(record.model)) found.push({ kind: "machine", text: "its model runs on your runner, which is offline, and it is set to wait for it" });
 		return found;
 	}
 
@@ -5819,7 +5820,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (typeof runnerId !== "string" || !validRunnerId(runnerId)) {
 				return Response.json({ error: "runnerId must be lowercase letters, digits, and dashes" }, { status: 400 });
 			}
-			if (!mintableRunnerId(runnerId)) return Response.json({ error: `"${runnerId}" is reserved for PiTerm's own machine; choose another id` }, { status: 400 });
+			if (!mintableRunnerId(runnerId)) return Response.json({ error: `"${runnerId}" is reserved for the sandbox; choose another id` }, { status: 400 });
 			const caps = presetCaps(body.preset);
 			if (caps === null) return Response.json({ error: 'preset must be "personal" or "restricted"' }, { status: 400 });
 			if (body.name !== undefined && typeof body.name !== "string") return Response.json({ error: "name must be text" }, { status: 400 });
@@ -5843,14 +5844,14 @@ export class AgentDO extends DurableObject<Env> {
 		if (request.method === "PATCH") {
 			const body = (await request.json().catch(() => ({}))) as { runnerId?: unknown; name?: unknown; preset?: unknown; primary?: unknown };
 			const runnerId = typeof body.runnerId === "string" ? body.runnerId : (url.searchParams.get("runner") ?? "");
-			if (!mintableRunnerId(runnerId) || this.tokens.stamp(runnerId) === undefined) return Response.json({ error: `no paired machine "${runnerId}"` }, { status: 404 });
+			if (!mintableRunnerId(runnerId) || this.tokens.stamp(runnerId) === undefined) return Response.json({ error: `no runner "${runnerId}"` }, { status: 404 });
 			const caps = presetCaps(body.preset);
 			if (caps === null) return Response.json({ error: 'preset must be "personal" or "restricted"' }, { status: 400 });
 			if (body.name !== undefined && typeof body.name !== "string") return Response.json({ error: "name must be text" }, { status: 400 });
 			if (body.primary !== undefined && typeof body.primary !== "boolean") return Response.json({ error: "primary must be true or false" }, { status: 400 });
 			const before = this.tokens.caps(runnerId);
 			// The primary supplies the workspace path and the git identity: only a machine with every power may be it.
-			if (body.primary === true && !isPersonal(caps ?? before)) return Response.json({ error: "a restricted machine cannot be primary" }, { status: 400 });
+			if (body.primary === true && !isPersonal(caps ?? before)) return Response.json({ error: "a Restricted runner can't be the default" }, { status: 400 });
 			// A code approved to replace it and not yet collected would bring back the name and preset it was approved with.
 			this.pairings.forget(runnerId);
 			if (typeof body.name === "string") this.tokens.rename(runnerId, body.name);
@@ -5941,7 +5942,7 @@ export class AgentDO extends DurableObject<Env> {
 		const refusal = crossSiteRefusal(request);
 		if (refusal !== undefined) return Response.json({ error: refusal }, { status: 403 });
 		const runnerId = decodeURIComponent(rawId);
-		if (runnerId === CLOUD_RUNNER) return Response.json({ error: "The cloud machine's folders are fixed and cannot be edited." }, { status: 400 });
+		if (runnerId === CLOUD_RUNNER) return Response.json({ error: "The sandbox's folders can't be changed." }, { status: 400 });
 		const link = this.link(runnerId);
 		if (link === undefined || !link.alive) {
 			return Response.json({ error: `${this.machineShown(runnerId)} ${this.needsUpdate(runnerId) ? "needs an update: run pt update on it" : "is offline; connect it"} first to update its folder access.` }, { status: 409 });
@@ -6010,12 +6011,12 @@ export class AgentDO extends DurableObject<Env> {
 		if (claim === undefined) return gone();
 		if (action === "check") return Response.json({ ...claim, you: askedFrom(request) });
 		if (claim.approved) return Response.json({ error: "this code was approved already" }, { status: 409 });
-		if (body.preset !== "personal" && body.preset !== "restricted") return Response.json({ error: 'choose what the machine may do: preset "personal" or "restricted"' }, { status: 400 });
+		if (body.preset !== "personal" && body.preset !== "restricted") return Response.json({ error: 'choose what the runner may do: preset "personal" or "restricted"' }, { status: 400 });
 		const name = typeof body.name === "string" ? cleanRunnerName(body.name) : "";
-		if (name === "") return Response.json({ error: "give the machine a name" }, { status: 400 });
+		if (name === "") return Response.json({ error: "give the runner a name" }, { status: 400 });
 		const runnerId = body.runnerId === undefined ? runnerIdFor(name) : body.runnerId;
 		if (typeof runnerId !== "string" || !validRunnerId(runnerId)) return Response.json({ error: "its id must be lowercase letters, digits and dashes; choose another name" }, { status: 400 });
-		if (!mintableRunnerId(runnerId)) return Response.json({ error: `"${runnerId}" is PiTerm's own machine; choose another name` }, { status: 400 });
+		if (!mintableRunnerId(runnerId)) return Response.json({ error: `"${runnerId}" is the sandbox's name; choose another name` }, { status: 400 });
 		const paired = this.tokens.list().find((t) => t.runnerId === runnerId);
 		const replace = body.replace === true;
 		if (paired !== undefined && !replace) {
@@ -7156,15 +7157,16 @@ export class AgentDO extends DurableObject<Env> {
 		const restricted = !toCloud && !this.tokens.caps(decision.machine).github;
 		// A chat put on its machine on purpose stays there unless the user says otherwise here (routing.ts staysHome).
 		const stays = ask.pinned === true;
-		const fromName = from === "the computer" ? "your computer" : from;
+		const fromName = this.userPlace(ask.from);
+		const toName = this.userPlace(decision.machine);
 		const fromProblem = ask.unfit === true ? `has no writable folder outside ~/${WORKSPACE_FOLDER} for a coding session checkout` : this.needsUpdate(ask.from) ? "needs an update" : "is asleep or offline";
 		const detail = [
-			`${from === "the computer" ? "Your computer" : from} ${fromProblem}. This chat can continue on ${this.cardLabel(decision.machine)} instead, and stay there until you move it back${toCloud ? "" : " or it goes unused for a day"}.`,
-			`Not there: what this chat made on ${from} outside the synced workspace, and processes started there.`,
-			...(restricted ? [`${this.cardLabel(decision.machine)} is Restricted: only the agent's file and shell tools run there.`] : []),
+			`${fromName.replace(/^the /, "The ")} ${fromProblem}. This chat can continue ${toCloud ? "in" : "on"} ${toName} instead, and stay there until you move it back${toCloud ? "" : " or it goes unused for a day"}.`,
+			`Not there: what this chat made on ${fromName} outside the synced workspace, and processes started there.`,
+			...(restricted ? [`${toName} is Restricted: only the agent's file and shell tools run there.`] : []),
 			stays
 				? `If you say no, or don't answer within ${Math.round(routingTiming.cardMs / 60_000)} minutes, the chat stays on ${fromName}: its tools fail until that is ${this.needsUpdate(ask.from) ? "updated" : "awake"}.`
-				: `If you don't answer within ${Math.round(routingTiming.cardMs / 60_000)} minutes, the chat uses the cloud machine${this.cloud === undefined ? " (there is none here, so its tools fail until a machine is awake)" : ""}.`,
+				: `If you don't answer within ${Math.round(routingTiming.cardMs / 60_000)} minutes, the chat uses the sandbox${this.cloud === undefined ? " (there is none here, so its tools fail until a runner is awake)" : ""}.`,
 		].join("\n");
 		const ctx = signal === undefined ? context : withAbortSignal(signal, context);
 		// The preference still waits on this card (nothing moved the chat meanwhile).
@@ -7181,7 +7183,7 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		let answer: "approved" | "denied" | "timed-out";
 		try {
-			answer = await this.approvals.ask(card, String(conversationId), `Use ${this.cardLabel(decision.machine)}?`, detail, ctx, { waitMs: routingTiming.cardMs, noPark: true });
+			answer = await this.approvals.ask(card, String(conversationId), `Use ${toName}?`, detail, ctx, { waitMs: routingTiming.cardMs, noPark: true });
 		} catch (error) {
 			// Stopped while it waited: the card goes, and nothing of it counts for the next run.
 			this.approvals.decide(card, false);
@@ -7515,6 +7517,13 @@ export class AgentDO extends DurableObject<Env> {
 		return this.cloudRetries().count < cloudTiming.retriesPerDay ? undefined : mark;
 	}
 
+	/** What becomes of a failed start, said to the agent: tried once more by itself in a later run (cloudOut), or left to the user. */
+	private retryText(mark: CloudUnavailable): string {
+		return mark.spent || mark.final || this.cloudRetries().count >= cloudTiming.retriesPerDay
+			? "PiTerm does not use it until the user approves a wake"
+			: "PiTerm tries it once more by itself when the user next writes in a chat that needs it, and otherwise not until they approve a wake";
+	}
+
 	/** Whether this run may try a failed start again: a chat's or session's own, never a job, a scheduled check, a watch-woken run or a helper. */
 	private async mayRetry(conversationId: ConversationId, run: number | undefined): Promise<boolean> {
 		return this.cloudUnavailable() !== undefined && (await this.attended(conversationId)) && this.cloudOut(conversationId, true, run) === undefined;
@@ -7561,7 +7570,7 @@ export class AgentDO extends DurableObject<Env> {
 		const kept = this.keepsWorkspace
 			? `Nothing could be carried over, but its ~/cloud as last saved (with /tmp's git repositories) is kept, and comes back when this chat goes back there`
 			: `What this chat made there is gone`;
-		return `the cloud machine could not start (${mark.reason}), and PiTerm does not use it until the user approves a wake (cloud_machine with action "start" asks them). ${kept}`;
+		return `the cloud machine could not start (${mark.reason}), and ${this.retryText(mark)} (cloud_machine with action "start" asks them). ${kept}`;
 	}
 
 	/**
@@ -7809,6 +7818,13 @@ export class AgentDO extends DurableObject<Env> {
 		return this.machines().some((t) => t.runnerId !== runnerId && this.machineLabel(t.runnerId) === label) ? `${label} (${runnerId})` : label;
 	}
 
+	/** A place in the app's words, for what the user reads (the agent's words are machineName's). */
+	private userPlace(runnerId: string): string {
+		if (runnerId === WORKSPACE) return "the cloud";
+		if (runnerId === CLOUD_RUNNER) return "the sandbox";
+		return this.cardLabel(runnerId);
+	}
+
 	/** At most one machine of the user's is paired: the words stay as they were before machines had names. */
 	private single(): boolean {
 		return this.machines().length <= 1;
@@ -7842,7 +7858,7 @@ export class AgentDO extends DurableObject<Env> {
 		// While it can't start, a task written now would only make this chat's tools fail (strict: keptOnCloud).
 		const mark = this.cloudUnavailable();
 		if (mark !== undefined && this.cloudTask(conversationId) === undefined) {
-			return { text: `The cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and PiTerm does not use it until the user approves a wake: cloud_machine with action "start" asks them. Nothing changed: this chat's tools use ${this.homeOf(conversationId) === WORKSPACE ? "the cloud workspace" : "the user's computer"}. Call stay_on_cloud with stay=true again once the machine is up.`, isError: true };
+			return { text: `The cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and ${this.retryText(mark)}: cloud_machine with action "start" asks them. Nothing changed: this chat's tools use ${this.homeOf(conversationId) === WORKSPACE ? "the cloud workspace" : "the user's computer"}. Call stay_on_cloud with stay=true again once the machine is up.`, isError: true };
 		}
 		// The agent's own move asks the user first, as use_machine "cloud" does (moveCard), unless the chat is there already.
 		const now = kv.get<MachinePref>(key);
@@ -7852,7 +7868,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		const fromWorkspace = this.inWorkspace(conversationId);
 		this.movePref(key, { kind: "pin", machine: CLOUD_RUNNER, at: Date.now() });
-		if (mark !== undefined) return { text: `This chat's work stays on the cloud machine, but the machine failed to start at ${when(mark.at)} (${mark.reason}), and PiTerm does not use it until the user approves a wake: its tools fail until then. cloud_machine with action "start" asks them.` };
+		if (mark !== undefined) return { text: `This chat's work stays on the cloud machine, but the machine failed to start at ${when(mark.at)} (${mark.reason}), and ${this.retryText(mark)}: its tools fail until then. cloud_machine with action "start" asks them.` };
 		// At once: a run on the Mac chooses again at its next call (DeferredExecutionEnv's `moved`); one that has used no
 		// machine yet chooses then anyway.
 		const pin = kv.get<Pin>(pinKey(conversationId));
@@ -7929,7 +7945,7 @@ export class AgentDO extends DurableObject<Env> {
 			// own move starts it (moveChat).
 			const mark = this.cloudUnavailable();
 			if (!byUser && mark !== undefined && this.cloudTask(conversationId) === undefined) {
-				return { text: `The cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and PiTerm does not use it until the user approves a wake: cloud_machine with action "start" asks them. Nothing changed. Call use_machine with "cloud" again once the machine is up.`, isError: true };
+				return { text: `The cloud machine failed to start at ${when(mark.at)} (${mark.reason}), and ${this.retryText(mark)}: cloud_machine with action "start" asks them. Nothing changed. Call use_machine with "cloud" again once the machine is up.`, isError: true };
 			}
 			if (pref?.kind === "pin" && pref.machine === CLOUD_RUNNER) return { text: "This chat is already on the cloud machine, and stays there until moved." };
 			if (!byUser) {
@@ -8210,14 +8226,14 @@ export class AgentDO extends DurableObject<Env> {
 		const stamp = toCloud ? undefined : this.tokens.stamp(target);
 		const same = () => toCloud || (restricted === !isPersonal(this.tokens.caps(target)) && stamp === this.tokens.stamp(target));
 		const changed = { text: "The machine this chat would move to changed while the request waited, so the chat was not moved. Nothing changed; ask again if the user still wants it.", isError: true } as const;
-		const label = toCloud ? this.machineName(target) : this.single() ? "your computer" : this.cardLabel(target);
-		const was = this.machineCalled(this.workMachine(conversationId));
+		const label = this.userPlace(target);
+		const was = this.userPlace(this.workMachine(conversationId));
 		const named = auto ? "auto" : target;
-		const followed = target === this.freePrimary() ? "your primary machine" : "the machine this agent is set to";
+		const followed = target === this.freePrimary() ? "your default runner" : "the runner this agent is set to";
 		const detail = [
 			auto
-				? `This chat's later runs will follow ${followed} instead of staying on ${was === "the computer" ? "your computer" : was}: ${label} while it is awake${this.cloud === undefined ? "" : ", the cloud machine while it is asleep"}.`
-				: `This chat's later runs will use ${label} instead of ${was === "the computer" ? "your computer" : was}, until it is moved again.`,
+				? `This chat's later runs will follow ${followed} instead of ${was}: ${label} while it is awake${this.cloud === undefined ? "" : ", the sandbox while it is asleep"}.`
+				: `This chat's later runs will use ${label} instead of ${was}, until it is moved again.`,
 			...(restricted ? [`${label} is Restricted: only the agent's file and shell tools run there (no GitHub, workspace sync or Artifacts).`] : []),
 			"Files, clones and processes don't move with the chat.",
 			...this.staysOnCloud(conversationId, target),
@@ -8290,7 +8306,9 @@ export class AgentDO extends DurableObject<Env> {
 		const machines = this.machines();
 		const only = (found: RunnerTokenInfo[]) => (found.length === 1 ? found[0] : undefined);
 		const named = machines.filter((t) => t.name?.toLowerCase() === wanted || this.helloOf(t.runnerId)?.hostname.toLowerCase() === wanted);
-		return (machines.find((t) => t.runnerId === wanted) ?? only(machines.filter((t) => t.name?.toLowerCase() === wanted)) ?? only(named))?.runnerId;
+		const found = (machines.find((t) => t.runnerId === wanted) ?? only(machines.filter((t) => t.name?.toLowerCase() === wanted)) ?? only(named))?.runnerId;
+		// The app's word for the cloud machine, unless a machine of the user's has that name.
+		return found ?? (named.length === 0 && this.cloud !== undefined && (wanted === "sandbox" || wanted === "the sandbox") ? CLOUD_RUNNER : undefined);
 	}
 
 	/**
@@ -8531,8 +8549,7 @@ export class AgentDO extends DurableObject<Env> {
 		// ("auto" says so before it: the late call then asks for "auto" again, not for the machine by name.)
 		const id = `${force ? "cloud-leave" : "cloud-release"}:${taskId}${via === "use_machine" ? `${follow ? ":auto" : ""}:to:${target}` : ""}`;
 		const toPrimary = target === (this.primaryFor(conversationId) ?? DEFAULT_RUNNER);
-		// The card's words: "your Mac" with one machine of the user's, as always; its name with several.
-		const yours = this.single() ? "your Mac" : this.cardLabel(target);
+		const yours = this.userPlace(target);
 		// The machine as the card names it, read with its name (listing the cloud machine's work takes minutes): still there,
 		// the same pairing, with the same powers.
 		const restricted = !isPersonal(this.tokens.caps(target));
@@ -8576,18 +8593,18 @@ export class AgentDO extends DurableObject<Env> {
 		const shown = `${shownPath(handoffs, home)}/<time>`;
 		let detail: string;
 		if (force) {
-			detail = `Copying the cloud machine's work failed: ${failed!.failures.join("; ")}.\nIt isn't lost: it stays in the cloud machine's saved ~/cloud (with /tmp's git repositories), and comes back if this chat goes back to the cloud machine.\nThis chat's later runs will use ${yours} without it.`;
+			detail = `Copying the sandbox's work failed: ${failed!.failures.join("; ")}.\nIt isn't lost: it stays in the sandbox's saved ~/cloud (with /tmp's git repositories), and comes back if this chat goes back to the sandbox.\nThis chat's later runs will use ${yours} without it.`;
 		} else {
 			// What will be carried, when the machine is up to look (nothing is started just to ask).
 			const alive = this.link(CLOUD_RUNNER)?.alive === true;
 			const found = alive && !this.cloudUnrestored() ? await this.inventoryCloud() : undefined;
-			const lead = `Its later runs will use ${yours} instead of the cloud machine.${this.tokens.caps(target).workspace ? "" : ` ${yours} is Restricted and doesn't sync the workspace: what is copied reaches your other machines, not it.`}`;
+			const lead = `Its later runs will use ${yours} instead of the sandbox.${this.tokens.caps(target).workspace ? "" : ` ${yours} is Restricted and doesn't sync the workspace: what is copied reaches your other runners, not it.`}`;
 			detail =
 				found === undefined
-					? `${lead} ${alive ? "What the cloud machine holds couldn't be listed just now." : "The cloud machine is stopped, so what it holds can't be listed now."} If you approve, PiTerm starts it if it is stopped (about a minute of machine time) and copies all the work found only there into ${shown}/, synced to ${this.single() ? "your Mac" : "your machines"}: commits no remote has, uncommitted changes and untracked files in its repositories, and other files under ~/cloud. That is the whole machine's work, from every chat that used it, not only this one's. Nothing is pushed.\nIf anything can't be copied, the chat stays on the cloud machine.`
+					? `${lead} ${alive ? "What the sandbox holds couldn't be listed just now." : "The sandbox is asleep, so what it holds can't be listed now."} If you approve, PiTerm starts it if it is asleep (2 to 3 minutes) and copies all the work found only there into ${shown}/, synced to ${this.single() ? yours : "your runners"}: commits no remote has, uncommitted changes and untracked files in its repositories, and other files under ~/cloud. That is the whole sandbox's work, from every chat that used it, not only this one's. Nothing is pushed.\nIf anything can't be copied, the chat stays in the sandbox.`
 					: toCarry(found)
-						? `${lead} First, PiTerm copies all the work found only on the cloud machine, from every chat that used it, not only this one's, into ${shown}/, synced to ${this.single() ? "your Mac" : "your machines"}: ${handoffSummary(found, home)}. Nothing is pushed.\nProcesses running on the cloud machine (dev servers) don't move.\nIf anything can't be copied, the chat stays on the cloud machine.`
-						: `${lead} Nothing on the cloud machine needs copying: its repositories are pushed and clean.\nProcesses running there (dev servers) don't move.`;
+						? `${lead} First, PiTerm copies all the work found only in the sandbox, from every chat that used it, not only this one's, into ${shown}/, synced to ${this.single() ? yours : "your runners"}: ${handoffSummary(found, home)}. Nothing is pushed.\nProcesses running in the sandbox (dev servers) don't move.\nIf anything can't be copied, the chat stays in the sandbox.`
+						: `${lead} Nothing in the sandbox needs copying: its repositories are pushed and clean.\nProcesses running there (dev servers) don't move.`;
 		}
 		// force's card is about the failure it names: a later one replaces it, and its old card can't approve that one.
 		// use_machine's hand-off card is its own: a late approval of a plain move to the same machine (asked before the chat
@@ -9513,17 +9530,18 @@ export class AgentDO extends DurableObject<Env> {
 		const before = this.cloudMark();
 		// One retry until it comes up again: a failed retry's mark says so too.
 		const failed = [...new Set([...(before?.runs ?? []), ...runs])].slice(-50);
-		kv.put(CLOUD_UNAVAILABLE_KEY, { at: Date.now(), reason, ...(failed.length > 0 && { runs: failed }), ...(before?.spent && { spent: true as const }), ...(final && { final }) } satisfies CloudUnavailable);
+		const marked: CloudUnavailable = { at: Date.now(), reason, ...(failed.length > 0 && { runs: failed }), ...(before?.spent && { spent: true as const }), ...(final && { final }) };
+		kv.put(CLOUD_UNAVAILABLE_KEY, marked);
 		this.clients.broadcastMachines();
 		if (before !== undefined) return;
 		// Chats' cloud tasks are kept, and hold those chats there (only the user's move ends one).
 		const project = this.projects.opened();
-		const kept = `Chats whose work is on the cloud machine wait for it: their machine tools fail until the user approves a wake or moves the chat.`;
+		const kept = `Chats whose work is on the cloud machine wait for it: their machine tools fail until it is up again or the user moves the chat.`;
 		const mac = [DEFAULT_RUNNER, ...this.machines().map((t) => t.runnerId)].some((id) => this.link(id)?.alive)
 			? `${kept} Other chats use ${this.single() ? "the user's computer" : "their own machines"} from the next call (each one's next result there says what is not).`
 			: `${kept} The user's computer ${this.away(this.primaryRunner() ?? DEFAULT_RUNNER, "is asleep")}, so other chats have no machine meanwhile.`;
 		this.machineNotice(
-			`The cloud machine failed to start (${reason}), so PiTerm stops using it, and does not try it again by itself. ${mac}${project === undefined ? "" : ` The open project "${project.name}" goes back to the cloud machine once it is up.`} Tell the user, with the reason. If they want it woken, cloud_machine with action "start" asks them to approve one more start: call it once, then wait for their answer.`,
+			`The cloud machine failed to start (${reason}), and ${this.retryText(marked)}. ${mac}${project === undefined ? "" : ` The open project "${project.name}" goes back to the cloud machine once it is up.`} Tell the user, with the reason. If they want it woken, cloud_machine with action "start" asks them to approve one more start: call it once, then wait for their answer.`,
 		);
 	}
 
@@ -9777,8 +9795,8 @@ export class AgentDO extends DurableObject<Env> {
 		const answer = await this.approvals.ask(
 			id,
 			owner,
-			"Wake the cloud machine again?",
-			`${failedAt}\nA start bills about a minute of machine time.`,
+			"Start the sandbox again?",
+			`${failedAt}\nA start takes 2 to 3 minutes, billed.`,
 			ctx,
 			{ kind: "cloud-wake", digest, wake: { at: mark.at, reason: mark.reason } },
 		);
@@ -9885,7 +9903,7 @@ export class AgentDO extends DurableObject<Env> {
 		const where = macAlive
 			? ` Tools use ${this.machineName(home)} (online) instead, from the next call: what this task left only on the cloud machine is not there.`
 			: ` ${this.homeAway(home)}, so no machine is available.`;
-		return ` Its start failed at ${when(mark.at)}: ${mark.reason}. PiTerm does not use it, nor try it again by itself, until the user approves a wake.${where} Tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).`;
+		return ` Its start failed at ${when(mark.at)}: ${mark.reason}. ${this.retryText(mark)}.${where} Tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).`;
 	}
 
 	/**
@@ -9893,7 +9911,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * and the two ways out, both the user's.
 	 */
 	private keptText(mark: CloudUnavailable): string {
-		return `The cloud machine could not start (at ${when(mark.at)}: ${mark.reason}), and this chat's work is there, so its tools wait for it rather than run on the user's computer, whose same home path holds other files. Tell the user, with the reason. Two ways out, both theirs: cloud_machine with action "start" asks them to approve a wake (call it once, then wait for their answer); or, if they want to continue on their computer, stay_on_cloud with stay=false and then force=true (which asks them) moves this chat there without its cloud work, which can't be copied while the machine is down.`;
+		return `The cloud machine could not start (at ${when(mark.at)}: ${mark.reason}), and this chat's work is there, so its tools wait for it rather than run on the user's computer, whose same home path holds other files. ${this.retryText(mark)}. Tell the user, with the reason. Two ways out now, both theirs: cloud_machine with action "start" asks them to approve a wake (call it once, then wait for their answer); or, if they want to continue on their computer, stay_on_cloud with stay=false and then force=true (which asks them) moves this chat there without its cloud work, which can't be copied while the machine is down.`;
 	}
 
 	private async cloudStatus(conversationId: ConversationId): Promise<{ text: string; isError?: boolean }> {
@@ -9918,7 +9936,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (mark !== undefined) {
 			const asked = this.approvals.pending().some((approval) => approval.kind === "cloud-wake");
 			lines.push(
-				`PiTerm is not using it: its last start failed at ${when(mark.at)}: ${mark.reason}. Nothing starts it until the user approves a wake: ${asked ? "a request to wake it already waits in the app" : 'cloud_machine with action "start" asks them'}.`,
+				`PiTerm is not using it: its last start failed at ${when(mark.at)}: ${mark.reason}. ${this.retryText(mark)}: ${asked ? "a request to wake it already waits in the app" : 'cloud_machine with action "start" asks them'}.`,
 				this.keptOnCloud(conversationId)
 					? "This chat's work is there, so its tools wait for it: they fail until then, and don't move to the user's computer unless the user moves this chat (stay_on_cloud with stay=false asks them)."
 					: "This chat's tools don't use it until then.",
@@ -9971,7 +9989,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		const mark = this.cloudUnavailable();
 		if (mark === undefined) return standard;
-		return `No machine is available: the cloud machine failed to start at ${new Date(mark.at).toISOString()} (${mark.reason}) and the computer ${this.away(runnerId ?? this.primaryRunner() ?? DEFAULT_RUNNER, "is asleep")}. PiTerm does not try the cloud machine again by itself: tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).`;
+		return `No machine is available: the cloud machine failed to start at ${new Date(mark.at).toISOString()} (${mark.reason}) and the computer ${this.away(runnerId ?? this.primaryRunner() ?? DEFAULT_RUNNER, "is asleep")}. ${this.retryText(mark)}. Tell the user, with the reason; if they want it woken, ask with cloud_machine with action "start" (once; the user approves).`;
 	}
 
 	/**
@@ -11721,8 +11739,8 @@ export class AgentDO extends DurableObject<Env> {
 			const source = runnerId === CLOUD_RUNNER ? "cloud" : "mac";
 			return { status: 200, body: { ...about, scope, source, runnerId, machine: runnerId === CLOUD_RUNNER ? "cloud machine" : this.single() ? hello.hostname : this.machineLabel(runnerId), ...found } };
 		}
-		if (scope === "uncommitted") return { status: 503, body: { ...about, error: "Uncommitted changes are on the machine the session works on, and neither is on now." } };
-		if (this.github === undefined) return { status: 503, body: { ...about, error: "Neither machine is on, and the GitHub App isn't set up to read the pushed branch." } };
+		if (scope === "uncommitted") return { status: 503, body: { ...about, error: "Uncommitted changes are where the session works, which is asleep." } };
+		if (this.github === undefined) return { status: 503, body: { ...about, error: "Nothing the session ran on is awake, and the GitHub App isn't set up to read the pushed branch." } };
 		try {
 			const found = path === undefined ? await compareChanges(this.github, session.repo, session.base, session.branch) : await compareDiff(this.github, session.repo, session.base, session.branch, path);
 			if (found === undefined) return { status: 404, body: { ...about, error: `${path} isn't among the pushed changes.` } };
@@ -11852,7 +11870,7 @@ export class AgentDO extends DurableObject<Env> {
 		const where = this.machineName(runnerId);
 		const resolved = this.resolvedCheckoutPath(conversationId, runnerId, session, link.hello ?? this.helloOf(runnerId));
 		if (resolved.conflict !== undefined) {
-			const moveHint = this.cloud !== undefined && this.keepsWorkspace ? ", or move this session to Cloud in the machine sheet" : "";
+			const moveHint = this.cloud !== undefined && this.keepsWorkspace ? ", or move this session to the sandbox (the chip above the composer)" : "";
 			return {
 				ok: false,
 				code: "permission_denied",
@@ -11861,7 +11879,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		const path = resolved.path;
 		if (path === undefined) {
-			const moveHint = this.cloud !== undefined && this.keepsWorkspace ? " or move this session to Cloud in the machine sheet" : "";
+			const moveHint = this.cloud !== undefined && this.keepsWorkspace ? " or move this session to the sandbox (the chip above the composer)" : "";
 			return {
 				ok: false,
 				code: "permission_denied",
@@ -12264,7 +12282,7 @@ export class AgentDO extends DurableObject<Env> {
 		const conflicts = plan.uploads.filter((upload) => upload.conflict && !failed.includes(upload.target));
 		for (const conflict of conflicts) {
 			this.machineNotice(`${conflict.path} changed in the app while you edited it on the cloud machine: the user's version keeps the name; yours is saved as ${conflict.target}. Compare them and tell the user.`);
-			this.clients.broadcastNotice(`${project.name}: ${conflict.path} changed here and on the cloud machine. Yours keeps its name; the agent's is saved as ${conflict.target}.`);
+			this.clients.broadcastNotice(`${project.name}: ${conflict.path} changed here and in the sandbox. Yours keeps its name; the agent's is saved as ${conflict.target}.`);
 		}
 		const uploaded = plan.uploads.length - failed.length;
 		const summary = uploaded + deleted === 0 ? "" : `Copied back ${uploaded} file${uploaded === 1 ? "" : "s"}${deleted > 0 ? `, deleted ${deleted}` : ""}${conflicts.length > 0 ? ` (${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"}: saved beside the user's version)` : ""}.`;
@@ -12406,7 +12424,7 @@ export class AgentDO extends DurableObject<Env> {
 			const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim().slice(0, 200) || "the restore failed";
 			console.error(`~/cloud not restored: ${message}`);
 			this.ctx.storage.kv.put("cloud-restore-incomplete", true);
-			this.clients.broadcastNotice(`The cloud machine's saved ~/cloud could not be restored (${message}); it is kept, and the next start tries again.`);
+			this.clients.broadcastNotice(`The sandbox's saved ~/cloud could not be restored (${message}); it is kept, and the next start tries again.`);
 			return { restored: false, error: message };
 		} finally {
 			this.restoringCloud = false;
@@ -12455,7 +12473,7 @@ export class AgentDO extends DurableObject<Env> {
 				console.warn(`~/cloud not restored: ${restored.error}`);
 				kv.put("cloud-restore-incomplete", true);
 				this.machineNotice(`The cloud machine started with an empty ~/cloud: its saved copy could not be restored (${restored.error}). It is still kept, and nothing here is saved over it until a later start restores it: tell the user, and don't redo work that depends on it yet.`);
-				this.clients.broadcastNotice(`The cloud machine's saved ~/cloud could not be restored (${restored.error}); it is kept, and the next start tries again.`);
+				this.clients.broadcastNotice(`The sandbox's saved ~/cloud could not be restored (${restored.error}); it is kept, and the next start tries again.`);
 				// Ready all the same, with an empty ~/cloud: a later start would find the same copy, so failing this one gains nothing.
 				return { restored: true };
 			}
@@ -12767,7 +12785,7 @@ export class AgentDO extends DurableObject<Env> {
 		} else {
 			console.warn(`~/cloud not saved: ${result.error}`);
 			this.ctx.storage.kv.put("cloud-workspace-failed", { at: Date.now(), error: result.error ?? "unknown" });
-			this.clients.broadcastNotice(`The cloud machine stopped, and ~/cloud could not be saved (${result.error}): ${this.keepsSnapshots && this.cloudRunsOn() === "cloudflare" ? "changes there since its last save are only in its disk snapshot, if one could be taken" : "changes there since its last save are gone"}. Free space in Settings → Sandbox → Storage or with cloud_machine clean.`);
+			this.clients.broadcastNotice(`The sandbox stopped, and ~/cloud could not be saved (${result.error}): ${this.keepsSnapshots && this.cloudRunsOn() === "cloudflare" ? "changes there since its last save are only in its disk snapshot, if one could be taken" : "changes there since its last save are gone"}. Free space in Settings → Sandbox → Storage.`);
 		}
 		return result;
 	}
@@ -13138,9 +13156,9 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Restore guard reason for storage clean/save: never clean or save when ~/cloud wasn't cleanly restored. */
 	private cloudRestoreGuard(): string | undefined {
-		if (this.restoringCloud || this.cloudUnrestored()) return "the cloud machine is still restoring ~/cloud";
+		if (this.restoringCloud || this.cloudUnrestored()) return "the sandbox is still restoring ~/cloud";
 		if (this.ctx.storage.kv.get<boolean>("cloud-restore-incomplete") === true) {
-			return "the last saved ~/cloud could not be restored on this machine, so cleaning and saving are disabled until a clean restore succeeds";
+			return "the last saved ~/cloud could not be restored in it, so cleaning and saving are disabled until a clean restore succeeds";
 		}
 		return undefined;
 	}
@@ -13216,7 +13234,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** Explicit user wake from Settings → Sandbox → Storage (never automatic). */
 	private async wakeCloudStorage(): Promise<{ ok: true; storage: Record<string, unknown> } | { ok: false; status: number; error: string; storage: Record<string, unknown> }> {
-		if (this.cloud === undefined) return { ok: false, status: 404, error: "There is no cloud machine here.", storage: { configured: false } };
+		if (this.cloud === undefined) return { ok: false, status: 404, error: "There is no sandbox here.", storage: { configured: false } };
 		if (!(await this.cloudReady())) {
 			const started = await this.wakeSandbox();
 			if (!started.up) return { ok: false, status: 503, error: `The sandbox could not start: ${started.reason}`, storage: await this.cloudStorageView(false) };
@@ -13244,15 +13262,15 @@ export class AgentDO extends DurableObject<Env> {
 		saveSize?: number;
 		saveError?: string;
 	}> {
-		if (this.cloud === undefined) return { ok: false, status: 404, error: "There is no cloud machine here." };
+		if (this.cloud === undefined) return { ok: false, status: 404, error: "There is no sandbox here." };
 		const linkNow = this.link(CLOUD_RUNNER);
 		if (!linkNow?.alive || linkNow.hello?.home === undefined) {
-			return { ok: false, status: 409, error: "The cloud machine is asleep. Wake it first before freeing space." };
+			return { ok: false, status: 409, error: "The sandbox is asleep. Wake it first." };
 		}
 		const earlyGuard = this.cloudRestoreGuard();
 		if (earlyGuard !== undefined) return { ok: false, status: 409, error: `Cannot clean ~/cloud: ${earlyGuard}.` };
 		if (await this.cloudBusy(except)) {
-			return { ok: false, status: 409, error: "Cannot clean ~/cloud while another chat, coding session, or background helper is using the cloud machine." };
+			return { ok: false, status: 409, error: "Cannot clean ~/cloud while another chat, coding session, or background helper is using the sandbox." };
 		}
 
 		const ran = await this.holdingCloud(HANDOFF_DRAIN_MS, async () => {
@@ -13267,12 +13285,12 @@ export class AgentDO extends DurableObject<Env> {
 				const link = this.link(CLOUD_RUNNER);
 				const home = link?.hello?.home;
 				if (!link?.alive || home === undefined) {
-					return { ok: false, status: 409, error: "The cloud machine stopped before cleaning began." };
+					return { ok: false, status: 409, error: "The sandbox stopped before cleaning began." };
 				}
 				const guard = this.cloudRestoreGuard();
 				if (guard !== undefined) return { ok: false, status: 409, error: `Cannot clean ~/cloud: ${guard}.` };
 				if (await this.cloudBusy(except, { ignoreClean: true })) {
-					return { ok: false, status: 409, error: "Cannot clean ~/cloud while another chat, coding session, or background helper is using the cloud machine." };
+					return { ok: false, status: 409, error: "Cannot clean ~/cloud while another chat, coding session, or background helper is using the sandbox." };
 				}
 
 				const machine = this.cloudShell(home);
@@ -13281,11 +13299,11 @@ export class AgentDO extends DurableObject<Env> {
 					...(idle && { sessions: (measured: CloudStorageReport) => this.idleSessions(measured) }),
 					beforeDelete: async () => {
 						const liveLink = this.link(CLOUD_RUNNER);
-						if (!liveLink?.alive) return "The cloud machine disconnected before cleaning began.";
+						if (!liveLink?.alive) return "The sandbox disconnected before cleaning began.";
 						const g = this.cloudRestoreGuard();
 						if (g !== undefined) return `Cannot clean ~/cloud: ${g}.`;
 						if (await this.cloudBusy(except, { ignoreClean: true })) {
-							return "Another chat, coding session, or background helper started using the cloud machine.";
+							return "Another chat, coding session, or background helper started using the sandbox.";
 						}
 						return undefined;
 					},
@@ -13352,7 +13370,7 @@ export class AgentDO extends DurableObject<Env> {
 		});
 
 		if (ran === undefined) {
-			return { ok: false, status: 409, error: `Cannot clean ~/cloud: a command was still running on the cloud machine after ${HANDOFF_DRAIN_MS / 1000} s.` };
+			return { ok: false, status: 409, error: `Cannot clean ~/cloud: a command was still running in the sandbox after ${HANDOFF_DRAIN_MS / 1000} s.` };
 		}
 		return ran;
 	}
