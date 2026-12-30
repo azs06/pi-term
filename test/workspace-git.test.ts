@@ -39,7 +39,7 @@ async function open(push: () => boolean) {
 			return answer === undefined ? new Response("?", { status: 404 }) : new Response(Uint8Array.from(atob(answer), (c) => c.charCodeAt(0)), { headers: { "content-type": init.method === "GET" ? `application/x-${service}-advertisement` : `application/x-${service}-result` } });
 		};
 	});
-	const workspace = new WorkspaceEnv(stub, () => "test", undefined, undefined, async () => ({ push: push(), author: { name: "Ada", email: "ada@x.dev" } }));
+	const workspace = new WorkspaceEnv(stub, () => "test", undefined, undefined, async () => ({ push: async () => push(), author: { name: "Ada", email: "ada@x.dev" } }));
 	const sh = async (script: string) => {
 		let output = "";
 		const result = await workspace.exec(script, { onOutput: (text) => void (output += text) }, context);
@@ -62,6 +62,13 @@ describe("git in the cloud workspace", () => {
 		approved = true;
 		expect(await sh("cd issues && git push origin main")).toMatchObject({ code: 0, output: expect.stringContaining("main -> main") });
 		expect(asked.at(-1)).toEqual({ url: "https://git.example/pi/issues.git/git-receive-pack", authorization: "Bearer secret-write" });
+		// Asked at each write: an approval that ends while the command goes on doesn't cover it.
+		await sh("cd issues && echo two >> issues.md && git commit -qam Two");
+		let asks = 0;
+		approved = true;
+		const late = await open(() => ++asks > 99);
+		expect((await late.sh("git clone -q https://artifacts.pi-term/issues.git && cd issues && echo x >> issues.md && git commit -qam X && git push origin main")).output).toContain("approval");
+		expect(asks).toBe(1);
 		expect((await sh("env; grep -r secret- ~/workspace")).output).not.toContain("secret-");
 	});
 

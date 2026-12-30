@@ -21,8 +21,6 @@ export interface ShellInput {
 	readonly cwd: string;
 	readonly env: Readonly<Record<string, string>>;
 	readonly timeoutMs: number;
-	/** Whether its git may push: the user approved this command (src/approvals/). */
-	readonly push?: boolean;
 }
 
 /** One request of the shell's `git`, to an Artifacts repo; the workspace's object adds the credential. */

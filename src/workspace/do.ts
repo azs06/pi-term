@@ -266,8 +266,8 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 
 	// ---- Shell
 
-	/** Runs a command; `id` names it for `stop`, and what it deletes for undo. */
-	async exec(id: string, input: ShellInput, by: string): Promise<ShellOutcome> {
+	/** Runs a command; `id` names it for `stop`, and what it deletes for undo. `mayPush`: whether the user approved a push, asked at each write of its git. */
+	async exec(id: string, input: ShellInput, by: string, mayPush?: () => Promise<boolean>): Promise<ShellOutcome> {
 		const loader = this.env.LOADER;
 		if (loader === undefined) return { ok: false, code: "shell_unavailable", message: "The built-in shell needs Dynamic Workers, which are not set up here.", stdout: "", stderr: "" };
 		let ended = false;
@@ -293,7 +293,7 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 				limits: { cpuMs: CPU_MS },
 			}));
 			const shell = worker.getEntrypoint() as unknown as { run(host: HostFiles, input: ShellInput): Promise<ShellOutcome> };
-			const host = new ShellHost(this.store, writer, stopping, () => this.wrote(), (python) => this.python(python, writer, stopping), (request) => this.gitRequest(request, input.push === true));
+			const host = new ShellHost(this.store, writer, stopping, () => this.wrote(), (python) => this.python(python, writer, stopping), (request) => this.gitRequest(request, mayPush, () => ended));
 			const late = new Promise<ShellOutcome>((resolve) => {
 				timer = setTimeout(() => stop("timeout"), input.timeoutMs);
 				void stopping.then((code) => {
@@ -323,16 +323,17 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 	private fetcher: typeof fetch = (...args) => fetch(...args);
 
 	/** The shell's `git` to one of the agent's Artifacts repos, and nowhere else, with a credential the isolate never sees. */
-	private async gitRequest({ url, method, headers, body }: GitRequest, push: boolean): Promise<GitAnswer> {
+	private async gitRequest({ url, method, headers, body }: GitRequest, mayPush: (() => Promise<boolean>) | undefined, ended: () => boolean): Promise<GitAnswer> {
 		const refuse = (status: number, text: string): GitAnswer => ({ status, headers: {}, body: new Blob([text]).stream() });
 		const at = new URL(url);
 		const route = url.startsWith(ARTIFACTS_GIT_BASE) ? artifactsGitRoute(at.pathname.slice(1)) : undefined;
 		if (route === undefined) return refuse(403, "the cloud workspace's git reaches the agent's Artifacts repos only");
 		if (this.env.ARTIFACTS === undefined) return refuse(503, "Artifacts is not set up (the ARTIFACTS binding)");
 		const scope = gitScope(route, at.searchParams);
-		if (scope === "write" && !push) return refuse(403, "a push to an artifact repo needs the user's approval: run git push as its own command, so the app asks them");
+		if (scope === "write" && (await mayPush?.()) !== true) return refuse(403, "a push to an artifact repo needs the user's approval: run git push as its own command, so the app asks them");
 		const lent = await lendArtifactsRemote(this.env.ARTIFACTS, route.repo, scope);
 		if ("error" in lent) return refuse(lent.status, lent.error);
+		if (ended()) return refuse(499, "the command was stopped");
 		const response = await proxyArtifactsGit(new Request(url, { method, headers: { ...headers }, ...(method === "POST" && { body: body as BodyInit }) }), route, lent, this.fetcher);
 		return { status: response.status, headers: Object.fromEntries(response.headers), body: response.body ?? new Blob([]).stream() };
 	}

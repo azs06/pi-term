@@ -339,6 +339,27 @@ describe("the workspace's git", () => {
 		expect(real(bare, "for-each-ref", "--format=%(refname)")).toBe("refs/heads/main\n");
 	});
 
+	it("keeps what is only staged, and pushes what was named", async () => {
+		const { bare } = remote("staged");
+		await ok(folder, "clone", "-q", URL_OF("staged"), "work");
+		const work = at("work");
+		writeFileSync(join(work, "issues.md"), "staged\n");
+		await ok(work, "add", "issues.md");
+		writeFileSync(join(work, "issues.md"), "later\n");
+		for (const args of [["mv", "issues.md", "b.md"], ["rm", "--cached", "issues.md"], ["push", "origin", "main:a:b"], ["fetch", "origin", "nonexistent"], ["push", "--", "backup", "topic"]]) expect((await git(work, ...args)).exitCode, args.join(" ")).not.toBe(0);
+		expect(real(work, "show", ":issues.md")).toBe("staged\n");
+		await ok(work, "checkout", "-b", "topic");
+		await ok(work, "commit", "-qm", "Topic");
+		await ok(work, "push", "--", "origin", "topic");
+		expect(real(bare, "for-each-ref", "--format=%(refname:short)")).toBe("main\ntopic\n");
+		// Before the first commit too, what is staged and not what is in the folder.
+		await ok(folder, "init", "-q", "new");
+		writeFileSync(at("new", "a"), "A\n");
+		await ok(at("new"), "add", "a");
+		writeFileSync(at("new", "a"), "B\n");
+		expect(await ok(at("new"), "diff", "--cached")).toContain("+A\n");
+	});
+
 	it("clones a tag, and shows a file byte for byte", async () => {
 		const { seed } = remote("tagged");
 		const bytes = Buffer.from([0, 255, 254, 10, 200]);

@@ -60,6 +60,8 @@ function machine(name: string) {
 		if (frame.method === "createDir") return answer();
 		if (frame.method === "writeFile") return files.set(first, typeof second === "string" ? second : atob(second.$bytes)), answer();
 		if (frame.method === "fileInfo") return files.has(first) || [...files.keys()].some((path) => path.startsWith(`${first}/`)) ? answer(infoOf(first)) : missing();
+		if (frame.method === "renameFile") return files.set(second, files.get(first)!), files.delete(first), answer();
+		if (frame.method === "remove") return files.delete(first), answer();
 		if (frame.method === "listDir") return answer([...new Set([...files.keys()].filter((path) => path.startsWith(`${first}/`)).map((path) => `${first}/${path.slice(first.length + 1).split("/")[0]}`))].map(infoOf));
 		if (frame.method === "appendFile") return files.set(first, files.get(first)! + atob(second.$bytes)), answer();
 		if (frame.method === "readRange") return files.has(first) ? answer({ $bytes: btoa(files.get(first)!.slice(second, second + (frame.args as any[])[2])) }) : missing();
@@ -73,7 +75,9 @@ async function open() {
 	const made = await call(stub, "/agents", "POST", { name: "Writer", purpose: "Write", model: { provider: "faux", modelId: "chat" }, extensions: ["coding-tools"], place: "cloud" });
 	const { conversationId } = made.body as { conversationId: number };
 	/** One run of these calls (each made from what was heard before); what each answered. */
-	const run = async (...calls: ((heard: string[]) => [string, object])[]) => {
+	const run = (...calls: ((heard: string[]) => [string, object])[]) => runAs(undefined, ...calls);
+	/** The same, for a message sent under this requestId (one that isn't the user's). */
+	const runAs = async (requestId: string | undefined, ...calls: ((heard: string[]) => [string, object])[]) => {
 		const heard: string[] = [];
 		const last = (context: any) => (context.messages.findLast(({ role }: { role: string }) => role === "toolResult").content as { text?: string }[]).map(({ text }) => text ?? "").join("");
 		faux.setResponses([
@@ -87,14 +91,20 @@ async function open() {
 				return fauxAssistantMessage("Done.");
 			},
 		]);
-		const submitted = await call(stub, `/submit?conversation=${conversationId}`, "POST", { text: "go" });
-		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+		if (requestId === undefined) {
+			const submitted = await call(stub, `/submit?conversation=${conversationId}`, "POST", { text: "go" });
+			await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+		} else
+			await inside(stub, async (instance) => {
+				const chat = await instance.harness.conversation(conversationId, BACKGROUND_CONTEXT);
+				await (await chat.submit({ type: "input", content: "go", requestId }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
+			});
 		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
 		return heard;
 	};
 	const place = async () => (await call(stub, `/conversations/${conversationId}/machine`)).body.machine;
 	const cards = async () => (await call(stub, "/approvals")).body.pending as unknown[];
-	return { stub, conversationId, run, place, cards };
+	return { stub, conversationId, run, runAs, place, cards };
 }
 /** The cloud machine comes up once it is started. */
 async function cloudUp(stub: DurableObjectStub, onCall: ReturnType<typeof machine>["onCall"]) {
@@ -156,15 +166,86 @@ describe("borrowing a machine", () => {
 		expect((await run(() => ["bash", { command: "diff -q big.txt back/big.txt && echo same" }]))[0]).toContain("same");
 	});
 
-	it("copies nothing more to the user's machine once the run has read others' words", async () => {
+	it("takes the user's machine back from a run that read others' words, and copies nothing either way", async () => {
 		const { stub, run } = await open();
 		const mac = machine("the mac");
 		await fakeRunner(stub, { onCall: mac.onCall });
 		let read = false;
 		await inside(stub, (instance) => (instance.untrusted = async () => read));
-		const heard = await run(() => ["write", { path: "secret", content: "s" }], () => ["borrow_machine", { action: "use" }], () => ((read = true), ["borrow_machine", { action: "use", files: ["/home/pi/workspace/secret"] }]));
-		expect(heard[2]).toContain("nothing more is copied there");
-		expect(mac.files.size).toBe(0);
+		const heard = await run(() => ["write", { path: "secret", content: "s" }], () => ["borrow_machine", { action: "use" }], () => ((read = true), ["borrow_machine", { action: "return", files: ["/etc/hosts"] }]), () => ["bash", { command: "pwd" }], () => ["borrow_machine", { action: "use", machine: "mac", files: ["/home/pi/workspace/secret"] }]);
+		expect(heard[2]).toContain("isn't yours any more");
+		expect(heard[3]).toContain("/home/pi/workspace");
+		expect(heard[3]).toContain("read what other people wrote");
+		expect(heard[4]).toContain("not one of the user's own");
+		expect([mac.files.size, mac.commands]).toEqual([0, []]);
+	});
+
+	it("never lends the user's machine to a run another agent, a schedule or a helper's report started", async () => {
+		const { stub, runAs } = await open();
+		const mac = machine("the mac");
+		await fakeRunner(stub, { onCall: mac.onCall });
+		for (const id of ["agent-msg:x1", "background-report:x2", "tick:x3"]) expect((await runAs(id, () => ["borrow_machine", { action: "use", machine: "mac" }]))[0], id).toContain("not one of the user's own");
+		expect((await runAs("the-users-own", () => ["borrow_machine", { action: "use" }]))[0]).toContain("From your next call");
+	});
+
+	it("never lends the user's machine to an agent's run that read a connector", async () => {
+		const { stub, conversationId, run } = await open();
+		await fakeRunner(stub, { onCall: machine("the mac").onCall });
+		const heard = await run(() => ["write", { path: "a", content: "a" }], () => ["borrow_machine", { action: "use" }]);
+		expect(heard[1]).toContain("From your next call");
+		// The model answers inside the object, so it can act on it.
+		let agent: any;
+		await inside(stub, (instance) => void (agent = instance));
+		const after = await run(
+			() => ["bash", { command: "true" }],
+			() => (void agent.readIn(String(conversationId), []), ["bash", { command: "sleep 0.2" }]),
+			() => ["borrow_machine", { action: "use", machine: "mac" }],
+		);
+		expect(after[2]).toContain("not one of the user's own");
+		// The run after that is a new one.
+		expect((await run(() => ["borrow_machine", { action: "use" }]))[0]).toContain("From your next call");
+	});
+
+	it("ends a loan when its machine is Restricted or another is paired under its name", async () => {
+		for (const change of ["caps", "stamp"] as const) {
+			const { stub, run } = await open();
+			const mac = machine("the mac");
+			await fakeRunner(stub, { onCall: mac.onCall });
+			let agent: any;
+			await inside(stub, (instance) => void (agent = instance));
+			const heard = await run(
+				() => ["borrow_machine", { action: "use" }],
+				() => ["bash", { command: "one" }],
+				() => ((agent.tokens[change] = () => (change === "caps" ? { github: false } : 1)), ["read", { path: "/home/pi/workspace/none" }]),
+				() => ["bash", { command: "pwd" }],
+			);
+			expect(heard[3], change).toContain("/home/pi/workspace");
+			expect(mac.commands, change).toEqual(["one"]);
+		}
+	});
+
+	it("keeps the workspace's file when the machine's can't be brought back whole, and never writes through a link", async () => {
+		const { stub, run } = await open();
+		const mac = machine("the mac");
+		let broken = true;
+		await fakeRunner(stub, {
+			onCall: (frame, send) => (broken && frame.method === "readRange" && Number(frame.args[1]) > 0 ? send({ type: "result", id: frame.id, ok: false, error: { kind: "file", code: "unknown", message: "gone" } } as never) : mac.onCall(frame, send)),
+		});
+		mac.files.set("/tmp/big.txt", "x".repeat(3_000_000));
+		const heard = await run(
+			() => ["bash", { command: "echo mine > big.txt; mkdir links; echo kept > target; ln -s ../target links/big.txt; ln -s links dir" }],
+			() => ["borrow_machine", { action: "use" }],
+			() => ["borrow_machine", { action: "return", files: ["/tmp/big.txt"] }],
+			() => ((broken = false), ["borrow_machine", { action: "return", files: ["/tmp/big.txt"], to: "~/workspace/links" }]),
+			() => ["borrow_machine", { action: "return", files: ["/tmp/big.txt"], to: "~/workspace/dir" }],
+			() => ["borrow_machine", { action: "return" }],
+			() => ["bash", { command: "cat big.txt target; ls -a . links" }],
+		);
+		expect(heard[2]).toContain("gone");
+		expect(heard[3]).toContain("is a link there");
+		expect(heard[4]).toContain("in, a link");
+		expect(heard[6]).toMatch(/^mine\nkept\n/);
+		expect(heard[6]).not.toContain(".carry-");
 	});
 
 	it("ends with the run: the next one is in the workspace, though nothing was returned", async () => {
