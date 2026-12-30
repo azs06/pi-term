@@ -64,7 +64,14 @@ bundle_fallback() {
 
 unset PI_TERM_RUNNER_FALLBACK
 if [ -n "${PI_TERM_RUNNER_BUNDLE_URL:-}" ] || [ -n "${PI_TERM_RUNNER_BUNDLE_SHA256:-}" ]; then
-	timeout_s="${PI_TERM_RUNNER_BUNDLE_TIMEOUT_S:-10}"
+	budget_s="${PI_TERM_RUNNER_BUNDLE_TIMEOUT_S:-20}"
+	case "$budget_s" in
+		''|*[!0-9]*|0) budget_s=20 ;;
+	esac
+	attempt_cap_s="${PI_TERM_RUNNER_BUNDLE_ATTEMPT_S:-10}"
+	case "$attempt_cap_s" in
+		''|*[!0-9]*|0) attempt_cap_s=10 ;;
+	esac
 	if [ -z "${PI_TERM_RUNNER_BUNDLE_URL:-}" ] || [ -z "${PI_TERM_RUNNER_BUNDLE_SHA256:-}" ]; then
 		bundle_fallback "missing url or sha256"
 	elif ! printf '%s' "$PI_TERM_RUNNER_BUNDLE_SHA256" | grep -Eq '^[0-9a-f]{64}$'; then
@@ -74,19 +81,64 @@ if [ -n "${PI_TERM_RUNNER_BUNDLE_URL:-}" ] || [ -n "${PI_TERM_RUNNER_BUNDLE_SHA2
 		tmp="${LIVE_RUNNER}.tmp"
 		err="$PI_TERM_HOME/bundle.err"
 		rm -rf "$tgz" "$tmp" "$err" "$LIVE_RUNNER"
-		# No -L: never follow redirects. Capture status explicitly because curl -f allows 3xx.
-		rc=0
-		http_code=$(curl -sS --fail --max-time "$timeout_s" --connect-timeout "$timeout_s" -H "Authorization: Bearer $PI_TERM_RUNNER_TOKEN" -o "$tgz" -w "%{http_code}" "$PI_TERM_RUNNER_BUNDLE_URL" 2>"$err") || rc=$?
-		if [ "$rc" -ne 0 ]; then
-			if [ "$rc" -eq 28 ]; then
-				bundle_fallback "download timed out after ${timeout_s}s"
-			elif [ -n "$http_code" ] && [ "$http_code" != "000" ] && [ "$http_code" != "200" ]; then
-				bundle_fallback "download HTTP $http_code"
-			else
-				bundle_fallback "download failed (curl exit $rc)"
+		# Retry connection failures, cut-offs, timeouts, and 5xx inside one overall time limit.
+		# Never retry 4xx, 3xx (no -L; curl -f allows 3xx so status is checked explicitly), or a wrong hash.
+		start_s="$(date +%s)"
+		deadline_s=$((start_s + budget_s))
+		try=1
+		max_tries=4
+		delay_s=1
+		last_reason=""
+		downloaded=0
+		while [ "$try" -le "$max_tries" ]; do
+			now_s="$(date +%s)"
+			rem_s=$((deadline_s - now_s))
+			if [ "$rem_s" -le 0 ]; then
+				[ -n "$last_reason" ] || last_reason="download timed out after ${budget_s}s"
+				break
 			fi
-		elif [ "$http_code" != "200" ]; then
-			bundle_fallback "unexpected HTTP $http_code"
+			per_try="$rem_s"
+			if [ "$per_try" -gt "$attempt_cap_s" ]; then
+				per_try="$attempt_cap_s"
+			fi
+			rm -f "$tgz" "$err"
+			rc=0
+			http_code=$(curl -sS --fail --max-time "$per_try" --connect-timeout "$per_try" -H "Authorization: Bearer $PI_TERM_RUNNER_TOKEN" -o "$tgz" -w "%{http_code}" "$PI_TERM_RUNNER_BUNDLE_URL" 2>"$err") || rc=$?
+			retryable=0
+			if [ "$rc" -eq 0 ]; then
+				if [ "$http_code" = "200" ]; then
+					downloaded=1
+					break
+				fi
+				last_reason="unexpected HTTP $http_code"
+				break
+			elif [ "$rc" -eq 28 ]; then
+				last_reason="download timed out after ${budget_s}s"
+				retryable=1
+			elif [ -n "$http_code" ] && [ "$http_code" != "000" ] && [ "$http_code" != "200" ]; then
+				last_reason="download HTTP $http_code"
+				case "$http_code" in
+					5??) retryable=1 ;;
+					*) retryable=0 ;;
+				esac
+			else
+				last_reason="download failed (curl exit $rc)"
+				retryable=1
+			fi
+			if [ "$retryable" -eq 0 ] || [ "$try" -ge "$max_tries" ]; then
+				break
+			fi
+			now_s="$(date +%s)"
+			rem_s=$((deadline_s - now_s))
+			if [ "$delay_s" -ge "$rem_s" ]; then
+				break
+			fi
+			sleep "$delay_s"
+			try=$((try + 1))
+			delay_s=$((delay_s * 2))
+		done
+		if [ "$downloaded" -ne 1 ]; then
+			bundle_fallback "${last_reason:-download failed}"
 		else
 			actual="$(sha256_of "$tgz" 2>/dev/null || true)"
 			if [ "$actual" != "$PI_TERM_RUNNER_BUNDLE_SHA256" ]; then

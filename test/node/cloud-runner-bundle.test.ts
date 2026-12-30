@@ -88,6 +88,7 @@ describe("cloud/entrypoint.sh bundle fetch, verify and fallback (no Docker)", ()
 	let baseUrl: string;
 	let handler: (req: IncomingMessage, res: ServerResponse) => void;
 	let seenAuth: string | undefined;
+	let hits = 0;
 	let trapHits = 0;
 
 	beforeAll(async () => {
@@ -112,6 +113,7 @@ describe("cloud/entrypoint.sh bundle fetch, verify and fallback (no Docker)", ()
 				return;
 			}
 			seenAuth = req.headers.authorization;
+			hits++;
 			handler(req, res);
 		});
 		server.listen(0, "127.0.0.1");
@@ -131,6 +133,7 @@ describe("cloud/entrypoint.sh bundle fetch, verify and fallback (no Docker)", ()
 		const live = join(caseDir, "live-runner");
 		mkdirSync(home, { recursive: true });
 		seenAuth = undefined;
+		hits = 0;
 		const env: Record<string, string> = {
 			PATH: process.env.PATH ?? "/usr/bin:/bin",
 			HOME: home,
@@ -179,10 +182,11 @@ describe("cloud/entrypoint.sh bundle fetch, verify and fallback (no Docker)", ()
 		expect(statSync(join(r.live, "file-helper.js")).mode & 0o777).toBe(0o644);
 	});
 
-	it("falls back visibly on wrong sha256", async () => {
+	it("falls back visibly on wrong sha256 without retrying", async () => {
 		handler = (_req, res) => res.writeHead(200).end(validArchive);
-		const r = await runEntrypoint("wrong-sha", { PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`, PI_TERM_RUNNER_BUNDLE_SHA256: "0".repeat(64) });
+		const r = await runEntrypoint("wrong-sha", { PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`, PI_TERM_RUNNER_BUNDLE_SHA256: "0".repeat(64), PI_TERM_RUNNER_BUNDLE_TIMEOUT_S: "10" });
 		expect(r.status).toBe(0);
+		expect(hits).toBe(1);
 		expect(r.stderr).toContain("cloud runner bundle fallback (sha256 mismatch)");
 		expect(JSON.parse(r.stdout.trim())).toEqual({ which: "baked", fallback: "sha256 mismatch" });
 		expect(existsSync(r.live)).toBe(false);
@@ -203,33 +207,81 @@ describe("cloud/entrypoint.sh bundle fetch, verify and fallback (no Docker)", ()
 		expect(existsSync(r.live)).toBe(false);
 	});
 
-	it("falls back visibly on 404 and 401", async () => {
+	it("falls back visibly on 404 and 401 without retrying", async () => {
 		handler = (_req, res) => res.writeHead(404).end("missing");
-		const r404 = await runEntrypoint("http-404", { PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`, PI_TERM_RUNNER_BUNDLE_SHA256: validSha });
+		const r404 = await runEntrypoint("http-404", { PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`, PI_TERM_RUNNER_BUNDLE_SHA256: validSha, PI_TERM_RUNNER_BUNDLE_TIMEOUT_S: "10" });
 		expect(r404.status).toBe(0);
+		expect(hits).toBe(1);
 		expect(r404.stderr).toContain("cloud runner bundle fallback (download HTTP 404)");
 		expect(JSON.parse(r404.stdout.trim())).toEqual({ which: "baked", fallback: "download HTTP 404" });
 
 		handler = (_req, res) => res.writeHead(401).end("unauthorized");
-		const r401 = await runEntrypoint("http-401", { PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`, PI_TERM_RUNNER_BUNDLE_SHA256: validSha });
+		const r401 = await runEntrypoint("http-401", { PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`, PI_TERM_RUNNER_BUNDLE_SHA256: validSha, PI_TERM_RUNNER_BUNDLE_TIMEOUT_S: "10" });
 		expect(r401.status).toBe(0);
+		expect(hits).toBe(1);
 		expect(r401.stderr).toContain("cloud runner bundle fallback (download HTTP 401)");
 		expect(JSON.parse(r401.stdout.trim())).toEqual({ which: "baked", fallback: "download HTTP 401" });
 	});
 
-	it("refuses to follow 302 redirects and falls back visibly", async () => {
+	it("refuses to follow 302 redirects and falls back visibly without retrying", async () => {
 		trapHits = 0;
 		handler = (_req, res) => {
 			res.writeHead(302, { location: `${baseUrl}/trap` }).end();
 		};
-		const r = await runEntrypoint("redirect-302", { PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`, PI_TERM_RUNNER_BUNDLE_SHA256: validSha });
+		const r = await runEntrypoint("redirect-302", { PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`, PI_TERM_RUNNER_BUNDLE_SHA256: validSha, PI_TERM_RUNNER_BUNDLE_TIMEOUT_S: "10" });
 		expect(r.status).toBe(0);
+		expect(hits).toBe(1);
 		expect(trapHits).toBe(0);
 		expect(r.stderr).toContain("cloud runner bundle fallback (unexpected HTTP 302)");
 		expect(JSON.parse(r.stdout.trim())).toEqual({ which: "baked", fallback: "unexpected HTTP 302" });
 	});
 
-	it("bounds slow responses and falls back visibly on timeout", async () => {
+	it("retries connection drop, cut-off, and 5xx when earlier attempts fail and the third succeeds", async () => {
+		// 1: connection reset before response; 2: cut-off mid-body; 3: valid bundle.
+		handler = (req, res) => {
+			if (hits === 1) {
+				req.socket.destroy();
+				return;
+			}
+			if (hits === 2) {
+				res.writeHead(200, { "content-length": String(validArchive.byteLength) });
+				res.write(validArchive.subarray(0, 64));
+				res.destroy();
+				return;
+			}
+			res.writeHead(200, { "content-type": "application/gzip" }).end(validArchive);
+		};
+		const r1 = await runEntrypoint("retry-conn-cutoff", {
+			PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`,
+			PI_TERM_RUNNER_BUNDLE_SHA256: validSha,
+			PI_TERM_RUNNER_BUNDLE_TIMEOUT_S: "10",
+		});
+		expect(r1.status, r1.stderr).toBe(0);
+		expect(hits).toBe(3);
+		expect(r1.stderr).toBe("");
+		expect(JSON.parse(r1.stdout.trim())).toEqual({ which: "downloaded", fallback: null });
+
+		// 1 & 2: HTTP 503; 3: valid bundle.
+		handler = (_req, res) => {
+			if (hits <= 2) {
+				res.writeHead(503).end("unavailable");
+				return;
+			}
+			res.writeHead(200, { "content-type": "application/gzip" }).end(validArchive);
+		};
+		const r2 = await runEntrypoint("retry-503", {
+			PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`,
+			PI_TERM_RUNNER_BUNDLE_SHA256: validSha,
+			PI_TERM_RUNNER_BUNDLE_TIMEOUT_S: "10",
+		});
+		expect(r2.status, r2.stderr).toBe(0);
+		expect(hits).toBe(3);
+		expect(r2.stderr).toBe("");
+		expect(JSON.parse(r2.stdout.trim())).toEqual({ which: "downloaded", fallback: null });
+	}, 20_000);
+
+	it("bounds retries and slow responses within one overall time limit", async () => {
+		// Slow hang: bounded by overall budget (1s).
 		handler = (_req, res) => {
 			const timer = setTimeout(() => res.writeHead(200).end(validArchive), 4_000);
 			res.on("close", () => clearTimeout(timer));
@@ -241,7 +293,22 @@ describe("cloud/entrypoint.sh bundle fetch, verify and fallback (no Docker)", ()
 		expect(elapsed).toBeLessThan(3_500);
 		expect(r.stderr).toContain("cloud runner bundle fallback (download timed out after 1s)");
 		expect(JSON.parse(r.stdout.trim())).toEqual({ which: "baked", fallback: "download timed out after 1s" });
-	});
+
+		// Repeated slow 503s: retries stay inside the 3s overall budget rather than 4x full attempts.
+		handler = (_req, res) => {
+			const timer = setTimeout(() => res.writeHead(503).end("busy"), 500);
+			res.on("close", () => clearTimeout(timer));
+		};
+		const t1 = Date.now();
+		const r2 = await runEntrypoint("slow-503", { PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`, PI_TERM_RUNNER_BUNDLE_SHA256: validSha, PI_TERM_RUNNER_BUNDLE_TIMEOUT_S: "3" });
+		const elapsed2 = Date.now() - t1;
+		expect(r2.status).toBe(0);
+		expect(elapsed2).toBeLessThan(4_500);
+		expect(hits).toBeGreaterThanOrEqual(2);
+		expect(hits).toBeLessThanOrEqual(3);
+		expect(r2.stderr).toMatch(/cloud runner bundle fallback \((download HTTP 503|download timed out after 3s)\)/);
+		expect(JSON.parse(r2.stdout.trim()).which).toBe("baked");
+	}, 20_000);
 
 	it("falls back visibly on a corrupt archive even when its sha256 matches", async () => {
 		const garbage = Buffer.from("not a valid tar gz archive");

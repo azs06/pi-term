@@ -6439,7 +6439,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (runnerId === CLOUD_RUNNER && hello.bundleFallback !== undefined) {
 				console.warn(`cloud machine fell back to baked-in runner (${hello.version}, protocol ${protocolOf(hello)}): ${hello.bundleFallback}`);
 			}
-			if (runnerId === CLOUD_RUNNER && !supported(hello)) return this.cloudTooOld(attachment.credential);
+			if (runnerId === CLOUD_RUNNER && !supported(hello)) return this.cloudTooOld(attachment.credential, hello.bundleFallback);
 			this.ctx.storage.kv.put(`runner-hello:${runnerId}`, hello);
 			this.ctx.storage.kv.put(runnerSeenKey(runnerId), Date.now());
 			socket.serializeAttachment({ ...attachment, hello, helloAt: Date.now() } satisfies RunnerAttachment);
@@ -10202,8 +10202,10 @@ export class AgentDO extends DurableObject<Env> {
 	 * Nothing could be asked of it, a save included, so it is cut off (4003, which ends its runner) and its start failed
 	 * now, saying why, rather than when nothing had come for `cloudTiming.startMs`. A later start gets the new image.
 	 */
-	private cloudTooOld(stamp: number): void {
-		const reason = "its runner is older than this PiTerm works with; the cloud machine's image needs an update";
+	private cloudTooOld(stamp: number, bundleFallback?: string): void {
+		const reason = bundleFallback !== undefined
+			? `its runner fell back to the baked-in image (${bundleFallback}), which is older than this PiTerm works with`
+			: "its runner is older than this PiTerm works with; the cloud machine's image needs an update";
 		console.error(`cloud machine cut off: ${reason}`);
 		const kv = this.ctx.storage.kv;
 		kv.put(CLOUD_HELLO_KEY, { stamp, connected: false } satisfies CloudHello);
@@ -11925,7 +11927,7 @@ export class AgentDO extends DurableObject<Env> {
 		return Response.json(await this.media.answer(body));
 	}
 
-	/** Cached SHA-256 of `dist/_internal/cloud-runner.tgz` for this Worker version (null when absent in tests). */
+	/** Cached SHA-256 of `dist/_internal/cloud-runner.tgz` for this Worker version (null only on a real 404). */
 	private cloudBundleSha: string | null | undefined;
 
 	private async cloudRunnerBundle(): Promise<{ url: string; sha256: string } | undefined> {
@@ -11933,14 +11935,25 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.cloudBundleSha === undefined) {
 			try {
 				const res = await this.env.ASSETS.fetch(new Request("https://assets.invalid/_internal/cloud-runner.json"));
-				if (!res.ok) {
+				if (res.status === 404) {
+					await res.body?.cancel().catch(() => {});
 					this.cloudBundleSha = null;
+				} else if (!res.ok) {
+					await res.body?.cancel().catch(() => {});
+					console.warn(`cloud runner bundle metadata fetch failed (HTTP ${res.status}); will retry on next start`);
+					return undefined;
 				} else {
 					const meta = (await res.json()) as { sha256?: unknown };
-					this.cloudBundleSha = typeof meta.sha256 === "string" && /^[0-9a-f]{64}$/.test(meta.sha256) ? meta.sha256 : null;
+					if (typeof meta.sha256 === "string" && /^[0-9a-f]{64}$/.test(meta.sha256)) {
+						this.cloudBundleSha = meta.sha256;
+					} else {
+						console.warn("cloud runner bundle metadata missing valid sha256; will retry on next start");
+						return undefined;
+					}
 				}
-			} catch {
-				this.cloudBundleSha = null;
+			} catch (error) {
+				console.warn(`cloud runner bundle metadata fetch threw (${error instanceof Error ? error.message : String(error)}); will retry on next start`);
+				return undefined;
 			}
 		}
 		if (this.cloudBundleSha === null) return undefined;

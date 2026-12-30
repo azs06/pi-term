@@ -156,4 +156,52 @@ describe("/runner/cloud-bundle authorization and /_internal blocking", () => {
 			restore();
 		}
 	});
+
+	it("retries cloudRunnerBundle() after a transient throw or 5xx, and caches only a valid answer or real 404", async () => {
+		const { runInDurableObject } = await import("cloudflare:test");
+		type BundleGetter = { cloudRunnerBundle(): Promise<{ url: string; sha256: string } | undefined> };
+
+		// 1: throw -> 503 -> 200 (then cached on 4th call).
+		let calls = 0;
+		const spy = vi.spyOn(env.ASSETS, "fetch").mockImplementation(async () => {
+			calls++;
+			if (calls === 1) throw new Error("transient ASSETS outage");
+			if (calls === 2) return new Response("unavailable", { status: 503 });
+			return Response.json({ version: "0.0.0-dev+bundle.aaaaaaaaaaaaaa", protocol: 1, sha256: FAKE_SHA, bytes: FAKE_TGZ.byteLength });
+		});
+		try {
+			const agentName = `bundle-retry-${crypto.randomUUID()}`;
+			const stub = env.AGENT.get(env.AGENT.idFromName(agentName));
+			const results = await runInDurableObject(stub, async (instance) => {
+				const getter = instance as unknown as BundleGetter;
+				return [await getter.cloudRunnerBundle(), await getter.cloudRunnerBundle(), await getter.cloudRunnerBundle(), await getter.cloudRunnerBundle()];
+			});
+			expect(results[0]).toBeUndefined();
+			expect(results[1]).toBeUndefined();
+			const expected = { url: `https://pi.soikat.dev/runner/cloud-bundle?agent=${encodeURIComponent(agentName)}`, sha256: FAKE_SHA };
+			expect(results[2]).toEqual(expected);
+			expect(results[3]).toEqual(expected);
+			expect(calls).toBe(3);
+		} finally {
+			spy.mockRestore();
+		}
+
+		// 2: real 404 is cached (second call does not hit ASSETS again).
+		let notFoundCalls = 0;
+		const spy404 = vi.spyOn(env.ASSETS, "fetch").mockImplementation(async () => {
+			notFoundCalls++;
+			return new Response("not found", { status: 404 });
+		});
+		try {
+			const stub = env.AGENT.get(env.AGENT.idFromName(`bundle-404-${crypto.randomUUID()}`));
+			const results = await runInDurableObject(stub, async (instance) => {
+				const getter = instance as unknown as BundleGetter;
+				return [await getter.cloudRunnerBundle(), await getter.cloudRunnerBundle()];
+			});
+			expect(results).toEqual([undefined, undefined]);
+			expect(notFoundCalls).toBe(1);
+		} finally {
+			spy404.mockRestore();
+		}
+	});
 });
