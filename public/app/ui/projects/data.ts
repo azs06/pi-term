@@ -56,7 +56,9 @@ export const chatsQuery = (id: string) =>
 	});
 
 /** Where a project's sessions work on one runner. `folder`: what one would use now, absent for a copy; `copy`: always a copy. */
-export type RunnerFolderUse = { runnerId: string; name: string; online: boolean; guardsGit?: boolean; why?: "outdated" | "many" | "unguarded"; folder?: string; clones?: { path: string; branch?: string; dirty?: boolean }[]; copy: boolean };
+/** Why git isn't protected in a clone, or on the whole runner. */
+type GuardOff = "many" | "planted" | "unguarded";
+export type RunnerFolderUse = { runnerId: string; name: string; online: boolean; guardsGit?: boolean; why?: "outdated" | GuardOff; folder?: string; clones?: { path: string; branch?: string; dirty?: boolean; why?: GuardOff }[]; copy: boolean };
 
 /** GET /projects/:id/folders; null from a server without it, while any other failure throws. The awake runners are asked, so it can take a few seconds. */
 export const projectFoldersQuery = (id: string) =>
