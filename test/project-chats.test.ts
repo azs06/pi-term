@@ -173,6 +173,42 @@ describe("asking about a project", () => {
 		}
 	});
 
+	it("starts them on Auto once the picked runner is gone, and tells the agent", async () => {
+		const stub = agent("ask-where-gone");
+		const project = await addRepo(stub);
+		script([fauxAssistantMessage("Hello.")]);
+		const id = (await call(stub, `/projects/${project.id}/chats`, "POST", { text: "Hello" })).body.conversation.id as number;
+		await settle(stub);
+		await inside(stub, (_instance, state) => state.storage.kv.put(`project-chat-where:${id}`, "runner:gone"));
+		const notes: string[] = [];
+		const where = await inside(stub, (instance) => {
+			const noticeFor = instance.noticeFor;
+			instance.noticeFor = (_id: number, text: string) => void notes.push(text);
+			const picked = [instance.chatWhere(id, project), instance.chatWhere(id, project)];
+			instance.noticeFor = noticeFor;
+			return picked;
+		});
+		expect(where).toEqual([undefined, undefined]);
+		expect(notes).toEqual([expect.stringContaining("start on Auto")]);
+		expect((await call(stub, `/conversations/${id}/machine`, "POST", { machine: "sandbox" })).body.error).toContain("its coding sessions do");
+	});
+
+	it("starts no sandbox by themselves when its last start failed and was retried", async () => {
+		const stub = agent("ask-where-spent");
+		const project = await addRepo(stub);
+		await inside(stub, (instance, state) => {
+			state.storage.kv.put("cloud-unavailable", { at: Date.now(), reason: "no capacity", spent: true });
+			instance.sandboxPicked = () => {
+				throw new Error("started past its retry");
+			};
+		});
+		script([start("Change the port.", "Port"), fauxAssistantMessage("Started.")]);
+		await call(stub, `/projects/${project.id}/chats`, "POST", { text: "Change the port", where: "sandbox" });
+		await settle(stub);
+		expect((await call(stub, `/projects/${project.id}/sessions`)).body.sessions).toHaveLength(1);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get("cloud-unavailable"))).toMatchObject({ spent: true });
+	});
+
 	it("starts the session the first message asks for at once, linked back to the chat", async () => {
 		const stub = agent("ask-at-once");
 		const project = await addRepo(stub);

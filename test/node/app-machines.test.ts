@@ -107,6 +107,10 @@ describe("the machine chip and sheet", () => {
 		expect(session.map((o) => o.id)).toEqual(["runner:mac", "runner:office", "runner:box", "sandbox"]);
 		expect(currentPlace(onSession)).toBe("runner:mac");
 		expect(session.find((o) => o.id === "runner:office")).toMatchObject({ disabled: "Restricted: no GitHub for a coding session", settings: true });
+		// One whose sandbox never came up has no checkout to stay with: Auto too.
+		const failed = { ...onSession, machine: "cloud", home: "cloud", work: "cloud", pref: "pin" as const, sandbox: { state: "failed" as const, at: 1, reason: "no capacity" } };
+		expect(places([MAC], failed)[0]!.id).toBe("auto");
+		expect(places([MAC], { ...failed, handoff: true as const })[0]!.id).toBe("runner:mac");
 		const locked = places([MAC, LINUX, CLOUD], { ...VIEW, machine: "cloud", work: "cloud", why: "project", locked: "project" });
 		expect(locked.every((o) => o.disabled === "A project is open")).toBe(true);
 		expect(places([MAC, LINUX], { ...VIEW, cloud: undefined }).map((o) => o.id)).toEqual(["auto", "runner:mac", "runner:box"]);

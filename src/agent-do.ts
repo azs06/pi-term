@@ -1250,7 +1250,7 @@ function webAccess(env: Env): WebAccess {
  * (runner/notes.ts keepTiming); its workspace credentials get `mintMs` of that, then the keep is asked without them.
  * `retriesPerDay`: how many failed starts are tried again by themselves a day, all chats together (each start is billed).
  */
-export const cloudTiming = { startMs: 180_000, flushMs: 60_000, keepFlushMs: 120_000, mintMs: 15_000, retriesPerDay: 3 };
+export const cloudTiming = { startMs: 180_000, flushMs: 60_000, keepFlushMs: 120_000, mintMs: 15_000, helloMs: 10_000, retriesPerDay: 3 };
 
 type FlushAnswer = Omit<NotesFlushed, "type" | "id">;
 
@@ -2161,8 +2161,8 @@ export class AgentDO extends DurableObject<Env> {
 					const sole = from !== ROOT_CONVERSATION_ID && (await this.onlyFirstMessage(from));
 					const told = await this.untrusted(String(from));
 					// Where the user picked for this project's sessions, in the box the chat was sent from.
-					const where = this.ctx.storage.kv.get<string>(`${CHAT_WHERE_PREFIX}${from}`);
-					const started = await this.startSession(project, { ...body, ...(where !== undefined && { where }) }, told, !told && (await this.attended(from)));
+					const where = this.chatWhere(from, project);
+					const started = await this.startSession(project, { ...body, ...(where !== undefined && { where }) }, told, !told && (await this.attended(from)), false);
 					if (from !== ROOT_CONVERSATION_ID) this.sessions.setFrom(started.session.conversationId, Number(from));
 					if (sole) this.handChat(from, started.session.conversationId);
 					return { session: started.session, resumed: started.resumed, title: started.conversation?.title ?? "" };
@@ -7529,6 +7529,11 @@ export class AgentDO extends DurableObject<Env> {
 		return this.cloudUnavailable() !== undefined && (await this.attended(conversationId)) && this.cloudOut(conversationId, true, run) === undefined;
 	}
 
+	/** cloud_machine start for a run that works elsewhere. */
+	private notStarted(conversationId: ConversationId): { text: string; isError: true } {
+		return { text: `This run's tools use ${this.inWorkspace(conversationId) ? "the cloud workspace" : "the user's computer"}, not the cloud machine, so it was not started: it would only bill while nothing uses it.`, isError: true };
+	}
+
 	/** Today's automatic retries, in the user's time zone. */
 	private cloudRetries(): CloudRetries {
 		const day = localTime(Date.now(), this.reminders.timeZone).slice(0, 10);
@@ -7760,7 +7765,7 @@ export class AgentDO extends DurableObject<Env> {
 		const now = kv.get<MachinePref>(key);
 		if (now?.kind === "pending") this.approvals.decide(now.card, false);
 		// Put on the cloud machine with work there already, or while it is up: leaving it is a hand-off (hasCloudWork).
-		const used = next?.kind === "pin" && next.machine === CLOUD_RUNNER && (this.link(CLOUD_RUNNER)?.alive === true || (now?.kind === "fallback" && now.machine === CLOUD_RUNNER));
+		const used = next?.kind === "pin" && next.machine === CLOUD_RUNNER && ((this.link(CLOUD_RUNNER)?.alive === true && !this.cloudUnrestored()) || (now?.kind === "fallback" && now.machine === CLOUD_RUNNER));
 		if (next === undefined) kv.delete(key);
 		else kv.put(key, used ? { ...next, used: true } : next);
 		// Any explicit move supersedes a deferred first-run session pin for that conversation.
@@ -8443,6 +8448,7 @@ export class AgentDO extends DurableObject<Env> {
 		const where = parseWhere(named);
 		const picked = where !== undefined && where !== "bad" && where.kind === "runner" ? where.id : undefined;
 		const asked = where === "bad" || where === undefined ? named : where.kind === "runner" ? where.id : where.kind === "sandbox" ? CLOUD_RUNNER : "auto";
+		if (this.chatProject(conversationId) !== undefined) return refuse(400, "A project's chat doesn't run anywhere itself: its coding sessions do. Pick a place when you start one.");
 		if (view === undefined || view.locked === "helper") return refuse(400, "A helper or a scheduled job doesn't choose where it runs.");
 		if (view.locked === "tools") {
 			// Claude Code is an extension of its own: an agent with it runs that on one of the user's machines, which it names.
@@ -9557,6 +9563,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.cloudUnavailable() !== undefined) {
 			const run = await this.currentRun(conversationId);
 			if (!(await this.mayRetry(conversationId, run))) return this.askWake(conversationId, taskId, ctx, size);
+			// The one retry is for a run that works there.
+			if ((await this.machineOf(conversationId)) !== CLOUD_RUNNER) return this.notStarted(conversationId);
 			const by = runKey(conversationId, run);
 			const started = await this.startCloud(signal, size, { by, retry: true });
 			if (await this.cloudReady()) return this.backOnCloud(conversationId);
@@ -9567,7 +9575,7 @@ export class AgentDO extends DurableObject<Env> {
 		// A run whose Mac went away moves now, so choosing below starts the cloud machine for it.
 		await this.leaveMac(conversationId);
 		if ((await this.machineOf(conversationId)) !== CLOUD_RUNNER) {
-			return { text: `This run's tools use ${this.inWorkspace(conversationId) ? "the cloud workspace" : "the user's computer"}, not the cloud machine, so it was not started: it would only bill while nothing uses it.`, isError: true };
+			return this.notStarted(conversationId);
 		}
 		if (this.link(CLOUD_RUNNER)?.alive) {
 			await this.cloud.touch();
@@ -11165,7 +11173,10 @@ export class AgentDO extends DurableObject<Env> {
 	/** Whether the cloud machine is connected and ready (~/cloud restored), once any readying in progress is done. */
 	private async cloudReady(): Promise<boolean> {
 		if (!this.link(CLOUD_RUNNER)?.alive) return false;
-		if (this.cloudUnrestored()) await this.readyCloud();
+		if (this.cloudUnrestored()) {
+			if (this.link(CLOUD_RUNNER)?.hello === undefined) await this.waitForHello(CLOUD_RUNNER, cloudTiming.helloMs, undefined);
+			await this.readyCloud();
+		}
 		return this.link(CLOUD_RUNNER)?.alive === true && !this.cloudUnrestored();
 	}
 
@@ -11332,7 +11343,7 @@ export class AgentDO extends DurableObject<Env> {
 	 * already resumes that session, where it is, with the task sent into it (`told`: from a run a scout's words started,
 	 * `untrusted`). `early`: the user asked for it, so its machine starts at once (startEarly). Throws with what was wrong.
 	 */
-	private async startSession(project: Project, body: Record<string, unknown>, told = false, early = true): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
+	private async startSession(project: Project, body: Record<string, unknown>, told = false, early = true, byUser = true): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
 		if (project.kind !== "github" || project.repo === undefined) throw new Error("Coding sessions are for GitHub projects.");
 		const repo = project.repo;
 		const text = (value: unknown, name: string, max: number) => {
@@ -11369,7 +11380,7 @@ export class AgentDO extends DurableObject<Env> {
 		const words = branch === undefined && fresh && branchWords(title ?? "") === "" && (task !== undefined || photos.length > 0) ? await this.sessionBranchWords(task ?? "", photos) : undefined;
 		// One at a time (takeSession).
 		const take = () => {
-			const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, words, unnamed: task === undefined && photos.length === 0, requestId, model: picked, thinkingLevel: body.thinkingLevel as string | undefined, where }));
+			const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, words, unnamed: task === undefined && photos.length === 0, requestId, model: picked, thinkingLevel: body.thinkingLevel as string | undefined, where, picked: byUser }));
 			this.sessionWrites = made.catch(() => {});
 			return made;
 		};
@@ -11507,9 +11518,9 @@ export class AgentDO extends DurableObject<Env> {
 	private async takeSession(
 		project: Project,
 		repo: string,
-		options: { branch?: string; title?: string; words?: string; unnamed?: boolean; requestId: string; model?: ModelRef; thinkingLevel?: string; where?: Where },
+		options: { branch?: string; title?: string; words?: string; unnamed?: boolean; requestId: string; model?: ModelRef; thinkingLevel?: string; where?: Where; picked: boolean },
 	): Promise<{ session: SessionRecord; resumed: boolean }> {
-		const { branch, title, requestId } = options;
+		const { branch, title, requestId, picked } = options;
 		const requestKey = `session-request:${requestId}`;
 		const before = this.ctx.storage.kv.get<number>(requestKey);
 		const again = before === undefined || !this.conversations.isSession(before) ? undefined : this.sessions.get(before);
@@ -11544,8 +11555,9 @@ export class AgentDO extends DurableObject<Env> {
 			},
 			{ title, model: options.model, thinkingLevel: options.thinkingLevel },
 		);
-		// Picked for it: started now, though its last start failed. (A new chat's starts with its first use: opening one costs nothing.)
-		if (place?.machine === CLOUD_RUNNER) await this.sandboxPicked(made!.conversationId as unknown as ConversationId);
+		// The user picked it for this session: started now, though its last start failed. One an agent starts waits for its
+		// first run, which goes by the failed start's one retry and its wake card (cloudOut). (A new chat's starts with its first use: opening one costs nothing.)
+		if (picked && place?.machine === CLOUD_RUNNER) await this.sandboxPicked(made!.conversationId as unknown as ConversationId);
 		return { session: made!, resumed: false };
 	}
 
@@ -11578,6 +11590,24 @@ export class AgentDO extends DurableObject<Env> {
 			if ((await this.link(id)?.check()) !== true) throw new StartRefused(`${name} ${this.needsUpdate(id) ? "needs an update: run pt update on it" : "is asleep"}.`, 409);
 		}
 		return { kind: "pin", machine: id, at: Date.now() };
+	}
+
+	/**
+	 * The place picked for the sessions a project's chat starts. One that can never take them any more (its runner was
+	 * removed, or may not use GitHub now) is forgotten, and the agent told: nobody can pick again for that chat.
+	 */
+	private chatWhere(from: ConversationId, project: Project): string | undefined {
+		const key = `${CHAT_WHERE_PREFIX}${from}`;
+		const kept = this.ctx.storage.kv.get<string>(key);
+		const where = parseWhere(kept);
+		if (where === undefined || where === "bad" || where.kind === "auto") return undefined;
+		const runner = where.kind === "runner" ? this.machines().find((t) => t.runnerId === where.id) : undefined;
+		const hello = where.kind === "runner" ? this.helloOf(where.id) : undefined;
+		const fits = where.kind === "sandbox" ? this.cloud !== undefined && this.keepsWorkspace : runner !== undefined && isPersonal(runner.caps) && (hello === undefined || hasCheckoutFolder(hello, project.localPaths?.[where.id]));
+		if (fits) return kept;
+		this.ctx.storage.kv.delete(key);
+		this.noticeFor(from, "The place the user picked for this project's coding sessions can't take them any more (removed, Restricted, or without a folder for them), so they start on Auto. Tell the user.");
+		return undefined;
 	}
 
 	/** Pin a new chat to its place as its row is written (in that transaction), before any run or early start can choose one. */
@@ -12647,11 +12677,13 @@ export class AgentDO extends DurableObject<Env> {
 	 * it waits out a move off the machine (`handingOff`), except the hand-off's own script (`handoff`).
 	 */
 	private async gateCloudCall<T>(call: () => Promise<T>, { handoff = false, held }: { handoff?: boolean; held?: () => void } = {}): Promise<T> {
-		// A machine whose ~/cloud is still being restored is not ready for the agent's calls.
-		if (this.cloudUnrestored()) await this.readyCloud();
-		// Until neither is under way: a move may begin while a call waits for a save, and the other way round.
+		// Until none is under way: a move may begin while a call waits for a save, and the other way round.
 		for (;;) {
-			if (!handoff && this.handingOff !== undefined) {
+			// A machine whose ~/cloud isn't restored yet is not ready for the agent's calls, one that has yet to say hello
+			// included: a call on it would work in an empty ~/cloud, which the restore then writes over.
+			if (this.cloudUnrestored() && this.link(CLOUD_RUNNER)?.alive) {
+				if (!(await this.cloudReady()) && this.link(CLOUD_RUNNER)?.alive) throw new Error("The cloud machine is up, but its saved ~/cloud isn't back on it yet, so nothing was run. Try again in a minute.");
+			} else if (!handoff && this.handingOff !== undefined) {
 				held?.();
 				await this.handingOff;
 			} else if (this.savingCloud !== undefined) await this.savingCloud.catch(() => undefined);

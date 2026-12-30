@@ -20,6 +20,7 @@ beforeEach(() => {
 	startError = undefined;
 	cloudTiming.startMs = 5_000;
 	cloudTiming.retriesPerDay = 3;
+	cloudTiming.helloMs = 10_000;
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
@@ -145,6 +146,49 @@ describe("the user picks the sandbox", () => {
 		// Its own runner is asleep, which a hand-off would refuse.
 		expect(await move(stub, "auto")).toMatchObject({ status: 200, body: { moved: "auto", machine: { pref: "primary" } } });
 		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
+	});
+
+	it("runs nothing on a machine that has yet to say hello, or whose ~/cloud isn't back", async () => {
+		const stub = agent("sandbox-before-hello");
+		await move(stub, "sandbox");
+		await until(() => starts.length === 1, "a start");
+		const socket = await openRunnerSocket(stub, "cloud", starts[0]!.token);
+		await until(() => inside(stub, (instance) => instance.link("cloud")?.alive === true), "connected");
+		let ran = false;
+		const calling = inside(stub, (instance) => instance.gateCloudCall(async () => instance.cloudUnrestored()));
+		void calling.then(() => (ran = true));
+		await sleep(80);
+		expect(ran).toBe(false);
+		socket.addEventListener("message", (event) => {
+			if (event.data === "pong") return;
+			const frame = JSON.parse(event.data as string) as { type: string; id: number };
+			if (frame.type === "call" || frame.type === "check") socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { exitCode: 0 } }));
+		});
+		socket.send(JSON.stringify(hello("cloud", { platform: "linux", checks: true })));
+		expect(await calling).toBe(false);
+
+		// One that never says hello: the call is refused, not run.
+		const mute = agent("sandbox-mute");
+		cloudTiming.helloMs = 60;
+		await move(mute, "sandbox");
+		await until(() => starts.length === 2, "its start");
+		await openRunnerSocket(mute, "cloud", starts[1]!.token);
+		await until(() => inside(mute, (instance) => instance.link("cloud")?.alive === true), "connected");
+		expect(await inside(mute, (instance) => instance.gateCloudCall(async () => "ran").catch((error: Error) => error.message))).toContain("nothing was run");
+	});
+
+	it("needs no hand-off for a chat put there while it was still restoring, if that failed", async () => {
+		const stub = agent("sandbox-pick-restoring");
+		await mintRunnerToken(stub, "mac");
+		await kvPut(stub, "cloud-workspace", { savedAt: 1 });
+		await move(stub, "sandbox");
+		const box = await sandbox(stub, 1, { held: true });
+		const other = await thread(stub);
+		await move(stub, "sandbox", other);
+		box.socket.close(1011, "gone");
+		await until(async () => (await view(stub)).sandbox.state === "failed", "failed");
+		expect((await view(stub, other)).handoff).toBeUndefined();
+		expect((await move(stub, "auto", other)).status).toBe(200);
 	});
 
 	it("hands off once it has come up since the pick, or had the chat's work before", async () => {
@@ -282,6 +326,15 @@ describe("the one automatic retry", () => {
 		expect(starts).toHaveLength(2);
 		await run(asked, [bash()]);
 		expect(starts).toHaveLength(2);
+	});
+
+	it("isn't spent by cloud_machine start in a run that works elsewhere", async () => {
+		const stub = agent("sandbox-retry-elsewhere");
+		await mark(stub);
+		await inside(stub, (instance) => (instance.machineOf = async () => "mac"));
+		expect((await run(stub, [["cloud_machine", { action: "start" }]]))[0]).toContain("it was not started");
+		expect(starts).toEqual([]);
+		expect(await markOf(stub)).not.toHaveProperty("spent");
 	});
 
 	it("isn't made for a job, a scheduled check, a watch-woken run or a helper, nor for what a retry can't fix", async () => {

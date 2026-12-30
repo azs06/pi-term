@@ -163,7 +163,8 @@ export function wherePlaces(runners: readonly Runner[], machine: ChatMachine | n
 	const runner = inCloud ? undefined : paired.find((r) => r.runnerId === follows);
 	const options: PlaceOption[] = [];
 
-	if (!machine?.session) {
+	// A session stays where its checkout is, but one whose sandbox never came up has none yet.
+	if (!machine?.session || (at === SANDBOX && machine.sandbox?.state === "failed" && !machine.handoff)) {
 		// A new session goes past a runner that can't hold its checkout.
 		const usable = runner !== undefined && !(session && refused(runner).settings && !runner.needsUpdate) ? name(runner.runnerId) : undefined;
 		// Leaving the sandbox with work in it is a hand-off to that runner, which must be awake for it.
