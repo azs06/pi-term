@@ -218,7 +218,7 @@ describe("workspace shell", () => {
 		expect(await sh("cat missing")).toMatchObject({ code: 1, stderr: expect.stringContaining("No such file or directory") });
 		expect((await sh("echo x > no/such/file")).stderr).toContain("No such file or directory");
 		expect((await sh("mkdir a && touch a/b && rmdir a")).stderr).toMatch(/not empty/i);
-		expect(await sh("git status")).toMatchObject({ code: 127, stderr: expect.stringContaining("needs the sandbox or a machine") });
+		expect(await sh("npm test")).toMatchObject({ code: 127, stderr: expect.stringContaining("borrow_machine") });
 	});
 
 	it("stops a command that never ends or takes too long, and runs the next", async () => {

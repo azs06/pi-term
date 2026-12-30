@@ -114,6 +114,7 @@ import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV,
 import { olderThan, supported, versions } from "./runner/versions.ts";
 import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
 import { type CodeMachine, claudeCodeOrder, type RelayMachine, relayOrder } from "./runner/relay-route.ts";
+import { carry } from "./runner/carry.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink, type Settled } from "./runner/remote-env.ts";
 import { CAPS_PRESETS, type CapsPreset, cleanRunnerName, isPersonal, mintableRunnerId, RESERVED_RUNNER_IDS, type RunnerCaps, type RunnerTokenInfo, RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { claimFacts, crossSiteRefusal, formatCode, machineRefusal, PAIR_BODY_LIMIT, type PairApproval, PAIR_POLL_MS, PAIR_TTL_MS, Pairings, readCapped, runnerIdFor } from "./runner/pairing.ts";
@@ -672,6 +673,7 @@ function machineExtension(
 	ran: (conversationId: ConversationId, runnerId: string) => void,
 	stayOnCloud: (conversationId: ConversationId, stay: boolean, force: boolean, taskId: string, context: Context) => Promise<{ text: string; isError?: boolean }>,
 	useMachine: (conversationId: ConversationId, machine: string, force: boolean, taskId: string, context: Context) => Promise<{ text: string; isError?: boolean }>,
+	borrowMachine: (conversationId: ConversationId, args: BorrowArgs, taskId: string, context: Context) => Promise<{ text: string; isError?: boolean }>,
 	changedOnCloud: () => void,
 	/** The cloud machine's mark after a failed wake, for the prompt. */
 	unavailable: () => { at: number; reason: string } | undefined,
@@ -710,6 +712,22 @@ function machineExtension(
 			return { output: [{ type: "text", text }], ...(isError ? { isError } : {}) };
 		},
 	});
+	const borrow = defineTool({
+		name: "borrow_machine",
+		description:
+			"For a chat in the cloud workspace: do part of a task on a real machine, when it needs programs the workspace lacks (node, npm, git beyond Artifacts, ffmpeg, a build) or a network. use: from your next tool call, bash, read, write and edit run there, for this run only; the chat stays in the cloud and its next run is in the workspace again. It takes one of the user's machines that is awake, else the cloud machine (a sandbox, a minute or more to start), without asking the user. return: back to the workspace, with the files you name. Name every file you need: nothing else is copied either way. Don't borrow one for what the workspace can do.",
+		parameters: Type.Object({
+			action: Type.Union([Type.Literal("use"), Type.Literal("return")]),
+			files: Type.Optional(Type.Array(Type.String(), { maxItems: 50, description: "files and folders to copy along: use, from the workspace into a new folder there; return, from the machine into the workspace" })),
+			to: Type.Optional(Type.String({ description: "return: the workspace folder they go in (default ~/workspace); a file of the same name is replaced" })),
+			machine: Type.Optional(Type.String({ description: 'use: a certain one, only when the user or the task asks for it: "cloud", or one of the user\'s machines by name or id' })),
+		}),
+		replay: "safe",
+		async execute(args, api, context) {
+			const { text, isError } = await borrowMachine(api.conversationId, args, String(api.taskId), context);
+			return { output: [{ type: "text", text }], ...(isError ? { isError } : {}) };
+		},
+	});
 	const machineTool =
 		cloudMachine === undefined
 			? undefined
@@ -730,8 +748,8 @@ function machineExtension(
 				});
 	return defineExtension({
 		name: "machine",
-		tools: machineTool === undefined ? [stay, use] : [stay, use, machineTool],
-		sections: [section("machine", async ({ conversationId }) => (await inWorkspace(conversationId)) ? workspaceText(cloudMachine !== undefined) : [machineText(machines(), hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER), cloudHost(), cloudHome(), keepsCloud(), cloudMachine !== undefined, unavailable()), setText(setMachine(conversationId))].filter(Boolean).join("\n"))],
+		tools: machineTool === undefined ? [stay, use, borrow] : [stay, use, borrow, machineTool],
+		sections: [section("machine", async ({ conversationId }) => (await inWorkspace(conversationId)) ? workspaceText() : [machineText(machines(), hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER), cloudHost(), cloudHome(), keepsCloud(), cloudMachine !== undefined, unavailable()), setText(setMachine(conversationId))].filter(Boolean).join("\n"))],
 		hooks: [
 			hook(ToolTask, {
 				afterTool(call, result, api) {
@@ -794,12 +812,17 @@ function machineText(machines: readonly ListedMachine[], macHello: RunnerHello |
 /** For a chat whose agent is set to a machine that isn't the primary. */
 const setText = (machine: string | undefined) => (machine === undefined ? "" : `The user set this agent to work on ${machine}: that is this chat's own machine, not the primary, and use_machine "auto" follows it.`);
 
+/** What a copy between places left out. */
+const leftOut = (skipped: readonly string[]) => (skipped.length === 0 ? "" : ` Links are not copied: ${skipped.slice(0, 5).join(", ")}${skipped.length > 5 ? ` and ${skipped.length - 5} more` : ""}.`);
+
+/** What borrow_machine is asked. */
+type BorrowArgs = { readonly action: "use" | "return"; readonly files?: readonly string[]; readonly to?: string; readonly machine?: string };
+
 /** For a chat whose tools run in the cloud workspace (src/workspace/). */
-function workspaceText(hasCloud: boolean): string {
-	const more = hasCloud ? `ask to move the chat with use_machine: "cloud" for the cloud machine (a Linux sandbox, about a minute or more to start), or one of the user's machines. The user approves it, it applies from your next run, and no files go along: say so` : `they need one of the user's machines (use_machine, which asks them)`;
+function workspaceText(): string {
 	return [
 		`Your tools (read, write, edit, bash) run in the cloud workspace: files kept in the cloud, always available, with no computer of the user's involved. Home is ${WORKSPACE_HOME}; work in ~/${WORKSPACE_FOLDER}, which is kept. /tmp is cleared after a day. Nothing else can be written.`,
-		`Its shell is a small bash with the usual text commands (grep, rg, sed, awk, find, sort, jq, tar, diff) and python3 with the standard library only. Its git has the everyday commands and reaches Artifacts repos only (push is a command of its own, which asks the user). It has no other network, no node or npm, no pip, no background processes, and stops a command after 30 s of computing. For the web use your web tools. Work that needs real programs belongs on a machine: ${more}.`,
+		`Its shell is a small bash with the usual text commands (grep, rg, sed, awk, find, sort, jq, tar, diff) and python3 with the standard library only. Its git has the everyday commands and reaches Artifacts repos only (push is a command of its own, which asks the user). It has no other network, no node or npm, no pip, no background processes, and stops a command after 30 s of computing. For the web use your web tools. When a step needs a real program, a build or a network, borrow_machine takes a machine for the rest of the run (one of the user's that is awake, else a cloud sandbox) and brings the results back: do it without asking, and only for what the workspace can't do. use_machine moves the whole chat for good, only when the user wants that.`,
 		`A python3 script is given its folder's files (up to 12 MB) and any it names; what it changed is saved when it ends.`,
 		...toolUseText(),
 		`To show the user an image, video, or audio file, embed it in your reply with Markdown image syntax and its absolute path, written so: ![chart](/file?runner=${WORKSPACE}&path=${WORKSPACE_ROOT}/chart.png), with spaces and symbols in the path percent-encoded. A path alone is not shown.`,
@@ -886,6 +909,8 @@ type Pin = {
 	readonly tried?: number;
 	readonly rechoose?: true;
 	readonly lost?: true;
+	/** Borrowed for this run by a chat of the cloud workspace, whose next run is there again (borrowMachine). */
+	readonly borrowed?: true;
 };
 
 /** How a start of the cloud machine ended; a failed one says why (`reason` is what the agent is told, no secrets), and the credential stamp it was made with (none if it never got one). */
@@ -1756,6 +1781,7 @@ export class AgentDO extends DurableObject<Env> {
 				// A move the agent makes shows on the chip at once, not when the run ends.
 				(conversationId, stay, force, taskId, context) => this.stayOnCloud(conversationId, stay, force, taskId, context).finally(() => this.clients.broadcastMachines()),
 				(conversationId, machine, force, taskId, context) => this.useMachine(conversationId, machine, force, taskId, context).finally(() => this.clients.broadcastMachines()),
+				(conversationId, args, taskId, context) => this.borrowMachine(conversationId, args, taskId, context).finally(() => this.clients.broadcastMachines()),
 				() => void this.saveCloud("delta").catch((error: unknown) => console.warn(`~/cloud delta not saved: ${String(error)}`)),
 				() => this.cloudUnavailable(),
 				(conversationId) => this.runsInWorkspace(conversationId),
@@ -7396,6 +7422,14 @@ export class AgentDO extends DurableObject<Env> {
 		if (pin === undefined || pin.runnerId === CLOUD_RUNNER || pin.runnerId === WORKSPACE || pin.run !== current) return false;
 		// A call the user approved on the machine is under way: the run stays (its calls fail offline) until it ends.
 		if (this.holdsMachine(conversationId, current)) return false;
+		// Borrowed: the run goes back to the workspace, where the rest of its work is.
+		if (pin.borrowed === true) {
+			if ((await this.link(pin.runnerId)?.check(runnerTiming.quietMs)) === true || this.ctx.storage.kv.get<Pin>(key)?.runnerId !== pin.runnerId) return false;
+			this.ctx.storage.kv.put(key, { runnerId: WORKSPACE, run: current } satisfies Pin);
+			this.ranOn(conversationId, WORKSPACE);
+			this.noticeFor(conversationId, `${this.machineName(pin.runnerId)}, which you borrowed, went offline, so your tools are in the cloud workspace again. What you did there and didn't bring back is not here. borrow_machine with "use" takes another.`);
+			return true;
+		}
 		if ((await this.link(pin.runnerId)?.check(runnerTiming.quietMs)) === true || !this.lostToCloud(conversationId)) return false;
 		// Calls side by side may all get here: one moves the run, and says so once.
 		if (this.ctx.storage.kv.get<Pin>(key)?.runnerId !== pin.runnerId) return true;
@@ -7777,6 +7811,100 @@ export class AgentDO extends DurableObject<Env> {
 		moved({ kind: "pin", machine: target, at: Date.now() });
 		kv.put(machineMoveKey(conversationId), { to: target, why: byUser ? "the user moved it there in the app" : "the user approved moving it there" } satisfies MachineMove);
 		return { text: `Moved: ${from.toLowerCase()}, this chat's tools use ${this.machineName(target)}, until moved again.${stays}${restricted ? ` It is Restricted: only file and shell tools work there.` : ""}${asleep}` };
+	}
+
+	/**
+	 * borrow_machine: a chat of the cloud workspace does part of a run on a machine, with the files it names, and the chat
+	 * itself isn't moved (no preference is written, so its next run is in the workspace again). It takes the user's awake
+	 * machine, else the cloud machine, with no card (the owner's choice, 2026-12-30; a move of the chat still asks). A run
+	 * nobody is there for, or one that read other people's words, gets the cloud machine only, never the user's own.
+	 */
+	private async borrowMachine(conversationId: ConversationId, { action, files = [], to, machine }: BorrowArgs, taskId: string, ctx: Context): Promise<{ text: string; isError?: boolean }> {
+		const no = (text: string) => ({ text: `${text} Nothing changed.`, isError: true });
+		const key = pinKey(conversationId);
+		const kv = this.ctx.storage.kv;
+		if (this.machineOwner(conversationId) !== conversationId) return no("Only the chat itself borrows a machine, not a helper or a scheduled job: say in your answer what needs one.");
+		const run = await this.currentRun(conversationId);
+		const pin = kv.get<Pin>(key);
+		const now = pin !== undefined && pin.run === run ? pin : undefined;
+		const borrowed = now?.borrowed === true ? now.runnerId : undefined;
+		const workspace = this.workspaceEnv(conversationId);
+		if (action === "return") {
+			if (borrowed === undefined) return no((await this.runsInWorkspace(conversationId)) ? "Your tools are in the cloud workspace already." : "This chat works on a machine of its own, not a borrowed one.");
+			const at = await workspace.absolutePath(to ?? WORKSPACE_ROOT, ctx);
+			const folder = at.ok ? at.value : WORKSPACE_ROOT;
+			if (!isInside(folder, WORKSPACE_HOME)) return no(`to must be a folder under ${WORKSPACE_HOME}.`);
+			const copied = files.length === 0 ? { placed: [], skipped: [] } : await carry(this.borrowedEnv(conversationId, borrowed), workspace, files, folder, ctx);
+			if ("error" in copied) return { text: `Not everything could be copied back, so you still have ${this.machineName(borrowed)}: ${copied.error}`, isError: true };
+			kv.put(key, { runnerId: WORKSPACE, run } satisfies Pin);
+			this.ranOn(conversationId, WORKSPACE);
+			return { text: `Your tools are in the cloud workspace again, from your next call.${copied.placed.length > 0 ? ` Copied here: ${copied.placed.join(", ")}.` : " Nothing was copied back."}${leftOut(copied.skipped)}` };
+		}
+		if (borrowed === undefined && !(await this.runsInWorkspace(conversationId))) return no("This chat already works on a machine: just run it.");
+		let target = borrowed;
+		if (target === undefined || machine !== undefined) {
+			const own = (await this.attended(conversationId)) && !(await this.untrusted(String(conversationId)));
+			const chosen = await this.lendable(machine, own);
+			if ("no" in chosen) return no(chosen.no);
+			target = chosen.runnerId;
+		}
+		if (target === CLOUD_RUNNER && this.link(CLOUD_RUNNER)?.alive !== true) {
+			// One that failed starts again only as the user says, on the card cloud_machine's start asks with.
+			if (this.cloudUnavailable() !== undefined) {
+				const answer = await this.wakeCloudAt(conversationId, taskId, ctx);
+				if (this.link(CLOUD_RUNNER)?.alive !== true) return { ...answer, isError: true };
+			} else {
+				const started = await this.startCloud(ctx.abortSignal, (await this.pickedSize(conversationId))?.size);
+				if (!started.up || this.link(CLOUD_RUNNER)?.alive !== true) {
+					this.startFailed(started, ctx.abortSignal);
+					return no(`The cloud machine did not start${started.up ? "" : `: ${started.reason}`}.`);
+				}
+			}
+		}
+		if (this.link(target)?.alive !== true) return no(`${this.machineName(target)} went offline.`);
+		// Stopped, or the chat was moved, while it started.
+		if (ctx.abortSignal?.aborted || (await this.currentRun(conversationId)) !== run || (borrowed === undefined && !(await this.runsInWorkspace(conversationId)))) return no("The chat changed while the machine was got ready.");
+		const env = this.borrowedEnv(conversationId, target);
+		const folder = `/tmp/pi-borrow-${crypto.randomUUID().slice(0, 8)}`;
+		const made = await env.createDir(folder, { recursive: true }, ctx);
+		if (!made.ok) return no(`No folder could be made on ${this.machineName(target)}: ${made.error.message}.`);
+		const source = borrowed === undefined ? workspace : borrowed === target ? workspace : this.borrowedEnv(conversationId, borrowed);
+		const copied = files.length === 0 ? { placed: [], skipped: [] } : await carry(source, env, files, folder, ctx);
+		if ("error" in copied) return no(`The files could not be copied to ${this.machineName(target)}: ${copied.error}.`);
+		kv.put(key, { runnerId: target, run, ...(target === CLOUD_RUNNER && { up: true }), borrowed: true } satisfies Pin);
+		this.dispatched.delete(conversationId);
+		this.ranOn(conversationId, target);
+		return {
+			text: [
+				`From your next call, bash, read, write and edit run on ${this.machineName(target)}, until you return it or this run ends. Work in ${folder}, a new folder of yours (cd there in each command).`,
+				copied.placed.length > 0 ? `Copied there: ${copied.placed.join(", ")}.${leftOut(copied.skipped)}` : "No files were copied.",
+				...(target === CLOUD_RUNNER ? [] : [`It is the user's own computer: leave everything outside that folder as it is, unless they asked for it.`]),
+				`When done, borrow_machine "return" with the files to keep: what you don't bring back is not in the workspace.`,
+			].join(" "),
+		};
+	}
+
+	/** The machine borrow_machine takes: the one named, else the user's first awake one (`own`: it may be theirs), else the cloud machine. */
+	private async lendable(asked: string | undefined, own: boolean): Promise<{ readonly runnerId: string } | { readonly no: string }> {
+		const personal = this.machines().filter((t) => isPersonal(t.caps) && !this.needsUpdate(t.runnerId)).map((t) => t.runnerId);
+		if (asked !== undefined && asked !== "auto") {
+			const named = this.machineNamed(asked);
+			if (named === undefined) return { no: `There is no machine "${asked.slice(0, 80)}" to borrow.` };
+			if (named === CLOUD_RUNNER) return { runnerId: CLOUD_RUNNER };
+			if (!own) return { no: "This run can borrow only the cloud machine, not one of the user's own: it started by itself, or read what other people wrote." };
+			if (!personal.includes(named)) return { no: `${this.machineName(named)} can't be borrowed: it is Restricted, or needs an update.` };
+			return (await this.link(named)?.check()) === true ? { runnerId: named } : { no: `${this.machineName(named)} is asleep or offline.` };
+		}
+		if (own) {
+			const primary = this.primaryRunner();
+			for (const runnerId of [...personal].sort((a, b) => Number(b === primary) - Number(a === primary))) if ((await this.link(runnerId)?.check()) === true) return { runnerId };
+		}
+		if (this.cloud !== undefined) return { runnerId: CLOUD_RUNNER };
+		return { no: own ? "None of the user's machines is awake, and there is no cloud machine here." : "There is no cloud machine here, and this run can't borrow one of the user's own." };
+	}
+
+	private borrowedEnv(conversationId: ConversationId, runnerId: string): RemoteExecutionEnv {
+		return new RemoteExecutionEnv(runnerId, "/tmp", () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId));
 	}
 
 	/**

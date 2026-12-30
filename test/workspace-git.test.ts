@@ -19,7 +19,8 @@ async function open(push: () => boolean) {
 	const stub = env.WORKSPACE!.get(id) as unknown as DurableObjectStub<WorkspaceDO>;
 	const asked: { url: string; authorization: string | null }[] = [];
 	const minted: string[] = [];
-	await runInDurableObject(env.WORKSPACE!.get(id), (instance: any) => {
+	await runInDurableObject(env.WORKSPACE!.get(id), (object) => {
+		const instance = object as any;
 		instance.env = {
 			...instance.env,
 			ARTIFACTS: {

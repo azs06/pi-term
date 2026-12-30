@@ -160,6 +160,7 @@ export const TOOL_ICONS: Record<string, string> = {
 	cloud_machine: CLOUD_ICON,
 	stay_on_cloud: CLOUD_ICON,
 	use_machine: DEVICE_ICON,
+	borrow_machine: DEVICE_ICON,
 	mcp: PLUG_ICON,
 };
 

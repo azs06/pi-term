@@ -210,7 +210,7 @@ class HostFs implements IFileSystem {
 const elsewhere = ELSEWHERE.map((name) =>
 	defineCommand(name, async () => ({
 		stdout: "",
-		stderr: `${name}: not available in the built-in cloud shell; it needs the sandbox or a machine\n`,
+		stderr: `${name}: not available in the built-in cloud shell; it needs a machine (borrow_machine)\n`,
 		exitCode: 127,
 	})),
 );
