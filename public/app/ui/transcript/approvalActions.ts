@@ -123,7 +123,7 @@ export function waitLine(approval: Approval, summaries: readonly Summary[], more
 				? `change ${a.edit.name ?? "an agent"}'s settings`
 				: `make a new agent${a.agent?.name ? `, ${a.agent.name}` : ""}`
 			: a.kind === "cloud-wake"
-				? "wake the cloud machine again"
+				? "start the sandbox again"
 				: view
 					? view.wants
 					: a.ci

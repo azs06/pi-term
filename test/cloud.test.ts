@@ -36,6 +36,8 @@ beforeEach(() => {
 	withNotes = false;
 	approvalsWanted = undefined;
 	cloudTiming.startMs = 5_000;
+	// The day's automatic retries are used up here: a failed start is the user's to try again (test/sandbox-start.test.ts has the retries).
+	cloudTiming.retriesPerDay = 0;
 	cloudTaskTiming.idleMs = 24 * 3_600_000;
 	approvalTiming.waitMs = 30 * 60_000;
 	setAgentDepsFactory(() => {
@@ -372,11 +374,11 @@ it("keeps a task on the cloud machine when the Mac wakes, for this run and the n
 	const finishing = submit(stub, "push and finish");
 	let asked: Card | undefined;
 	for (let i = 0; i < 300 && asked === undefined; i++) {
-		asked = (await allCards(stub)).find((each) => each.what === "Move this chat to your Mac?");
+		asked = (await allCards(stub)).find((each) => each.what === "Move this chat to test-mac?");
 		if (asked === undefined) await sleep(10);
 	}
-	expect(asked?.detail).toContain("Its later runs will use your Mac instead of the cloud machine.");
-	expect(asked?.detail).toContain("If anything can't be copied, the chat stays on the cloud machine.");
+	expect(asked?.detail).toContain("Its later runs will use test-mac instead of the sandbox.");
+	expect(asked?.detail).toContain("If anything can't be copied, the chat stays in the sandbox.");
 	expect(await kvGet(stub, "machine-pref")).toBeDefined();
 	await answer(stub, asked!.id, false);
 	expect((await wait(stub, await finishing)).status).toBe("done");
@@ -883,7 +885,7 @@ it("tries one start a run: a failed one says why, marks the machine at once, and
 	expect(results.every((result) => result.isError)).toBe(true);
 	expect(text(results[0])).toContain("no capacity in this region");
 	expect(text(results[0])).toContain("No machine is available: the cloud machine failed to start at");
-	expect(text(results[0])).toContain('ask with cloud_machine with action \\"start\\" (once; the user approves)');
+	expect(text(results[0])).toContain('cloud_machine with action \\"start\\" asks them to approve one more start');
 	expect((await markOf(stub))?.reason).toBe("no capacity in this region");
 	expect(await cards(stub)).toEqual([]);
 
@@ -950,9 +952,9 @@ it("after a failed start, a chat whose work is on the cloud machine waits for it
 	expect(results.every((result) => result.isError)).toBe(true);
 	expect(text(results[0])).toContain("The cloud machine could not start (at ");
 	expect(text(results[0])).toContain("container failed to start), and this chat's work is there, so its tools wait for it rather than run on the user's computer");
-	expect(text(results[0])).toContain('cloud_machine with action \\"start\\" asks them to approve a wake');
+	expect(text(results[0])).toContain('cloud_machine with action \\"start\\" asks them to approve one more start');
 	expect(text(results[0])).toContain("stay_on_cloud with stay=false and then force=true (which asks them) moves this chat there without its cloud work");
-	expect(results.map(text).join("")).toContain("Chats whose work is on the cloud machine wait for it: their machine tools fail until the user approves a wake or moves the chat.");
+	expect(results.map(text).join("")).toContain("Chats whose work is on the cloud machine wait for it: their machine tools fail until it is up again or the user moves the chat.");
 	expect(mac.calls).toHaveLength(0);
 	expect((await markOf(stub))?.reason).toBe("container failed to start");
 	expect(await run(stub, (instance) => instance.nextDue())).toBeUndefined();
@@ -973,9 +975,9 @@ it("after a failed start, a chat whose work is on the cloud machine waits for it
 	// The user's way off without a wake: stay=false can't copy anything now, so it asks nothing; force asks once.
 	const off = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }, { name: "stay_on_cloud", args: { stay: false, force: true } as unknown as Record<string, string> }, bash("on the mac")]);
 	const moving = submit(stub, "I'll use my Mac");
-	const leave = await asked(stub, "Move this chat to your Mac, leaving work behind?");
-	expect(leave.detail).toContain("Copying the cloud machine's work failed: the cloud machine can't be reached: its start failed at");
-	expect((await allCards(stub)).some((each) => each.what === "Move this chat to your Mac?")).toBe(false);
+	const leave = await asked(stub, "Move this chat to test-mac, leaving work behind?");
+	expect(leave.detail).toContain("Copying the sandbox's work failed: the cloud machine can't be reached: its start failed at");
+	expect((await allCards(stub)).some((each) => each.what === "Move this chat to test-mac?")).toBe(false);
 	await answer(stub, leave.id, true);
 	expect((await wait(stub, await moving)).status).toBe("done");
 	expect(text(off[0])).toContain("can't be copied to the computer now: the cloud machine can't be reached");
@@ -1022,7 +1024,7 @@ it("after a failed start, cloud_machine start asks the user; Approve starts once
 	const asked = await card(stub);
 	expect(asked).toMatchObject({ id: expect.stringMatching(/^cloud-wake:/), wake: { reason: "no capacity" } });
 	// Its push says when (the user's clock) and why, and not where tools run, which only the card can keep current.
-	expect(asked.detail).toMatch(/^It failed to start at \d\d:\d\d: no capacity\.\nA start bills about a minute of machine time\.$/);
+	expect(asked.detail).toMatch(/^It failed to start at \d\d:\d\d: no capacity\.\nA start takes 2 to 3 minutes, billed\.$/);
 	await sleep(100);
 	expect(starts).toHaveLength(1);
 	expect((await answer(stub, asked.id, true)).status).toBe(200);
@@ -1362,7 +1364,7 @@ it("a start whose run gave up waiting still marks the machine when it fails, so 
 		await boot;
 	});
 	expect(starts).toHaveLength(1);
-	expect((await markOf(stub))?.reason).toBe("no hello within 0.15 s");
+	expect((await markOf(stub))?.reason).toBe("its runner did not connect within 0.15 s");
 
 	const results = scriptBash(1);
 	expect((await wait(stub, await submit(stub, "again"))).status).toBe("done");
@@ -1417,7 +1419,7 @@ it("a hello after its start gave up restores ~/cloud before the machine counts a
 	await run(stub, (_instance, state) => state.storage.kv.put("cloud-workspace", { savedAt: 1 }));
 	const results = scriptBash(1);
 	expect((await wait(stub, await submit(stub, "write a note"))).status).toBe("done");
-	expect(text(results[0])).toContain("no hello within 0.2 s");
+	expect(text(results[0])).toContain("its runner did not connect within 0.2 s");
 	expect(await markOf(stub)).toBeDefined();
 
 	// The machine says hello late; its restore is held.
@@ -1805,12 +1807,12 @@ it("an approved move carries the cloud machine's work into the synced workspace 
 	);
 	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }, bash("after")]);
 	const run = submit(stub, "I'm at my Mac now: use it");
-	const card = await asked(stub, "Move this chat to your Mac?");
+	const card = await asked(stub, "Move this chat to test-mac?");
 	expect(card.detail).toContain(
-		"First, PiTerm copies all the work found only on the cloud machine, from every chat that used it, not only this one's, into ~/workspace/pi-term/handoff/<time>/, synced to your Mac: 1 repository with work found only there (~/cloud/app: 2 commits on no remote branch, uncommitted changes).",
+		"First, PiTerm copies all the work found only in the sandbox, from every chat that used it, not only this one's, into ~/workspace/pi-term/handoff/<time>/, synced to test-mac: 1 repository with work found only there (~/cloud/app: 2 commits on no remote branch, uncommitted changes).",
 	);
 	expect(card.detail).toContain("Nothing is pushed.");
-	expect(card.detail).toContain("Processes running on the cloud machine (dev servers) don't move.");
+	expect(card.detail).toContain("Processes running in the sandbox (dev servers) don't move.");
 	expect(cloud.answers).toHaveLength(1); // the look, for the card; nothing written yet
 	expect(await kvGet(stub, "machine-pref")).toBeDefined();
 	await answer(stub, card.id, true);
@@ -1848,7 +1850,7 @@ it("use_machine's move off the cloud machine moves the run too once the hand-off
 	);
 	const results = script([bash("before"), { name: "use_machine", args: { machine: "primary" } }, bash("after")]);
 	const run = submit(stub, "I'm at my Mac now: use it");
-	await answer(stub, (await asked(stub, "Move this chat to your Mac?")).id, true);
+	await answer(stub, (await asked(stub, "Move this chat to test-mac?")).id, true);
 	expect((await wait(stub, await run)).status).toBe("done");
 	expect(cloud.calls.map((call) => call.args[0])).toContain("before");
 	expect(text(results[1])).toContain("Moved: from your next tool call this chat's tools use the user's computer; work found only on the cloud machine was carried to ~/workspace/pi-term/handoff/");
@@ -1870,10 +1872,10 @@ it("a hand-off that fails keeps the chat on the cloud machine; force asks the us
 		bash("after"),
 	]);
 	const run = submit(stub, "use my Mac");
-	await answer(stub, (await asked(stub, "Move this chat to your Mac?")).id, true);
-	const leave = await asked(stub, "Move this chat to your Mac, leaving work behind?");
-	expect(leave.detail).toContain(`Copying the cloud machine's work failed: /Users/test/cloud/app: ${why}.`);
-	expect(leave.detail).toContain("It isn't lost: it stays in the cloud machine's saved ~/cloud (with /tmp's git repositories), and comes back if this chat goes back to the cloud machine.");
+	await answer(stub, (await asked(stub, "Move this chat to test-mac?")).id, true);
+	const leave = await asked(stub, "Move this chat to test-mac, leaving work behind?");
+	expect(leave.detail).toContain(`Copying the sandbox's work failed: /Users/test/cloud/app: ${why}.`);
+	expect(leave.detail).toContain("It isn't lost: it stays in the sandbox's saved ~/cloud (with /tmp's git repositories), and comes back if this chat goes back to the sandbox.");
 	await answer(stub, leave.id, true);
 	expect((await wait(stub, await run)).status).toBe("done");
 
@@ -1894,7 +1896,7 @@ it("a move can't be carried where the workspace isn't synced: the chat stays on 
 	const { mac } = await onCloudMacAwake(stub, handoffMachine((dest) => `handoff\t${dest}\n`));
 	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }, bash("after")]);
 	const run = submit(stub, "use my Mac");
-	await answer(stub, (await asked(stub, "Move this chat to your Mac?")).id, true);
+	await answer(stub, (await asked(stub, "Move this chat to test-mac?")).id, true);
 	expect((await wait(stub, await run)).status).toBe("done");
 	expect(text(results[0])).toContain("~/workspace is not synced here, so nothing can reach the computer");
 	expect(mac.calls).toHaveLength(0);
@@ -1919,7 +1921,7 @@ it("refuses to ask for a move, with no card, while an approval asked on the clou
 	expect((await wait(stub, await submit(stub, "use my Mac"))).status).toBe("done");
 	expect(results[0].isError).toBe(true);
 	expect(text(results[0])).toContain("An approval asked on the cloud machine still waits in this chat");
-	expect((await allCards(stub)).some((each) => each.what === "Move this chat to your Mac?")).toBe(false);
+	expect((await allCards(stub)).some((each) => each.what === "Move this chat to test-mac?")).toBe(false);
 	expect(await kvGet(stub, "machine-pref")).toBeDefined();
 });
 
@@ -1933,9 +1935,9 @@ it("an approved move with the cloud machine stopped starts it, hands off, syncs,
 
 	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }, bash("after")]);
 	const run = submit(stub, "use my Mac");
-	const card = await asked(stub, "Move this chat to your Mac?");
-	expect(card.detail).toContain("The cloud machine is stopped, so what it holds can't be listed now. If you approve, PiTerm starts it if it is stopped (about a minute of machine time)");
-	expect(card.detail).toContain("That is the whole machine's work, from every chat that used it, not only this one's.");
+	const card = await asked(stub, "Move this chat to test-mac?");
+	expect(card.detail).toContain("The sandbox is asleep, so what it holds can't be listed now. If you approve, PiTerm starts it if it is asleep (2 to 3 minutes)");
+	expect(card.detail).toContain("That is the whole sandbox's work, from every chat that used it, not only this one's.");
 	expect(starts).toHaveLength(1); // nothing started just to ask
 	await answer(stub, card.id, true);
 	const again = await cloudStarted(stub, false, { nth: 2, script: machine });
@@ -1953,7 +1955,7 @@ it("a hand-off written but not synced keeps the chat on the cloud machine", asyn
 	const { mac } = await onCloudMacAwake(stub, { ...handoffMachine((dest) => `${BUSY.split("\n")[0]}\nsaved\t/Users/test/cloud/app\tcloud-app-1\nfiles\t0\t0\nwrote\tREADME.md\nwrote\tcloud-app-1/repo.bundle\nhandoff\t${dest}\n`), flush: "git push: rejected" });
 	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }]);
 	const run = submit(stub, "use my Mac");
-	await answer(stub, (await asked(stub, "Move this chat to your Mac?")).id, true);
+	await answer(stub, (await asked(stub, "Move this chat to test-mac?")).id, true);
 	expect((await wait(stub, await run)).status).toBe("done");
 	expect(text(results[0])).toContain("was written on the cloud machine but could not be synced (git push: rejected)");
 	expect(text(results[0])).toContain("So this chat stays on the cloud machine");
@@ -1969,7 +1971,7 @@ it("a move card approved late has the agent call stay_on_cloud again, which goes
 	const first = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }]);
 	expect((await wait(stub, await submit(stub, "use my Mac"))).status).toBe("done");
 	expect(text(first[0])).toContain("The request still waits in the app");
-	const card = await asked(stub, "Move this chat to your Mac?");
+	const card = await asked(stub, "Move this chat to test-mac?");
 	expect(card.parkedAt).toEqual(expect.any(Number));
 	expect(await kvGet(stub, "machine-pref")).toBeDefined();
 
@@ -1989,7 +1991,7 @@ it("a move card approved late has the agent call stay_on_cloud again, which goes
 	expect((await answer(stub, card.id, true)).status).toBe(200);
 	for (let i = 0; i < 300 && rerun === ""; i++) await sleep(10);
 	expect(told).toContain("Call stay_on_cloud with stay=false now: it goes through without asking again");
-	expect((await allCards(stub)).filter((each) => each.what === "Move this chat to your Mac?")).toEqual([]);
+	expect((await allCards(stub)).filter((each) => each.what === "Move this chat to test-mac?")).toEqual([]);
 	expect(cloud.answers.filter((command) => !command.includes("DEST=''"))).toHaveLength(1); // the hand-off, once
 	expect(mac.calls.map((call) => call.args[0])).toEqual(["after"]);
 	expect(rerun).toContain("the user approved moving it off the cloud machine");
@@ -2002,7 +2004,7 @@ it("with approvals off, a move still asks with a card: the user's answer is the 
 	await onCloudMacAwake(stub, handoffMachine(() => ""));
 	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }]);
 	const run = submit(stub, "use my Mac");
-	const card = await asked(stub, "Move this chat to your Mac?");
+	const card = await asked(stub, "Move this chat to test-mac?");
 	await answer(stub, card.id, false);
 	expect((await wait(stub, await run)).status).toBe("done");
 	expect(text(results[0])).toContain("The user said no: this chat stays on the cloud machine.");
@@ -2026,7 +2028,7 @@ it("a move isn't asked while the cloud machine's saved ~/cloud isn't back on it,
 	});
 	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }]);
 	const moving = submit(stub, "use my Mac");
-	const card = await asked(stub, "Move this chat to your Mac?");
+	const card = await asked(stub, "Move this chat to test-mac?");
 	await run(stub, (_instance, state) => state.storage.kv.put("cloud-deltas-unrestored", ["cloud-delta-1.tgz"]));
 	await answer(stub, card.id, true);
 	expect((await wait(stub, await moving)).status).toBe("done");
@@ -2044,7 +2046,7 @@ it("a newer hand-off failure takes back the force card asked about an earlier on
 	await run(stub, (_instance, state) => state.storage.kv.put("handoff-failed:1", { at: Date.now(), failures: ["/Users/test/cloud/a: too big"] }));
 	script([{ name: "stay_on_cloud", args: { stay: false, force: true } as unknown as Record<string, string> }]);
 	expect((await wait(stub, await submit(stub, "use my Mac anyway"))).status).toBe("done");
-	const stale = await asked(stub, "Move this chat to your Mac, leaving work behind?");
+	const stale = await asked(stub, "Move this chat to test-mac, leaving work behind?");
 	expect(stale.detail).toContain("/Users/test/cloud/a: too big");
 	await run(stub, (instance) => instance.handoffFailed(1, ["/Users/test/cloud/b: unreadable"]));
 	expect((await allCards(stub)).some((each) => each.id === stale.id)).toBe(false);
@@ -2075,7 +2077,7 @@ it("a hand-off the sync didn't carry whole keeps the chat on the cloud machine: 
 		}
 		const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }]);
 		const run = submit(stub, "use my Mac");
-		await answer(stub, (await asked(stub, "Move this chat to your Mac?")).id, true);
+		await answer(stub, (await asked(stub, "Move this chat to test-mac?")).id, true);
 		expect((await wait(stub, await run)).status).toBe("done");
 		expect(cloud.flushes).toHaveLength(1);
 		expect(text(results[0])).toContain(said);
@@ -2091,7 +2093,7 @@ it("a move with nothing to carry still syncs the workspace first, and a sync tha
 	const { cloud, mac } = await onCloudMacAwake(stub, { ...handoffMachine(() => "files\t0\t0\nnothing\n", "files\t0\t0\n"), flush: "git push: rejected" });
 	const results = script([{ name: "stay_on_cloud", args: { stay: false } as unknown as Record<string, string> }]);
 	const run = submit(stub, "use my Mac");
-	await answer(stub, (await asked(stub, "Move this chat to your Mac?")).id, true);
+	await answer(stub, (await asked(stub, "Move this chat to test-mac?")).id, true);
 	expect((await wait(stub, await run)).status).toBe("done");
 	expect(cloud.flushes).toHaveLength(1);
 	expect(text(results[0])).toContain("changes to ~/workspace on the cloud machine could not be synced (git push: rejected)");
@@ -2423,7 +2425,7 @@ it("@sandbox-large moves a chat on the awake Mac to the cloud machine, where it 
 	const { submission, errors, notices } = await said;
 	expect((await wait(stub, submission)).status).toBe("done");
 	expect(errors).toEqual([]);
-	expect(notices).toEqual(["This chat moved to the cloud machine and stays there until you move it back."]);
+	expect(notices).toEqual(["This chat moved to the sandbox and stays there until you move it back."]);
 	expect(mac.calls).toEqual([]);
 	expect(text(results[0])).toContain("Ran on the cloud machine.");
 	expect(cpus()).toEqual([4]);
@@ -2446,7 +2448,7 @@ it("a size tagged beside an agent is for the agent's chat, not the one it was ty
 	const { submission, errors, notices } = await say(stub, chat, "@Builder @sandbox-large build it", { agents: [id], sandbox: "large" }, "agent-move");
 	expect((await wait(stub, submission)).status).toBe("done");
 	expect(errors).toEqual([]);
-	expect(notices).toEqual(["Builder's chat moved to the cloud machine and stays there until you move it back."]);
+	expect(notices).toEqual(["Builder's chat moved to the sandbox and stays there until you move it back."]);
 	const replay = await say(stub, chat, "@Builder @sandbox-large build it", { agents: [id], sandbox: "large" }, "agent-move");
 	expect(replay).toEqual({ submission, errors: [], notices: [] });
 	expect(await kvGet(stub, `machine-pref:${builder}`)).toMatchObject({ kind: "pin", machine: "cloud" });

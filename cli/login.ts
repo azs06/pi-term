@@ -85,7 +85,7 @@ export async function login(command: LoginCommand, { env, say, ask, sleep, inter
 	let warned = false;
 	const mayGoOn = async () => {
 		warned = true;
-		say("This machine is paired as Restricted. A CLI login on it can chat as you and approve what the agent asks to do, on your other machines too.");
+		say("This machine is paired as Restricted. A CLI login on it can chat as you and approve what the agent asks to do, on your other runners too.");
 		if (command.yes) return;
 		if (ask === undefined) throw new Error("not logged in: pass --yes to log in on this machine anyway");
 		if (!saidYes(await ask("Log in here anyway? [y/N] "))) throw new Error("not logged in");

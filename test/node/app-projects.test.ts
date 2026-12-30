@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { qk, queryClient } from "../../public/app/store/queries.ts";
-import { addSessionFiles, askProject, clearSessionError, dropSessionFile, endEdit, endSaved, local, startEdit, startSession } from "../../public/app/ui/projects/data.ts";
+import { addSessionFiles, askProject, clearSessionError, dropSessionFile, endEdit, endSaved, local, placePicked, startEdit, startSession } from "../../public/app/ui/projects/data.ts";
 import { commit } from "../../public/app/store/conversation.ts";
 import { gitQuery, type Projects, projectsQuery } from "../../public/app/store/projects.ts";
 import { FOLDER_ICON, GITHUB_ICON, projectIcon } from "../../public/app/ui/common/Icon.tsx";
@@ -215,6 +215,71 @@ describe("New session's model", () => {
 		await startSession(project, "Other");
 		expect(posts[3]).not.toHaveProperty("model");
 		expect(posts[3].requestId).toBe(posts[2].requestId);
+	});
+});
+
+describe("New session's place", () => {
+	const project = { id: "g", kind: "github", name: "app", repo: "me/app" } as never;
+	const MAC = { runnerId: "mac", hostname: "mac", online: true, models: [] };
+	const posts: Record<string, unknown>[] = [];
+	let answer: () => Response;
+	const pick = (where: string) => local.setState({ sessionPlaces: { g: where } });
+
+	beforeEach(() => {
+		posts.length = 0;
+		answer = () => new Response(JSON.stringify({ session: { conversationId: 9 }, conversation: { id: 8 } }), { status: 201 });
+		vi.stubGlobal("location", { hash: "#p/g" });
+		local.setState({ sessionDrafts: {}, sessionFiles: {}, sessionAttaching: {}, sessionErrors: {}, sessionModels: {}, sessionPlaces: {}, starting: {} });
+		commit((s) => {
+			s.runners = [MAC] as never;
+			s.machine = { cloud: true } as never;
+		}, { sync: true });
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (path: string, init: RequestInit = {}) => {
+				if (init.method !== "POST") return new Response(JSON.stringify(path.endsWith("/sessions") ? { sessions: [] } : path.endsWith("/chats") ? { chats: [] } : listing));
+				posts.push(JSON.parse(String(init.body)));
+				return answer();
+			}),
+		);
+	});
+	afterEach(() => commit((s) => {
+		s.runners = [];
+		s.machine = null;
+	}, { sync: true }));
+
+	it("sends the place picked, and keeps it; a chat about the project takes it for the sessions it starts", async () => {
+		pick("runner:mac");
+		await startSession(project, "Fix it");
+		expect(posts[0]).toMatchObject({ task: "Fix it", where: "runner:mac" });
+		expect(local.getState().sessionPlaces.g).toBe("runner:mac");
+		location.hash = "#p/g";
+		await askProject(project, "Why?");
+		expect(posts[1]).toMatchObject({ text: "Why?", where: "runner:mac" });
+	});
+
+	it("says a refusal under the box, keeps the text, and tries another place as a new request", async () => {
+		answer = () => new Response(JSON.stringify({ error: "Mac is asleep." }), { status: 409 });
+		local.setState({ sessionDrafts: { g: "Fix it" } });
+		pick("runner:mac");
+		expect(await startSession(project, "Fix it")).toBe("Mac is asleep.");
+		expect(local.getState().sessionErrors.g).toBe("The session didn't start: Mac is asleep.");
+		expect(local.getState().sessionDrafts.g).toBe("Fix it");
+		await startSession(project, "Fix it");
+		expect(posts[1].requestId).toBe(posts[0].requestId);
+		pick("sandbox");
+		await startSession(project, "Fix it");
+		expect(posts[2]).toMatchObject({ where: "sandbox" });
+		expect(posts[2].requestId).not.toBe(posts[0].requestId);
+	});
+
+	it("sends no place that is gone", () => {
+		const runners = [MAC] as never;
+		expect(placePicked("runner:old", runners, true)).toBe("");
+		expect(placePicked("sandbox", runners, false)).toBe("");
+		expect(placePicked("sandbox", runners, undefined)).toBe("sandbox");
+		// Nothing listed yet: the server says what is wrong with it.
+		expect(placePicked("runner:mac", [], undefined)).toBe("runner:mac");
 	});
 });
 

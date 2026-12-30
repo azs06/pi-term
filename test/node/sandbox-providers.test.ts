@@ -331,7 +331,7 @@ describe("Settings → Sandbox's store", () => {
 		await store.set("e2b", { key: "e2b_secret" });
 		expect(asked.at(-2)!.body.name).toBe("pi-term-pi-example-root");
 		expect(of(store, "e2b").state).toBe("building");
-		expect(() => store.choose("e2b")).toThrow("doesn't have its copy of the machine yet");
+		expect(() => store.choose("e2b")).toThrow("doesn't have its copy of the sandbox yet");
 		answers[status] = () => Response.json({ status: "building" });
 		await store.refresh();
 		expect(of(store, "e2b").state).toBe("building");

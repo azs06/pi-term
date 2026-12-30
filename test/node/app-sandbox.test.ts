@@ -85,7 +85,7 @@ async function draw(first: SandboxAnswer, withStorage = false) {
 		? createElement(Fragment, null, createElement(SandboxSection, { open: true }), createElement(CloudStorageSection, { open: true }))
 		: createElement(SandboxSection, { open: true });
 	act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, node)));
-	await until(() => host.querySelector("#sandbox-list") ?? host.textContent!.includes("no cloud machine"));
+	await until(() => host.querySelector("#sandbox-list") ?? host.textContent!.includes("no sandbox"));
 }
 
 beforeEach(() => {
@@ -240,7 +240,7 @@ it("picks a provider, and asks before removing the one in use", async () => {
 	expect(calls.find((each) => each.path === "/sandbox" && each.method === "PUT")).toEqual({ path: "/sandbox", method: "PUT", body: { provider: "fly" } });
 	await until(() => button("Use Cloudflare"));
 	await press("Remove Fly.io");
-	expect(confirming.getState().ask!.body).toContain("The cloud machine starts on Cloudflare from now on.");
+	expect(confirming.getState().ask!.body).toContain("The sandbox starts on Cloudflare from now on.");
 	await act(async () => void (await confirmNow()));
 	expect(calls.find((each) => each.path === "/sandbox/providers/fly" && each.method === "DELETE")).toBeTruthy();
 });
@@ -248,11 +248,11 @@ it("picks a provider, and asks before removing the one in use", async () => {
 it("explains size overrides and that a tag moves the chat until moved back", async () => {
 	await draw(sandbox());
 	const note = host.querySelector("#setting-sandbox-size .sheet-note")!.textContent;
-	expect(note).toContain("Default machine size");
+	expect(note).toContain("Default size");
 	expect(note).toContain("@sandbox-tiny");
 	expect(note).toContain("@sandbox-standard");
 	expect(note).toContain("@sandbox-large");
-	expect(note).toContain("moves the chat to the cloud machine until you move it back");
+	expect(note).toContain("moves the chat to the sandbox until you move it back");
 });
 
 it("shows each size's rate, per-start max, and exact GiB/GB specs, and picks one", async () => {
@@ -342,7 +342,7 @@ it("shows partial month estimate caveats, failed start timing, usage error, and 
 	await until(() => host.querySelector("#setting-sandbox-overview")!.textContent!.includes("usage unavailable"));
 });
 
-it("renders exactly one Wake machine button across Sandbox + Storage and shows wake errors in the overview", async () => {
+it("renders exactly one Wake button across Sandbox + Storage and shows wake errors in the overview", async () => {
 	storageAnswer = {
 		configured: true,
 		keepsWorkspace: true,
@@ -367,10 +367,10 @@ it("renders exactly one Wake machine button across Sandbox + Storage and shows w
 		atMostUsd: 0.4,
 	};
 	await draw(sandbox(), true);
-	await until(() => button("Wake machine"));
-	const wakeButtons = [...host.querySelectorAll("button")].filter((each) => each.textContent?.trim() === "Wake machine");
+	await until(() => button("Wake"));
+	const wakeButtons = [...host.querySelectorAll("button")].filter((each) => each.textContent?.trim() === "Wake");
 	expect(wakeButtons).toHaveLength(1);
-	expect(host.querySelector("#setting-cloud-storage")!.textContent).toContain("The cloud machine is asleep. Wake it above");
+	expect(host.querySelector("#setting-cloud-storage")!.textContent).toContain("Asleep. Wake it above");
 
 	// Wake failure renders inside the overview card, not under Provider.
 	wakeError = "container quota exceeded";
@@ -381,7 +381,7 @@ it("renders exactly one Wake machine button across Sandbox + Storage and shows w
 
 	// Successful wake transitions to Running + Refresh.
 	wakeError = undefined;
-	act(() => button("Wake machine")!.click());
+	act(() => button("Wake")!.click());
 	await act(async () => void (await confirmNow()));
 	await until(() => button("Refresh"));
 	expect(host.querySelector("#setting-sandbox-overview")!.textContent).toContain("Running");
@@ -402,7 +402,7 @@ it("says an update failed while the last copy still serves, and tries again", as
 	answer = sandbox({ chosen: "fly", providers: [provider("cloudflare", "Cloudflare"), { ...ready, update: {} }] });
 	await press("Try updating Fly.io again");
 	expect(calls.find((each) => each.path === "/sandbox/providers/fly" && each.method === "PUT")).toEqual({ path: "/sandbox/providers/fly", method: "PUT", body: { config: { app: "my-box" } } });
-	await until(() => host.querySelector('[data-provider="fly"]')!.textContent!.includes("Updating machine image"));
+	await until(() => host.querySelector('[data-provider="fly"]')!.textContent!.includes("Updating its image"));
 	expect(button("Try updating Fly.io again")).toBeUndefined();
 });
 
@@ -421,8 +421,8 @@ it("offers no setup card or form until the image is published, nor takes a key t
 	expect(host.querySelector('[data-drawer-provider="fly"]')!.textContent).toContain("wrangler secret put CONNECTORS_KEY");
 });
 
-it("says when there is no cloud machine", async () => {
+it("says when there is no sandbox", async () => {
 	await draw({ configured: false });
-	expect(host.querySelector("#setting-sandbox")!.textContent).toContain("This deployment has no cloud machine.");
+	expect(host.querySelector("#setting-sandbox")!.textContent).toContain("This deployment has no sandbox.");
 	expect(host.querySelector("#sandbox-list")).toBeNull();
 });

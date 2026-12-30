@@ -153,7 +153,7 @@ export function SandboxSection({ open }: { open: boolean }) {
 				<h2 id="sandbox-title" className="settings-head">
 					Sandbox
 				</h2>
-				<p className="sheet-note">This deployment has no cloud machine.</p>
+				<p className="sheet-note">This deployment has no sandbox.</p>
 			</section>
 		);
 	}
@@ -220,7 +220,7 @@ export function SandboxSection({ open }: { open: boolean }) {
 						</ul>
 						{more.length > 0 && !sandbox.hasImage && (
 							<div className="settings-card sandbox-publish-card">
-								<p className="sheet-note">{`${listed(more.map((each) => each.label))} can run the cloud machine on your own account once its image is published. Publish it once from your PiTerm folder, then commit and deploy.`}</p>
+								<p className="sheet-note">{`${listed(more.map((each) => each.label))} can run the sandbox on your own account once its image is published. Publish it from your PiTerm folder, then commit and deploy.`}</p>
 								<div className="connector-form">
 									<CopyRow label="Terminal" value={PUBLISH_COMMAND} />
 								</div>
@@ -235,8 +235,8 @@ export function SandboxSection({ open }: { open: boolean }) {
 						Size
 					</h2>
 					<p className="sheet-note">
-						Default machine size. Override per agent or in chat with <code className="sandbox-inline-code">@sandbox-tiny</code>,{" "}
-						<code className="sandbox-inline-code">@sandbox-standard</code>, or <code className="sandbox-inline-code">@sandbox-large</code>. Using a tag moves the chat to the cloud machine until you move it back.
+						Default size. Override per agent or in chat with <code className="sandbox-inline-code">@sandbox-tiny</code>,{" "}
+						<code className="sandbox-inline-code">@sandbox-standard</code>, or <code className="sandbox-inline-code">@sandbox-large</code>. A tag moves the chat to the sandbox until you move it back.
 						{resizing !== undefined && ` ${resizing}`}
 					</p>
 					<ul id="sandbox-sizes" className="connectors-list settings-card">
@@ -307,7 +307,7 @@ function SandboxOverview({
 			<h2 id="sandbox-overview-title" className="settings-head">
 				Sandbox
 			</h2>
-			<p className="sheet-note">Runs agents in the cloud when your machines are offline. Stops after 5m idle.</p>
+			<p className="sheet-note">For steps that need git, npm or the network while no runner is awake. Stops after 5m idle.</p>
 			<div className="settings-card sandbox-overview">
 				<div className="setting sandbox-overview-head">
 					<RowTile icon={CLOUD_ICON} online={isRunning} />
@@ -335,7 +335,7 @@ function SandboxOverview({
 							</button>
 						) : (
 							<button type="button" className="ghost" disabled={waking} onClick={wake}>
-								{waking ? "Waking…" : "Wake machine"}
+								{waking ? "Waking…" : "Wake"}
 							</button>
 						))}
 				</div>
@@ -391,7 +391,7 @@ function SandboxOverview({
 							) : (
 								<>
 									<span className="sandbox-kpi-val">—</span>
-									<span className="sandbox-kpi-sub">{storage?.awake ? "Not measured yet" : "Machine asleep"}</span>
+									<span className="sandbox-kpi-sub">{storage?.awake ? "Not measured yet" : "Asleep"}</span>
 								</>
 							)}
 						</div>
@@ -445,7 +445,7 @@ function SizeRow({ size: { id, size, hourly, mostUsd }, sandbox, failed }: { siz
 		failed(undefined);
 		try {
 			await change("/sandbox", "PUT", { size: id });
-			toast("success", `Cloud machine starts at ${label} from now on.`);
+			toast("success", `The sandbox starts at ${label} from now on.`);
 		} catch (error) {
 			failed((error as Error).message);
 		} finally {
@@ -572,10 +572,10 @@ function ProviderRow({
 				<span className="setting-text">
 					<span>{label}</span>
 					<small>{subline}</small>
-					{state === "building" && <small>Building machine image… This takes a few minutes.</small>}
+					{state === "building" && <small>Building its image… This takes a few minutes.</small>}
 					{state === "failed" && <small className="setting-blocked">{`Image build failed: ${reason}`}</small>}
 					{update !== undefined && update.failed === undefined && (
-						<small>Updating machine image… Starts from the previous copy until ready.</small>
+						<small>Updating its image… Starts from the previous copy until ready.</small>
 					)}
 					{update?.failed !== undefined && (
 						<small className="setting-blocked">{`Image update failed: ${update.failed}. Still using the previous copy.`}</small>
@@ -590,7 +590,7 @@ function ProviderRow({
 							className="ghost"
 							aria-label={`Use ${label}`}
 							disabled={busy}
-							onClick={() => void act(() => change("/sandbox", "PUT", { provider: id }), `Cloud machine starts on ${label} from now on.`)}
+							onClick={() => void act(() => change("/sandbox", "PUT", { provider: id }), `The sandbox starts on ${label} from now on.`)}
 						>
 							Use
 						</button>
@@ -626,7 +626,7 @@ function ProviderRow({
 							onClick={() =>
 								askToConfirm({
 									title: `Remove ${label}?`,
-									body: `PiTerm forgets its key.${chosen ? " The cloud machine starts on Cloudflare from now on." : ""}${sandbox.running === id ? " The one running there stops as usual." : ""} Nothing at ${label} is deleted.`,
+									body: `PiTerm forgets its key.${chosen ? " The sandbox starts on Cloudflare from now on." : ""}${sandbox.running === id ? " The one running there stops as usual." : ""} Nothing at ${label} is deleted.`,
 									action: "Remove",
 									run: async () => {
 										await change(`/sandbox/providers/${id}`, "DELETE");

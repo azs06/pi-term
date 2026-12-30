@@ -201,13 +201,13 @@ parser split off, so tool output must redact tokens (the build will pass them on
 - **The wake card.** `cloud_machine start` while marked calls `askWake`, which asks through `Approvals.ask` with a
   record of kind `cloud-wake` (`approval:cloud-wake:<taskId>`, so a rerun of the same tool call finds it; `wake`: the
   mark's `at` and `reason`; no grant, so no "always"). It is announced like other approvals (the `approvals` frame,
-  shown in every chat's strip, and a push notification titled "☁ Wake the cloud machine again?") and decided by
+  shown in every chat's strip, and a push notification titled "☁ Start the sandbox again?") and decided by
   `POST /approvals/<id>`. One card at a time: a request from any conversation while one is pending waits on that one's
   id (a parked one is reported instead, and nothing is asked); nothing awaits between looking for the pending card and
   storing a new one, so two asking at once share it. Its text (and push) says when it failed, at the user's time zone,
   and why, but not where tools run, which only the card keeps current. The card (`cloudWakeView`, public/app/state.js) says
   when it failed (the device's local time) and why, where tools run meanwhile (the Mac as the device sees it now), and
-  that a start bills about a minute; Wake it approves, Not now denies. Approved: one `startCloud` (shared by every
+  that a start takes 2 to 3 minutes, billed; Wake it approves, Not now denies. Approved: one `startCloud` (shared by every
   chat waiting on the card; `cloud-wake-attempt:<id>`, the card's `at`, is stored when the start is asked of the Box,
   just before `cloud.start` with nothing awaited between, or at once when it joins a start that already did, and kept as
   long as the card's record, so a rerun of the call after a restart finds its approval spent, however many wakes came

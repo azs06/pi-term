@@ -75,7 +75,7 @@ export const fly: RemoteProvider = {
 	],
 	key: { label: "Deploy token", placeholder: "FlyV1 fm2_…", hint: "Works for that app alone. Stored encrypted; the agent never sees it." },
 	steps: [
-		{ text: "Create the app, on a private network of its own so the machine can't reach your other apps.", command: "fly apps create {app} --network {app}" },
+		{ text: "Create the app, on a private network of its own so the sandbox can't reach your other apps.", command: "fly apps create {app} --network {app}" },
 		{ text: "Create a token for that app alone.", command: "fly tokens create deploy -a {app}" },
 	],
 	connect,

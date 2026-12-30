@@ -164,7 +164,7 @@ describe("off the chat, a waiting card docks as one bar", () => {
 		expect(waitLine(card({ what: "Move this chat to your Mac?" }), []).words).toBe("Main is waiting for your approval to move this chat to your Mac");
 		expect(waitLine(card({ kind: "agent", agent: { name: "Forecast" } }), []).words).toBe("Main is waiting for your approval to make a new agent, Forecast");
 		expect(waitLine(card({ kind: "agent", edit: { agentId: "a1", name: "Scout" } }), [scout]).words).toBe("Main is waiting for your approval to change Scout's settings");
-		expect(waitLine(card({ kind: "cloud-wake" }), []).words).toBe("Main is waiting for your approval to wake the cloud machine again");
+		expect(waitLine(card({ kind: "cloud-wake" }), []).words).toBe("Main is waiting for your approval to start the sandbox again");
 		expect(waitLine(card({ what: "GitHub push", ci: { repo: "me/app" } }), []).words).toBe("Main is waiting for your approval to push to me/app");
 		expect(waitLine({ ...inbox, parkedAt: 5 }, [])).toEqual({ turn: false, words: "Inbox stopped waiting" });
 	});

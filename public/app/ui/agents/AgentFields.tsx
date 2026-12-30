@@ -33,7 +33,7 @@ import {
 import { notesMarkdown } from "../../lib/markdown.ts";
 import { useNow } from "../../lib/time.ts";
 import { toast } from "../../lib/toast.ts";
-import { useConv } from "../../store/hooks.ts";
+import { useConv, useSandbox } from "../../store/hooks.ts";
 import { agentsQuery } from "../../store/queries.ts";
 import { goTo } from "../../store/route.ts";
 import { connectorsQuery, hourlyWords, sandboxQuery, type SkillSummaryItem } from "../settings/types.ts";
@@ -47,7 +47,7 @@ import { SavePill } from "../common/SavePill.tsx";
 import { type Agent, words } from "./agents.ts";
 import { Field } from "../common/Field.tsx";
 import { AvatarPicker, type TilePick } from "./AvatarPicker.tsx";
-import { placeOptions } from "../machines/machines.ts";
+import { placeOptions, wherePlaces } from "../machines/machines.ts";
 import { useMainName } from "./main.ts";
 import { addGrant, agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, grantOptions, grantsQuery, MAIN_ID, revokeGrant, setExtensionsField, setField, setImageGenField, setModelField, type Sheet } from "./sheet.ts";
 
@@ -600,8 +600,8 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 	const reasoning = thinkingLevelSummary(fields.thinkingLevel, choices, fields.model);
 	const sleepText = several
 		? fields.whenMacSleeps === "wait"
-			? "Waits for your machines when asleep"
-			: "Uses paid model when your machines sleep"
+			? "Waits for your runners when asleep"
+			: "Uses paid model when your runners sleep"
 		: fields.whenMacSleeps === "wait"
 			? "Waits for the Mac when asleep"
 			: "Uses paid model when Mac sleeps";
@@ -950,7 +950,7 @@ function ModelSection({ sheet }: { sheet: Sheet }) {
 			</Field>
 			<ReasoningField sheet={sheet} />
 			<ImageGenField sheet={sheet} />
-			<Field label={several ? "While your machines sleep" : "While your Mac sleeps"} error={errors.whenMacSleeps} hint={several ? "For models that run through one of your machines." : "For models that run through your Mac."}>
+			<Field label={several ? "While your runners sleep" : "While your Mac sleeps"} error={errors.whenMacSleeps} hint={several ? "For models that run through one of your runners." : "For models that run through your Mac."}>
 				<Select
 					sheet={sheet}
 					field="whenMacSleeps"
@@ -970,17 +970,18 @@ function ModelSection({ sheet }: { sheet: Sheet }) {
 function PlaceSection({ sheet }: { sheet: Sheet }) {
 	const { fields, errors } = sheet;
 	const runners = useConv((c) => c.runners);
-	const cloud = useConv((c) => c.machine?.cloud === true);
+	const sandbox = useSandbox();
+	const place = fields.place ?? "";
 	// Main always has them.
 	if (sheet.id !== MAIN_ID && !fields.extensions.some((each) => each === "coding-tools" || each === "claude-code")) return null;
 	return (
 		<Section id="agent-sec-place" title="Where it works">
-			<Field label="Files and shell" error={errors.place} hint={fields.place === "cloud" ? "Files and Python, always on. No git, npm or network in its shell." : cloud && runners.some((r) => r.runnerId !== "cloud") ? "While it sleeps, the cloud machine is used." : undefined}>
+			<Field label="Files and shell" error={errors.place} hint={wherePlaces(runners, undefined, { session: false, place, sandbox })[0]!.detail}>
 				<Select
 					sheet={sheet}
 					field="place"
 					invalid={Boolean(errors.place)}
-					options={placeOptions(runners, fields.place ?? "")}
+					options={placeOptions(runners, place)}
 				/>
 			</Field>
 		</Section>
@@ -998,7 +999,7 @@ function SandboxSection({ sheet }: { sheet: Sheet }) {
 	if (fields.sandboxSize && !options.some(([id]) => id === fields.sandboxSize)) options.push([fields.sandboxSize, sandboxSizeLabel(fields.sandboxSize)]);
 	return (
 		<Section id="agent-sec-sandbox" title="Sandbox">
-			<Field label="Size" error={errors.sandboxSize} hint="What its work starts the cloud machine at. Every chat shares that machine: one already running bigger stays, and a smaller one is replaced once no other chat uses it. With a size set, the agent can't pick another.">
+			<Field label="Size" error={errors.sandboxSize} hint="What its work starts the sandbox at. Every chat shares it: one already running bigger stays, and a smaller one is replaced once no other chat uses it. With a size set, the agent can't pick another.">
 				<Select sheet={sheet} field="sandboxSize" invalid={Boolean(errors.sandboxSize)} options={[["", `The one in Settings (${sandboxSizeLabel(data.size)}), or what a task needs`], ...options]} />
 			</Field>
 		</Section>

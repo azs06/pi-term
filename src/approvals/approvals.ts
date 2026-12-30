@@ -663,7 +663,7 @@ export function forgetInPluginApprovals(kv: SyncKvStorage, erase: (text: string)
  * An approval's notification: what is asked, by which agent when one asked (§18.7), then the start of what it is
  * about, which the app shows whole. A card that leads with the words going out (an integration's post) says what the
  * agent wants in its own words ("Scout wants to reply to @alice") and shows those words, not its arguments. A wake is a
- * question already ("Wake the cloud machine again?"), whoever asked: one machine serves them all; so is a move off it
+ * question already ("Start the sandbox again?"), whoever asked: one machine serves them all; so is a move off it
  * ("Move this chat to your Mac?").
  */
 export function approvalNotice(added: Pick<Approval, "what" | "detail" | "kind" | "lead">, agentName: string | undefined): { readonly title: string; readonly body: string } {

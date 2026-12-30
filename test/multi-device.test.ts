@@ -111,7 +111,7 @@ describe("pairing machines", () => {
 		expect((await runners(stub)).find((r) => r.runnerId === "mac")?.primary).toBe(true); // a restricted machine is never primary
 		expect(await inside(stub, (_i, state) => state.storage.kv.get("primary-runner"))).toBeUndefined();
 		const refused = await call(stub, "/runner-tokens", json("PATCH", { runnerId: "work", primary: true }));
-		expect(refused).toMatchObject({ status: 400, body: { error: expect.stringContaining("restricted") } });
+		expect(refused).toMatchObject({ status: 400, body: { error: expect.stringContaining("Restricted") } });
 		expect((await call(stub, "/runner-tokens", json("PATCH", { runnerId: "work", preset: "admin" }))).status).toBe(400);
 		expect((await call(stub, "/runner-tokens", json("PATCH", { runnerId: "nobody", name: "x" }))).status).toBe(404);
 

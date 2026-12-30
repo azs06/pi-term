@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { chatMachineLine, findMachine, machineLines, moveText, parseMachines, placeNamed, StatusLines } from "../../cli/machines.ts";
 import { machineMedia } from "../../public/app/lib/markdown.ts";
 import { answerPath, emptyState, loginTitle, machineLabel, reduce, viaWords } from "../../public/app/state.js";
-import { canMove, chipText, deriveMachines, placeOptions, projectMachines, sheetOptions, showsMachineChip, usageMachineNamer } from "../../public/app/ui/machines/machines.ts";
+import { canMove, chipText, currentPlace, deriveMachines, placeOptions, projectMachines, showsMachineChip, usageMachineNamer, versionLabel, wherePlaces } from "../../public/app/ui/machines/machines.ts";
 import { renderUsage } from "../../public/app/usage.js";
 
 const NOW = Date.UTC(2026, 11, 1, 12);
@@ -17,27 +17,31 @@ const CHOICES = [
 ];
 const VIEW = { machine: "mac", home: "mac", work: "mac", why: "home", pref: "primary" as const, cloud: true as const, relay: { "openai/gpt-6.1-sol": "mac" } };
 
+/** The chat's sheet: its places, and whether Move can be pressed for one. */
+const places = (runners: Parameters<typeof wherePlaces>[0], machine: Parameters<typeof currentPlace>[0]) => wherePlaces(runners, machine, { session: machine.session === true });
+const movable = (runners: Parameters<typeof wherePlaces>[0], machine: Parameters<typeof currentPlace>[0], picked: string | undefined) => canMove(places(runners, machine), currentPlace(machine), picked);
+
 /** A state as the app holds it after a snapshot and the chat's `machine` frame. */
 function stateWith(runners: object[], machine: object | null = VIEW) {
 	const state = reduce(emptyState(), { type: "snapshot", conversationId: 1, snapshot: { type: "snapshot", entries: [], agent: { model: { provider: "openai", modelId: "gpt-6.1-sol" } } }, truncated: 0, runners, choices: CHOICES });
 	return machine === null ? state : reduce(state, { type: "machine", conversationId: 1, machine });
 }
 
-describe("the Machines list", () => {
+describe("the runners list", () => {
 	it("reads as it did with one Mac and the cloud machine", () => {
 		expect(deriveMachines([MAC, CLOUD], true, NOW)).toEqual([
 			{ id: "mac", name: "Mac", hostname: "MacBook-Pro", state: "online", label: "online" },
-			{ id: "cloud", name: "Cloud", hostname: "cloud", state: "online", label: "online" },
+			{ id: "cloud", name: "Sandbox", hostname: "cloud", state: "online", label: "online" },
 		]);
 	});
 
-	it("with several machines, says which is primary or Restricted, each one's platform, and when one disconnected was last seen (omitting never-connected)", () => {
+	it("with several machines, says which is primary or Restricted, each one's platform, and when one asleep was last seen (omitting never-connected)", () => {
 		const never = { runnerId: "new", hostname: "new", name: "New one", online: false, models: [], state: "never" as const };
 		expect(deriveMachines([MAC, LINUX, OFFICE, never, CLOUD], true, NOW)).toEqual([
 			{ id: "mac", name: "Mac", hostname: "MacBook-Pro", state: "online", label: "online", primary: true, platform: "macOS" },
-			{ id: "box", name: "Linux box", hostname: "box.lan", state: "offline", label: "disconnected", platform: "Linux", seen: "last seen 3h ago" },
+			{ id: "box", name: "Linux box", hostname: "box.lan", state: "offline", label: "asleep", platform: "Linux", seen: "last seen 3h ago" },
 			{ id: "office", name: "Office PC", hostname: "OFFICE-PC", state: "online", label: "online", restricted: true, platform: "Windows (WSL)" },
-			{ id: "cloud", name: "Cloud", hostname: "cloud", state: "online", label: "online" },
+			{ id: "cloud", name: "Sandbox", hostname: "cloud", state: "online", label: "online" },
 		]);
 		expect(machineLabel([MAC, LINUX], "box")).toBe("Linux box");
 		expect(machineLabel([{ ...MAC, name: "Studio" }], "mac")).toBe("Studio");
@@ -46,49 +50,126 @@ describe("the Machines list", () => {
 });
 
 describe("the machine chip and sheet", () => {
-	it("shows no chip with one Mac and the cloud machine, and one naming the chat's machine with several", () => {
-		expect(showsMachineChip([MAC, CLOUD], VIEW)).toBe(false);
+	it("shows a chip wherever there is a place besides Auto, saying Auto and where that is now, or the machine used", () => {
+		expect(showsMachineChip([MAC, CLOUD], VIEW)).toBe(true);
+		expect(showsMachineChip([], VIEW)).toBe(true);
 		expect(showsMachineChip([MAC, LINUX, CLOUD], VIEW)).toBe(true);
+		expect(showsMachineChip([], { ...VIEW, cloud: undefined })).toBe(false);
+		expect(showsMachineChip([{ ...LINUX, state: "never" }], { ...VIEW, cloud: undefined })).toBe(false);
 		expect(showsMachineChip([MAC, LINUX, CLOUD], null)).toBe(false);
-		expect(chipText([MAC, LINUX], VIEW)).toEqual({ name: "Mac", state: "online" });
-		expect(chipText([MAC, LINUX], { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep", pref: "pin" })).toEqual({ name: "Cloud machine", note: "Linux box asleep", state: "online" });
+		expect(chipText([MAC, LINUX], VIEW)).toEqual({ name: "Auto", note: "Mac", state: "online" });
+		expect(chipText([MAC, LINUX], { ...VIEW, pref: "pin" })).toEqual({ name: "Mac", state: "online" });
+		expect(chipText([{ ...MAC, online: false }], { ...VIEW, machine: "cloud", why: "asleep" })).toEqual({ name: "Auto", note: "Sandbox", state: "online" });
+		expect(chipText([{ ...MAC, online: false }], { ...VIEW, why: "offline" })).toEqual({ name: "Auto", note: "Mac asleep", state: "offline" });
+		expect(chipText([MAC, LINUX], { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep", pref: "pin" })).toEqual({ name: "Sandbox", note: "Linux box asleep", state: "online" });
 	});
 
-	it("names the cloud workspace for an agent set to the cloud, and offers it as the way back from a machine", () => {
+	it("has the sandbox's state on the chip of a chat that uses it", () => {
+		const there = { ...VIEW, machine: "cloud", home: "cloud", work: "cloud", pref: "pin" as const };
+		const chip = (state: "ready" | "asleep" | "starting" | "restoring" | "failed") => chipText([MAC], { ...there, sandbox: { state } });
+		expect(chip("ready")).toEqual({ name: "Sandbox", state: "online" });
+		expect(chip("asleep")).toEqual({ name: "Sandbox", note: "asleep", state: "offline" });
+		expect(chip("starting")).toEqual({ name: "Sandbox", note: "starting", state: "starting" });
+		expect(chip("restoring")).toEqual({ name: "Sandbox", note: "restoring", state: "starting" });
+		expect(chip("failed")).toEqual({ name: "Sandbox", note: "didn't start", state: "failed" });
+		expect(chipText([{ ...MAC, online: false }], { ...VIEW, machine: "cloud", why: "asleep", sandbox: { state: "starting" } })).toEqual({ name: "Auto", note: "Sandbox starting", state: "starting" });
+	});
+
+	it("is Auto for an agent set to the cloud, and offers it as the way back from a machine", () => {
 		const there = { ...VIEW, machine: "cloud.workspace", home: "cloud.workspace", work: "cloud.workspace", place: "cloud" as const };
-		expect(chipText([MAC, LINUX], there)).toEqual({ name: "Cloud workspace", state: "online" });
-		expect(sheetOptions([MAC, LINUX, CLOUD], there)[0]).toMatchObject({ id: "cloud.workspace", name: "Cloud workspace", current: true });
-		expect(sheetOptions([MAC, LINUX, CLOUD], there).filter((o) => o.current)).toHaveLength(1);
-		const moved = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, pref: "pin", place: "cloud" });
-		expect(moved[0]).toMatchObject({ id: "cloud.workspace", current: false });
-		expect(canMove(moved, "cloud.workspace")).toBe(true);
-		// Shown with one machine, or only the cloud machine, but not with nowhere else to go.
-		expect([showsMachineChip([MAC], there), showsMachineChip([], { ...there, cloud: true }), showsMachineChip([], { ...there, cloud: undefined }), showsMachineChip([MAC], VIEW)]).toEqual([true, true, false, false]);
+		expect(chipText([MAC, LINUX], there)).toEqual({ name: "Auto", state: "online" });
+		expect(currentPlace(there)).toBe("auto");
+		expect(places([MAC, LINUX, CLOUD], there)[0]).toMatchObject({ id: "auto", name: "Auto", detail: "Cloud first. Uses a runner or the sandbox when needed." });
+		expect(places([], { ...there, cloud: undefined })[0]!.detail).toBe("Works in the cloud.");
+		const moved = { ...VIEW, pref: "pin" as const, place: "cloud" as const };
+		expect(currentPlace(moved)).toBe("runner:mac");
+		expect(movable([MAC, LINUX, CLOUD], moved, "auto")).toBe(true);
+		expect([showsMachineChip([MAC], there), showsMachineChip([], { ...there, cloud: true }), showsMachineChip([], { ...there, cloud: undefined }), showsMachineChip([MAC], VIEW)]).toEqual([true, true, false, true]);
 	});
 
-	it("offers Automatic, each machine and the cloud machine, marks the chat's, and refuses a Restricted one to a coding session", () => {
-		const options = sheetOptions([MAC, LINUX, OFFICE, CLOUD], VIEW);
-		// A chat with no machine of its own is on Automatic: the primary's own row can be picked, to put the chat on it.
-		expect(options.map((o) => [o.id, o.current, o.primary, o.restricted, o.asks, o.disabled ?? ""])).toEqual([
-			["auto", true, false, false, false, ""],
-			["mac", false, true, false, false, ""],
-			["box", false, false, false, true, ""],
-			["office", false, false, true, true, ""],
-			["cloud", false, false, false, false, ""],
+	it("offers Auto, the runners (awake first, by name) and the sandbox, and refuses a Restricted one to a coding session", () => {
+		const options = places([MAC, LINUX, OFFICE, CLOUD], VIEW);
+		expect(options.map((o) => [o.id, o.group, o.name, o.detail, o.disabled ?? ""])).toEqual([
+			["auto", "auto", "Auto", "Mac while it's awake, else the sandbox.", ""],
+			["runner:mac", "runner", "Mac", "Online", ""],
+			["runner:office", "runner", "Office PC", "Online, Restricted", ""],
+			["runner:box", "runner", "Linux box", "Asleep", ""],
+			["sandbox", "sandbox", "Sandbox", "Ready", ""],
 		]);
-		expect(options[0]).toMatchObject({ name: "Automatic", state: "Mac while it's awake, the cloud machine while it sleeps" });
-		expect(canMove(options, "mac")).toBe(true);
-		const pinned = sheetOptions([MAC, LINUX, OFFICE, CLOUD], { ...VIEW, pref: "pin" });
-		expect(pinned.filter((o) => o.current).map((o) => o.id)).toEqual(["mac"]);
-		expect(canMove(pinned, "auto")).toBe(true);
-		const session = sheetOptions([MAC, LINUX, OFFICE, CLOUD], { ...VIEW, session: true });
-		expect(session.map((o) => o.id)).toEqual(["mac", "box", "office", "cloud"]);
-		expect(session.find((o) => o.id === "mac")?.current).toBe(true);
-		expect(session.find((o) => o.id === "office")?.disabled).toBe("Restricted: no GitHub for a coding session");
-		const locked = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, machine: "cloud", work: "cloud", why: "project", locked: "project" });
+		// A chat with no machine of its own is on Auto: the default runner's own row can be picked, to put the chat on it.
+		expect(currentPlace(VIEW)).toBe("auto");
+		expect(movable([MAC, LINUX, CLOUD], VIEW, "runner:mac")).toBe(true);
+		const pinned = { ...VIEW, pref: "pin" as const };
+		expect(currentPlace(pinned)).toBe("runner:mac");
+		expect(movable([MAC, LINUX, CLOUD], pinned, "auto")).toBe(true);
+		const onSession = { ...VIEW, session: true as const };
+		const session = places([MAC, LINUX, OFFICE, CLOUD], onSession);
+		expect(session.map((o) => o.id)).toEqual(["runner:mac", "runner:office", "runner:box", "sandbox"]);
+		expect(currentPlace(onSession)).toBe("runner:mac");
+		expect(session.find((o) => o.id === "runner:office")).toMatchObject({ disabled: "Restricted: no GitHub for a coding session", settings: true });
+		// One whose sandbox never came up has no checkout to stay with: Auto too.
+		const failed = { ...onSession, machine: "cloud", home: "cloud", work: "cloud", pref: "pin" as const, sandbox: { state: "failed" as const, at: 1, reason: "no capacity" } };
+		expect(places([MAC], failed)[0]!.id).toBe("auto");
+		expect(places([MAC], { ...failed, handoff: true as const })[0]!.id).toBe("runner:mac");
+		const locked = places([MAC, LINUX, CLOUD], { ...VIEW, machine: "cloud", work: "cloud", why: "project", locked: "project" });
 		expect(locked.every((o) => o.disabled === "A project is open")).toBe(true);
-		expect(sheetOptions([MAC, LINUX], { ...VIEW, cloud: undefined }).map((o) => o.id)).toEqual(["auto", "mac", "box"]);
-		expect(sheetOptions([MAC, LINUX], { ...VIEW, cloud: undefined })[0]?.state).toBe("Mac while it's awake");
+		expect(places([MAC, LINUX], { ...VIEW, cloud: undefined }).map((o) => o.id)).toEqual(["auto", "runner:mac", "runner:box"]);
+		expect(places([MAC, LINUX], { ...VIEW, cloud: undefined })[0]?.detail).toBe("Mac while it's awake.");
+	});
+
+	it("lists the sandbox in every state, pickable", () => {
+		const row = (state: "ready" | "asleep" | "starting" | "restoring" | "failed") => places([MAC], { ...VIEW, sandbox: { state } }).at(-1);
+		expect((["ready", "asleep", "starting", "restoring", "failed"] as const).map((state) => [row(state)!.detail, row(state)!.disabled])).toEqual([
+			["Ready", undefined],
+			["Asleep, starts in 2 to 3 minutes", undefined],
+			["Starting, 2 to 3 minutes", undefined],
+			["Restoring its files", undefined],
+			["Last start failed", undefined],
+		]);
+		// No word of it yet, nor a runner of its own connected.
+		expect(places([MAC], VIEW).at(-1)).toMatchObject({ detail: "Starts when needed" });
+	});
+
+	it("leaves out a runner that never connected, unless the chat is on it", () => {
+		const never = { ...LINUX, state: "never" as const };
+		expect(places([MAC, never], VIEW).map((o) => o.id)).toEqual(["auto", "runner:mac", "sandbox"]);
+		expect(places([MAC, never], { ...VIEW, machine: "cloud", home: "box", work: "box", pref: "pin" }).map((o) => o.id)).toContain("runner:box");
+	});
+});
+
+describe("the places of something not made yet", () => {
+	it("offers a new chat Auto as its agent is set, and any runner", () => {
+		const auto = (place?: string) => wherePlaces([MAC, LINUX], undefined, { session: false, ...(place !== undefined && { place }) })[0]!.detail;
+		expect([auto(), auto("cloud"), auto(""), auto("box")]).toEqual([
+			"Cloud first. Uses a runner or the sandbox when needed.",
+			"Cloud first. Uses a runner or the sandbox when needed.",
+			"Mac while it's awake, else the sandbox.",
+			"Linux box while it's awake, else the sandbox.",
+		]);
+		expect(wherePlaces([MAC, LINUX], undefined, { session: false }).every((o) => o.disabled === undefined)).toBe(true);
+		expect(wherePlaces([], undefined, { session: false }).map((o) => [o.id, o.detail])).toEqual([
+			["auto", "Cloud first. Uses the sandbox when needed."],
+			["sandbox", "Starts when needed"],
+		]);
+		expect(wherePlaces([MAC], undefined, { session: false, sandbox: false }).map((o) => o.id)).toEqual(["auto", "runner:mac"]);
+	});
+
+	it("offers a new session Auto, and only a runner awake that can hold its checkout", () => {
+		const old = { ...LINUX, runnerId: "old", name: "Old", needsUpdate: true as const };
+		const options = wherePlaces([{ ...MAC, canHostSessions: false }, LINUX, OFFICE, old], undefined, { session: true, sandbox: { state: "asleep" } });
+		expect(options.map((o) => [o.id, o.disabled ?? "", o.settings ?? false])).toEqual([
+			["auto", "", false],
+			["runner:mac", "No folder for coding sessions", true],
+			["runner:office", "Restricted: no GitHub for a coding session", true],
+			["runner:box", "Asleep", false],
+			["runner:old", "Needs update", true],
+			["sandbox", "", false],
+		]);
+		expect(options[0]!.detail).toBe("Uses the sandbox.");
+		// The project has a folder of its own there.
+		const granted = wherePlaces([{ ...MAC, canHostSessions: false }], undefined, { session: true, unfit: [] });
+		expect(granted.map((o) => o.disabled)).toEqual([undefined, undefined, undefined]);
+		expect(granted[0]!.detail).toBe("Mac while it's awake, else the sandbox.");
 	});
 });
 
@@ -108,11 +189,11 @@ describe("the relay path", () => {
 	it("names the relaying machine in the picker's words once several are paired, never the Mac for another", () => {
 		stateWith([MAC, LINUX, CLOUD]);
 		expect(viaWords("box", [MAC, LINUX])).toBe("via Linux box");
-		expect(viaWords(null, [MAC, LINUX])).toBe("via your machines");
-		expect(loginTitle(undefined, [MAC, LINUX], "Claude Sonnet 5.5")).toBe("your ChatGPT login on your machines; while none can, Claude Sonnet 5.5 answers");
+		expect(viaWords(null, [MAC, LINUX])).toBe("via your runners");
+		expect(loginTitle(undefined, [MAC, LINUX], "Claude Sonnet 5.5")).toBe("your ChatGPT login on your runners; while none can, Claude Sonnet 5.5 answers");
 		const broken = stateWith([MAC, LINUX, CLOUD], { ...VIEW, relay: { "openai/gpt-6.1-sol": null } });
 		broken.choices = [{ ...CHOICES[0], signIn: { state: "signed-out" } }, CHOICES[1]];
-		expect(answerPath(broken)).toMatchObject({ why: "you're signed out of ChatGPT in pi on your machines", until: "until you sign in to ChatGPT again on one of your machines (run `pi` and log in)" });
+		expect(answerPath(broken)).toMatchObject({ why: "you're signed out of ChatGPT in pi on your runners", until: "until you sign in to ChatGPT again on one of your runners (run `pi` and log in)" });
 		stateWith([MAC, CLOUD]);
 	});
 
@@ -145,16 +226,16 @@ describe("Usage by machine", () => {
 		const lead = document.createElement("div");
 		const rail = document.createElement("div");
 		renderUsage(lead, rail, report, { days: 30, metric: "cost", day: "2026-12-01" }, undefined, usageMachineNamer([MAC, LINUX]));
-		const section = [...rail.querySelectorAll("section")].find((s) => s.textContent?.includes("By machine"));
+		const section = [...rail.querySelectorAll("section")].find((s) => s.textContent?.includes("By runner"));
 		expect([...(section?.querySelectorAll("tbody tr") ?? [])].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent))).toEqual([
 			["Linux box", "2", "3.3k", "", "≈ $0.20", ""],
 			["Mac", "1", "3.3k", "", "≈ $0.10", ""],
 		]);
-		expect(lead.querySelector(".usage-note")?.textContent).toContain("your machines' own logins");
+		expect(lead.querySelector(".usage-note")?.textContent).toContain("your runners' own logins");
 		const alone = document.createElement("div");
 		const aloneRail = document.createElement("div");
 		renderUsage(alone, aloneRail, report, { days: 30, metric: "cost", day: "2026-12-01" }, undefined, usageMachineNamer([MAC, CLOUD]));
-		expect(aloneRail.textContent).not.toContain("By machine");
+		expect(aloneRail.textContent).not.toContain("By runner");
 		expect(alone.querySelector(".usage-note")?.textContent).toContain("your Mac's own login");
 	});
 });
@@ -172,12 +253,12 @@ describe("pt machines", () => {
 
 	it("lists each machine with its state and marks, a * on the chat's", () => {
 		expect(machineLines(rows, { ...VIEW, work: "box" }, NOW)).toEqual([
-			"  Mac (mac)  online  primary, macOS",
+			"  Mac (mac)  online  default, macOS",
 			"* Linux box (box)  asleep  Linux, last seen 3h ago",
 			"  Office PC (office)  online  restricted, Windows (WSL)",
-			"  Cloud (cloud)  online",
+			"  Sandbox (cloud)  online",
 		]);
-		expect(chatMachineLine(rows, { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep" })).toBe("this chat's tools run on the cloud machine (Linux box is asleep)");
+		expect(chatMachineLine(rows, { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep" })).toBe("this chat's tools run in the sandbox (Linux box is asleep)");
 	});
 
 	it("finds a machine as use_machine does, and says what a move answered", () => {
@@ -185,10 +266,13 @@ describe("pt machines", () => {
 		expect(findMachine(rows, "office-pc")?.runnerId).toBe("office");
 		expect(findMachine(rows, "primary")?.runnerId).toBe("mac");
 		expect(findMachine(rows, "toaster")).toBeUndefined();
+		// As the list names it, unless a runner has that name.
+		expect(findMachine(rows, "Sandbox")?.runnerId).toBe("cloud");
+		expect(findMachine([...rows, { runnerId: "sb", name: "sandbox" }], "sandbox")?.runnerId).toBe("sb");
 		expect([placeNamed("Cloud", true), placeNamed("auto", true), placeNamed("auto", false), placeNamed("mac", true)]).toEqual([
-			{ runnerId: "cloud", name: "the cloud machine" },
-			{ runnerId: "cloud.workspace", name: "the cloud workspace" },
-			{ runnerId: "auto", name: "the primary machine" },
+			{ runnerId: "cloud", name: "the sandbox" },
+			{ runnerId: "cloud.workspace", name: "the cloud" },
+			{ runnerId: "auto", name: "the default runner" },
 			undefined,
 		]);
 		expect(placeNamed("auto", false, "Raspberry")).toEqual({ runnerId: "auto", name: "Raspberry" });
@@ -205,7 +289,7 @@ describe("review fixes (PR #318)", () => {
 			["cloud", "online"],
 		]);
 		expect(deriveMachines([CLOUD], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "online"]]);
-		expect(deriveMachines([], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "stopped"]]);
+		expect(deriveMachines([], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "asleep"]]);
 	});
 
 	it("says an approved fallback is instead of the chat's machine once that one wakes, not that it sleeps", () => {
@@ -216,23 +300,25 @@ describe("review fixes (PR #318)", () => {
 		expect(chatMachineLine([{ ...MAC, online: false }, awakeBox], fallback)).toBe("this chat's tools run on Linux box (Mac is asleep)");
 		expect(chatMachineLine([MAC, awakeBox], fallback)).toBe("this chat's tools run on Linux box (instead of Mac)");
 		// An open project keeps the chat on the cloud machine while its own is awake: that is why, not a machine asleep.
-		expect(chatMachineLine([MAC, awakeBox, CLOUD], { ...VIEW, machine: "cloud", why: "project", locked: "project" })).toBe("this chat's tools run on the cloud machine (a project is open)");
+		expect(chatMachineLine([MAC, awakeBox, CLOUD], { ...VIEW, machine: "cloud", why: "project", locked: "project" })).toBe("this chat's tools run in the sandbox (a project is open)");
 	});
 
 	it("offers no free move to a Restricted machine when none is Personal", () => {
-		const options = sheetOptions([{ ...MAC, primary: false, restricted: true }, OFFICE, CLOUD], { ...VIEW, machine: "office", home: "office", work: "office", pref: "pin" });
-		expect(options.map((o) => [o.id, o.primary, o.asks])).toEqual([
-			["mac", false, true],
-			["office", false, true],
-			["cloud", false, false],
+		const options = places([{ ...MAC, primary: false, restricted: true }, OFFICE, CLOUD], { ...VIEW, machine: "office", home: "office", work: "office", pref: "pin" });
+		// Auto has none to follow, so it isn't a way around the question a named one asks.
+		expect(options.map((o) => [o.id, o.disabled ?? ""])).toEqual([
+			["auto", "No runner to follow"],
+			["runner:mac", ""],
+			["runner:office", ""],
+			["sandbox", ""],
 		]);
 	});
 
 	it("gives an agent that runs nothing on a machine no chip, nor anything to pick", () => {
 		const tools = { ...VIEW, locked: "tools" as const };
 		expect(showsMachineChip([MAC, LINUX, CLOUD], tools)).toBe(false);
-		expect(sheetOptions([MAC, LINUX, CLOUD], tools).every((o) => o.disabled === "This agent has no files and shell tools")).toBe(true);
-		expect(chatMachineLine([MAC, LINUX], tools)).toBe("this agent has no files and shell tools, so it isn't moved between machines");
+		expect(places([MAC, LINUX, CLOUD], tools).every((o) => o.disabled === "This agent has no files and shell tools")).toBe(true);
+		expect(chatMachineLine([MAC, LINUX], tools)).toBe("this agent has no files and shell tools, so it isn't moved");
 	});
 
 	it("reads the machines it is given, not the last listed, for the relay's words", () => {
@@ -268,7 +354,7 @@ describe("review fixes (PR #318)", () => {
 	it("prints a chat's status line in pt once its machine is known, and again when its machine frame changes it", () => {
 		const lines = new StatusLines();
 		// Several machines: the snapshot's line waits for the machine frame.
-		expect(lines.shown("2 of your machines online · GPT", false)).toBeUndefined();
+		expect(lines.shown("2 of your runners online · GPT", false)).toBeUndefined();
 		expect(lines.machine("on Mac · GPT via Mac")).toBe("on Mac · GPT via Mac");
 		// The same frame again prints nothing; one that moves the chat does, after runners printed the old place.
 		expect(lines.machine("on Mac · GPT via Mac")).toBeUndefined();
@@ -286,21 +372,21 @@ describe("review fixes, round 2 (PR #318)", () => {
 	it("keeps the sheet's Move off for a pick that stopped being offered while the sheet was open", () => {
 		const view = { ...VIEW, machine: "cloud", home: "mac", work: "cloud", why: "kept", pref: "pin" as const };
 		const awakeBox = { ...LINUX, online: true };
-		expect(canMove(sheetOptions([MAC, awakeBox, CLOUD], view), "box")).toBe(true);
-		expect(canMove(sheetOptions([MAC, LINUX, CLOUD], { ...view, handoff: true }), "box")).toBe(false);
-		expect(canMove(sheetOptions([MAC, awakeBox, CLOUD], { ...view, locked: "project" }), "box")).toBe(false);
-		expect(canMove(sheetOptions([MAC, awakeBox, CLOUD], view), "cloud")).toBe(false);
-		expect(canMove(sheetOptions([MAC, awakeBox, CLOUD], view), undefined)).toBe(false);
+		expect(movable([MAC, awakeBox, CLOUD], view, "runner:box")).toBe(true);
+		expect(movable([MAC, LINUX, CLOUD], { ...view, handoff: true }, "runner:box")).toBe(false);
+		expect(movable([MAC, awakeBox, CLOUD], { ...view, locked: "project" }, "runner:box")).toBe(false);
+		expect(movable([MAC, awakeBox, CLOUD], view, "sandbox")).toBe(false);
+		expect(movable([MAC, awakeBox, CLOUD], view, undefined)).toBe(false);
 	});
 
 	it("marks no machine as the chat's in pt for an agent that runs nothing on one", () => {
-		expect(machineLines([MAC, CLOUD], { ...VIEW, locked: "tools" }, NOW)).toEqual(["  Mac (mac)  online  primary, macOS", "  Cloud (cloud)  online"]);
+		expect(machineLines([MAC, CLOUD], { ...VIEW, locked: "tools" }, NOW)).toEqual(["  Mac (mac)  online  default, macOS", "  Sandbox (cloud)  online"]);
 	});
 
 	it("says a relayed model isn't relayed, not that the machines sleep, when every machine is Restricted", () => {
 		const restricted = [{ ...MAC, restricted: true, models: [] }, OFFICE, CLOUD];
 		const unrelayed = { ...VIEW, relay: { "openai/gpt-6.1-sol": null } };
-		expect(answerPath(stateWith(restricted, unrelayed))).toMatchObject({ kind: "fallback", state: "not relayed", why: "your machines are all Restricted, and a Restricted machine doesn't relay" });
+		expect(answerPath(stateWith(restricted, unrelayed))).toMatchObject({ kind: "fallback", state: "not relayed", why: "your runners are all Restricted, and a Restricted runner doesn't relay" });
 		// Asleep too: waking one wouldn't help.
 		expect(answerPath(stateWith([{ ...MAC, restricted: true, online: false, models: [] }, { ...OFFICE, online: false }, CLOUD], unrelayed))).toMatchObject({ state: "not relayed" });
 		stateWith([MAC, CLOUD]);
@@ -318,38 +404,39 @@ describe("review fixes, round 2 (PR #318)", () => {
 		const unfitMac = { ...MAC, canHostSessions: false };
 		const fitBox = { ...LINUX, online: true, canHostSessions: true };
 		const onCloud = { ...VIEW, machine: "cloud", home: "mac", work: "mac", why: "unfit", session: true as const };
-		expect(chipText([unfitMac, CLOUD], onCloud)).toEqual({ name: "Cloud machine", note: "Mac has no checkout folder", state: "online" });
-		expect(chatMachineLine([unfitMac, CLOUD], onCloud)).toBe("this chat's tools run on the cloud machine (Mac has no checkout folder)");
+		expect(chipText([unfitMac, CLOUD], onCloud)).toEqual({ name: "Sandbox", note: "Mac has no checkout folder", state: "online" });
+		expect(chatMachineLine([unfitMac, CLOUD], onCloud)).toBe("this chat's tools run in the sandbox (Mac has no checkout folder)");
 		const onMac = { ...VIEW, machine: "mac", home: "mac", work: "mac", why: "unfit", pref: "pin" as const, session: true as const };
 		expect(chipText([unfitMac, CLOUD], onMac)).toEqual({ name: "Mac", note: "no checkout folder", state: "online" });
 		expect(chatMachineLine([unfitMac, CLOUD], onMac)).toBe("this chat's tools run on Mac (no checkout folder)");
-		const sessionOpts = sheetOptions([unfitMac, fitBox, CLOUD], onMac);
-		expect(sessionOpts.find((o) => o.id === "mac")?.disabled).toContain("No writable folder outside ~/workspace");
-		expect(sessionOpts.find((o) => o.id === "box")?.disabled).toBeUndefined();
-		expect(sessionOpts.find((o) => o.id === "cloud")?.disabled).toBeUndefined();
-		const normalOpts = sheetOptions([unfitMac, fitBox, CLOUD], { ...VIEW, machine: "mac", home: "mac", work: "mac" });
-		expect(normalOpts.find((o) => o.id === "mac")?.disabled).toBeUndefined();
+		const sessionOpts = places([unfitMac, fitBox, CLOUD], onMac);
+		expect(sessionOpts.find((o) => o.id === "runner:mac")?.disabled).toBe("No folder for coding sessions");
+		expect(sessionOpts.find((o) => o.id === "runner:box")?.disabled).toBeUndefined();
+		expect(sessionOpts.find((o) => o.id === "sandbox")?.disabled).toBeUndefined();
+		const normalOpts = places([unfitMac, fitBox, CLOUD], { ...VIEW, machine: "mac", home: "mac", work: "mac" });
+		expect(normalOpts.find((o) => o.id === "runner:mac")?.disabled).toBeUndefined();
 		// When server explicitly sends `unfit: []` for a session (e.g. project has a granted localPath on Mac),
 		// Mac stays enabled even though its generic `canHostSessions` is false.
-		const projectLocalOpts = sheetOptions([unfitMac, CLOUD], { ...onMac, unfit: [] });
-		expect(projectLocalOpts.find((o) => o.id === "mac")?.disabled).toBeUndefined();
+		const projectLocalOpts = places([unfitMac, CLOUD], { ...onMac, unfit: [] });
+		expect(projectLocalOpts.find((o) => o.id === "runner:mac")?.disabled).toBeUndefined();
 	});
 });
 
 describe("a machine's version", () => {
 	const OLD = { ...LINUX, version: "0.1.0", newVersion: "0.3.0", needsUpdate: true as const };
 
-	it("is on the sheet, with the newest release when it runs an older one", () => {
-		const options = sheetOptions([{ ...MAC, version: "0.2.0", newVersion: "0.3.0" }, OLD, { ...OFFICE, version: "0.0.0-dev" }, { ...CLOUD, version: "0.2.0" }], VIEW);
-		expect(options.map(({ id, state, version }) => [id, state, version])).toEqual([
-			["auto", "Mac while it's awake, the cloud machine while it sleeps", undefined],
-			["mac", "online", "0.2.0 · 0.3.0 available"],
-			["box", "Needs update", "0.1.0 · 0.3.0 available"],
-			["office", "online", "0.0.0-dev"],
-			["cloud", "Git, npm and network, online", "0.2.0"],
+	it("is said with the newest release when it runs an older one, and not in the picker", () => {
+		const runners = [{ ...MAC, version: "0.2.0", newVersion: "0.3.0" }, OLD, { ...OFFICE, version: "0.0.0-dev" }, { ...CLOUD, version: "0.2.0" }];
+		expect(runners.map(versionLabel)).toEqual(["0.2.0 · 0.3.0 available", "0.1.0 · 0.3.0 available", "0.0.0-dev", "0.2.0"]);
+		expect(places(runners, VIEW).map(({ id, detail }) => [id, detail])).toEqual([
+			["auto", "Mac while it's awake, else the sandbox."],
+			["runner:mac", "Online"],
+			["runner:office", "Online, Restricted"],
+			["runner:box", "Needs update"],
+			["sandbox", "Ready"],
 		]);
 		// Its work can't be copied there, though it may well be awake.
-		expect(sheetOptions([MAC, OLD, CLOUD], { ...VIEW, handoff: true }).find((option) => option.id === "box")?.disabled).toBe("Needs update");
+		expect(places([MAC, OLD, CLOUD], { ...VIEW, handoff: true }).find((option) => option.id === "runner:box")?.disabled).toBe("Needs update");
 	});
 
 	it("needs an update in the Machines list, with one machine or several, and only while the app is connected", () => {
@@ -360,32 +447,32 @@ describe("a machine's version", () => {
 
 	it("is why the chat's tools run elsewhere, not sleep", () => {
 		const elsewhere = { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep", pref: "pin" as const };
-		expect(chipText([MAC, OLD, CLOUD], elsewhere)).toEqual({ name: "Cloud machine", note: "Linux box needs update", state: "online" });
+		expect(chipText([MAC, OLD, CLOUD], elsewhere)).toEqual({ name: "Sandbox", note: "Linux box needs update", state: "online" });
 		expect(chipText([MAC, OLD, CLOUD], { ...elsewhere, machine: "box", why: "offline" })).toEqual({ name: "Linux box", note: "needs update", state: "offline" });
-		expect(chatMachineLine([MAC, OLD, CLOUD], elsewhere)).toBe("this chat's tools run on the cloud machine (Linux box needs an update)");
+		expect(chatMachineLine([MAC, OLD, CLOUD], elsewhere)).toBe("this chat's tools run in the sandbox (Linux box needs an update)");
 	});
 
 	it("is in `pt machines`", () => {
 		expect(machineLines([{ ...MAC, version: "0.3.0" }, OLD, CLOUD], undefined, NOW)).toEqual([
-			"  Mac (mac)  online  primary, macOS, 0.3.0",
+			"  Mac (mac)  online  default, macOS, 0.3.0",
 			"  Linux box (box)  needs update  Linux, 0.1.0 (0.3.0 available: pt update)",
-			"  Cloud (cloud)  online",
+			"  Sandbox (cloud)  online",
 		]);
 	});
 });
 
 describe("where an agent works", () => {
 	it("offers the cloud, the primary, and each machine by name once there are several", () => {
-		expect(placeOptions([CLOUD], "")).toEqual([["cloud", "Cloud workspace"], ["", "Primary machine (none paired)"]]);
+		expect(placeOptions([CLOUD], "")).toEqual([["cloud", "Auto"], ["", "Default runner (none paired)"]]);
 		expect(placeOptions([MAC, CLOUD], "").map(([id]) => id)).toEqual(["cloud", ""]);
 		const several = placeOptions([MAC, LINUX, CLOUD], LINUX.runnerId);
 		expect(several.map(([id]) => id)).toEqual(["cloud", "", MAC.runnerId, LINUX.runnerId]);
-		expect(placeOptions([MAC, CLOUD], "gone").at(-1)).toEqual(["gone", "A machine that is gone"]);
+		expect(placeOptions([MAC, CLOUD], "gone").at(-1)).toEqual(["gone", "A runner that is gone"]);
 	});
 
-	it("has Automatic follow the machine its agent is set to", () => {
-		const options = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, pref: "primary", own: LINUX.runnerId });
-		expect(options[0]).toMatchObject({ id: "auto", current: true });
-		expect(options[0]!.state).toContain(placeOptions([MAC, LINUX], LINUX.runnerId).at(-1)![1]);
+	it("has Auto follow the machine its agent is set to", () => {
+		const options = places([MAC, LINUX, CLOUD], { ...VIEW, pref: "primary", own: LINUX.runnerId });
+		expect(options[0]).toMatchObject({ id: "auto" });
+		expect(options[0]!.detail).toContain(placeOptions([MAC, LINUX], LINUX.runnerId).at(-1)![1]);
 	});
 });

@@ -1,19 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { modelsOn, settingsHash } from "../../state.js";
+import { modelsOn, ownMachines, settingsHash } from "../../state.js";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
 import type { Theme } from "../../store/app.ts";
 import { useApp, useConv, useTab } from "../../store/hooks.ts";
 import { setTheme } from "../../store/persist.ts";
 import { themeShortcutLabel } from "../sidebar/ThemeToggle.tsx";
 import { qk, queryClient } from "../../store/queries.ts";
-import { applyRoute, goBack, goTo, replaceUrl, type SettingsSection, takeOpener } from "../../store/route.ts";
+import { applyRoute, goBack, goTo, replaceUrl, takeOpener } from "../../store/route.ts";
 import { token, writeToken } from "../../store/token.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { LEGEND, pausedMeans, STATE_TONE, STATE_WORDS } from "../common/dots.ts";
 import { useMainName } from "../agents/main.ts";
 import { Icon, StatusDot } from "../common/Icon.tsx";
-import { BRANCH_ICON, CHEVRON_RIGHT_ICON, CLOUD_ICON, LOCK_ICON, MODEL_ICON, MOON_ICON, PLUG_ICON, SKILLS_ICON, SUN_ICON } from "../common/icons.ts";
+import { BRANCH_ICON, CHEVRON_RIGHT_ICON, CLOUD_ICON, DEVICE_ICON, LOCK_ICON, MODEL_ICON, MOON_ICON, PLUG_ICON, SKILLS_ICON, SUN_ICON } from "../common/icons.ts";
 import { AlertsRow } from "../pages/AlertsSection.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { ExperimentalRow } from "../sidebar/Experimental.tsx";
@@ -32,14 +32,15 @@ import { RowTile } from "./RowTile.tsx";
 import { SandboxSection } from "./Sandbox.tsx";
 import { SkillsSection } from "./SkillsSection.tsx";
 import { connectorsQuery, type IntegrationNotice, pluginsQuery, sandboxQuery, skillsQuery } from "./types.ts";
-import { useSettingsAt } from "./where.ts";
+import { type Section, useSettingsAt } from "./where.ts";
 
 /** The sections the tabs pick between (a built-in connector's page is Connectors'; the token is a phone's only). */
-const SECTIONS: [SettingsSection, string][] = [
+const SECTIONS: [Section, string][] = [
 	["general", "General"],
 	["models", "Models"],
 	["skills", "Skills"],
 	["connectors", "Connectors"],
+	["runners", "Runners"],
 	["sandbox", "Sandbox"],
 	["approvals", "Git"],
 ];
@@ -70,6 +71,10 @@ export function SettingsPage() {
 	const sandbox = useQuery(sandboxQuery(ready)).data;
 	const sandboxOn = sandbox?.configured ? sandbox.providers.find((each) => each.id === sandbox.chosen)?.label : undefined;
 	const models = useConv((c) => (c.choices.length > 0 ? `${modelsOn(c.choices).length} of ${c.choices.length}` : ""));
+	const runnersOnline = useConv((c) => {
+		const own = ownMachines(c.runners);
+		return own.length > 0 ? `${own.filter((r) => r.online).length} of ${own.length} online` : "";
+	});
 	const count = connectors.data?.servers.length ?? 0;
 	const skillCount = skillsRes.data?.skills.length ?? 0;
 	const plugin = section === "integration" ? plugins.data?.plugins.find((each) => each.id === shownPlugin) : undefined;
@@ -83,7 +88,7 @@ export function SettingsPage() {
 	 * The section tabs: one in the place of another, replaced as views are (Back doesn't walk through them).
 	 * Connectors from a built-in connector's page is its Back.
 	 */
-	const pick = (to: SettingsSection) => {
+	const pick = (to: Section) => {
 		if (section === "integration" && to === "connectors") return goBack(settingsHash("connectors"));
 		replaceUrl(settingsHash(to));
 		applyRoute();
@@ -108,7 +113,7 @@ export function SettingsPage() {
 
 	// Between sections: an integration's page and a phone's section open at their top with focus on the bar's title; back
 	// from one, focus on the row that opened it. The selected tab keeps focus where it is.
-	const was = useRef<{ section: SettingsSection; plugin?: string }>({ section });
+	const was = useRef<{ section: Section; plugin?: string }>({ section });
 	useLayoutEffect(() => {
 		const before = was.current;
 		was.current = { section, plugin: shownPlugin };
@@ -211,7 +216,6 @@ export function SettingsPage() {
 							</div>
 						</section>
 						<AdvisorSection open={ready} />
-						<MachinesSection />
 						<DevicesSection open={ready} />
 						{!twoPanes && (
 							<section className="settings-agent" data-page="general" aria-labelledby="agent-title">
@@ -240,6 +244,14 @@ export function SettingsPage() {
 										<span className="setting-text">Connectors</span>
 										<span id="settings-connectors-count" className="setting-value">
 											{count > 0 ? String(count) : ""}
+										</span>
+										{CHEVRON}
+									</button>
+									<button type="button" className="setting setting-link" data-page="runners" onClick={() => goTo(settingsHash("runners"))}>
+										<RowTile icon={DEVICE_ICON} />
+										<span className="setting-text">Runners</span>
+										<span id="settings-runners-online" className="setting-value">
+											{runnersOnline}
 										</span>
 										{CHEVRON}
 									</button>
@@ -333,6 +345,7 @@ export function SettingsPage() {
 					<section id="integration-page" className="integration-page" data-page="integration">
 						{section === "integration" && shownPlugin !== undefined && <IntegrationPage key={shownPlugin} />}
 					</section>
+					<MachinesSection />
 					<SandboxSection open={ready} />
 					<CloudStorageSection open={ready} />
 					<ApprovalsSection open={ready} />

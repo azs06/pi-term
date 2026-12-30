@@ -788,10 +788,6 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	color: var(--color-warning-mark);
 	border-color: var(--color-warning-border-hover);
 }
-.machine-tag-current {
-	color: var(--color-text);
-	border-color: var(--color-border);
-}
 .machine-chip .device-dot {
 	flex: none;
 }
@@ -826,7 +822,7 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	border-radius: var(--radius-md);
 	background: var(--color-surface);
 }
-.machine-option[data-current] {
+.machine-option[data-picked] {
 	border-color: var(--color-border);
 	background: var(--color-fill);
 }
@@ -850,13 +846,82 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	font: var(--type-code-sm);
 	color: var(--color-text-muted);
 }
-.machine-sheet .machine-make-primary {
+.place-picker .machine-option {
+	min-height: var(--touch-target);
+	padding-block: 0;
+}
+.place-picker .machine-option > label {
+	padding-block: var(--space-2);
+}
+.place-picker .machine-option-main {
+	flex: 1;
+}
+.place-detail {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-1-5);
+	font: var(--type-small);
+}
+/* On the first line's words, also when they wrap */
+.place-detail > .device-dot {
+	transform: translateY(-25%);
+}
+.machine-option[data-unavailable] > label {
+	cursor: default;
+}
+.place-group {
+	display: grid;
+	gap: var(--space-1-5);
+}
+/* The sandbox is not one of the runners */
+.place-group:not(:last-child) {
+	margin-bottom: var(--space-1-5);
+	padding-bottom: var(--space-3);
+	border-bottom: 1px solid var(--color-border-subtle);
+}
+.place-picker .place-group-title {
+	margin: var(--space-1-5) 0 0;
+	font: var(--type-label-sm);
+	color: var(--color-text-muted);
+}
+.place-settings {
+	display: inline-flex;
+	align-items: center;
 	flex: none;
-	min-height: 0;
-	padding: var(--space-0-5) var(--space-1-5);
+	margin-inline: 0;
+}
+.device-dot[data-state="starting"] {
+	background: var(--color-warning-mark);
+}
+.device-dot[data-state="failed"] {
+	background: var(--color-danger-mark);
+}
+.machine-sheet .sandbox-start {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	margin: var(--space-3) 0 0;
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+.sandbox-start-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-top: var(--space-2);
+}
+.setting.machine-row {
+	align-items: flex-start;
 }
 .machine-row .machine-name {
 	font: var(--type-body);
+}
+.runner-default {
+	display: grid;
+	flex: none;
+	justify-items: end;
+	gap: var(--space-1);
+	max-width: 50%;
 }
 .pair-code {
 	font-family: var(--font-mono);
@@ -914,12 +979,8 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 .pair-presets-label {
 	font: var(--type-label);
 }
-.pair-presets .machine-option[data-picked] {
-	border-color: var(--color-border);
-	background: var(--color-fill);
-}
 /* Drawn here, as the form's inputs are: the browser's own radio is near invisible on the dark card. */
-:is(.add-machine, .machine-sheet) .machine-option input[type="radio"] {
+:is(.add-machine, .place-picker) .machine-option input[type="radio"] {
 	appearance: none;
 	flex: none;
 	width: var(--size-18);
@@ -931,7 +992,7 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	border-radius: 50%;
 	background: transparent;
 }
-:is(.add-machine, .machine-sheet) .machine-option input[type="radio"]:checked {
+:is(.add-machine, .place-picker) .machine-option input[type="radio"]:checked {
 	border-color: var(--color-text);
 	background: radial-gradient(circle, var(--color-text) 0 4px, transparent 4.5px);
 }

@@ -333,7 +333,7 @@ function RepoRow({ repo, machine, machineName, open, onToggle, rail }: { repo: R
 	const [seen, setSeen] = useState(open);
 	if (open && !seen) setSeen(true);
 	return (
-		<ProjectRow rowKey={repo.path} icon={REPO_ICON} name={repo.path.split("/").at(-1) ?? repo.path} where={machine === "cloud" ? "cloud" : (machineName ?? "Mac")} state={repoState(repo)} title={`${repo.path} on ${machine}`} open={open} onToggle={onToggle} rail={rail} prs={repo.prs ?? []}>
+		<ProjectRow rowKey={repo.path} icon={REPO_ICON} name={repo.path.split("/").at(-1) ?? repo.path} where={machine === "cloud" ? "sandbox" : (machineName ?? "Mac")} state={repoState(repo)} title={`${repo.path} on ${machine}`} open={open} onToggle={onToggle} rail={rail} prs={repo.prs ?? []}>
 			<RepoDetails repo={repo} tree={seen} />
 		</ProjectRow>
 	);

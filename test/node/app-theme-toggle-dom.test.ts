@@ -37,7 +37,7 @@ function pressThemeShortcut(init: KeyboardEventInit = { metaKey: true, shiftKey:
 	return event;
 }
 
-describe("ThemeToggle shortcut and Devices Cloud pill", () => {
+describe("ThemeToggle shortcut and Devices sandbox pill", () => {
 	beforeEach(() => {
 		systemDark = true;
 		installMatchMedia();
@@ -113,19 +113,19 @@ describe("ThemeToggle shortcut and Devices Cloud pill", () => {
 		expect(app.getState().prefs.theme).toBe("light");
 	});
 
-	it("renders the standalone standby cloud pill as Cloud without redundant 'only'", () => {
+	it("renders the standalone standby pill as Sandbox without redundant 'only'", () => {
 		act(() => {
 			root.render(createElement(Devices));
 		});
 		const pill = host.querySelector<HTMLButtonElement>("#devices");
 		expect(pill).not.toBeNull();
-		expect(pill!.textContent).toBe("Cloud");
+		expect(pill!.textContent).toBe("Sandbox");
 		expect(pill!.textContent).not.toContain("only");
-		expect(pill!.getAttribute("data-tip")).toBe("Cloud");
-		expect(pill!.getAttribute("data-tip-sub")).toBe("stopped");
+		expect(pill!.getAttribute("data-tip")).toBe("Sandbox");
+		expect(pill!.getAttribute("data-tip-sub")).toBe("asleep");
 	});
 
-	it("renders multiple machines with a single status dot and a clear machines label", () => {
+	it("counts the runners, not the sandbox, with a single status dot", () => {
 		patch("conv", {
 			runners: [
 				{ runnerId: "mac", hostname: "MacBook-Pro", online: true, models: [] },
@@ -137,7 +137,7 @@ describe("ThemeToggle shortcut and Devices Cloud pill", () => {
 		});
 		const pill = host.querySelector<HTMLButtonElement>("#devices");
 		expect(pill!.querySelectorAll(".device-dot")).toHaveLength(1);
-		expect(pill!.textContent).toBe("2 machines");
+		expect(pill!.textContent).toBe("1 runner");
 
 		act(() => {
 			patch("conv", {
@@ -148,6 +148,6 @@ describe("ThemeToggle shortcut and Devices Cloud pill", () => {
 			});
 		});
 		expect(pill!.querySelectorAll(".device-dot")).toHaveLength(1);
-		expect(pill!.textContent).toBe("1/2 machines");
+		expect(pill!.textContent).toBe("1 runner");
 	});
 });

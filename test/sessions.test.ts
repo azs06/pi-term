@@ -429,7 +429,7 @@ describe("coding sessions", () => {
 			card = ((await call(stub, "/approvals")).body.pending as { id: string; what: string }[]).find((each) => each.id.startsWith("machine-fallback:"));
 			if (card === undefined) await new Promise((resolve) => setTimeout(resolve, 10));
 		}
-		expect(card).toMatchObject({ what: "Use the cloud machine?" });
+		expect(card).toMatchObject({ what: "Use the sandbox?" });
 		await call(stub, `/approvals/${encodeURIComponent(card!.id)}`, "POST", { approve: false });
 		await settle(stub);
 		expect(starts).toEqual([]);
@@ -643,7 +643,7 @@ describe("a coding session's machine, started with its message", () => {
 		expect(starts).toHaveLength(1);
 		expect((await call(stub, "/cloud-usage")).body.timings[0]).toMatchObject({ kind: "start", ok: false, early: true, error: "no container to give" });
 
-		// Marked, it waits for the user's approval: the next message starts nothing either.
+		// The next message, another run's, tries it once more by itself.
 		startError = undefined;
 		const next = heldReply(fauxAssistantMessage("ok"));
 		await startSession(stub, project, { task: "Another thing" });
@@ -651,7 +651,8 @@ describe("a coding session's machine, started with its message", () => {
 		await moment();
 		next.release();
 		await settle(stub);
-		expect(starts).toHaveLength(1);
+		expect(starts).toHaveLength(2);
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get("cloud-unavailable"))).toMatchObject({ spent: true });
 	});
 
 	it("starts nothing for a session only opened, one whose Mac is awake, or one started from words that aren't the user's", async () => {

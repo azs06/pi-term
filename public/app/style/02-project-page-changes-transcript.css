@@ -1,58 +1,3 @@
-.action-pill,
-.text-button.action-pill {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: var(--space-1-5);
-	min-height: max(var(--size-32), var(--control-h-sm));
-	padding: 0 var(--space-3);
-	margin-inline: 0;
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-md);
-	background: var(--color-surface);
-	color: var(--color-text);
-	font: var(--type-label-sm);
-	line-height: 1;
-	letter-spacing: 0;
-	text-decoration: none;
-	box-shadow: var(--shadow-1);
-	white-space: nowrap;
-	cursor: pointer;
-	transition:
-		background-color var(--duration-base) var(--ease-standard),
-		border-color var(--duration-base) var(--ease-standard),
-		color var(--duration-base) var(--ease-standard),
-		box-shadow var(--duration-base) var(--ease-standard),
-		transform var(--duration-fast) var(--ease-standard);
-}
-.action-pill > .icon {
-	width: var(--icon-size-sm);
-	height: var(--icon-size-sm);
-	color: var(--color-text-muted);
-	transition:
-		transform var(--duration-moderate) var(--ease-standard),
-		color var(--duration-base) var(--ease-standard);
-}
-.action-pill:disabled {
-	cursor: default;
-	box-shadow: none;
-}
-@media (hover: hover) {
-	.action-pill:hover:not(:disabled, [aria-pressed="true"]),
-	.text-button.action-pill:hover:not(:disabled, [aria-pressed="true"]) {
-		background: var(--color-fill);
-		border-color: var(--color-border-hover);
-		color: var(--color-text);
-		box-shadow: var(--shadow-2);
-	}
-	.action-pill:hover:not(:disabled, [aria-pressed="true"]) > .icon {
-		color: var(--color-text);
-	}
-}
-.action-pill:active:not(:disabled),
-.text-button.action-pill:active:not(:disabled) {
-	box-shadow: none;
-}
 @media (prefers-reduced-motion: no-preference) {
 	@media (hover: hover) {
 		.action-pill:hover:not(:disabled),
@@ -270,6 +215,45 @@
 .session-actions .session-model {
 	flex: 0 1 auto;
 	min-width: 0;
+}
+/* The model's pill, for a place: the model gives way first */
+.session-place {
+	position: relative;
+	display: flex;
+	align-items: center;
+	flex: none;
+	min-width: 0;
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-6) 0 var(--space-3);
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	background: var(--color-tint-subtle);
+	border: 1px solid var(--color-border-faint);
+	border-radius: var(--radius-full);
+	box-shadow: none;
+	cursor: pointer;
+}
+.session-place:hover:not(:disabled) {
+	background: var(--color-fill);
+	border-color: var(--color-border);
+	color: var(--color-text);
+}
+.session-place-name {
+	max-width: 12em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.session-place::after {
+	content: "";
+	position: absolute;
+	right: var(--size-10);
+	top: calc(50% - var(--space-1-5));
+	width: var(--size-12);
+	height: var(--size-12);
+	background: currentColor;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E") center / contain no-repeat;
+	pointer-events: none;
 }
 .session-send.round {
 	flex: none;
@@ -738,6 +722,14 @@ textarea.project-notes-field {
 		min-height: var(--size-44);
 		font-family: inherit;
 		padding: 0 var(--space-5) 0 var(--space-2);
+	}
+	.session-place {
+		min-height: var(--size-44);
+		font-family: inherit;
+		padding: 0 var(--space-6) 0 var(--space-2);
+	}
+	.session-place-name {
+		max-width: 8em;
 	}
 }
 .sheet.project-sheet {

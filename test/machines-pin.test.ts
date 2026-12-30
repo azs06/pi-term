@@ -156,7 +156,7 @@ describe("the fallback card", () => {
 		const card = await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"));
 		expect(card.what).toBe("Use work-host?");
 		expect(card.detail).toContain("is asleep or offline");
-		expect(card.detail).toContain("If you don't answer within 2 minutes, the chat uses the cloud machine.");
+		expect(card.detail).toContain("If you don't answer within 2 minutes, the chat uses the sandbox.");
 		// While the card waits, the chat counts as going where the card says.
 		expect(await machineOf(stub)).toBe("work");
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pending", machine: "work", from: "mac", card: card.id });
@@ -322,7 +322,7 @@ describe("use_machine", () => {
 
 		const unknown = script([useMachine("toaster"), useMachine("cloud")]);
 		const elsewhere = submit(stub, "elsewhere");
-		expect((await approveMove(stub)).what).toBe("Move this chat to the cloud machine?");
+		expect((await approveMove(stub)).what).toBe("Move this chat to the sandbox?");
 		expect((await wait(stub, await elsewhere)).status).toBe("done");
 		expect(text(unknown[0])).toContain('There is no machine "toaster". Use "primary", "auto", "cloud", or one of the user\'s machines: "mac-host" (mac), "Work laptop" (work).');
 		// Nothing ran on a machine yet in that run, so it took effect at once.
@@ -339,7 +339,7 @@ describe("use_machine", () => {
 		await kvPut(stub, "machine-pref", { kind: "pin", machine: "work", at: Date.now() });
 		for (const [to, what] of [
 			["primary", "Move this chat to mac-host?"],
-			["cloud", "Move this chat to the cloud machine?"],
+			["cloud", "Move this chat to the sandbox?"],
 		] as const) {
 			const results = script([useMachine(to), bash("ls")]);
 			const run = submit(stub, `move to ${to}`);
@@ -362,7 +362,7 @@ describe("use_machine", () => {
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "mac" });
 		const auto = script([useMachine("auto")]);
 		const second = submit(stub, "wherever");
-		expect((await approveMove(stub)).what).toBe("Have this chat follow your primary machine?");
+		expect((await approveMove(stub)).what).toBe("Have this chat follow your default runner?");
 		expect((await wait(stub, await second)).status).toBe("done");
 		expect(text(auto[0])).toContain("It follows the primary again, and goes to the cloud machine while that sleeps.");
 		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
@@ -764,7 +764,7 @@ describe("second review: stale cards, approvals that mean another move, and move
 		await answer(stub, (await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"))).id, true);
 		for (let i = 0; i < 500 && starts.length === 0; i++) await sleep(10);
 		const said = await inside<{ text: string; isError?: boolean }>(stub, (instance) => instance.useMachine(1, "primary", false, "x", BACKGROUND_CONTEXT));
-		expect(said).toMatchObject({ isError: true, text: expect.stringContaining("This run's tools are moving to the cloud machine (it is starting, about a minute)") });
+		expect(said).toMatchObject({ isError: true, text: expect.stringContaining("This run's tools are moving to the cloud machine (it is starting, 2 to 3 minutes)") });
 		expect(said.text).toContain("Nothing changed. Call use_machine again after your next tool call there");
 		const cloud = await cloudStarted(stub);
 		expect((await wait(stub, await run)).status).toBe("done");

@@ -67,3 +67,11 @@ export async function json<T>(provider: string, response: Response): Promise<T> 
 		throw new SandboxError(`${provider} sent an answer that isn't JSON`);
 	}
 }
+
+/**
+ * Whether a start failed for the account, by its error's words, which are all that crosses from the Box: a key refused
+ * or unreadable, a bill, an app or template that is gone. Starting again can't help until the user changes it.
+ */
+export function accountProblem(message: string): boolean {
+	return /refused the key|answered 40[24]\b|set it up again in Settings/.test(message);
+}

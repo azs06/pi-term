@@ -82,7 +82,7 @@ if (login === undefined && Object.keys(headers).length === 0 && savedAddress(sta
 
 /** A CLI login can't do `what`: go on with another sign-in, if there is one. */
 function beyondLogin(what: string): void {
-	const inApp = `Do it in the app: ${baseUrl}/#settings → Machines`;
+	const inApp = `Do it in the app: ${baseUrl}/#settings/runners`;
 	if (envFirst) refused = `${envRefused}: a CLI login can't ${what}. ${inApp}`;
 	if (login === undefined) return;
 	const other = auth!.headers();
@@ -207,8 +207,8 @@ function statusLine(state: any): string {
 	const where = state.machine?.machine;
 	const macText = several
 		? where !== undefined
-			? `on ${where === "cloud" ? "the cloud machine" : machineLabel(state.runners, where)}`
-			: `${state.runners.filter((runner: MachineRow) => runner.runnerId !== "cloud" && runner.online).length} of your machines online`
+			? where === "cloud" ? "in the sandbox" : `on ${machineLabel(state.runners, where)}`
+			: `${state.runners.filter((runner: MachineRow) => runner.runnerId !== "cloud" && runner.online).length} of your runners online`
 		: mac?.online
 			? `Mac online (${mac.hostname})`
 			: mac?.needsUpdate
@@ -255,7 +255,7 @@ async function machinesOf(conversationId: number, move: { machine: string; yes: 
 	const own = machine?.own === undefined ? undefined : rows.find((row) => row.runnerId === machine.own);
 	const found = findMachine(rows, move.machine);
 	const named = placeNamed(move.machine, machine?.place === "cloud", own && machineName(own)) ?? (found && { runnerId: found.runnerId, name: machineName(found) });
-	if (named === undefined) throw new Error(`no machine "${move.machine}" (${rows.map((row) => machineName(row)).join(", ") || "none paired"})`);
+	if (named === undefined) throw new Error(`no runner "${move.machine}" (${rows.map((row) => machineName(row)).join(", ") || "none paired"})`);
 	const answer = await asked<MoveAnswer>(machinePath(conversationId), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ machine: named.runnerId, ...(move.yes && { approved: true }) }) });
 	return [moveText(answer, named.name, again(named.runnerId === "cloud.workspace" ? named.runnerId : move.machine))];
 }
@@ -504,9 +504,9 @@ async function main(): Promise<void> {
 			// A relayed provider whose pi sign-in there is broken relays nothing until it is signed in again.
 			const broken = Object.entries((runner.signIns ?? {}) as Record<string, { state: string; reason?: string }>).filter(([, signIn]) => signIn.state !== "ok");
 			const signIns = broken.map(([provider, signIn]) => `  ${provider} ${signIn.state}${signIn.reason ? ` (${signIn.reason})` : ""}`).join("");
-			// A server that lists paired machines also names them and says which is primary; an older one lists only connected ones.
+			// A server that lists paired machines also names them and says which is the default; an older one lists only connected ones.
 			const name = runner.name && runner.name !== runner.runnerId ? ` (${runner.name})` : "";
-			const state = runner.state ? `  ${runner.needsUpdate ? "needs update" : runner.state}${runner.primary ? ", primary" : ""}${runner.restricted ? ", restricted" : ""}` : "";
+			const state = runner.state ? `  ${runner.needsUpdate ? "needs update" : runner.state}${runner.primary ? ", default" : ""}${runner.restricted ? ", restricted" : ""}` : "";
 			const host = runner.hostname ? `  ${runner.hostname}` : "";
 			console.log(`${runner.runnerId}${name}${state}${host}  heartbeat ${runner.lastHeartbeat ?? "none yet"}  relays ${runner.models?.length ?? 0} models${signIns}`);
 		}
@@ -516,16 +516,16 @@ async function main(): Promise<void> {
 	if (command === "machines") {
 		const parsed = parseMachines(args);
 		if (parsed.kind === "primary") {
-			beyondLogin("choose the primary machine");
+			beyondLogin("choose the default runner");
 			const rows = await api<MachineRow[]>("/runners");
 			const named = findMachine(rows, parsed.machine);
-			if (named === undefined || named.runnerId === "cloud") throw new Error(`no machine "${parsed.machine}" of yours (${rows.filter((row) => row.runnerId !== "cloud").map((row) => machineName(row)).join(", ") || "none paired"})`);
+			if (named === undefined || named.runnerId === "cloud") throw new Error(`no runner "${parsed.machine}" of yours (${rows.filter((row) => row.runnerId !== "cloud").map((row) => machineName(row)).join(", ") || "none paired"})`);
 			await asked("/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: named.runnerId, primary: true }) });
-			console.log(`${machineName(named)} is the primary machine now: new chats use it`);
+			console.log(`${machineName(named)} is the default runner now`);
 			return;
 		}
 		const { target } = await targetFor(chat);
-		if (typeof target === "object" && "new" in target) throw new Error(`${MACHINES_USAGE}\n(a new chat has no machine yet: name one that exists)`);
+		if (typeof target === "object" && "new" in target) throw new Error(`${MACHINES_USAGE}\n(a new chat runs nowhere yet: name one that exists)`);
 		const id = target === "main" ? MAIN_CHAT : target.id;
 		const again = (machine: string) => `pt${chat === undefined ? "" : ` --chat ${JSON.stringify(chat)}`} machines move ${machine} --yes`;
 		for (const line of await machinesOf(id, parsed.kind === "move" ? { machine: parsed.machine, yes: parsed.yes } : undefined, again)) console.log(line);
@@ -533,7 +533,7 @@ async function main(): Promise<void> {
 	}
 	if (command === "pair") {
 		const parsed = parsePair(args);
-		beyondLogin("pair a machine");
+		beyondLogin("pair a runner");
 		// JSON, as the approval routes take nothing else (src/runner/pairing.ts crossSiteRefusal).
 		const post = <T>(path: string, body: unknown) => asked<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 		const ask = (question: string) => {
@@ -549,8 +549,8 @@ async function main(): Promise<void> {
 		if (unknown.length > 0) throw new Error(`unknown option ${unknown.join(", ")} (usage: pt runner-token <id> [--replace] [--restricted])`);
 		const runnerId = args.find((arg) => !arg.startsWith("--")) ?? "mac";
 		// The cloud machine's credential is minted by the agent each time it starts; a minted one would impersonate it.
-		if (runnerId === "cloud") throw new Error(`"cloud" is the cloud machine's own id; pick another name for this machine`);
-		beyondLogin("mint a machine's credential");
+		if (runnerId === "cloud") throw new Error(`"cloud" is the sandbox's own id; pick another name for this machine`);
+		beyondLogin("mint a runner's credential");
 		const body = { runnerId, ...(flags.has("--replace") && { replace: true }), ...(flags.has("--restricted") && { preset: "restricted" }) };
 		const { token, caps } = await api<{ token: string; caps?: Record<string, boolean> }>("/runner-tokens", { method: "POST", body: JSON.stringify(body) }).catch((error: Error) => {
 			if (/: 409 /.test(error.message) && !flags.has("--replace")) {
@@ -561,7 +561,7 @@ async function main(): Promise<void> {
 		const restricted = caps !== undefined && !Object.values(caps).some(Boolean);
 		// A server older than presets ignores `preset` and mints a credential with every power; trust only the caps it reports.
 		if (flags.has("--restricted") && !restricted) {
-			throw new Error(`the server did not mint a restricted credential for "${runnerId}" (it may predate restricted machines); nothing was saved. Revoke it with: pt revoke-runner ${runnerId}`);
+			throw new Error(`the server did not mint a restricted credential for "${runnerId}" (it may predate restricted runners); nothing was saved. Revoke it with: pt revoke-runner ${runnerId}`);
 		}
 		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 		const path = join(stateDir, "runner-token");
@@ -586,7 +586,7 @@ async function main(): Promise<void> {
 	}
 	if (command === "revoke-runner") {
 		if (!args[0]) throw new Error("usage: pt revoke-runner <id>");
-		beyondLogin("revoke a machine's credential");
+		beyondLogin("revoke a runner's credential");
 		console.log(JSON.stringify(await api(`/runner-tokens?runner=${encodeURIComponent(args[0])}`, { method: "DELETE" })));
 		return;
 	}

@@ -3,7 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import published from "../../cli/release.json";
-import { AddMachineSheet } from "../../public/app/ui/settings/Machines.tsx";
+import { patch } from "../../public/app/store/app.ts";
+import { AddMachineSheet, MachinesSection } from "../../public/app/ui/settings/Machines.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -94,4 +95,34 @@ it("says what to run on the new machine: install and onboard, once there is a re
 	} finally {
 		Object.assign(released, { repo: undefined }, before);
 	}
+});
+
+it("makes a runner the default one from its row, says why when the server refuses, and offers it to none that can't be", async () => {
+	const runner = (runnerId: string, more: object) => ({ runnerId, hostname: runnerId, name: runnerId, models: [], online: false, state: "asleep" as const, ...more });
+	patch("conv", { runners: [runner("studio", { online: true, state: "online", primary: true, version: "0.3.0" }), runner("box", {}), runner("office", { restricted: true }), runner("new", { state: "never" }), runner("cloud", {})] });
+	let refuse = true;
+	const seen: unknown[] = [];
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init: RequestInit) => {
+			seen.push([url, init.method, JSON.parse(String(init.body))]);
+			return refuse ? json({ error: "no runner \"box\"" }, 404) : json({ runnerId: "box", primary: true });
+		}),
+	);
+	act(() => root.render(createElement(MachinesSection)));
+	const row = (id: string) => host.querySelector<HTMLElement>(`[data-machine="${id}"]`)!;
+	expect(["studio", "box", "office", "new"].map((id) => row(id).querySelector(".runner-default")?.textContent)).toEqual(["Default", "Make default", undefined, undefined]);
+	expect(row("cloud")).toBeNull();
+	expect(row("studio").textContent).toContain("online · 0.3.0");
+	const button = row("box").querySelector<HTMLButtonElement>(".runner-default button")!;
+	expect(button.getAttribute("aria-label")).toBe("Make box the default runner");
+	act(() => button.click());
+	await flush();
+	expect(row("box").querySelector("[role=alert]")!.textContent).toBe('no runner "box"');
+	refuse = false;
+	act(() => button.click());
+	await flush();
+	expect(row("box").querySelector("[role=alert]")).toBeNull();
+	const asked = ["/runner-tokens", "PATCH", { runnerId: "box", primary: true }];
+	expect(seen).toEqual([asked, asked]);
 });

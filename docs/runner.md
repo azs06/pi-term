@@ -18,7 +18,7 @@ The runner connects outbound only, so it needs no open ports. It sends a heartbe
 
 ### With an installed `pt`
 
-An installed `pt` brings the runner with it, and runs it as a service without this repo ([design](pt-cli/README.md)). No release is published yet; until one is, use `runner/install.sh`. **Settings → Machines → Add machine** shows the install command once there is one.
+An installed `pt` brings the runner with it, and runs it as a service without this repo ([design](pt-cli/README.md)). No release is published yet; until one is, use `runner/install.sh`. **Settings → Runners → Add runner** shows the install command once there is one.
 
 ```bash
 pt onboard https://pi.example.com   # pair this machine, grant its folders, start its runner
@@ -99,7 +99,7 @@ The agent's pi cannot use `~/.pi`: the runner relays models from there, and pi's
 
 With that set up, the agent's `claude_code` tool hands a coding task to Claude Code on your Mac, signed in with your Claude subscription (`src/claude-code/`). Examples: fix this bug, implement that change, review this diff. It runs the unmodified CLI headless (`claude -p`) with its own prompt, tools and `CLAUDE.md`, in the folder you name, inside the same sandbox as the agent's bash. Its steps stream into the chat. The agent gets back Claude Code's report, a session id to continue it (`resume`), and `git status` of what changed, and checks the work before telling you. `mode: "read"` takes away its file-editing tools for reviews and investigations. Its commands still run, inside the sandbox.
 
-- **Your subscription, only on your Mac** (or another of your Personal machines: [Several machines](machines.md)). It never runs on the cloud machine or as a model fallback, and it isn't offered to scheduled jobs or helpers. With the Mac asleep, the tool says so. It runs only if `claude auth status` shows a claude.ai login. It unsets `ANTHROPIC_API_KEY`, and stops if Claude Code would bill an API key anyway. Your MCP connectors are left out (`--strict-mcp-config`).
+- **Your subscription, only on your Mac** (or another of your Personal machines: [Several runners](machines.md)). It never runs in the sandbox or as a model fallback, and it isn't offered to scheduled jobs or helpers. With the Mac asleep, the tool says so. It runs only if `claude auth status` shows a claude.ai login. It unsets `ANTHROPIC_API_KEY`, and stops if Claude Code would bill an API key anyway. Your MCP connectors are left out (`--strict-mcp-config`).
 - **Outward steps come back to you.** PiTerm's approvals check the agent's own commands, not Claude Code's. So a PreToolUse hook refuses the same commands the approvals would ask about: pushes, deploys, publishing, requests that change something, `gh` writes, remote shells, mail and git push settings. Claude Code lists them in its report, and the agent runs them itself, where they wait for your OK. Like the approvals, the hook reads command lines and isn't a wall: `python -c "requests.post(…)"` gets past both.
 - **Limits:** 30 minutes by default (`minutes`, up to 120), 60 turns (`max_turns`). **Stop** kills it.
 

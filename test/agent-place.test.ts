@@ -144,7 +144,7 @@ describe("an agent set to the cloud", () => {
 		const before = mac.calls.length;
 		// Told once, on its first call there, that nothing came along.
 		expect(told[0]).toContain("The two share no files");
-		expect((await move("auto", false)).body.ask.what).toBe("Move this chat to the cloud workspace?");
+		expect((await move("auto", false)).body.ask.what).toBe("Move this chat to Auto?");
 		expect((await move("auto")).status).toBe(200);
 		expect(await machine()).toMatchObject({ machine: "cloud.workspace" });
 		const [heard] = await run(["bash", { command: "cat a" }]);
@@ -563,7 +563,7 @@ describe("Main, and a machine by name", () => {
 			card = (await call(stub, "/approvals")).body.pending[0];
 			await new Promise((resolve) => setTimeout(resolve, 10));
 		}
-		expect(card?.what).toBe("Have this chat follow your primary machine?");
+		expect(card?.what).toBe("Have this chat follow your default runner?");
 		await inside(stub, (instance) => instance.agents.update(id, { ...instance.agents.live(id), place: "pi", notes: undefined }));
 		await call(stub, `/approvals/${encodeURIComponent(card!.id)}`, "POST", { approve: true });
 		expect((await running).prompt).toContain("so the chat was not moved");

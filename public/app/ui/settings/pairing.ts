@@ -1,5 +1,5 @@
 /*
- * Settings → Machines → Add machine (docs/multi-device.md, PR5): the words and checks of web pairing, kept pure so the
+ * Settings → Runners → Add runner (docs/multi-device.md, PR5): the words and checks of web pairing, kept pure so the
  * node tests read them. The server's side is src/runner/pairing.ts (written out here rather than imported: src/ is the
  * Worker's program): POST /pairing/check shows what a waiting machine said of itself, /pairing/approve names it and
  * gives it a preset, /pairing/refuse ends its claim. The browser never sees the machine's credential.
@@ -74,12 +74,12 @@ export function machineRows(runners: readonly Runner[]): { id: string; name: str
 					: `Folders: ${runner.folders.map((folder) => `${folder.path} (${folder.access})`).join(", ")}`;
 		const sessionHint =
 			!runner.restricted && runner.canHostSessions === false
-				? "Coding sessions need a read-write folder outside ~/workspace — edit ~/.config/pi-term/access.jsonc or run ./runner/install.sh --grant ~/pi-term-sessions on this machine"
+				? "Coding sessions need a read-write folder outside ~/workspace: run ./runner/install.sh --grant ~/pi-term-sessions on it"
 				: undefined;
 		return {
 			id: runner.runnerId,
 			name: machineLabel([...runners], runner.runnerId),
-			about: [runner.primary && "Primary", runner.restricted ? "Restricted" : "Personal", platformLabel(runner.os), machineState(runner), versionLabel(runner) && `${versionLabel(runner)}${runner.newVersion ? ": pt update" : ""}`].filter(Boolean).join(" · "),
+			about: [runner.restricted ? "Restricted" : "Personal", platformLabel(runner.os), machineState(runner), versionLabel(runner) && `${versionLabel(runner)}${runner.newVersion ? ": pt update" : ""}`].filter(Boolean).join(" · "),
 			...(folders !== undefined && { folders }),
 			...(sessionHint !== undefined && { sessionHint }),
 		};

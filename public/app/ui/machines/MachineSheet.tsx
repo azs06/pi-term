@@ -1,38 +1,62 @@
 /*
- * Where a chat's tools run (docs/multi-device.md). A move the agent would need a card for asks the card's question here
- * first, and Move again approves it. "Automatic" has the chat follow the primary; a machine picked by name is the
- * chat's own, where it stays while that sleeps too.
+ * Where a chat's tools run (docs/where-it-runs.md). A move the agent would need a card for asks the card's question here
+ * first, and Move again approves it. On Auto the chat goes by its agent's setting; a runner picked by name is the
+ * chat's own, where it stays while that sleeps too. A sandbox being started is shown until it is ready.
  */
-import { type FormEvent, useEffect } from "react";
+import { type FormEvent, useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { machineLabel } from "../../state.js";
 import { useConv, useShallow } from "../../store/hooks.ts";
 import { Dialog } from "../common/Dialog.tsx";
-import { AUTO_MACHINE, canMove, chipText, sheetOptions, WORKSPACE } from "./machines.ts";
-import { closeMachineSheet, machineSheet, makePrimary, submitMove } from "./sheet.ts";
+import { StatusIcon } from "../common/Icon.tsx";
+import { AUTO, canMove, currentPlace, runsOn, SANDBOX, type SandboxStart, sandboxStart, wherePlaces } from "./machines.ts";
+import { PlacePicker } from "./PlacePicker.tsx";
+import { closeMachineSheet, machineSheet, submitMove } from "./sheet.ts";
+
+const START_WORDS = { starting: "Starting the sandbox… 2 to 3 minutes", restoring: "Restoring the sandbox's files…", ready: "The sandbox is ready" };
 
 export function MachineSheet() {
-	const { open, picked, ask, busy, error, conversationId } = useStore(machineSheet);
+	const { open, picked, ask, asked, busy, error, conversationId } = useStore(machineSheet);
 	const { runners, machine, focusId } = useConv(useShallow((c) => ({ runners: c.runners, machine: c.machine, focusId: c.focusId })));
 	// The chat it was opened for is no longer shown (another opened meanwhile): its machine isn't the one here.
 	const shown = open && machine !== null && conversationId === focusId;
 	useEffect(() => {
 		if (open && !shown) closeMachineSheet();
 	}, [open, shown]);
-	const name = (id: string) => (id === "cloud" ? "the cloud machine" : id === WORKSPACE ? "the cloud workspace" : id === AUTO_MACHINE ? (machine?.own ? `${machineLabel(runners, machine.own)} while it's awake` : "your primary machine while it's awake") : machineLabel(runners, id));
-	const options = machine ? sheetOptions(runners, machine) : [];
-	// Nothing picked yet: where the chat is now.
-	const chosen = picked ?? options.find((o) => o.current)?.id;
-	// On a machine picked by name the chat stays while it sleeps; "Automatic" doesn't.
-	const stays = picked !== undefined && !options.find((o) => o.id === picked)?.current && picked !== "cloud" && picked !== AUTO_MACHINE && picked !== WORKSPACE;
-	const now = machine ? chipText(runners, machine) : undefined;
-	const leavingCloud = machine?.handoff === true && picked !== undefined && picked !== "cloud" && picked !== WORKSPACE;
-	const submit = (event: FormEvent) => {
-		event.preventDefault();
-		void submitMove(name, (id) => {
-			const runner = runners.find((r) => r.runnerId === id && r.runnerId !== "cloud");
+	// A dialog focuses its first control, which would be Auto wherever the chat is.
+	const form = useRef<HTMLFormElement>(null);
+	useEffect(() => {
+		if (shown) form.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
+	}, [shown]);
+	const start = shown ? sandboxStart(machine, asked) : undefined;
+	const view = machine?.sandbox;
+	// The server's first word of the start asked for here: from then on what it says is shown as it is.
+	const news = asked !== undefined && !asked.seen && view !== undefined && view.state !== "asleep" && !(view.state === "failed" && view.at === asked.at);
+	useEffect(() => {
+		if (news) machineSheet.setState({ asked: { ...asked, seen: true } });
+	}, [news, asked]);
+
+	const runnerOf = (place: string) => runners.find((r) => `runner:${r.runnerId}` === place);
+	const name = (place: string) => (place === AUTO ? "Auto" : place === SANDBOX ? "the sandbox" : machineLabel(runners, place.slice("runner:".length)));
+	const options = machine ? wherePlaces(runners, machine, { session: machine.session === true }) : [];
+	// Just sent there, before the server's frame says so.
+	const current = asked ? SANDBOX : machine ? currentPlace(machine) : undefined;
+	const now = machine ? runsOn(runners, machine) : undefined;
+	const elsewhere = machine && !start && now && machine.machine !== machine.work ? now : undefined;
+	const leaving = machine?.handoff === true && picked !== undefined && picked !== SANDBOX && !(picked === AUTO && machine.place === "cloud");
+	const offered = (id: string) => options.some((o) => o.id === id && o.disabled === undefined);
+	const move = () =>
+		void submitMove(name, (place) => {
+			const runner = runnerOf(place);
 			return runner === undefined || runner.online ? "" : runner.needsUpdate ? ", once it is updated" : ", once it is awake";
 		});
+	const submit = (event: FormEvent) => {
+		event.preventDefault();
+		move();
+	};
+	const go = (place: string) => {
+		machineSheet.setState({ picked: place, error: undefined });
+		move();
 	};
 	return (
 		<Dialog id="machine-sheet" className="token machine-sheet" aria-labelledby="machine-sheet-title" open={shown} closeOnBackdrop onClose={() => closeMachineSheet()}>
@@ -47,7 +71,11 @@ export function MachineSheet() {
 							{line}
 						</p>
 					))}
-					{error && <p className="token-error">{error}</p>}
+					{error && (
+						<p className="token-error" role="alert">
+							{error}
+						</p>
+					)}
 					<div className="chat-delete-actions">
 						<button type="button" className="ghost" onClick={() => machineSheet.setState({ ask: undefined, error: undefined })}>
 							Back
@@ -58,52 +86,57 @@ export function MachineSheet() {
 					</div>
 				</form>
 			) : (
-				<form onSubmit={submit} aria-busy={busy}>
+				<form ref={form} onSubmit={submit} aria-busy={busy}>
 					<p id="machine-sheet-title" className="token-title">
-						This chat's machine
+						Where this chat runs
 					</p>
-					{now && (
+					{elsewhere && (
 						<p className="machine-sheet-now">
-							{now.note ? `${now.name} now (${now.note}). ` : ""}A move takes effect from the next run.
+							Now on {elsewhere.name === "Sandbox" ? "the sandbox" : elsewhere.name}
+							{elsewhere.why ? ` (${elsewhere.why})` : ""}.
 						</p>
 					)}
-					{machine?.locked === "project" && <p className="machine-sheet-note">A project is open, which keeps this chat on the cloud machine. Close it to move the chat.</p>}
-					<div className="machine-options" role="radiogroup" aria-label="Machines">
-						{options.map((option) => (
-							<div key={option.id} className="machine-option" data-current={option.current ? "" : undefined} data-unavailable={option.disabled ? "" : undefined}>
-								<label>
-									<input type="radio" name="machine" value={option.id} checked={chosen === option.id} disabled={busy || option.disabled !== undefined} onChange={() => machineSheet.setState({ picked: option.id, error: undefined })} />
-									<span className="machine-option-main">
-										<span className="machine-name-line">
-											<span className="machine-name">{option.name}</span>
-											{option.primary && <span className="machine-tag">Primary</span>}
-											{option.restricted && <span className="machine-tag machine-tag-restricted">Restricted</span>}
-											{option.current && <span className="machine-tag machine-tag-current">This chat</span>}
-										</span>
-										<span className="machine-option-meta">{[option.disabled ?? option.state, option.version].filter(Boolean).join(" · ")}</span>
-									</span>
-								</label>
-								{option.id !== "cloud" && option.id !== AUTO_MACHINE && option.id !== WORKSPACE && !option.primary && !option.restricted && (
-									<button type="button" className="text-button machine-make-primary" disabled={busy} onClick={() => void makePrimary(option.id, option.name)}>
-										Make primary
-									</button>
-								)}
-							</div>
-						))}
-					</div>
-					{stays && <p className="machine-sheet-note">The chat stays there while it sleeps too.</p>}
-					{leavingCloud && <p className="machine-sheet-note">This chat's work is on the cloud machine, so moving it off copies that work into your workspace first. The agent asks you on a card, with what will be copied.</p>}
-					{error && <p className="token-error">{error}</p>}
+					{machine?.locked === "project" && <p className="machine-sheet-note">Close the open project to move this chat.</p>}
+					<div role="status">{start && <Start start={start} />}</div>
+					{start?.state === "failed" && offered(SANDBOX) && (
+						<div className="sandbox-start-actions">
+							<button type="button" disabled={busy} onClick={() => go(SANDBOX)}>
+								Try again
+							</button>
+							{offered(AUTO) && (
+								<button type="button" className="ghost" disabled={busy} onClick={() => go(AUTO)}>
+									Use Auto
+								</button>
+							)}
+						</div>
+					)}
+					<PlacePicker options={options} value={picked ?? current} disabled={busy} label="Where this chat runs" onChange={(id) => machineSheet.setState({ picked: id, error: undefined })} onSettings={closeMachineSheet} />
+					{picked !== undefined && picked !== current && runnerOf(picked) && <p className="machine-sheet-note">The chat stays there while it sleeps too.</p>}
+					{leaving && <p className="machine-sheet-note">The agent copies this chat's work out of the sandbox first, and asks you on a card.</p>}
+					{error && (
+						<p className="token-error" role="alert">
+							{error}
+						</p>
+					)}
 					<div className="chat-delete-actions">
 						<button type="button" className="ghost" onClick={() => closeMachineSheet()}>
-							Cancel
+							{start ? "Close" : "Cancel"}
 						</button>
-						<button type="submit" className="primary" disabled={busy || !canMove(options, picked)}>
+						<button type="submit" className="primary" disabled={busy || !canMove(options, current, picked)}>
 							Move
 						</button>
 					</div>
 				</form>
 			)}
 		</Dialog>
+	);
+}
+
+function Start({ start }: { start: SandboxStart }) {
+	return (
+		<p className="sandbox-start" data-state={start.state}>
+			<StatusIcon tone={start.state === "failed" ? "fail" : start.state === "ready" ? "ok" : "run"} />
+			<span>{start.state === "failed" ? start.reason : START_WORDS[start.state]}</span>
+		</p>
 	);
 }

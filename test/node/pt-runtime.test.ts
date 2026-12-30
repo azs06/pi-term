@@ -633,7 +633,7 @@ describe("pt runtime status", () => {
 			writeFileSync(state("runner.json"), JSON.stringify({ id: "mac", url }));
 			writeFileSync(state("cli-token"), `ptc_${"1".repeat(16)}.${"2".repeat(64)}\n${url}\n`);
 			const fake = new Fake(MAC, { PI_TERM_HOME: state() });
-			expect((await told(fake)).text).toContain("PiTerm: Mac (mac)  online  primary, 0.2.0");
+			expect((await told(fake)).text).toContain("PiTerm: Mac (mac)  online  default, 0.2.0");
 			answer = [];
 			expect((await told(fake)).text).toContain("PiTerm: doesn't know this machine");
 			answer = 401;

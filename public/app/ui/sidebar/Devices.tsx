@@ -6,9 +6,8 @@ import { closeMenu, openMenu, type Rect } from "../common/Menu.tsx";
 import { deriveMachines, type MachineEntry } from "../machines/machines.ts";
 
 /**
- * The machines tools can run on (docs/multi-device.md calls this list Machines; Settings → Devices is the browsers and
- * phones): the Mac always (the server lists every paired machine, asleep ones with online false; a missing Mac is
- * unpaired), then the others, then the cloud machine.
+ * Where tools can run: the user's runners (the server lists every paired one, asleep ones with online false), then the
+ * sandbox. Settings → Devices is the browsers and phones.
  */
 const DEVICE_ICONS: Record<string, string> = {
 	mac: "M4.5 5h11a1 1 0 0 1 1 1v7h-13V6a1 1 0 0 1 1-1ZM2 13h16l-1 2H3Z",
@@ -48,7 +47,7 @@ function MachinesMenu() {
 	const machines = useMachines();
 	return (
 		<div className="sidebar-flyout" role="presentation">
-			<div className="sidebar-flyout-head">Machines</div>
+			{machines[0]!.id !== "cloud" && <div className="sidebar-flyout-head">Runners</div>}
 			{machines.map((machine) => {
 				const meta = machineMetaLine(machine);
 				return (
@@ -57,7 +56,7 @@ function MachinesMenu() {
 						<span className="sidebar-flyout-main">
 							<span className="machine-name-line">
 								<span className="machine-name">{machine.name}</span>
-								{machine.primary && <span className="machine-tag">Primary</span>}
+								{machine.primary && <span className="machine-tag">Default</span>}
 								{machine.restricted && (
 									<span className="machine-tag machine-tag-restricted" title="Restricted: only the agent's file and shell tools run here (no GitHub, workspace sync, Artifacts or relay)">
 										Restricted
@@ -94,21 +93,20 @@ export const Devices = memo(function Devices() {
 	const onlineCount = machines.filter((d) => d.state === "online").length;
 	const overallState = !connected ? "unknown" : onlineCount > 0 ? "online" : "offline";
 	const railIcon = machines.length === 1 && primary.id === "cloud" ? DEVICE_ICONS.cloud : DEVICE_ICONS.mac;
-	const multiLabel = !connected
-		? "Machines"
-		: onlineCount === machines.length
-			? `${machines.length} machines`
-			: `${onlineCount}/${machines.length} machines`;
+	// The sandbox beside them is no runner: it isn't counted.
+	const runners = machines.filter((d) => d.id !== "cloud");
+	const awake = runners.filter((d) => d.state === "online").length;
+	const multiLabel = !connected ? "Runners" : awake === runners.length ? `${runners.length} runner${runners.length === 1 ? "" : "s"}` : `${awake}/${runners.length} runners`;
 	return (
 		<button
 			type="button"
 			id="devices"
 			className="devices-pill"
-			aria-label={`Machines: ${summary}`}
+			aria-label={`Runners and sandbox: ${summary}`}
 			aria-haspopup="menu"
 			data-state={overallState}
 			title={summary}
-			data-tip={machines.length === 1 ? primary.name : "Machines"}
+			data-tip={machines.length === 1 ? primary.name : "Runners"}
 			data-tip-sub={machines.length === 1 ? primary.label : summary}
 			onClick={(event) => openMachinesMenu(event.currentTarget.getBoundingClientRect())}
 		>
