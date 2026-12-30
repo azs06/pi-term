@@ -2425,7 +2425,7 @@ it("@sandbox-large moves a chat on the awake Mac to the cloud machine, where it 
 	const { submission, errors, notices } = await said;
 	expect((await wait(stub, submission)).status).toBe("done");
 	expect(errors).toEqual([]);
-	expect(notices).toEqual(["This chat moved to the cloud machine and stays there until you move it back."]);
+	expect(notices).toEqual(["This chat moved to the sandbox and stays there until you move it back."]);
 	expect(mac.calls).toEqual([]);
 	expect(text(results[0])).toContain("Ran on the cloud machine.");
 	expect(cpus()).toEqual([4]);
@@ -2448,7 +2448,7 @@ it("a size tagged beside an agent is for the agent's chat, not the one it was ty
 	const { submission, errors, notices } = await say(stub, chat, "@Builder @sandbox-large build it", { agents: [id], sandbox: "large" }, "agent-move");
 	expect((await wait(stub, submission)).status).toBe("done");
 	expect(errors).toEqual([]);
-	expect(notices).toEqual(["Builder's chat moved to the cloud machine and stays there until you move it back."]);
+	expect(notices).toEqual(["Builder's chat moved to the sandbox and stays there until you move it back."]);
 	const replay = await say(stub, chat, "@Builder @sandbox-large build it", { agents: [id], sandbox: "large" }, "agent-move");
 	expect(replay).toEqual({ submission, errors: [], notices: [] });
 	expect(await kvGet(stub, `machine-pref:${builder}`)).toMatchObject({ kind: "pin", machine: "cloud" });

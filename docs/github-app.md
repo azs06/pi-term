@@ -1,6 +1,6 @@
 # Setting up GitHub access for the agent
 
-The agent can work on your GitHub repos, on the Mac or on the cloud machine while the Mac is asleep (phase 3 of
+The agent can work on your GitHub repos, on the Mac or in the sandbox while the Mac is asleep (phase 3 of
 [cloud-sandbox.md](cloud-sandbox.md)). It clones a repo, works on a new branch (named `pi/<topic>` unless you ask for
 another name), pushes that branch, and opens a pull request for you to review, without asking you first: the push
 waits for no approval, in the chat or in a scheduled job, and neither does `github_pr` in the main chat (a scheduled
@@ -146,7 +146,7 @@ No GitHub permission can mean "push only these branches", for an App or a token.
 enforce it exist only for organizations; on a personal account they are set per repository, so repos created later
 wouldn't be covered. PiTerm enforces it itself, and the token never leaves the Worker:
 
-- **No machine holds a token.** The runner (on the Mac and on the cloud machine) listens on `127.0.0.1` and points git
+- **No machine holds a token.** The runner (on the Mac and in the sandbox) listens on `127.0.0.1` and points git
   in the agent's shell at it, so `https://github.com/…` (and `git@github.com:…`) URLs go there. It forwards each request
   to the Worker with the runner's own credential. The Worker adds an hour-long installation token and passes the request
   on to github.com, following GitHub's own redirects (a renamed repo) only to the same kind of git request on github.com.
@@ -169,7 +169,7 @@ wouldn't be covered. PiTerm enforces it itself, and the token never leaves the W
   agent pushed, and `github_api` only reads (GET). Nothing lets the agent merge, edit files through the API, or change
   settings.
 
-Commits keep your name, as on the Mac: on the cloud machine they use the git identity your Mac reports. The push and the
+Commits keep your name, as on the Mac: in the sandbox they use the git identity your Mac reports. The push and the
 pull request show as the App.
 
 ## Repos with GitHub Actions

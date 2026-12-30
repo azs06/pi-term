@@ -190,7 +190,7 @@ it("pt status says which machine needs an update", async () => {
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	const result = await pt({ url, paths: [], received: [], server, listeners: new Map() }, ["status"]).exited;
-	expect(result, result.err).toMatchObject({ code: 0, out: expect.stringContaining("mac  needs update, primary  studio") });
+	expect(result, result.err).toMatchObject({ code: 0, out: expect.stringContaining("mac  needs update, default  studio") });
 });
 
 describe("a runner too old for the Worker", () => {

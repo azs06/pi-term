@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { claimWords, machineRows, pairCommands, PRESETS, typedCode } from "../../public/app/ui/settings/pairing.ts";
 import type { Runner } from "../../public/app/store/types.ts";
 
-describe("Settings → Add machine", () => {
+describe("Settings → Runners → Add runner", () => {
 	it("reads a code as the server will, and waits for a whole one", () => {
 		expect(typedCode("abcd2345")).toBe("ABCD-2345");
 		expect(typedCode(" abcd - 2345 ")).toBe("ABCD-2345");
@@ -25,7 +25,7 @@ describe("Settings → Add machine", () => {
 			{ runnerId: "cloud", hostname: "cloud", online: false, models: [] },
 		];
 		expect(machineRows(runners)).toEqual([
-			{ id: "mac", name: "Mac", about: "Primary · Personal · macOS · online" },
+			{ id: "mac", name: "Mac", about: "Personal · macOS · online" },
 			{ id: "studio", name: "Studio", about: "Restricted · Linux · never connected" },
 		]);
 	});

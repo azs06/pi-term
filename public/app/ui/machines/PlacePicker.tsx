@@ -45,7 +45,7 @@ export function PlacePicker({ options, value, onChange, disabled = false, label 
 				</span>
 			</label>
 			{option.settings && (
-				<a className="link-button place-settings" href={settingsHash("general")} aria-label={`${option.name} in Settings`} onClick={onSettings}>
+				<a className="link-button place-settings" href={settingsHash("runners")} aria-label={`${option.name} in Settings`} onClick={onSettings}>
 					Settings
 				</a>
 			)}

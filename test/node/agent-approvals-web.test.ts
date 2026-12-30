@@ -114,8 +114,8 @@ describe("where settings reads and revokes an agent's grants", () => {
 describe("an agent given the shell", () => {
 	it("warns that it runs commands as the user, beside Main, and draws the form again when the chip turns it on or off", () => {
 		expect(agentShellNote(["web", "connectors"])).toBeUndefined();
-		expect(agentShellNote(["coding-tools"])).toMatch(/as you on your machine.*trust as you trust Main/);
-		expect(agentShellNote(["claude-code"])).toMatch(/as you on your machine/);
+		expect(agentShellNote(["coding-tools"])).toMatch(/as you on your runner.*trust as you trust Main/);
+		expect(agentShellNote(["claude-code"])).toMatch(/as you on your runner/);
 		expect(agentToolToggle(["web"], "coding-tools")).toEqual({ extensions: ["web", "coding-tools"], redraw: true });
 		expect(agentToolToggle(["claude-code"], "claude-code")).toEqual({ extensions: [], redraw: true });
 	});

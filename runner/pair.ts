@@ -276,7 +276,7 @@ export function finishPairing(stateDir: string): void {
 }
 
 /** For an approval whose answer may not have come through: PiTerm gives a credential out once. */
-export const LOST_PAIRING = "If you had approved it, PiTerm lists this machine, but its credential was lost on the way. Give that machine to the next code to replace it, or remove it in Settings → Machines";
+export const LOST_PAIRING = "If you had approved it, PiTerm lists this machine, but its credential was lost on the way. Give that machine to the next code to replace it, or remove it in Settings → Runners";
 
 type PollAnswer = { status: "gone" | "refused" | "approved"; runnerId?: string; name?: string; preset?: string; token?: string; error?: string };
 
@@ -306,7 +306,7 @@ export async function pair(options: PairOptions): Promise<Paired> {
 			"",
 			`  Pairing code:  ${code}`,
 			"",
-			`  Approve it in PiTerm: ${approveAt} → Machines → Add machine`,
+			`  Approve it in PiTerm: ${approveAt} → Runners → Add runner`,
 			`  or from a terminal signed in to PiTerm: pt pair ${code}`,
 			`  The code lasts until ${until}. Only approve a code this machine shows you.`,
 			"",
@@ -331,7 +331,7 @@ export async function pair(options: PairOptions): Promise<Paired> {
 		...(body.preset === "restricted" && { restricted: true }),
 		pairedAt: now(),
 	};
-	if (here().some((text, at) => text !== before[at])) throw new Error(`this machine was paired by another program meanwhile, which stays. Remove "${paired.name ?? paired.id}" in ${url}/#settings → Machines`);
+	if (here().some((text, at) => text !== before[at])) throw new Error(`this machine was paired by another program meanwhile, which stays. Remove "${paired.name ?? paired.id}" in ${url}/#settings/runners`);
 	try {
 		mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
 		writePrivate(join(options.stateDir, PAIRING), JSON.stringify({ paired, token: body.token }));

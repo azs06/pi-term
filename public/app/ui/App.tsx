@@ -245,7 +245,7 @@ export function App() {
 				<Approvals />
 			</Guard>
 			<div className="changes-chip-row">
-				<Guard name="the machine" quiet>
+				<Guard name="where it runs" quiet>
 					<MachineChip />
 				</Guard>
 				<Guard name="the chat it came from" quiet>

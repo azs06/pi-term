@@ -451,11 +451,11 @@ describe("pt with a login", () => {
 		for (const command of commands) {
 			const ran = await pt(command);
 			expect(ran.code).toBe(1);
-			expect(ran.out).toMatch(/^a CLI login can't .*\. Do it in the app: http\S+\/#settings → Machines\n$/);
+			expect(ran.out).toMatch(/^a CLI login can't .*\. Do it in the app: http\S+\/#settings\/runners\n$/);
 		}
 		// The old token doesn't say whose it is, so it isn't sent to the login's address on a guess.
 		writeFileSync(state("token"), "old\n");
-		expect((await pt(commands[2]!)).out).toBe(`a CLI login can't revoke a machine's credential. Do it in the app: ${fake.url}/#settings → Machines, or set PI_TERM_URL=${fake.url} to use the other sign-in pt has\n`);
+		expect((await pt(commands[2]!)).out).toBe(`a CLI login can't revoke a runner's credential. Do it in the app: ${fake.url}/#settings/runners, or set PI_TERM_URL=${fake.url} to use the other sign-in pt has\n`);
 		expect(fake.seen).toEqual([]);
 		for (const command of commands) await pt(command, { PI_TERM_URL: fake.url });
 		// The first ends there: this Worker's answer names no machine.
@@ -469,7 +469,7 @@ describe("pt with a login", () => {
 		loggedIn(fake);
 		writeFileSync(state("token"), "old\n");
 		const env = { PI_TERM_URL: fake.url };
-		expect(await pt(["revoke-runner", "box"], env)).toEqual({ code: 1, out: `a CLI login can't revoke a machine's credential, and ${fake.url} refused the other sign-in pt has. Do it in the app: ${fake.url}/#settings → Machines\n` });
+		expect(await pt(["revoke-runner", "box"], env)).toEqual({ code: 1, out: `a CLI login can't revoke a runner's credential, and ${fake.url} refused the other sign-in pt has. Do it in the app: ${fake.url}/#settings/runners\n` });
 		expect((await pt(["status"], { ...env, CF_ACCESS_CLIENT_ID: "id", CF_ACCESS_CLIENT_SECRET: "bad" })).out).toMatch(/refused the service token in CF_ACCESS_CLIENT_ID .*unset them to use your CLI login\n$/);
 		rmSync(state("cli-token"));
 		expect((await pt(["status"], env)).out).toBe(`not signed in to ${fake.url}. Run: pt login ${fake.url}\n`);
@@ -481,7 +481,7 @@ describe("pt with a login", () => {
 		const env = { PI_TERM_URL: fake.url, CF_ACCESS_CLIENT_ID: "id", CF_ACCESS_CLIENT_SECRET: "wrong" };
 		expect((await pt(["status"], env)).out).toContain("Correct them, or unset them to use your CLI login");
 		const revoke = (await pt(["revoke-runner", "x"], env)).out;
-		expect(revoke).toContain("Correct them: a CLI login can't revoke a machine's credential. Do it in the app");
+		expect(revoke).toContain("Correct them: a CLI login can't revoke a runner's credential. Do it in the app");
 		expect(revoke).not.toContain("unset");
 		expect((await pt(["send", "hi"], env)).out).toContain("are CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET right?");
 	});

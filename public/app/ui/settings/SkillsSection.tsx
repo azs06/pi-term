@@ -105,7 +105,7 @@ export function SkillsSection({ open }: { open: boolean }) {
 
 	const skills = data?.skills;
 	const syncLine = data
-		? `Synced with ${data.workspace}/pi-term/skills (${data.connectedRunners === 0 ? "stored in PiTerm; syncs when a machine connects" : `${data.connectedRunners} ${data.connectedRunners === 1 ? "machine" : "machines"} connected`}).`
+		? `Synced with ${data.workspace}/pi-term/skills (${data.connectedRunners === 0 ? "stored in PiTerm; syncs when a runner connects" : `${data.connectedRunners} ${data.connectedRunners === 1 ? "runner" : "runners"} connected`}).`
 		: "Reusable procedures and reference bundles for Main and your dedicated agents.";
 
 	return (

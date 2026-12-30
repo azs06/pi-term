@@ -10,7 +10,8 @@ import type { Runner } from "../../store/types.ts";
 import { useScopedConfirm } from "../common/confirm.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
-import { BACK_ICON, CLOSE_ICON, CLOUD_ICON, DEVICE_ICON, PLUS_ICON } from "../common/icons.ts";
+import { BACK_ICON, CLOSE_ICON, DEVICE_ICON, PLUS_ICON } from "../common/icons.ts";
+import { makePrimary } from "../machines/sheet.ts";
 import { machineRows, pairCommands, type PairClaim, PRESETS, type Preset, typedCode } from "./pairing.ts";
 import { PairFacts } from "./PairFacts.tsx";
 import { RowTile } from "./RowTile.tsx";
@@ -147,6 +148,37 @@ function MachineFolders({ runner }: { runner: Runner }) {
 	);
 }
 
+/** Whether a runner is the default one, or the button that makes it that. A Restricted one can't be. */
+function DefaultRunner({ runner, name }: { runner: Runner; name: string }) {
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string>();
+	if (runner.primary) return <span className="setting-value runner-default">Default</span>;
+	if (runner.restricted || (!runner.online && runner.state === "never")) return null;
+	const choose = async () => {
+		setBusy(true);
+		setError(undefined);
+		try {
+			await makePrimary(runner.runnerId, name);
+		} catch (failed) {
+			setError((failed as Error).message);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<span className="runner-default">
+			<button type="button" className="ghost" aria-label={`Make ${name} the default runner`} disabled={busy} onClick={() => void choose()}>
+				Make default
+			</button>
+			{error && (
+				<small className="machine-folder-error" role="alert">
+					{error}
+				</small>
+			)}
+		</span>
+	);
+}
+
 export function MachinesSection() {
 	const runners = useConv((c) => c.runners);
 	const onSettings = useTab() === "settings";
@@ -154,18 +186,18 @@ export function MachinesSection() {
 	const rows = machineRows(runners);
 	const byId = new Map(runners.map((r) => [r.runnerId, r]));
 	return (
-		<section data-page="general" aria-labelledby="machines-title">
+		<section data-page="runners" aria-labelledby="machines-title">
 			<h2 id="machines-title" className="settings-head">
-				Machines
+				Runners
 			</h2>
+			<p className="sheet-note">Your own machines. Auto uses the default one first.</p>
 			<div id="machines-list" className="settings-card">
 				{rows.map((row) => {
 					const runner = byId.get(row.id);
 					const online = Boolean(runner?.online);
-					const isCloud = row.id === "cloud";
 					return (
 						<div key={row.id} className="setting machine-row" data-machine={row.id} data-online={online ? "true" : undefined}>
-							<RowTile icon={isCloud ? CLOUD_ICON : DEVICE_ICON} online={online} />
+							<RowTile icon={DEVICE_ICON} online={online} />
 							<span className="setting-text">
 								<span className="machine-name">{row.name}</span>
 								<small>{row.about}</small>
@@ -176,20 +208,15 @@ export function MachinesSection() {
 								)}
 								{row.sessionHint && !runner?.online && <small className="machine-session-hint">{row.sessionHint}</small>}
 							</span>
-							{online && (
-								<span className="setting-live-pill">
-									<span className="setting-live-dot" aria-hidden="true" />
-									Online
-								</span>
-							)}
+							{runner && <DefaultRunner runner={runner} name={row.name} />}
 						</div>
 					);
 				})}
 				<button type="button" id="machine-add" className="setting setting-link" onClick={() => setAdding(true)}>
 					<RowTile icon={PLUS_ICON} add />
 					<span className="setting-text">
-						<span>Add machine</span>
-						<small>Approve the code a new machine shows</small>
+						<span>Add runner</span>
+						<small>Approve the code it shows</small>
 					</span>
 				</button>
 			</div>
@@ -204,7 +231,7 @@ function PairSteps() {
 	const { install, pair } = pairCommands();
 	return (
 		<p className="sheet-note">
-			{install === undefined ? "On the new machine, in its PiTerm checkout (the pi-term folder), run " : "On the new machine, run "}
+			{install === undefined ? "On the new machine, in its PiTerm checkout, run " : "On the new machine, run "}
 			{install !== undefined && (
 				<>
 					<code>{install}</code>, then{" "}
@@ -270,7 +297,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 		event.preventDefault();
 		if (!claim || !preset) return;
 		const named = name.trim();
-		if (!named) return setFailure("Give the machine a name.");
+		if (!named) return setFailure("Give the runner a name.");
 		void run(async () => {
 			try {
 				await api("/pairing/approve", { method: "POST", body: JSON.stringify({ code: claim.code, name: named, preset, ...(replacing === named && { replace: true }) }) });
@@ -286,7 +313,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 		void run(async () => {
 			if (claim) await api("/pairing/refuse", { method: "POST", body: JSON.stringify({ code: claim.code }) });
 			onClose();
-			toast("info", "Refused. That code can't pair a machine now.");
+			toast("info", "Refused. That code can't pair a runner now.");
 		});
 
 	// Back to the code: the review's error, and its offer to replace a paired machine, were about that code's machine.
@@ -297,7 +324,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 		requestAnimationFrame(() => codeField.current?.focus());
 	};
 
-	const title = pane === "review" ? "Approve this machine?" : pane === "done" ? "Machine approved" : "Add machine";
+	const title = pane === "review" ? "Approve this runner?" : pane === "done" ? "Runner approved" : "Add runner";
 	return (
 		<Dialog open={open} onClose={onClose} closeOnBackdrop id="add-machine" className="sheet modal add-machine" aria-labelledby="add-machine-title">
 			<header className="panel-head">
@@ -326,7 +353,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 				{pane === "review" && claim && (
 					<form id="add-machine-review" className="connector-form settings-card" noValidate onSubmit={approve} aria-busy={busy}>
 						<PairFacts claim={claim} />
-						<p className="pair-warning">Only approve a code that a machine of yours is showing you now. Someone who sends you a code is asking for access to your agent.</p>
+						<p className="pair-warning">Only approve a code that a machine of yours is showing now. Someone who sends you a code is asking for access to your agent.</p>
 						<label>
 							Name
 							<input ref={nameField} name="name" maxLength={64} autoComplete="off" value={name} onChange={(event) => setName(event.currentTarget.value)} />
@@ -365,7 +392,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 					<div id="add-machine-done" className="settings-card pair-done">
 						<p>
 							<strong>{done.name}</strong> is approved as {done.preset === "personal" ? "Personal" : "Restricted"}
-							{done.replaced ? ", in place of the machine it replaces" : ""}. It picks up its credential and connects within a few seconds, then shows in your Machines.
+							{done.replaced ? ", in place of the runner it replaces" : ""}. It connects within a few seconds.
 						</p>
 						<button type="button" className="primary" onClick={onClose}>
 							Done

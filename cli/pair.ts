@@ -1,6 +1,6 @@
 /**
- * `pt pair <code>` (docs/multi-device.md, PR5): approve a machine's pairing code from a terminal, as Settings → Add
- * machine does. The code is checked first (POST /pairing/check), so the user sees what the machine said of itself and
+ * `pt pair <code>` (docs/multi-device.md, PR5): approve a machine's pairing code from a terminal, as Settings → Runners →
+ * Add runner does. The code is checked first (POST /pairing/check), so the user sees what the machine said of itself and
  * where it asked from before approving it (POST /pairing/approve). Kept apart from client.ts, which signs in and connects
  * as soon as it loads, so tests can import it.
  */
@@ -116,7 +116,7 @@ export async function pairCode(parsed: PairCommand, io: PairIo): Promise<void> {
 	const label = replaced && `${replaced.name ?? replaced.runnerId} ("${replaced.runnerId}")`;
 	if (label !== undefined) {
 		if (parsed.yes && parsed.name === undefined && parsed.runnerId === undefined) {
-			throw new Error(`not approved: --replace would replace ${label}, chosen by the name the machine gave itself; pass --name or --id to say which machine to replace`);
+			throw new Error(`not approved: --replace would replace ${label}, chosen by the name the machine gave itself; pass --name or --id to say which runner to replace`);
 		}
 		io.say(`This replaces ${label}: its credential stops working once the new machine collects its own.`);
 	}
@@ -127,7 +127,7 @@ export async function pairCode(parsed: PairCommand, io: PairIo): Promise<void> {
 			await io.post("/pairing/refuse", { code: parsed.code }).catch((error: Error) => {
 				throw new Error(`not approved, and the code could not be refused: ${error.message}`);
 			});
-			throw new Error("not approved: the code is refused, so it can't pair a machine now; run the pairing on the machine again for a new one");
+			throw new Error("not approved: the code is refused, so it can't pair a runner now; run the pairing on the machine again for a new one");
 		}
 	}
 	const approved = await io
