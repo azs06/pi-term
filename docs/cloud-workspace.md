@@ -20,7 +20,7 @@ Paths are a machine's: the home folder is `/home/pi`, the workspace `~/workspace
 
 ## Which agent uses it
 
-An agent's `place` is `"cloud"` or none (`src/agents/agents.ts`). With `"cloud"`, its chats and its helpers run read, edit, write and bash in the workspace, whether or not any machine is paired or awake (`inWorkspace` in `src/agent-do.ts`). In routing it stands where a machine's id does: `"workspace"`, which no runner can be paired as.
+An agent's `place` is `"cloud"` or none (`src/agents/agents.ts`). With `"cloud"`, its chats and its helpers run read, edit, write and bash in the workspace, whether or not any machine is paired or awake (`inWorkspace` in `src/agent-do.ts`). In routing it stands where a machine's id does: `"cloud.workspace"`, which no runner's id can be.
 
 - **Moving a chat:** `use_machine` or the machine sheet takes one chat to a machine or the cloud machine, on the user's card, and `"auto"` brings it back. No files go along.
 - **Coding sessions** need git, so they never run here.

@@ -55,7 +55,7 @@ describe("the machine chip and sheet", () => {
 	});
 
 	it("names the cloud workspace for an agent set to the cloud, and offers it as the way back from a machine", () => {
-		const there = { ...VIEW, machine: "workspace", home: "workspace", work: "workspace", place: "cloud" as const };
+		const there = { ...VIEW, machine: "cloud.workspace", home: "cloud.workspace", work: "cloud.workspace", place: "cloud" as const };
 		expect(chipText([MAC, LINUX], there)).toEqual({ name: "Cloud workspace", state: "online" });
 		expect(sheetOptions([MAC, LINUX, CLOUD], there)[0]).toMatchObject({ id: "auto", name: "Cloud workspace", current: true });
 		expect(sheetOptions([MAC, LINUX, CLOUD], there).filter((o) => o.current)).toHaveLength(1);

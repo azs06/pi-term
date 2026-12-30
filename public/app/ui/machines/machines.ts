@@ -115,7 +115,7 @@ export function chipText(runners: readonly Runner[], machine: ChatMachine): { na
 }
 
 /** Where an agent set to the cloud runs its tools (src/workspace/paths.ts). */
-export const WORKSPACE = "workspace";
+export const WORKSPACE = "cloud.workspace";
 
 /** The sheet's "Automatic" choice, as the server's move takes it (use_machine "auto"). */
 export const AUTO_MACHINE = "auto";

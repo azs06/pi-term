@@ -76,7 +76,7 @@ describe("an agent set to the cloud", () => {
 		expect(heard[2]).toContain("3");
 		expect(heard[4]).toContain("1\\n5");
 		for (const each of heard) expect(each).not.toMatch(/offline|asleep/);
-		expect(await machine()).toMatchObject({ machine: "workspace", home: "workspace", work: "workspace", place: "cloud" });
+		expect(await machine()).toMatchObject({ machine: "cloud.workspace", home: "cloud.workspace", work: "cloud.workspace", place: "cloud" });
 	});
 
 	it("keeps its files for the next run, and shows a picture from them in the chat", async () => {
@@ -102,8 +102,8 @@ describe("an agent set to the cloud", () => {
 		});
 		const link = `https://agent/file?path=${encodeURIComponent("/home/pi/workspace/chart.svg")}`;
 		expect((await stub.fetch(link)).headers.get("etag")).toBe(`"${theirs.length}-1"`);
-		expect(await (await stub.fetch(`${link}&runner=workspace`)).text()).toBe("<svg/>");
-		expect((await stub.fetch(`https://agent/file?path=${encodeURIComponent("/home/pi/workspace/none.svg")}&runner=workspace`)).status).toBe(404);
+		expect(await (await stub.fetch(`${link}&runner=cloud.workspace`)).text()).toBe("<svg/>");
+		expect((await stub.fetch(`https://agent/file?path=${encodeURIComponent("/home/pi/workspace/none.svg")}&runner=cloud.workspace`)).status).toBe(404);
 	});
 
 	it("stays there while a machine is awake, and moves to one and back only when asked", async () => {
@@ -120,7 +120,7 @@ describe("an agent set to the cloud", () => {
 		expect(told[0]).toContain("The two share no files");
 		expect((await move("auto", false)).body.ask.what).toBe("Move this chat to the cloud workspace?");
 		expect((await move("auto")).status).toBe(200);
-		expect(await machine()).toMatchObject({ machine: "workspace" });
+		expect(await machine()).toMatchObject({ machine: "cloud.workspace" });
 		const [heard] = await run(["bash", { command: "cat a" }]);
 		expect(heard).toContain("cloud");
 		expect(heard).toContain("now run in the cloud workspace");
@@ -141,9 +141,59 @@ describe("an agent set to the cloud", () => {
 		const { stub, conversationId, move } = await open();
 		await fakeRunner(stub);
 		const where = (parent: string) => inside(stub, (instance) => instance.decide(conversationId, false, parent).machine as string);
-		expect([await where("mac"), await where("workspace")]).toEqual(["mac", "workspace"]);
+		expect([await where("mac"), await where("cloud.workspace")]).toEqual(["mac", "cloud.workspace"]);
 		await move("mac");
-		expect([await where("mac"), await where("workspace")]).toEqual(["mac", "workspace"]);
+		expect([await where("mac"), await where("cloud.workspace")]).toEqual(["mac", "cloud.workspace"]);
+	});
+
+	it("keeps a helper with its chat's run when that run's machine went away, never on a third one", async () => {
+		const { stub, conversationId } = await open();
+		await fakeRunner(stub);
+		expect(await inside(stub, (instance) => instance.decide(conversationId, false, "box", new Set(["box"])).machine)).toBe("box");
+	});
+
+	it("tells a run where its tools are, though its chat moves while it runs", async () => {
+		const { stub, conversationId, move } = await open();
+		await fakeRunner(stub);
+		const seen = await inside(stub, async (instance, state) => {
+			instance.currentRun = async () => 7;
+			state.storage.kv.put(`pinned-runner:${conversationId}`, { runnerId: "cloud.workspace", run: 7 });
+			return true;
+		});
+		expect(seen).toBe(true);
+		await move("mac");
+		expect(await inside(stub, (instance) => Promise.all([instance.runsInWorkspace(conversationId), instance.inWorkspace(conversationId)]))).toEqual([true, false]);
+	});
+
+	it("does not move a chat back once its agent was set to the machines while the card waited", async () => {
+		const { stub, id, conversationId, run, move, machine } = await open();
+		await fakeRunner(stub);
+		await move("mac");
+		const running = run(["use_machine", { machine: "auto" }]);
+		let card: { id: string } | undefined;
+		for (let i = 0; i < 300 && card === undefined; i++) {
+			card = (await call(stub, "/approvals")).body.pending[0];
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		await inside(stub, (instance) => instance.agents.update(id, { ...instance.agents.live(id), place: undefined, notes: undefined }));
+		await call(stub, `/approvals/${encodeURIComponent(card!.id)}`, "POST", { approve: true });
+		expect((await running)[0]).toContain("was not moved to the cloud workspace");
+		expect(await machine()).toMatchObject({ machine: "mac", pref: "pin" });
+		expect(conversationId).toBeGreaterThan(0);
+	});
+
+	it("leaves a mark of the move back, so a cloud machine still starting for the chat doesn't take it again", async () => {
+		const { stub, conversationId, move, machine } = await open();
+		await fakeRunner(stub);
+		await move("mac");
+		await move("auto");
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`machine-move:${conversationId}`))).toMatchObject({ to: "cloud.workspace" });
+		// An approval given on the cloud machine before, answered late, doesn't either.
+		await inside(stub, async (instance) => {
+			instance.cloud = { touch: async () => {} };
+			await instance.resumeApproved({ id: "late", conversationId: String(conversationId), what: "Push", detail: "git push", runnerId: "cloud", at: Date.now() }).catch(() => {});
+		});
+		expect((await machine()).machine).toBe("cloud.workspace");
 	});
 
 	it("starts no cloud machine for a run whose machine slept after its agent was set to the cloud", async () => {
@@ -194,7 +244,7 @@ describe("an agent set to the cloud", () => {
 			await new Promise((resolve) => setTimeout(resolve, 10));
 		}
 		expect(card?.what).toMatch(/^Move this chat to /);
-		expect(await machine()).toMatchObject({ machine: "workspace" });
+		expect(await machine()).toMatchObject({ machine: "cloud.workspace" });
 		await call(stub, `/approvals/${encodeURIComponent(card!.id)}`, "POST", { approve: true });
 		await running;
 		expect(await machine()).toMatchObject({ machine: "mac", pref: "pin" });
@@ -204,11 +254,11 @@ describe("an agent set to the cloud", () => {
 	it("is off unless set, and is kept through other edits", async () => {
 		const { stub, id, machine } = await open({});
 		expect((await call(stub, `/agents/${id}`)).body.place).toBeUndefined();
-		expect((await machine()).machine).not.toBe("workspace");
+		expect((await machine()).machine).not.toBe("cloud.workspace");
 		expect((await call(stub, `/agents/${id}`, "PATCH", { place: "moon" })).status).toBe(400);
 		expect((await call(stub, `/agents/${id}`, "PATCH", { place: "cloud" })).body.place).toBe("cloud");
 		expect((await call(stub, `/agents/${id}`, "PATCH", { purpose: "Else" })).body.place).toBe("cloud");
-		expect((await machine()).machine).toBe("workspace");
+		expect((await machine()).machine).toBe("cloud.workspace");
 		expect((await call(stub, `/agents/${id}`, "PATCH", { place: null })).body.place).toBeUndefined();
 	});
 });

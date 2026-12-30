@@ -45,9 +45,9 @@ export function instructionsText(instructions: Instructions | undefined, workspa
  * and readers working for it, don't (docs/threads.md §18.10): their prompt has no such section at all. `writable`: its
  * file tools reach the file; in the cloud workspace they don't.
  */
-export function instructionsExtension(kv: SyncKvStorage, workspace: () => string = () => `~/${WORKSPACE_FOLDER}`, shares: (conversationId: ConversationId) => boolean = () => true, writable: (conversationId: ConversationId) => boolean = () => true) {
+export function instructionsExtension(kv: SyncKvStorage, workspace: () => string = () => `~/${WORKSPACE_FOLDER}`, shares: (conversationId: ConversationId) => boolean = () => true, writable: (conversationId: ConversationId) => boolean | Promise<boolean> = () => true) {
 	return defineExtension({
 		name: "standing-instructions",
-		sections: [section("standing-instructions", ({ conversationId }) => (shares(conversationId) ? instructionsText(kv.get<Instructions>(KEY), workspace(), writable(conversationId)) : undefined))],
+		sections: [section("standing-instructions", async ({ conversationId }) => (shares(conversationId) ? instructionsText(kv.get<Instructions>(KEY), workspace(), await writable(conversationId)) : undefined))],
 	});
 }
