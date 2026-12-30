@@ -11441,8 +11441,7 @@ export class AgentDO extends DurableObject<Env> {
 		const photos = validPhotos(body.images);
 		if (asked.text === "" && photos.length === 0) throw new Error("Write a message first.");
 		const where = whereAsked(body.where);
-		// Checked as a session's is, so a place that can't take one is said before the chat exists.
-		if (project.kind === "github" && this.ctx.storage.kv.get(`${ASK_REQUEST_PREFIX}${asked.requestId}`) === undefined) await this.placeFor(where, project);
+		// Whether that place can take a session is asked when one starts: a question needs none, so it never waits for a runner.
 		let going = this.asking.get(asked.requestId);
 		if (going === undefined) {
 			going = this.takeAsk(project, asked, photos, where === undefined || where.kind === "auto" ? undefined : String(body.where)).finally(() => this.asking.delete(asked.requestId));

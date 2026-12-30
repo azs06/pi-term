@@ -248,14 +248,14 @@ describe("New session's place", () => {
 		s.machine = null;
 	}, { sync: true }));
 
-	it("sends the place picked, and keeps it; a chat about the project never takes one", async () => {
+	it("sends the place picked, and keeps it; a chat about the project takes it for the sessions it starts", async () => {
 		pick("runner:mac");
 		await startSession(project, "Fix it");
 		expect(posts[0]).toMatchObject({ task: "Fix it", where: "runner:mac" });
 		expect(local.getState().sessionPlaces.g).toBe("runner:mac");
 		location.hash = "#p/g";
 		await askProject(project, "Why?");
-		expect(posts[1]).not.toHaveProperty("where");
+		expect(posts[1]).toMatchObject({ text: "Why?", where: "runner:mac" });
 	});
 
 	it("says a refusal under the box, keeps the text, and tries another place as a new request", async () => {

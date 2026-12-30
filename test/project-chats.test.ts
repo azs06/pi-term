@@ -163,7 +163,6 @@ describe("asking about a project", () => {
 		const project = await addRepo(stub);
 		const ask = (body: object) => call(stub, `/projects/${project.id}/chats`, "POST", { text: "Change the port", ...body });
 		expect((await ask({ where: "mars" })).status).toBe(400);
-		expect((await ask({ where: "runner:none" })).status).toBe(404);
 		expect((await call(stub, `/projects/${project.id}/chats`)).body.chats).toEqual([]);
 		for (const [where, pref] of [["sandbox", "pin"], ["auto", "primary"]] as const) {
 			script([start(`Change the port: ${where}.`, `Port ${where}`), fauxAssistantMessage("Started.")]);
