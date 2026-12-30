@@ -1,0 +1,34 @@
+# The cloud workspace
+
+Files and a shell that every PiTerm has from the first minute, with no computer connected. Code: `src/workspace/`.
+
+**Status:** built and tested, used by nothing yet. Choosing it for an agent, the Files view over it, and copying `~/workspace` into it come next.
+
+## What it is
+
+`WorkspaceDO` is a Durable Object of its own, apart from the agent's. A heavy command there doesn't slow the chats, and Cloudflare's point-in-time recovery, which takes a whole object back, would not take the chats with it.
+
+| Part | Where | What |
+|---|---|---|
+| Files | `store.ts` | SQLite, up to 8 MB a file; larger ones (to 1 GB) in R2, streamed |
+| Undo | `store.ts` | What a write replaced or a command deleted: 30 versions a file, 30 days |
+| Shell | `shell-worker.ts` | bash and the usual text commands ([just-bash](https://github.com/vercel-labs/just-bash)) in a Dynamic Worker |
+| Python | `python.ts`, `python-runner.ts` | `python3` with the standard library, in another Dynamic Worker |
+| Tools | `env.ts` | The same `ExecutionEnv` as a machine, so read, edit, write and bash work unchanged |
+
+Paths are a machine's: the home folder is `/home/pi`, the workspace `~/workspace`, scratch files `/tmp` (kept a day, no versions).
+
+## What it can't do
+
+- **No network and no secrets.** The shell and Python isolates are handed the files and nothing else.
+- **No real programs:** git, node, npm, ffmpeg and packages from pip need the sandbox or a machine. The shell says so when one is asked for.
+- **Limits:** 30 s of computing a command, 8 MB of output, 48 MB of one file in the shell. Output comes when the command ends, not as it runs.
+- **Python opens copies.** A script gets its folder's files (up to 12 MB) and any it names (up to 32 MB in all); what it changed is saved when it ends. If two things write one file at once, the last wins, and the other is a version.
+
+## Cost
+
+Each workspace uses two Dynamic Workers a day at most, whatever the number of commands: their ids are fixed. An id of its own for each command would be billed for each. The ids include the workspace, so no isolate ever serves two.
+
+## The shell's bundle
+
+`scripts/shell-bundle.ts` builds `shell-worker.ts` with just-bash into `src/workspace/shell-bundle.js` (not committed), before every dev server, deploy and test run.

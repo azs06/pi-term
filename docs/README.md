@@ -10,6 +10,7 @@
 - [Install a runner and grant folder access](runner.md)
 - [Install on Linux or Windows with WSL](runner-linux-wsl.md)
 - [Configure a cloud machine](cloud-machine.md)
+- [The cloud workspace](cloud-workspace.md): files and a shell with no machine
 - [Work across several machines](machines.md)
 - [Use threads, helpers, and advisors](chats-and-agents.md)
 - [Schedule jobs, reminders, and live tickers](automation.md)

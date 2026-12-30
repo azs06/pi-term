@@ -9,3 +9,4 @@ dist
 evals/results
 /.sandbox-tools
 /.pt
+/src/workspace/shell-bundle.js
