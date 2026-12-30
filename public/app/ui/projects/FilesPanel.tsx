@@ -1,9 +1,8 @@
-import { PageSkeleton } from "../pages/PageSkeleton.tsx";
-import { EmptyIllustration } from "../pages/EmptyIllustration.tsx";
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type DragEvent, Fragment, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { readCodeWrap, writeCodeWrap } from "../../lib/code-blocks.ts";
+import { markdown } from "../../lib/markdown.ts";
 import { MEDIA, mediaQuery, useMediaQuery } from "../../lib/media.ts";
 import { toast } from "../../lib/toast.ts";
 import { machineLabel, settingsHash, sizeLabel } from "../../state.js";
@@ -11,6 +10,8 @@ import { useApp, useShownAgain, useTab } from "../../store/hooks.ts";
 import { gitQuery } from "../../store/projects.ts";
 import { authHeaders, qk, queryClient } from "../../store/queries.ts";
 import { goTo, replaceUrl, useRoute } from "../../store/route.ts";
+import { CodeEditor } from "../common/CodeEditor.tsx";
+import { askToConfirm, useDiscardFile } from "../common/confirm.ts";
 import { FOLDER_ICON, Icon } from "../common/Icon.tsx";
 import {
 	BACK_ICON,
@@ -18,14 +19,25 @@ import {
 	CHEVRON_RIGHT_ICON as CHEVRON_RIGHT,
 	CLOUD_ICON,
 	DEVICE_ICON,
+	DOWNLOAD_ICON,
 	EXTERNAL_ICON,
 	FILE_ICON,
+	FILE_PLUS_ICON,
 	IMAGE_ICON,
+	MORE_ICON,
+	PENCIL_ICON,
+	PLUS_ICON,
 	REFRESH_ICON,
 	SEARCH_ICON,
+	TRASH_ICON,
+	UPLOAD_ICON,
 	WRAP_ICON,
 } from "../common/icons.ts";
+import { MarkdownEditor } from "../common/MarkdownEditor.tsx";
+import { closeMenu, MenuRow, openMenu } from "../common/Menu.tsx";
+import { EmptyIllustration } from "../pages/EmptyIllustration.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
+import { PageSkeleton } from "../pages/PageSkeleton.tsx";
 import { when } from "../pages/when.ts";
 import { COPIED_MS, copyToClipboard } from "../transcript/codeBlocks.ts";
 import { CHECK, COPY } from "../transcript/text.ts";
@@ -55,9 +67,14 @@ import {
 import { csvSummary, FileText, RenderedMarkdown } from "./FileText.tsx";
 import {
 	backToFolders,
+	CLOUD_ROOTS,
+	createCloudFile,
+	createCloudFolder,
+	deleteCloudEntry,
 	type DirState,
 	type FileBody,
 	type FileFacts,
+	type FileScope,
 	files,
 	filesPath,
 	focusRepoChanges,
@@ -66,14 +83,20 @@ import {
 	openFile,
 	openFolder,
 	type ReadmeState,
+	renameCloudEntry,
+	restoreCloudBatch,
+	saveCloudFile,
 	setChangedOnly,
 	setFileView,
 	setFilter,
 	toggleFolder,
 	treeList,
+	uploadCloudFiles,
 } from "./folders.ts";
 import { diffNote, drawPatch } from "./patch.ts";
 import { fileFacts, textMode } from "./viewing.ts";
+import { CLOUD_ROOT, WorkspaceConflictError, workspaceRawUrl } from "./workspaceApi.ts";
+import { DeletedDialog, HistoryDialog, NamePromptDialog } from "./WorkspaceUndo.tsx";
 
 type DiffAnswer = { diff?: string; cut?: boolean };
 
@@ -84,6 +107,8 @@ async function fetchFileDiff(repo: string, path: string): Promise<DiffAnswer> {
 	return result;
 }
 
+const EMPTY_GIT: GitChangeIndex = { files: new Map(), dirs: new Map(), total: 0, more: false };
+
 const STATUS_LABELS: Record<FileGitStatus, string> = {
 	modified: "Modified",
 	added: "Added",
@@ -92,28 +117,60 @@ const STATUS_LABELS: Record<FileGitStatus, string> = {
 	untracked: "Untracked",
 };
 
+type PromptState =
+	| { kind: "new-file"; dir: string }
+	| { kind: "new-folder"; dir: string }
+	| { kind: "rename"; path: string; entryKind: "file" | "dir" };
+
 export function FilesPanel() {
 	const tab = useTab();
 	const route = useRoute();
 	const state = useStore(files);
-	const { status, error, refreshError, machine, runnerId, roots, listed, view, expanded, dirs, selection, path, facts, body, readme, filter, changedOnly, fileView } = state;
+	const {
+		status,
+		error,
+		refreshError,
+		cloudVisible,
+		cloudExpanded,
+		cloudDirs,
+		machine,
+		runnerId,
+		roots,
+		listed,
+		view,
+		expanded,
+		dirs,
+		selection,
+		path,
+		facts,
+		fileMeta,
+		body,
+		readme,
+		filter,
+		changedOnly,
+		fileView,
+	} = state;
 	const { data: git } = useQuery(gitQuery);
 	const mac = useApp((s) => (!s.session.connected ? "unknown" : s.conv.runners.find((runner) => runner.runnerId === "mac")?.online ? "online" : "offline"));
+	const hasPaired = useApp((s) => (!s.session.connected ? undefined : s.conv.runners.some((r) => r.runnerId !== "cloud")));
 	const shown = tab === "files";
 	const twoPanes = useMediaQuery(MEDIA.twoPanes);
 	const wideBar = useMediaQuery(MEDIA.wide);
 	const filterRef = useRef<HTMLInputElement>(null);
+	const uploadRef = useRef<HTMLInputElement>(null);
+	const uploadDirRef = useRef<string>(CLOUD_ROOT);
+	const [prompt, setPrompt] = useState<PromptState | undefined>();
+	const [deletedDir, setDeletedDir] = useState<string | undefined>();
+	const [historyPath, setHistoryPath] = useState<string | undefined>();
 
 	const gitRepos = useMemo(() => reposForBrowseMachine(git, machine, runnerId), [git, machine, runnerId]);
 	const gitIndex = useMemo(() => indexRepoChanges(roots, gitRepos), [roots, gitRepos]);
 
-	// Listed afresh each time Files opens: the agent may have written files since, and open folders reopen as they were.
 	useEffect(() => {
 		if (shown) void loadTree();
 	}, [shown]);
 	useShownAgain("files", () => void loadTree());
 
-	// Navigating here from a repo's changes strip (`#files?repo=…`) expands its changed paths and opens the first diff.
 	const repoParam = shown && route.name === "files" ? route.params.get("repo") : null;
 	useEffect(() => {
 		if (!repoParam || !listed || !roots.length || git === undefined) return;
@@ -121,18 +178,23 @@ export function FilesPanel() {
 		replaceUrl("#files");
 	}, [repoParam, listed, roots, git, gitRepos]);
 
-	// Clear changed-only filter if all changes were committed or cleaned away.
 	useEffect(() => {
 		if (changedOnly && gitIndex.total === 0) setChangedOnly(false);
 	}, [changedOnly, gitIndex.total]);
 
-	// Another machine (or none) serves the folders now: list again when Files is visible.
 	const macWas = useRef(mac);
 	useEffect(() => {
 		if (mac === macWas.current) return;
 		macWas.current = mac;
 		if (shown) void loadTree();
 	}, [mac, shown]);
+
+	const pairedWas = useRef(hasPaired);
+	useEffect(() => {
+		if (hasPaired === pairedWas.current) return;
+		pairedWas.current = hasPaired;
+		if (shown) void loadTree();
+	}, [hasPaired, shown]);
 
 	useEffect(() => {
 		if (!shown || !listed) return;
@@ -150,9 +212,9 @@ export function FilesPanel() {
 		return () => window.removeEventListener("keydown", onKey);
 	}, [shown, listed, twoPanes, view]);
 
-	const activeRoot = useMemo(() => {
-		if (selection) return owningRoot(selection.path, roots) ?? roots[0];
-		return roots[0];
+	const activeMachineRoot = useMemo(() => {
+		if (selection?.scope === "machine") return owningRoot(selection.path, roots) ?? roots[0];
+		return undefined;
 	}, [selection, roots]);
 
 	const visibleRoots = useMemo(() => {
@@ -164,8 +226,16 @@ export function FilesPanel() {
 		});
 	}, [roots, dirs, filter, changedOnly, gitIndex]);
 
+	const showCloudInTree = useMemo(() => {
+		if (!cloudVisible || changedOnly) return false;
+		const q = filter.trim();
+		if (!q) return true;
+		return subtreeMatches(CLOUD_ROOT, "workspace", CLOUD_ROOTS[0]!, cloudDirs, q);
+	}, [cloudVisible, changedOnly, filter, cloudDirs]);
+
+	// No badges for Cloud; keep the machine status badge only when browsing a machine.
 	const badge =
-		refreshError || status === "error" ? (
+		refreshError || (!cloudVisible && status === "error") ? (
 			<span id="tree-machine" className="files-machine-badge is-off">
 				<span className="files-machine-dot" aria-hidden="true" />
 				<span>{machine ? `${machine} · offline` : "Offline"}</span>
@@ -178,6 +248,22 @@ export function FilesPanel() {
 		) : undefined;
 
 	const alone = !listed;
+
+	const triggerUpload = (dirPath: string) => {
+		uploadDirRef.current = dirPath;
+		uploadRef.current?.click();
+	};
+
+	const handleUploadFiles = async (dirPath: string, fileList: FileList | File[]) => {
+		const picked = [...fileList];
+		if (!picked.length) return;
+		try {
+			await uploadCloudFiles(dirPath, picked);
+			toast("success", picked.length === 1 ? `Uploaded ${picked[0]!.name}` : `Uploaded ${picked.length} files`);
+		} catch (err) {
+			toast("error", err instanceof Error ? err.message : String(err));
+		}
+	};
 
 	const onTreeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
 		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -192,9 +278,22 @@ export function FilesPanel() {
 		items[nextIdx]?.focus();
 	};
 
+	const noMatch = !showCloudInTree && visibleRoots.length === 0 && (filter.trim() !== "" || changedOnly);
+
 	return (
 		<section id="files" className="files-panel" aria-label="Files" data-view={view} data-alone={alone ? "" : undefined} hidden={!shown}>
 			<PageHead shown={shown} summary={badge} inline={false} />
+			<input
+				ref={uploadRef}
+				type="file"
+				multiple
+				hidden
+				onChange={(event) => {
+					const picked = event.currentTarget.files;
+					if (picked && picked.length > 0) void handleUploadFiles(uploadDirRef.current, picked);
+					event.currentTarget.value = "";
+				}}
+			/>
 			{alone ? (
 				<AloneState status={status} machine={machine} error={error} />
 			) : (
@@ -263,11 +362,7 @@ export function FilesPanel() {
 									treeList.current = el;
 								}}
 							>
-								<div className="files-rail-label">
-									<span>{changedOnly ? "Changed files" : "Folders"}</span>
-									<span>{changedOnly ? `${gitIndex.total}${gitIndex.more ? "+" : ""}` : roots.length}</span>
-								</div>
-								{visibleRoots.length === 0 && (filter.trim() || changedOnly) ? (
+								{noMatch ? (
 									<div className="files-filter-empty">
 										<p>{filter.trim() ? `No loaded files match “${filter.trim()}”.` : "No changed files in these folders."}</p>
 										<button
@@ -282,32 +377,65 @@ export function FilesPanel() {
 										</button>
 									</div>
 								) : (
-									<ul className="files-tree-list">
-										{visibleRoots.map((root) => (
-											<RootNode
-												key={rootKey(root)}
-												root={root}
-												roots={roots}
-												expanded={expanded}
-												dirs={dirs}
-												selection={selection}
-												filter={filter}
-												changedOnly={changedOnly}
-												preferDiff={fileView === "diff" || changedOnly}
-												gitIndex={gitIndex}
-												twoPanes={twoPanes}
-											/>
-										))}
-									</ul>
+									<>
+										{showCloudInTree && (
+											<div className="files-rail-section">
+												<div className="files-rail-label">
+													<span>Cloud</span>
+												</div>
+												<ul className="files-tree-list">
+													<RootNode
+														scope="cloud"
+														root={CLOUD_ROOTS[0]!}
+														roots={CLOUD_ROOTS}
+														expanded={cloudExpanded}
+														dirs={cloudDirs}
+														selection={selection}
+														filter={filter}
+														changedOnly={false}
+														preferDiff={false}
+														gitIndex={EMPTY_GIT}
+														twoPanes={twoPanes}
+													/>
+												</ul>
+											</div>
+										)}
+										{visibleRoots.length > 0 && (
+											<div className="files-rail-section">
+												<div className="files-rail-label">
+													<span>{changedOnly ? "Changed files" : cloudVisible && machine ? machine : "Folders"}</span>
+													<span>{changedOnly ? `${gitIndex.total}${gitIndex.more ? "+" : ""}` : roots.length}</span>
+												</div>
+												<ul className="files-tree-list">
+													{visibleRoots.map((root) => (
+														<RootNode
+															key={rootKey(root)}
+															scope="machine"
+															root={root}
+															roots={roots}
+															expanded={expanded}
+															dirs={dirs}
+															selection={selection}
+															filter={filter}
+															changedOnly={changedOnly}
+															preferDiff={fileView === "diff" || changedOnly}
+															gitIndex={gitIndex}
+															twoPanes={twoPanes}
+														/>
+													))}
+												</ul>
+											</div>
+										)}
+									</>
 								)}
 							</div>
 
-							{activeRoot && (
+							{activeMachineRoot && (
 								<div className="files-rail-foot">
-									<span className="files-rail-foot-path" title={activeRoot.path}>
-										{activeRoot.path}
+									<span className="files-rail-foot-path" title={activeMachineRoot.path}>
+										{activeMachineRoot.path}
 									</span>
-									<span className="tag tag-surface tag-quiet files-access-pill">{accessLabel(activeRoot.access)}</span>
+									<span className="tag tag-surface tag-quiet files-access-pill">{accessLabel(activeMachineRoot.access)}</span>
 								</div>
 							)}
 						</aside>
@@ -315,21 +443,58 @@ export function FilesPanel() {
 						<section className="files-content" aria-label={selection?.kind === "file" ? "File" : "Folder"}>
 							{selection?.kind === "file" ? (
 								<FileReaderView
-									key={path}
+									key={`${selection.scope}:${path}`}
+									scope={selection.scope}
 									path={selection.path}
-									roots={roots}
+									roots={selection.scope === "cloud" ? CLOUD_ROOTS : roots}
 									facts={facts}
+									fileMeta={selection.scope === "cloud" ? fileMeta : undefined}
 									body={body}
-									fileChange={gitIndex.files.get(trimSlash(selection.path))}
+									fileChange={selection.scope === "machine" ? gitIndex.files.get(trimSlash(selection.path)) : undefined}
 									fileView={fileView}
+									onHistory={selection.scope === "cloud" ? () => setHistoryPath(selection.path) : undefined}
+									onRename={selection.scope === "cloud" ? () => setPrompt({ kind: "rename", path: selection.path, entryKind: "file" }) : undefined}
 								/>
 							) : selection?.kind === "dir" ? (
-								<DirectoryView path={selection.path} roots={roots} dir={dirs[trimSlash(selection.path)]} readme={readme} gitIndex={gitIndex} />
+								<DirectoryView
+									scope={selection.scope}
+									path={selection.path}
+									roots={selection.scope === "cloud" ? CLOUD_ROOTS : roots}
+									dir={(selection.scope === "cloud" ? cloudDirs : dirs)[trimSlash(selection.path)]}
+									readme={readme?.scope === selection.scope ? readme : undefined}
+									gitIndex={selection.scope === "machine" ? gitIndex : EMPTY_GIT}
+									onNewFile={selection.scope === "cloud" ? () => setPrompt({ kind: "new-file", dir: selection.path }) : undefined}
+									onNewFolder={selection.scope === "cloud" ? () => setPrompt({ kind: "new-folder", dir: selection.path }) : undefined}
+									onUpload={selection.scope === "cloud" ? () => triggerUpload(selection.path) : undefined}
+									onDropFiles={selection.scope === "cloud" ? (dropped) => void handleUploadFiles(selection.path, dropped) : undefined}
+									onDeleted={selection.scope === "cloud" ? () => setDeletedDir(selection.path) : undefined}
+									onRenameDir={
+										selection.scope === "cloud" && trimSlash(selection.path) !== CLOUD_ROOT
+											? () => setPrompt({ kind: "rename", path: selection.path, entryKind: "dir" })
+											: undefined
+									}
+								/>
 							) : null}
 						</section>
 					</div>
 				</div>
 			)}
+
+			<HistoryDialog path={historyPath ?? ""} open={historyPath !== undefined} onClose={() => setHistoryPath(undefined)} />
+			<DeletedDialog path={deletedDir ?? CLOUD_ROOT} open={deletedDir !== undefined} onClose={() => setDeletedDir(undefined)} />
+			<NamePromptDialog
+				open={prompt !== undefined}
+				title={prompt?.kind === "new-file" ? "New file" : prompt?.kind === "new-folder" ? "New folder" : "Rename"}
+				initial={prompt?.kind === "rename" ? (prompt.path.split("/").at(-1) ?? "") : ""}
+				action={prompt?.kind === "rename" ? "Rename" : "Create"}
+				onClose={() => setPrompt(undefined)}
+				onSubmit={async (value) => {
+					if (!prompt) return;
+					if (prompt.kind === "new-file") await createCloudFile(prompt.dir, value);
+					else if (prompt.kind === "new-folder") await createCloudFolder(prompt.dir, value);
+					else await renameCloudEntry(prompt.path, value, prompt.entryKind);
+				}}
+			/>
 		</section>
 	);
 }
@@ -378,9 +543,7 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 					<Icon path={DEVICE_ICON} size={20} />
 				</span>
 				<h2 className="files-alone-title">{offline ? "No machine connected" : "Could not load folders"}</h2>
-				<p className="files-alone-copy">
-					{offline ? "Start your local runner or wake the cloud machine to browse files." : error}
-				</p>
+				<p className="files-alone-copy">{offline ? "Start your local runner or wake the cloud machine to browse files." : error}</p>
 				<div className="files-alone-actions">
 					<button type="button" className="primary" onClick={() => void loadTree()}>
 						<Icon path={REFRESH_ICON} size={15} />
@@ -411,6 +574,7 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 }
 
 function RootNode({
+	scope,
 	root,
 	roots,
 	expanded,
@@ -422,11 +586,12 @@ function RootNode({
 	gitIndex,
 	twoPanes,
 }: {
+	scope: FileScope;
 	root: BrowseRoot;
 	roots: readonly BrowseRoot[];
 	expanded: Record<string, true>;
 	dirs: Record<string, DirState>;
-	selection?: { kind: "dir" | "file"; path: string };
+	selection?: { kind: "dir" | "file"; scope: FileScope; path: string };
 	filter: string;
 	changedOnly: boolean;
 	preferDiff: boolean;
@@ -438,17 +603,10 @@ function RootNode({
 	const query = filter.trim();
 	const autoOpenForMatch = query !== "" && hasLoadedDescendantMatch(key, root, dirs, query);
 	const isOpen = Boolean(expanded[key]) || autoOpenForMatch;
-	const isSelected = selection?.kind === "dir" && trimSlash(selection.path) === key;
+	const isSelected = selection?.kind === "dir" && selection.scope === scope && trimSlash(selection.path) === key;
 	const dirChange = gitIndex.dirs.get(key);
 	const allUntracked = dirChange !== undefined && dirChange.untracked === dirChange.total;
-	const nodeClass = [
-		"files-node",
-		"is-dir",
-		isSelected && "is-active",
-		allUntracked && "is-git-untracked",
-	]
-		.filter(Boolean)
-		.join(" ");
+	const nodeClass = ["files-node", "is-dir", isSelected && "is-active", allUntracked && "is-git-untracked"].filter(Boolean).join(" ");
 	return (
 		<li>
 			<div className={nodeClass}>
@@ -459,7 +617,7 @@ function RootNode({
 					aria-label={isOpen ? `Collapse ${name}` : `Expand ${name}`}
 					onClick={(event) => {
 						event.stopPropagation();
-						toggleFolder(key);
+						toggleFolder(key, scope);
 					}}
 				>
 					<Icon path={isOpen ? CHEVRON_DOWN : CHEVRON_RIGHT} />
@@ -468,7 +626,7 @@ function RootNode({
 					type="button"
 					className="files-node-btn"
 					aria-current={isSelected ? "true" : undefined}
-					onClick={() => openFolder(key, { switchPhoneView: !twoPanes, focusHeader: !twoPanes })}
+					onClick={() => openFolder(key, { switchPhoneView: !twoPanes, focusHeader: !twoPanes, scope })}
 				>
 					<Icon path={FOLDER_ICON} className="icon files-node-icon" />
 					<span className="files-node-name">{name}</span>
@@ -477,6 +635,7 @@ function RootNode({
 			</div>
 			{isOpen && (
 				<DirChildren
+					scope={scope}
 					dirPath={key}
 					root={root}
 					depth={1}
@@ -495,6 +654,7 @@ function RootNode({
 }
 
 function DirChildren({
+	scope,
 	dirPath,
 	root,
 	depth,
@@ -507,12 +667,13 @@ function DirChildren({
 	gitIndex,
 	twoPanes,
 }: {
+	scope: FileScope;
 	dirPath: string;
 	root: BrowseRoot;
 	depth: number;
 	expanded: Record<string, true>;
 	dirs: Record<string, DirState>;
-	selection?: { kind: "dir" | "file"; path: string };
+	selection?: { kind: "dir" | "file"; scope: FileScope; path: string };
 	filter: string;
 	changedOnly: boolean;
 	preferDiff: boolean;
@@ -552,7 +713,7 @@ function DirChildren({
 		if (query || changedOnly) return null;
 		return (
 			<p className="files-tree-note" style={{ paddingLeft: `${depth * 14 + 22}px` }}>
-				Empty folder
+				Empty
 			</p>
 		);
 	}
@@ -564,18 +725,11 @@ function DirChildren({
 				if (entry.kind === "directory") {
 					const autoOpenForMatch = query !== "" && hasLoadedDescendantMatch(entryPath, root, dirs, query);
 					const isOpen = Boolean(expanded[entryPath]) || autoOpenForMatch;
-					const isSelected = selection?.kind === "dir" && trimSlash(selection.path) === entryPath;
+					const isSelected = selection?.kind === "dir" && selection.scope === scope && trimSlash(selection.path) === entryPath;
 					const dirChange = gitIndex.dirs.get(entryPath);
 					const allUntracked = dirChange !== undefined && dirChange.untracked === dirChange.total;
 					const showCollapsedUntrackedCount = !isOpen && allUntracked && dirChange.total > 1;
-					const nodeClass = [
-						"files-node",
-						"is-dir",
-						isSelected && "is-active",
-						allUntracked && "is-git-untracked",
-					]
-						.filter(Boolean)
-						.join(" ");
+					const nodeClass = ["files-node", "is-dir", isSelected && "is-active", allUntracked && "is-git-untracked"].filter(Boolean).join(" ");
 					return (
 						<li key={entryPath}>
 							<div className={nodeClass} style={{ paddingLeft: `${depth * 14 + 6}px` }}>
@@ -586,7 +740,7 @@ function DirChildren({
 									aria-label={isOpen ? `Collapse ${entry.name}` : `Expand ${entry.name}`}
 									onClick={(event) => {
 										event.stopPropagation();
-										toggleFolder(entryPath);
+										toggleFolder(entryPath, scope);
 									}}
 								>
 									<Icon path={isOpen ? CHEVRON_DOWN : CHEVRON_RIGHT} />
@@ -595,7 +749,7 @@ function DirChildren({
 									type="button"
 									className="files-node-btn"
 									aria-current={isSelected ? "true" : undefined}
-									onClick={() => openFolder(entryPath, { switchPhoneView: !twoPanes, focusHeader: !twoPanes })}
+									onClick={() => openFolder(entryPath, { switchPhoneView: !twoPanes, focusHeader: !twoPanes, scope })}
 								>
 									<Icon path={FOLDER_ICON} className="icon files-node-icon" />
 									<span className="files-node-name">{entry.name}</span>
@@ -610,6 +764,7 @@ function DirChildren({
 							</div>
 							{isOpen && (
 								<DirChildren
+									scope={scope}
 									dirPath={entryPath}
 									root={root}
 									depth={depth + 1}
@@ -626,17 +781,10 @@ function DirChildren({
 						</li>
 					);
 				}
-				const isSelected = selection?.kind === "file" && trimSlash(selection.path) === entryPath;
+				const isSelected = selection?.kind === "file" && selection.scope === scope && trimSlash(selection.path) === entryPath;
 				const isMedia = mediaKind(entry.name) !== undefined;
 				const fileChange = gitIndex.files.get(entryPath);
-				const nodeClass = [
-					"files-node",
-					"is-file",
-					isSelected && "is-active",
-					fileChange && `is-git-${fileChange.status}`,
-				]
-					.filter(Boolean)
-					.join(" ");
+				const nodeClass = ["files-node", "is-file", isSelected && "is-active", fileChange && `is-git-${fileChange.status}`].filter(Boolean).join(" ");
 				return (
 					<li key={entryPath}>
 						<div className={nodeClass} style={{ paddingLeft: `${depth * 14 + 24}px` }}>
@@ -645,7 +793,7 @@ function DirChildren({
 								className="files-node-btn"
 								aria-current={isSelected ? "true" : undefined}
 								onClick={() =>
-									void openFile(entryPath, { size: entry.size, modified: entry.mtimeMs }, { focusHeader: !twoPanes, preferDiff: Boolean(fileChange && preferDiff) })
+									void openFile(entryPath, { size: entry.size, modified: entry.mtimeMs }, { focusHeader: !twoPanes, preferDiff: Boolean(fileChange && preferDiff), scope })
 								}
 							>
 								<Icon path={isMedia ? IMAGE_ICON : FILE_ICON} className="icon files-node-icon" />
@@ -670,20 +818,36 @@ function DirChildren({
 }
 
 function DirectoryView({
+	scope,
 	path,
 	roots,
 	dir,
 	readme,
 	gitIndex,
+	onNewFile,
+	onNewFolder,
+	onUpload,
+	onDropFiles,
+	onDeleted,
+	onRenameDir,
 }: {
+	scope: FileScope;
 	path: string;
 	roots: readonly BrowseRoot[];
 	dir?: DirState;
 	readme?: ReadmeState;
 	gitIndex: GitChangeIndex;
+	onNewFile?: () => void;
+	onNewFolder?: () => void;
+	onUpload?: () => void;
+	onDropFiles?: (files: FileList) => void;
+	onDeleted?: () => void;
+	onRenameDir?: () => void;
 }) {
+	const isCloud = scope === "cloud";
 	const crumbs = useMemo(() => splitBreadcrumbs(path, roots), [path, roots]);
 	const parent = useMemo(() => parentDirOf(path, roots), [path, roots]);
+	const [dragging, setDragging] = useState(false);
 	const entries = dir?.entries ?? [];
 	const folderCount = entries.filter((e) => e.kind === "directory").length;
 	const fileCount = entries.length - folderCount;
@@ -698,6 +862,106 @@ function DirectoryView({
 					]
 						.filter(Boolean)
 						.join(" · ");
+
+	const openAddMenu = (button: HTMLElement) => {
+		openMenu(
+			<>
+				{onNewFile && (
+					<MenuRow
+						icon={FILE_PLUS_ICON}
+						label="New file"
+						onClick={() => {
+							closeMenu();
+							onNewFile();
+						}}
+					/>
+				)}
+				{onNewFolder && (
+					<MenuRow
+						icon={FOLDER_ICON}
+						label="New folder"
+						onClick={() => {
+							closeMenu();
+							onNewFolder();
+						}}
+					/>
+				)}
+				{onUpload && (
+					<MenuRow
+						icon={UPLOAD_ICON}
+						label="Upload"
+						onClick={() => {
+							closeMenu();
+							onUpload();
+						}}
+					/>
+				)}
+			</>,
+			button.getBoundingClientRect(),
+		);
+	};
+
+	const deleteDirNow = async () => {
+		const name = path.split("/").at(-1) || path;
+		const run = async () => {
+			const batch = await deleteCloudEntry(path, true);
+			toast("info", `Deleted ${name}`, { label: "Undo", run: () => void restoreCloudBatch(batch) });
+		};
+		if (entries.length === 0) {
+			try {
+				await run();
+			} catch (err) {
+				toast("error", err instanceof Error ? err.message : String(err));
+			}
+			return;
+		}
+		askToConfirm({
+			title: `Delete ${name}?`,
+			body: "",
+			action: "Delete",
+			run,
+		});
+	};
+
+	const openDirMenu = (button: HTMLElement) => {
+		openMenu(
+			<>
+				{onRenameDir && (
+					<MenuRow
+						icon={PENCIL_ICON}
+						label="Rename"
+						onClick={() => {
+							closeMenu();
+							onRenameDir();
+						}}
+					/>
+				)}
+				<MenuRow
+					icon={TRASH_ICON}
+					label="Delete"
+					className="danger"
+					onClick={() => {
+						closeMenu();
+						void deleteDirNow();
+					}}
+				/>
+			</>,
+			button.getBoundingClientRect(),
+		);
+	};
+
+	const onDragOver = (event: DragEvent) => {
+		if (!isCloud || !onDropFiles) return;
+		event.preventDefault();
+		setDragging(true);
+	};
+	const onDragLeave = () => setDragging(false);
+	const onDrop = (event: DragEvent) => {
+		if (!isCloud || !onDropFiles) return;
+		event.preventDefault();
+		setDragging(false);
+		if (event.dataTransfer.files.length > 0) onDropFiles(event.dataTransfer.files);
+	};
 
 	return (
 		<>
@@ -717,7 +981,7 @@ function DirectoryView({
 								filesPath.current = el;
 							}}
 						>
-							{crumbs.segments.length === 1 && crumbs.parentDisplay && (
+							{!isCloud && crumbs.segments.length === 1 && crumbs.parentDisplay && (
 								<>
 									<span className="files-crumb-dim">{crumbs.parentDisplay}</span>
 									<span className="files-crumb-sep" aria-hidden="true">
@@ -737,7 +1001,7 @@ function DirectoryView({
 										{last ? (
 											<span className="files-crumb-leaf">{seg.label}</span>
 										) : (
-											<button type="button" className="files-crumb-link" onClick={() => openFolder(seg.path, { focusHeader: true })}>
+											<button type="button" className="files-crumb-link" onClick={() => openFolder(seg.path, { focusHeader: true, scope })}>
 												{seg.label}
 											</button>
 										)}
@@ -748,16 +1012,34 @@ function DirectoryView({
 					</div>
 					<div className="files-view-actions">
 						{parent && (
-							<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true })}>
+							<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true, scope })}>
 								<Icon path={BACK_ICON} size={14} /> Up
 							</button>
 						)}
-						<CopyButton text={crumbs.root && trimSlash(path) === rootKey(crumbs.root) ? crumbs.root.path : path} label="Copy path" />
+						{isCloud ? (
+							<>
+								<button type="button" className="action-pill files-icon-pill" aria-label="Add" onClick={(e) => openAddMenu(e.currentTarget)}>
+									<Icon path={PLUS_ICON} />
+								</button>
+								{onDeleted && (
+									<button type="button" className="action-pill" onClick={onDeleted}>
+										Deleted
+									</button>
+								)}
+								{onRenameDir && (
+									<button type="button" className="action-pill files-icon-pill" aria-label="More" onClick={(e) => openDirMenu(e.currentTarget)}>
+										<Icon path={MORE_ICON} />
+									</button>
+								)}
+							</>
+						) : (
+							<CopyButton text={crumbs.root && trimSlash(path) === rootKey(crumbs.root) ? crumbs.root.path : path} label="Copy path" />
+						)}
 					</div>
 				</div>
 				<p className="files-facts">
 					{countSummary}
-					{crumbs.root && (
+					{!isCloud && crumbs.root && (
 						<>
 							<span className="files-facts-sep"> · </span>
 							{accessLabel(crumbs.root.access)}
@@ -766,7 +1048,13 @@ function DirectoryView({
 				</p>
 			</div>
 
-			<div id="files-body" className="files-body files-dir-body">
+			<div
+				id="files-body"
+				className={dragging ? "files-body files-dir-body is-dragging" : "files-body files-dir-body"}
+				onDragOver={onDragOver}
+				onDragLeave={onDragLeave}
+				onDrop={onDrop}
+			>
 				{dir?.status === "error" ? (
 					<div className="empty-state files-empty-inner">
 						<div className="empty-state-icon">
@@ -776,7 +1064,7 @@ function DirectoryView({
 						<p className="empty-state-body">{dir.error}</p>
 						<div className="empty-state-actions">
 							{parent && (
-								<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true })}>
+								<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true, scope })}>
 									Back to parent
 								</button>
 							)}
@@ -788,20 +1076,30 @@ function DirectoryView({
 				) : dir?.status === "ready" && entries.length === 0 ? (
 					<div className="empty-state files-empty-inner">
 						<EmptyIllustration kind="folder" />
-						<h2 className="empty-state-title">This folder is empty</h2>
-						<p className="empty-state-body">
-							No visible files in <code className="files-inline-code">{path}</code>. Hidden dotfiles are excluded from the browser.
-						</p>
-						<div className="empty-state-actions">
-							{parent && (
-								<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true })}>
-									Back to {crumbs.segments.at(-2)?.label ?? "parent"}
+						{isCloud ? (
+							<div className="empty-state-actions">
+								<button type="button" className="action-pill files-icon-pill" aria-label="Add" onClick={(e) => openAddMenu(e.currentTarget)}>
+									<Icon path={PLUS_ICON} />
 								</button>
-							)}
-							<button type="button" className="action-pill" onClick={() => void loadTree()}>
-								Refresh
-							</button>
-						</div>
+							</div>
+						) : (
+							<>
+								<h2 className="empty-state-title">This folder is empty</h2>
+								<p className="empty-state-body">
+									No visible files in <code className="files-inline-code">{path}</code>. Hidden dotfiles are excluded from the browser.
+								</p>
+								<div className="empty-state-actions">
+									{parent && (
+										<button type="button" className="action-pill" onClick={() => openFolder(parent, { focusHeader: true, scope })}>
+											Back to {crumbs.segments.at(-2)?.label ?? "parent"}
+										</button>
+									)}
+									<button type="button" className="action-pill" onClick={() => void loadTree()}>
+										Refresh
+									</button>
+								</div>
+							</>
+						)}
 					</div>
 				) : (
 					<>
@@ -817,7 +1115,7 @@ function DirectoryView({
 							</thead>
 							<tbody>
 								{entries.map((entry) => (
-									<DirRow key={entry.path} entry={entry} gitIndex={gitIndex} />
+									<DirRow key={entry.path} scope={scope} entry={entry} gitIndex={gitIndex} />
 								))}
 							</tbody>
 						</table>
@@ -832,7 +1130,7 @@ function DirectoryView({
 									<button
 										type="button"
 										className="text-button files-readme-open"
-										onClick={() => void openFile(readme.filePath, undefined, { focusHeader: true })}
+										onClick={() => void openFile(readme.filePath, undefined, { focusHeader: true, scope })}
 									>
 										Open full file <Icon path={CHEVRON_RIGHT} size={14} />
 									</button>
@@ -849,7 +1147,7 @@ function DirectoryView({
 	);
 }
 
-function DirRow({ entry, gitIndex }: { entry: BrowseEntry; gitIndex: GitChangeIndex }) {
+function DirRow({ scope, entry, gitIndex }: { scope: FileScope; entry: BrowseEntry; gitIndex: GitChangeIndex }) {
 	const isDir = entry.kind === "directory";
 	const isMedia = !isDir && mediaKind(entry.name) !== undefined;
 	const entryPath = trimSlash(entry.path);
@@ -858,8 +1156,8 @@ function DirRow({ entry, gitIndex }: { entry: BrowseEntry; gitIndex: GitChangeIn
 	const modified = entry.mtimeMs !== undefined ? when(entry.mtimeMs) : "—";
 	const size = !isDir && entry.size !== undefined ? sizeLabel(entry.size) : "—";
 	const open = () => {
-		if (isDir) openFolder(entry.path, { focusHeader: true });
-		else void openFile(entry.path, { size: entry.size, modified: entry.mtimeMs }, { focusHeader: true });
+		if (isDir) openFolder(entry.path, { focusHeader: true, scope });
+		else void openFile(entry.path, { size: entry.size, modified: entry.mtimeMs }, { focusHeader: true, scope });
 	};
 	return (
 		<tr className="files-dir-row" onClick={open}>
@@ -890,26 +1188,130 @@ function DirRow({ entry, gitIndex }: { entry: BrowseEntry; gitIndex: GitChangeIn
 }
 
 function FileReaderView({
+	scope,
 	path,
 	roots,
 	facts,
+	fileMeta,
 	body,
 	fileChange,
 	fileView,
+	onHistory,
+	onRename,
 }: {
+	scope: FileScope;
 	path: string;
 	roots: readonly BrowseRoot[];
 	facts: FileFacts | undefined;
+	fileMeta: { mtimeMs: number; size: number } | undefined;
 	body: FileBody;
 	fileChange?: FileGitChange;
 	fileView: "file" | "diff";
+	onHistory?: () => void;
+	onRename?: () => void;
 }) {
+	const isCloud = scope === "cloud";
 	const crumbs = useMemo(() => splitBreadcrumbs(path, roots), [path, roots]);
 	const mode = textMode(path);
 	const lang = useMemo(() => codeLanguage(path), [path]);
 	const [source, setSource] = useState(false);
 	const [wrap, setWrap] = useState(() => readCodeWrap(() => localStorage));
-	const showDiff = fileView === "diff" && fileChange !== undefined && body.kind !== "media";
+	const [editing, setEditing] = useState(false);
+	const [draft, setDraft] = useState("");
+	const [saving, setSaving] = useState(false);
+	const [conflict, setConflict] = useState(false);
+	const [saveError, setSaveError] = useState<string | undefined>();
+	const showDiff = !isCloud && fileView === "diff" && fileChange !== undefined && body.kind !== "media";
+	const discard = useDiscardFile(path);
+
+	const textContent = body.kind === "text" ? body.text : undefined;
+	const dirty = editing && textContent !== undefined && draft !== textContent;
+
+	const startEdit = () => {
+		if (textContent === undefined) return;
+		setDraft(textContent);
+		setConflict(false);
+		setSaveError(undefined);
+		setEditing(true);
+	};
+
+	const cancelEdit = () => {
+		discard(crumbs.name, dirty, () => {
+			setEditing(false);
+			setConflict(false);
+			setSaveError(undefined);
+		});
+	};
+
+	const saveEdit = async (overwrite = false) => {
+		if (saving) return;
+		setSaving(true);
+		setSaveError(undefined);
+		try {
+			await saveCloudFile(path, draft, overwrite ? undefined : fileMeta);
+			setConflict(false);
+			setEditing(false);
+			toast("success", "Saved");
+		} catch (err) {
+			if (err instanceof WorkspaceConflictError) {
+				setConflict(true);
+			} else {
+				setSaveError(err instanceof Error ? err.message : String(err));
+			}
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	const reloadFile = async () => {
+		setEditing(false);
+		setConflict(false);
+		setSaveError(undefined);
+		await openFile(path, undefined, { scope: "cloud" });
+	};
+
+	const deleteFileNow = async () => {
+		try {
+			const batch = await deleteCloudEntry(path, false);
+			toast("info", `Deleted ${crumbs.name}`, { label: "Undo", run: () => void restoreCloudBatch(batch) });
+		} catch (err) {
+			toast("error", err instanceof Error ? err.message : String(err));
+		}
+	};
+
+	const openFileMenu = (button: HTMLElement) => {
+		openMenu(
+			<>
+				{onRename && (
+					<MenuRow
+						icon={PENCIL_ICON}
+						label="Rename"
+						onClick={() => {
+							closeMenu();
+							onRename();
+						}}
+					/>
+				)}
+				<MenuRow
+					icon={TRASH_ICON}
+					label="Delete"
+					className="danger"
+					onClick={() => {
+						closeMenu();
+						void deleteFileNow();
+					}}
+				/>
+			</>,
+			button.getBoundingClientRect(),
+		);
+	};
+
+	const onEditorKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+		if (editing && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+			event.preventDefault();
+			void saveEdit(false);
+		}
+	};
 
 	const toggleWrap = () => {
 		const next = !wrap;
@@ -918,7 +1320,6 @@ function FileReaderView({
 	};
 
 	const { modified, size } = fileFacts(facts);
-	const textContent = body.kind === "text" ? body.text : undefined;
 	const lineCount = useMemo(() => (textContent !== undefined ? countLines(textContent) : undefined), [textContent]);
 	const tableInfo = useMemo(
 		() => (textContent !== undefined && mode === "table" && !source ? csvSummary(path, textContent) : undefined),
@@ -930,6 +1331,8 @@ function FileReaderView({
 			: lang?.label ?? (mode === "markdown" ? "Markdown" : mode === "table" ? "Table" : undefined);
 
 	const isCodeLike = body.kind === "text" && (mode === "text" || source);
+	const rawUrl = isCloud ? workspaceRawUrl(path) : machineFileUrl(path);
+	const downloadUrl = isCloud ? workspaceRawUrl(path, true) : machineFileUrl(path);
 
 	return (
 		<>
@@ -961,7 +1364,7 @@ function FileReaderView({
 										{last ? (
 											<span className="files-crumb-leaf">{seg.label}</span>
 										) : (
-											<button type="button" className="files-crumb-link" onClick={() => openFolder(seg.path, { focusHeader: true })}>
+											<button type="button" className="files-crumb-link" onClick={() => openFolder(seg.path, { focusHeader: true, scope })}>
 												{seg.label}
 											</button>
 										)}
@@ -971,46 +1374,82 @@ function FileReaderView({
 						</nav>
 					</div>
 					<div className="files-view-actions">
-						{fileChange && body.kind !== "media" && (
-							<button type="button" className="action-pill" onClick={() => setFileView(showDiff ? "file" : "diff")}>
-								{showDiff ? "View full file" : "View diff"}
-							</button>
-						)}
-						{!showDiff && body.kind === "text" && (mode === "markdown" || mode === "table") && (
-							<div className="segmented files-mode-seg" role="group" aria-label={`Show ${crumbs.name} as`}>
-								<button type="button" aria-pressed={!source} onClick={() => setSource(false)}>
-									{mode === "markdown" ? "Rendered" : "Table"}
+						{editing ? (
+							<>
+								<button type="button" className="ghost" disabled={saving} onClick={cancelEdit}>
+									Cancel
 								</button>
-								<button type="button" aria-pressed={source} onClick={() => setSource(true)}>
-									Source
+								<button type="button" className="primary" disabled={saving || (!dirty && !conflict)} onClick={() => void saveEdit(false)}>
+									{saving ? "…" : "Save"}
 								</button>
-							</div>
-						)}
-						{!showDiff && isCodeLike && (
-							<button
-								type="button"
-								className="action-pill files-icon-pill"
-								aria-label="Wrap long lines"
-								title="Wrap long lines"
-								aria-pressed={wrap}
-								onClick={toggleWrap}
-							>
-								<Icon path={WRAP_ICON} />
-							</button>
-						)}
-						<CopyButton text={path} label="Copy path" />
-						{body.kind === "text" && <CopyButton text={body.text} label="Copy file" icon={COPY} />}
-						{body.kind === "media" && (
-							<a className="action-pill" href={machineFileUrl(body.path)} target="_blank" rel="noopener">
-								<Icon path={EXTERNAL_ICON} />
-								<span>Open raw</span>
-							</a>
+							</>
+						) : (
+							<>
+								{fileChange && body.kind !== "media" && (
+									<button type="button" className="action-pill" onClick={() => setFileView(showDiff ? "file" : "diff")}>
+										{showDiff ? "View full file" : "View diff"}
+									</button>
+								)}
+								{!showDiff && body.kind === "text" && (mode === "markdown" || mode === "table") && (
+									<div className="segmented files-mode-seg" role="group" aria-label={`Show ${crumbs.name} as`}>
+										<button type="button" aria-pressed={!source} onClick={() => setSource(false)}>
+											{mode === "markdown" ? "Rendered" : "Table"}
+										</button>
+										<button type="button" aria-pressed={source} onClick={() => setSource(true)}>
+											Source
+										</button>
+									</div>
+								)}
+								{!showDiff && isCodeLike && (
+									<button
+										type="button"
+										className="action-pill files-icon-pill"
+										aria-label="Wrap long lines"
+										title="Wrap long lines"
+										aria-pressed={wrap}
+										onClick={toggleWrap}
+									>
+										<Icon path={WRAP_ICON} />
+									</button>
+								)}
+								{isCloud ? (
+									<>
+										{body.kind === "text" && (
+											<button type="button" className="action-pill files-icon-pill" aria-label="Edit" onClick={startEdit}>
+												<Icon path={PENCIL_ICON} />
+											</button>
+										)}
+										{onHistory && (
+											<button type="button" className="action-pill" onClick={onHistory}>
+												History
+											</button>
+										)}
+										<a className="action-pill files-icon-pill" href={downloadUrl} download={crumbs.name} aria-label="Download">
+											<Icon path={DOWNLOAD_ICON} />
+										</a>
+										<button type="button" className="action-pill files-icon-pill" aria-label="More" onClick={(e) => openFileMenu(e.currentTarget)}>
+											<Icon path={MORE_ICON} />
+										</button>
+									</>
+								) : (
+									<>
+										<CopyButton text={path} label="Copy path" />
+										{body.kind === "text" && <CopyButton text={body.text} label="Copy file" icon={COPY} />}
+										{body.kind === "media" && (
+											<a className="action-pill" href={rawUrl} target="_blank" rel="noreferrer">
+												<Icon path={EXTERNAL_ICON} />
+												<span>Open raw</span>
+											</a>
+										)}
+									</>
+								)}
+							</>
 						)}
 					</div>
 				</div>
 				<div className="files-facts-row">
 					{fileChange && <span className={`files-git-pill is-${fileChange.status}`}>{STATUS_LABELS[fileChange.status]}</span>}
-					{typeLabel && <span className="files-lang-tag">{typeLabel}</span>}
+					{!isCloud && typeLabel && <span className="files-lang-tag">{typeLabel}</span>}
 					<p className="files-facts">
 						{[
 							modified ? `Changed ${modified}` : "",
@@ -1023,11 +1462,59 @@ function FileReaderView({
 				</div>
 			</div>
 
-			<div id="files-body" className="files-body" data-kind={showDiff ? "diff" : body.kind}>
-				{showDiff ? (
+			<div id="files-body" className="files-body" data-kind={editing ? "edit" : showDiff ? "diff" : body.kind} onKeyDown={onEditorKeyDown}>
+				{conflict && (
+					<div className="files-conflict-bar" role="alert">
+						<span>Changed since opened</span>
+						<div className="files-conflict-actions">
+							<button type="button" className="action-pill" disabled={saving} onClick={() => void reloadFile()}>
+								Reload
+							</button>
+							<button type="button" className="primary" disabled={saving} onClick={() => void saveEdit(true)}>
+								Overwrite
+							</button>
+						</div>
+					</div>
+				)}
+				{saveError && (
+					<p className="workspace-undo-error files-save-error" role="alert">
+						{saveError}
+					</p>
+				)}
+				{editing ? (
+					<div className="files-editor-wrap">
+						{mode === "markdown" ? (
+							<MarkdownEditor
+								initialMode="write"
+								render={markdown}
+								value={draft}
+								disabled={saving}
+								aria-label={crumbs.name}
+								placeholder=""
+								emptyPreview=""
+								onChange={(event) => {
+									setDraft(event.currentTarget.value);
+									setSaveError(undefined);
+								}}
+							/>
+						) : (
+							<CodeEditor
+								name={crumbs.name}
+								initialMode="write"
+								value={draft}
+								disabled={saving}
+								aria-label={crumbs.name}
+								onChange={(next) => {
+									setDraft(next);
+									setSaveError(undefined);
+								}}
+							/>
+						)}
+					</div>
+				) : showDiff ? (
 					<InlineDiffView repo={fileChange.repo} path={fileChange.relPath} />
 				) : (
-					<FileBodyView body={body} path={path} source={source} onSourceChange={setSource} wrap={wrap} />
+					<FileBodyView body={body} path={path} rawUrl={rawUrl} source={source} onSourceChange={setSource} wrap={wrap} />
 				)}
 			</div>
 		</>
@@ -1081,12 +1568,14 @@ function InlineDiffView({ repo, path }: { repo: string; path: string }) {
 function FileBodyView({
 	body,
 	path,
+	rawUrl,
 	source,
 	onSourceChange,
 	wrap,
 }: {
 	body: FileBody;
 	path: string;
+	rawUrl: string;
 	source: boolean;
 	onSourceChange: (next: boolean) => void;
 	wrap: boolean;
@@ -1095,7 +1584,7 @@ function FileBodyView({
 		case "note":
 			return <p className="files-note">{body.text}</p>;
 		case "media":
-			return <MediaStage path={body.path} media={body.media} />;
+			return <MediaStage url={rawUrl} path={body.path} media={body.media} />;
 		case "text":
 			return <FileText name={path} text={body.text} source={source} onSourceChange={onSourceChange} hideBar wrap={wrap} />;
 		case "pick":
@@ -1103,8 +1592,7 @@ function FileBodyView({
 	}
 }
 
-function MediaStage({ path, media }: { path: string; media: "image" | "video" | "audio" }) {
-	const url = machineFileUrl(path);
+function MediaStage({ url, path, media }: { url: string; path: string; media: "image" | "video" | "audio" }) {
 	const name = path.split("/").at(-1) || path;
 	const [failed, setFailed] = useState(false);
 	if (failed) {

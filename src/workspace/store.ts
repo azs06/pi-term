@@ -30,7 +30,7 @@ export class StoreError extends Error {
 		message: string,
 		readonly path?: string,
 		/** What a shell command expects to be told, where the code alone doesn't say. */
-		readonly errno?: "EEXIST" | "ENOTEMPTY",
+		readonly errno?: "EEXIST" | "ENOTEMPTY" | "CONFLICT",
 	) {
 		super(message);
 	}
@@ -57,6 +57,23 @@ export interface Version {
 	readonly how: "replaced" | "deleted";
 	/** Shared by everything one command or call removed. */
 	readonly batch: string;
+}
+
+export interface DeletedBatch {
+	readonly batch: string;
+	readonly at: number;
+	readonly by: string;
+	readonly count: number;
+	/** Up to 3 representative paths deleted in this batch. */
+	readonly sample: readonly string[];
+	/** Single version id and size when count === 1. */
+	readonly id?: number;
+	readonly size?: number;
+}
+
+export interface ByteRange {
+	readonly offset: number;
+	readonly length: number;
 }
 
 export interface Writer {
@@ -223,13 +240,30 @@ export class FileStore {
 		return bytes;
 	}
 
-	/** A blob's bytes in order, a piece at a time. */
-	async *pieces(blob: number, size: number): AsyncGenerator<Uint8Array> {
-		for (let at = 0; at < size; at += INLINE_BYTES) yield await this.readBlob(blob, at, Math.min(INLINE_BYTES, size - at));
+	/** A blob's bytes in order, a piece at a time, clamped to `size` (never past the opened entry's size). */
+	async *pieces(blob: number, size: number, range?: ByteRange): AsyncGenerator<Uint8Array> {
+		const { start, end } = clampRange(size, range);
+		for (let at = start; at < end; at += INLINE_BYTES) yield await this.readBlob(blob, at, Math.min(INLINE_BYTES, end - at));
 	}
 
-	stream(blob: number, size: number): ReadableStream<Uint8Array> {
-		return streamOf(this.pieces(blob, size));
+	async stream(blob: number, size: number, range?: ByteRange): Promise<ReadableStream<Uint8Array>> {
+		const { start, end } = clampRange(size, range);
+		const [held] = this.sql.exec<{ r2: string | null }>("SELECT r2 FROM blobs WHERE id = ?", blob).toArray();
+		if (held === undefined) throw new StoreError("not_found", "The file was replaced or deleted since it was opened; open it again.");
+		const count = end - start;
+		if (count <= 0) {
+			return new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.close();
+				},
+			});
+		}
+		if (held.r2 !== null) {
+			const object = await this.bucket?.get(held.r2, { range: { offset: start, length: count } });
+			if (object === undefined || object === null) throw new StoreError("unknown", "The file's bytes are missing from storage.");
+			return object.body;
+		}
+		return streamOf(this.pieces(blob, size, { offset: start, length: count }));
 	}
 
 	// ---- Writing
@@ -266,12 +300,19 @@ export class FileStore {
 		return real;
 	}
 
-	async write(path: string, content: Content, writer: Writer, options: { parents?: boolean; exclusive?: boolean } = {}): Promise<void> {
+	async write(path: string, content: Content, writer: Writer, options: { parents?: boolean; exclusive?: boolean; expected?: { readonly mtimeMs: number; readonly size: number } } = {}): Promise<void> {
 		const parents = options.parents === true;
 		const check = () => {
 			if (writer.ended?.() === true) throw new StoreError("aborted", "The command was stopped", path);
 			if (options.exclusive === true && this.row(this.resolve(path, false)) !== undefined) throw new StoreError("invalid", `${path} already exists`, path, "EEXIST");
-			return this.target(path, parents);
+			const real = this.target(path, parents);
+			if (options.expected !== undefined) {
+				const current = this.row(real);
+				if (current === undefined || current.kind !== "file" || current.mtime !== options.expected.mtimeMs || current.size !== options.expected.size) {
+					throw new StoreError("invalid", `${path} changed since it was opened`, path, "CONFLICT");
+				}
+			}
+			return real;
 		};
 		check();
 		const held = content instanceof Uint8Array ? content : await this.receive(content, path);
@@ -521,11 +562,75 @@ export class FileStore {
 			.toArray() as unknown as Version[];
 	}
 
+	/** Read one saved version's bytes for preview before restoring. */
+	async readVersion(id: number, maxBytes = INLINE_BYTES): Promise<{ version: Version; bytes: Uint8Array }> {
+		const [row] = this.sql
+			.exec<{ id: number; path: string; blob: number; size: number; at: number; by: string; how: "replaced" | "deleted"; batch: string }>(
+				"SELECT id, path, blob, size, at, by, how, batch FROM versions WHERE id = ?",
+				id,
+			)
+			.toArray();
+		if (row === undefined) throw new StoreError("not_found", "That version is no longer kept.");
+		if (row.size > maxBytes) throw new StoreError("invalid", `That version is too large to read (${row.size} bytes)`, row.path);
+		const bytes = await this.readBlob(row.blob, 0, row.size);
+		const { blob: _blob, ...version } = row;
+		return { version, bytes };
+	}
+
+	/** Deleted files grouped by command batch under `path`, newest first, excluding paths recreated since. */
+	deletedBatches(path: string, most = 100): DeletedBatch[] {
+		const [from, until] = below(path);
+		const groups = this.sql
+			.exec<{ batch: string; at: number; by: string; count: number; lastId: number }>(
+				`SELECT batch, max(at) AS at, max(by) AS by, count(DISTINCT path) AS count, max(id) AS lastId
+				 FROM versions
+				 WHERE how = 'deleted'
+				   AND (path = ? OR (path > ? AND path < ?))
+				   AND NOT EXISTS (SELECT 1 FROM nodes WHERE nodes.path = versions.path)
+				 GROUP BY batch
+				 ORDER BY lastId DESC
+				 LIMIT ?`,
+				path,
+				from,
+				until,
+				most,
+			)
+			.toArray();
+		return groups.map(({ batch, at, by, count }) => {
+			const sampleRows = this.sql
+				.exec<{ path: string; id: number; size: number }>(
+					`SELECT path, max(id) AS id, size
+					 FROM versions
+					 WHERE batch = ? AND how = 'deleted'
+					   AND (path = ? OR (path > ? AND path < ?))
+					   AND NOT EXISTS (SELECT 1 FROM nodes WHERE nodes.path = versions.path)
+					 GROUP BY path
+					 ORDER BY path
+					 LIMIT 3`,
+					batch,
+					path,
+					from,
+					until,
+				)
+				.toArray();
+			const single = count === 1 ? sampleRows[0] : undefined;
+			return {
+				batch,
+				at,
+				by,
+				count,
+				sample: sampleRows.map((r) => r.path),
+				...(single !== undefined && { id: single.id, size: single.size }),
+			};
+		});
+	}
+
 	/** Put a version back at its path; what is there now becomes a version, so this can be undone too. */
-	restore(id: number, writer: Writer): string {
+	restore(id: number, writer: Writer, within?: string): string {
 		return this.storage.transactionSync(() => {
 			const [version] = this.sql.exec<{ path: string; blob: number; size: number; mode: number }>("SELECT path, blob, size, mode FROM versions WHERE id = ?", id).toArray();
 			if (version === undefined) throw new StoreError("not_found", "That version is no longer kept.");
+			if (within !== undefined && !isInside(version.path, within)) throw new StoreError("permission_denied", `${version.path} is outside ${within}`, version.path);
 			const now = this.row(version.path);
 			if (now?.kind === "directory") throw new StoreError("is_directory", `${version.path} is a folder now`, version.path);
 			// A link has no versions, so putting the file in its place could not be undone.
@@ -542,7 +647,7 @@ export class FileStore {
 	}
 
 	/** Everything one command deleted, put back where nothing has taken its place since. */
-	restoreBatch(batch: string, writer: Writer): string[] {
+	restoreBatch(batch: string, writer: Writer, within?: string): string[] {
 		const rows = this.sql.exec<{ id: number; path: string }>("SELECT max(id) AS id, path FROM versions WHERE batch = ? AND how = 'deleted' GROUP BY path ORDER BY path", batch).toArray();
 		const free = (path: string): boolean => {
 			for (let up = parentOf(path); up !== "/"; up = parentOf(up)) {
@@ -551,7 +656,11 @@ export class FileStore {
 			}
 			return true;
 		};
-		return this.together(() => rows.filter(({ path }) => this.row(path) === undefined && free(path)).map(({ id }) => this.restore(id, writer)));
+		return this.together(() =>
+			rows
+				.filter(({ path }) => (within === undefined || isInside(path, within)) && this.row(path) === undefined && free(path))
+				.map(({ id }) => this.restore(id, writer, within)),
+		);
 	}
 
 	// ---- Upkeep
@@ -595,6 +704,16 @@ export class FileStore {
 		const old = this.sql.exec<{ bytes: number | null }>("SELECT sum(size) AS bytes FROM versions").one();
 		return { files: live.files, bytes: live.bytes ?? 0, versionBytes: old.bytes ?? 0 };
 	}
+}
+
+function clampRange(size: number, range?: ByteRange): { start: number; end: number } {
+	if (range === undefined) return { start: 0, end: size };
+	if (!Number.isInteger(range.offset) || !Number.isInteger(range.length) || range.offset < 0 || range.length < 0) {
+		throw new StoreError("invalid", "Not a byte range");
+	}
+	const start = Math.min(range.offset, size);
+	const end = Math.min(start + range.length, size);
+	return { start, end };
 }
 
 export function joined(parts: readonly Uint8Array[], size: number): Uint8Array {

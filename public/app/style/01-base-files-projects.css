@@ -828,7 +828,8 @@ body[data-tab="agent-page"] {
 	display: flex;
 	align-items: center;
 	gap: var(--space-1-5);
-	flex: none;
+	flex: 0 1 auto;
+	max-width: 100%;
 	flex-wrap: wrap;
 }
 .files-view-actions a.action-pill {
@@ -1193,6 +1194,131 @@ body[data-tab="agent-page"] {
 }
 .files-media-audio {
 	width: min(var(--size-480), 100%);
+}
+
+.files-rail-section + .files-rail-section {
+	margin-top: var(--space-3);
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--color-border-faint);
+}
+.files-dir-body.is-dragging {
+	outline: 2px dashed var(--color-focus);
+	outline-offset: -4px;
+	background: var(--color-tint-subtle);
+}
+.files-editor-wrap {
+	padding: var(--space-4);
+	height: 100%;
+	box-sizing: border-box;
+}
+.files-conflict-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	flex-wrap: wrap;
+	margin: var(--space-3) var(--space-4) 0;
+	padding: var(--space-2) var(--space-3);
+	border-radius: var(--radius-md);
+	border: 1px solid var(--color-danger-border);
+	background: var(--color-danger-bg);
+	color: var(--color-text);
+	font: var(--type-small);
+}
+.files-conflict-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--space-1-5);
+}
+.files-save-error {
+	margin: var(--space-2) var(--space-4) 0;
+}
+.workspace-undo-dialog .modal-body {
+	padding: var(--space-3) var(--space-4) var(--space-4);
+}
+.workspace-undo-error {
+	margin: 0 0 var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border-radius: var(--radius-md);
+	border: 1px solid var(--color-danger-border);
+	background: var(--color-danger-bg);
+	color: var(--color-text);
+	font: var(--type-small);
+}
+.workspace-undo-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1-5);
+}
+.workspace-undo-item {
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	overflow: hidden;
+}
+.workspace-undo-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+}
+.workspace-undo-pick,
+.workspace-undo-info {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-0-5);
+	min-width: 0;
+	flex: 1;
+	text-align: left;
+}
+.workspace-undo-pick {
+	border: 0;
+	padding: 0;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+}
+.workspace-undo-primary {
+	font: var(--type-small);
+	font-weight: 500;
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+.workspace-undo-meta {
+	font: var(--type-caption);
+	color: var(--color-text-muted);
+}
+.workspace-undo-preview {
+	border-top: 1px solid var(--color-border-subtle);
+	max-height: 280px;
+	overflow: auto;
+	background: var(--color-fill);
+}
+.workspace-name-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4) var(--space-4);
+}
+.workspace-name-form input {
+	width: 100%;
+	box-sizing: border-box;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: var(--type-body);
+}
+.workspace-name-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-2);
 }
 
 .file-code-wrap {

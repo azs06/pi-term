@@ -19,6 +19,7 @@ import { type GitHubNotice, handleWebhook } from "./github/webhook.ts";
 import { secretMatches } from "./telegram.ts";
 import { EVENT_MAX_BODY, HOOK_ID_HEADERS, HOOK_MAX_BODY, HOOK_TYPE_HEADERS } from "./agents/events.ts";
 import { shellResponse } from "./app-shell.ts";
+import { workspaceRoute } from "./workspace-routes.ts";
 
 export interface Env {
 	AGENT: DurableObjectNamespace;
@@ -172,16 +173,27 @@ export { WorkspaceDO } from "./workspace/do.ts";
 const AGENT_PATHS = new Set(["/sandbox", "/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/cli-logins", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/models", "/advisor-model", "/cloud-usage"]);
 
 /**
- * The AgentDO a request names with `?agent=` (default "root"). Before any credential check (`checked` false: the paths
- * Access bypasses, whose runner and one-time tokens the AgentDO itself checks), only "root" and the names RUNNER_AGENTS
- * lists may be named, else undefined: reaching an object creates it (its tables, its alarm), so a made-up name per
- * request would make an object per request for anyone who asks. A signed-in client may name any.
+ * The agent name a request asks for with `?agent=` (default "root"). Before any credential check (`checked` false: the
+ * paths Access bypasses, whose runner and one-time tokens the AgentDO itself checks), only "root" and the names
+ * RUNNER_AGENTS lists may be named, else undefined: reaching an object creates it (its tables, its alarm), so a made-up
+ * name per request would make an object per request for anyone who asks. A signed-in client may name any non-empty one.
  */
-function agentStub(env: Env, url: URL, checked: boolean): DurableObjectStub | undefined {
+export function agentName(env: Env, url: URL, checked: boolean): string | undefined {
 	const name = url.searchParams.get("agent") ?? "root";
 	const listed = (env.RUNNER_AGENTS ?? "").split(",").map((each) => each.trim()).filter(Boolean);
-	if (!checked && name !== "root" && (name === "" || !listed.includes(name))) return undefined;
-	return env.AGENT.get(env.AGENT.idFromName(name));
+	if (name === "" || (!checked && name !== "root" && !listed.includes(name))) return undefined;
+	return name;
+}
+
+function agentStub(env: Env, url: URL, checked: boolean): DurableObjectStub | undefined {
+	const name = agentName(env, url, checked);
+	return name === undefined ? undefined : env.AGENT.get(env.AGENT.idFromName(name));
+}
+
+export function workspaceStub(env: Env, url: URL, checked: boolean): DurableObjectStub<WorkspaceDO> | undefined {
+	const name = agentName(env, url, checked);
+	if (name === undefined || env.WORKSPACE === undefined) return undefined;
+	return env.WORKSPACE.get(env.WORKSPACE.idFromName(name));
 }
 
 const noAgent = () => new Response("PiTerm: no such agent\n", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
@@ -346,7 +358,7 @@ export default {
 		// Before Access is configured, browsers cannot send the bearer token with a page load, so the app's static
 		// files (code, no data) are public then; every data path still needs the token. Under Access, everything does.
 		const isData =
-			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/cli-logins/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/") || url.pathname.startsWith("/sandbox/");
+			AGENT_PATHS.has(url.pathname) || url.pathname === "/whoami" || url.pathname.startsWith("/workspace/") || url.pathname.startsWith("/files/") || url.pathname.startsWith("/share/") || url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname === "/gallery" || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/cli-logins/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/") || url.pathname.startsWith("/sandbox/");
 		if (!isData && !accessConfigured(env)) return shellResponse(await env.ASSETS.fetch(request), url);
 
 		const identity = await authorizeClient(request, env);
@@ -355,6 +367,12 @@ export default {
 		if (url.pathname === "/files/upload" && request.method === "POST") {
 			if (env.FILES === undefined) return Response.json({ error: "file storage is not configured" }, { status: 404 });
 			return receiveAttachment(request, env.FILES);
+		}
+		if (url.pathname.startsWith("/workspace/")) {
+			if (env.WORKSPACE === undefined) return Response.json({ error: "cloud workspace is not configured" }, { status: 404 });
+			const stub = workspaceStub(env, url, true);
+			if (stub === undefined) return noAgent();
+			return workspaceRoute(request, url, stub);
 		}
 		if (url.pathname === "/whoami") return Response.json({ identity, access: accessConfigured(env), appsUrl: env.APPS_URL ?? null, formerUrls: formerUrls(env) });
 		if (AGENT_PATHS.has(url.pathname) || url.pathname.startsWith("/jobs/") || url.pathname.startsWith("/push/") || url.pathname.startsWith("/devices/") || url.pathname.startsWith("/cli-logins/") || url.pathname.startsWith("/reminders/") || url.pathname.startsWith("/approvals/") || url.pathname.startsWith("/connectors/") || url.pathname.startsWith("/events/") || url.pathname.startsWith("/plugins/") || url.pathname.startsWith("/conversations/") || url.pathname.startsWith("/agents/") || url.pathname.startsWith("/skills/") || url.pathname === "/projects" || url.pathname.startsWith("/projects/") || url.pathname.startsWith("/pairing/") || url.pathname.startsWith("/machines/") || url.pathname.startsWith("/sandbox/")) return agent(identity);
