@@ -2472,7 +2472,12 @@ export class AgentDO extends DurableObject<Env> {
 						const guess = likely === WORKSPACE ? WORKSPACE_ROOT : (cwd ?? known?.defaultCwd ?? known?.home ?? "/");
 						return new DeferredExecutionEnv(guess, async (signal) => {
 							const waiting = new StageClock("wait", { chat: conversationId as unknown as number });
-							const runnerId = await this.machineFor(conversationId, signal);
+							let runnerId = await this.machineFor(conversationId, signal);
+							// A tool beside this one may have borrowed or returned a machine meanwhile: the pin says where the run is now.
+							const pinNow = () => ctx.storage.kv.get<Pin>(pinKey(conversationId));
+							for (let i = 0; i < 5 && pinNow() !== undefined && pinNow()!.runnerId !== runnerId; i++) runnerId = await this.machineFor(conversationId, signal);
+							const lent = pinNow();
+							const loan = lent?.borrowed === true && lent.runnerId === runnerId ? lent : undefined;
 							// Always there: nothing to start, wait for or lose.
 							if (runnerId === WORKSPACE) return this.workspaceEnv(conversationId, cwd !== undefined && isInside(cwd, WORKSPACE_HOME) ? cwd : undefined);
 							const chosen = helloOf(runnerId);
@@ -2507,8 +2512,6 @@ export class AgentDO extends DurableObject<Env> {
 							const start = (checkout?.ok ? checkout.dir : undefined) ?? cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
 							// The agent's calls on the cloud machine and saves of ~/cloud take turns, and wait out a move off it
 							// (gateAgentCall); each call records where it went, for its result (afterTool).
-							const pinNow = ctx.storage.kv.get<Pin>(pinKey(conversationId));
-							const loan = pinNow?.borrowed === true && pinNow.runnerId === runnerId ? pinNow : undefined;
 							// A tool keeps this environment for all its calls: each asks whether the loan still holds (`refused`).
 							const gate =
 								runnerId === CLOUD_RUNNER
@@ -7955,7 +7958,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Stopped, or the chat was moved, while it started.
 			if (!(await same()) || (borrowed === undefined && !(await this.runsInWorkspace(conversationId)))) return no("The chat changed while the machine was got ready.");
 			const loan = { runnerId: target, run, ...(target === CLOUD_RUNNER ? { up: true } : { stamp }), borrowed: true } satisfies Pin;
-			const env = this.borrowedEnv(conversationId, loan, false);
+			const env = this.borrowedEnv(conversationId, target === borrowed ? now! : loan, target === borrowed);
 			const folder = `/tmp/pi-borrow-${crypto.randomUUID().slice(0, 8)}`;
 			const made = await env.createDir(folder, { recursive: true }, ctx);
 			if (!made.ok) return no(`No folder could be made on ${this.machineName(target)}: ${made.error.message}.${target === CLOUD_RUNNER ? "" : ' machine "cloud" takes the cloud machine instead.'}`);
@@ -8000,7 +8003,7 @@ export class AgentDO extends DurableObject<Env> {
 	private async loanOver(conversationId: ConversationId, loan: Pin): Promise<string | undefined> {
 		const held = () => {
 			const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
-			return pin?.borrowed === true && pin.runnerId === loan.runnerId && pin.run === loan.run && pin.stamp === loan.stamp;
+			return pin?.borrowed === true && pin.runnerId === loan.runnerId && pin.rechoose !== true && pin.run === loan.run && pin.stamp === loan.stamp;
 		};
 		const ends = held() ? await this.loanEnds(conversationId, loan) : undefined;
 		return ends ?? (held() ? undefined : "isn't yours any more");
@@ -8051,10 +8054,7 @@ export class AgentDO extends DurableObject<Env> {
 	/** A loan's machine, for the files that go there and back. `held`: the run has it now, and isn't being moved off it. */
 	private borrowedEnv(conversationId: ConversationId, loan: Pin, held: boolean): RemoteExecutionEnv {
 		const { runnerId } = loan;
-		const over = async () => {
-			if (!held) return this.loanEnds(conversationId, loan);
-			return this.ctx.storage.kv.get<Pin>(pinKey(conversationId))?.rechoose === true ? "is being left for another machine" : this.loanOver(conversationId, loan);
-		};
+		const over = () => (held ? this.loanOver(conversationId, loan) : this.loanEnds(conversationId, loan));
 		return new RemoteExecutionEnv(runnerId, "/tmp", () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId), undefined, this.unlessLent(runnerId, over));
 	}
 

@@ -291,6 +291,25 @@ describe("borrowing a machine", () => {
 		expect(pieces).toBe(1);
 	});
 
+	it("goes where the run is now, though its machine was returned while a tool was finding it", async () => {
+		const { stub, run } = await open();
+		const mac = machine("the mac");
+		await fakeRunner(stub, { onCall: mac.onCall });
+		let agent: any;
+		await inside(stub, (instance) => void (agent = instance));
+		const heard = await run(
+			() => ["borrow_machine", { action: "use" }],
+			() => ["borrow_machine", { action: "return" }],
+			() => {
+				const machineFor = agent.machineFor;
+				agent.machineFor = async () => ((agent.machineFor = machineFor), "mac");
+				return ["bash", { command: "pwd" }];
+			},
+		);
+		expect(heard[2]).toContain("/home/pi/workspace");
+		expect(mac.commands).toEqual([]);
+	});
+
 	it("ends a loan when its machine is Restricted or another is paired under its name", async () => {
 		for (const change of ["caps", "stamp"] as const) {
 			const { stub, run } = await open();
