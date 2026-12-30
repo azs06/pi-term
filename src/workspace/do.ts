@@ -86,6 +86,7 @@ class ShellHost extends RpcTarget implements HostFiles {
 		private readonly wrote: () => void,
 		private readonly run: (input: PythonInput) => ReturnType<HostFiles["python"]>,
 		private readonly remote: (request: GitRequest) => Promise<GitAnswer>,
+		private readonly turns: { take(): Promise<void>; done(): void },
 	) {
 		super();
 	}
@@ -147,6 +148,12 @@ class ShellHost extends RpcTarget implements HostFiles {
 			if (this.writer.ended?.() === true) throw new StoreError("aborted", "The command was stopped");
 			return this.remote(request);
 		});
+	}
+	gitTurn() {
+		return reply(() => this.turns.take());
+	}
+	async gitDone() {
+		this.turns.done();
 	}
 	stopped(): Promise<Stop> {
 		return this.stopping;
@@ -284,7 +291,7 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			// One isolate for each workspace, whatever the command: it is billed by the day, and must not be another's.
-			const worker = loader.get(`workspace-shell-${SHELL_ID}-${this.ctx.id.toString()}`, async () => ({
+			const worker = loader.get(`workspace-shell-${SHELL_ID}-${this.ctx.id.toString()}${this.gitLeft === 0 ? "" : `-${this.gitLeft}`}`, async () => ({
 				compatibilityDate: COMPATIBILITY_DATE,
 				mainModule: "shell.js",
 				modules: { "shell.js": shellCode },
@@ -293,7 +300,7 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 				limits: { cpuMs: CPU_MS },
 			}));
 			const shell = worker.getEntrypoint() as unknown as { run(host: HostFiles, input: ShellInput): Promise<ShellOutcome> };
-			const host = new ShellHost(this.store, writer, stopping, () => this.wrote(), (python) => this.python(python, writer, stopping), (request) => this.gitRequest(request, mayPush, () => ended));
+			const host = new ShellHost(this.store, writer, stopping, () => this.wrote(), (python) => this.python(python, writer, stopping), (request) => this.gitRequest(request, mayPush, () => ended), this.gitTurns(stopping));
 			const late = new Promise<ShellOutcome>((resolve) => {
 				timer = setTimeout(() => stop("timeout"), input.timeoutMs);
 				void stopping.then((code) => {
@@ -317,6 +324,43 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 			clearTimeout(grace);
 			this.running.delete(id);
 		}
+	}
+
+	private gitTurn: Promise<void> = Promise.resolve();
+	/** Commands stopped inside their git, whose isolate still holds the library's locks: the next commands get a new one. */
+	private gitLeft = 0;
+
+	/** One command's turns at git, which the workspace's commands take one after another. */
+	private gitTurns(stopping: Promise<Stop>): { take(): Promise<void>; done(): void } {
+		const left = this.gitLeft;
+		let release: (() => void) | undefined;
+		const done = () => {
+			release?.();
+			release = undefined;
+		};
+		void stopping.then(() => {
+			if (release !== undefined && this.gitLeft === left) this.gitLeft++;
+			done();
+		});
+		return {
+			take: async () => {
+				const before = this.gitTurn;
+				let end = () => {};
+				this.gitTurn = new Promise((resolve) => (end = resolve));
+				const stopped = await Promise.race([before.then(() => false), stopping.then(() => true)]);
+				// Stopped while it waited: the one behind it still waits for the one before.
+				if (stopped) {
+					void before.then(end);
+					throw new StoreError("aborted", "The command was stopped");
+				}
+				if (this.gitLeft !== left) {
+					end();
+					throw new StoreError("aborted", "a git command beside this one was stopped midway: run this again");
+				}
+				release = end;
+			},
+			done,
+		};
 	}
 
 	/** Tests answer for the repos' server. */

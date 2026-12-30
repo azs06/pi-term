@@ -274,8 +274,11 @@ export const gitFs = (fs: HostFs): GitFs => {
 };
 
 const git = (host: HostFiles, fs: HostFs) =>
-	defineCommand("git", (args, ctx) =>
-		runGit(args, {
+	defineCommand("git", async (args, ctx) => {
+		// The library's locks are the isolate's, and a command can't wake another request's: one git at a time.
+		const turn = await host.gitTurn();
+		if (!turn.ok) return { stdout: "", stderr: `fatal: ${turn.error.message}\n`, exitCode: 128 };
+		return runGit(args, {
 			fs: gitFs(fs),
 			http: {
 				async request({ url, method = "GET", headers = {}, body }) {
@@ -293,8 +296,8 @@ const git = (host: HostFiles, fs: HostFs) =>
 			remove: (path) => fs.rm(path, { recursive: true, force: true }),
 			rename: (from, to) => fs.mv(from, to),
 			exists: (path) => fs.exists(path),
-		}),
-	);
+		}).finally(() => host.gitDone());
+	});
 
 /** What a program wrote, as text: just-bash says when it holds bytes, one a character. */
 const textOf = (output: string, kind?: string): string => (kind === "bytes" ? Buffer.from(output, "latin1").toString("utf8") : output);

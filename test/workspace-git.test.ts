@@ -40,16 +40,34 @@ async function open(push: () => boolean) {
 		};
 	});
 	const workspace = new WorkspaceEnv(stub, () => "test", undefined, undefined, async () => ({ push: async () => push(), author: { name: "Ada", email: "ada@x.dev" } }));
-	const sh = async (script: string) => {
+	const sh = async (script: string, timeout?: number) => {
 		let output = "";
-		const result = await workspace.exec(script, { onOutput: (text) => void (output += text) }, context);
+		const result = await workspace.exec(script, { ...(timeout !== undefined && { timeout }), onOutput: (text) => void (output += text) }, context);
 		if (!result.ok) output += result.error.message;
 		return { output, code: result.ok ? result.value.exitCode : result.error.code };
 	};
-	return { sh, asked, minted };
+	return { sh, asked, minted, stub: env.WORKSPACE!.get(id) };
 }
 
 describe("git in the cloud workspace", () => {
+	it("runs git commands sent side by side, and goes on after one that was stopped midway", async () => {
+		const { sh, stub } = await open(() => false);
+		expect(await sh("git clone https://artifacts.pi-term/issues.git && cd issues && mkdir d && for i in $(seq 1 60); do echo $i > d/$i; done && git add -A && git commit -m many")).toMatchObject({ code: 0 });
+		const beside = await Promise.all(["git status", "git log --oneline -3", "ls", "git status --porcelain", "git diff", "git log -1", "git rev-parse HEAD"].map((command) => sh(`cd issues && ${command}`)));
+		for (const each of beside) expect(each).toMatchObject({ code: 0 });
+		const added = await Promise.all([1, 2, 3].map((n) => sh(`cd issues && echo ${n} > new${n} && git add new${n}`)));
+		for (const each of added) expect(each).toMatchObject({ code: 0 });
+		expect(await sh("cd issues && git commit -m new")).toMatchObject({ code: 0 });
+		expect((await sh("cd issues && git ls-files")).output).toMatch(/new1\nnew2\nnew3/);
+
+		// The remote never answers: the fetch is stopped at its timeout, while it has its turn.
+		await runInDurableObject(stub, (object) => void ((object as any).fetcher = () => new Promise(() => {})));
+		const [stuck, waiting] = await Promise.all([sh("cd issues && git fetch", 1), sh("sleep 0.3; cd issues && git status")]);
+		expect(stuck.code).toBe("timeout");
+		expect(waiting.output).toContain("run this again");
+		expect(await sh("cd issues && git status")).toMatchObject({ code: 0, output: expect.stringContaining("nothing to commit") });
+	});
+
 	it("clones an Artifacts repo, commits as the user, and pushes only once approved, with a token the shell never has", async () => {
 		let approved = false;
 		const { sh, asked, minted } = await open(() => approved);
