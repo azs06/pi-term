@@ -12,8 +12,8 @@
       "linux-headers=7.0.0-r1",
       "make=4.4.1-r4",
       "meson=1.11.1-r0",
-      "musl-dev=1.2.6-r3",
-      "musl-utils=1.2.6-r3",
+      "musl-dev=1.2.6-r5",
+      "musl-utils=1.2.6-r5",
       "pkgconf=2.5.1-r0",
       "samurai=1.2-r8"
     ],
