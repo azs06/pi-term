@@ -11526,6 +11526,8 @@ export class AgentDO extends DurableObject<Env> {
 			},
 			{ title, model: options.model, thinkingLevel: options.thinkingLevel },
 		);
+		// Picked for it: started now, though its last start failed. (A new chat's starts with its first use: opening one costs nothing.)
+		if (place?.machine === CLOUD_RUNNER) await this.sandboxPicked(made!.conversationId as unknown as ConversationId);
 		return { session: made!, resumed: false };
 	}
 

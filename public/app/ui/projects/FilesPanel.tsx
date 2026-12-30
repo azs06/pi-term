@@ -519,7 +519,7 @@ const isOfflineError = (error?: string) => !error || /no machine|offline|asleep|
 
 function AloneState({ status, machine, error }: { status: string; machine?: string; error?: string }) {
 	const runners = useApp((s) => s.conv.runners);
-	const openSettings = () => goTo(settingsHash("general"));
+	const openSettings = () => goTo(settingsHash("runners"));
 
 	if (status === "loading" || status === "idle") {
 		return (

@@ -143,13 +143,15 @@ describe("a new coding session's `where`", () => {
 		expect(mac.commands).toEqual([]);
 	});
 
-	it("takes the sandbox while its last start failed", async () => {
+	it("starts the sandbox though its last start failed", async () => {
 		const stub = agent("where-sandbox-failed");
 		const project = await addRepo(stub);
 		await inside(stub, (_instance, state) => state.storage.kv.put("cloud-unavailable", { at: Date.now(), reason: "it never connected" }));
 		const started = await start(stub, project, { where: "sandbox" });
 		expect(started.status).toBe(201);
 		expect(await pref(stub, started.body.session.conversationId)).toMatchObject({ kind: "pin", machine: "cloud" });
+		for (let i = 0; i < 50 && starts.length === 0; i++) await sleep(20);
+		expect(starts).toHaveLength(1);
 	});
 
 	it("writes nothing for auto, nor when left out: each goes to the default runner as before", async () => {
