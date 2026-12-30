@@ -187,7 +187,7 @@ describe("pt machines", () => {
 		expect(findMachine(rows, "toaster")).toBeUndefined();
 		expect([placeNamed("Cloud", true), placeNamed("auto", true), placeNamed("auto", false), placeNamed("mac", true)]).toEqual([
 			{ runnerId: "cloud", name: "the cloud machine" },
-			{ runnerId: "auto", name: "the cloud workspace" },
+			{ runnerId: "cloud.workspace", name: "the cloud workspace" },
 			{ runnerId: "auto", name: "the primary machine" },
 			undefined,
 		]);

@@ -511,6 +511,14 @@ describe("pt with a login", () => {
 		expect(fake.seen.at(-1)).toMatchObject({ method: "POST", body: { machine: "box" }, headers: { "content-type": "application/json" } });
 	});
 
+	it("names the cloud workspace in the question for `auto`, so a late yes can't move the chat elsewhere", async () => {
+		const fake = await worker({ "/cli/runners": () => ({ body: [] }), "/cli/conversations/main/machine": () => ({ body: { machine: { machine: "box", home: "box", work: "box", why: "home", place: "cloud" }, ask: { what: "Move?", detail: "" } } }) });
+		loggedIn(fake);
+		const ran = await pt(["machines", "move", "auto"]);
+		expect(ran.out).toContain("machines move cloud.workspace --yes");
+		expect(fake.seen.at(-1)).toMatchObject({ method: "POST", body: { machine: "cloud.workspace" } });
+	});
+
 	it("says a login that ended has, over HTTP and on the connection, and doesn't connect again", async () => {
 		const ended = await worker();
 		loggedIn(ended);

@@ -156,7 +156,9 @@ export function placeNamed(asked: string, inCloud: boolean): { runnerId: string;
 	const wanted = asked.trim().toLowerCase();
 	if (wanted === "cloud") return { runnerId: "cloud", name: "the cloud machine" };
 	if (wanted === "cloud.workspace") return { runnerId: wanted, name: "the cloud workspace" };
-	return wanted === "auto" ? { runnerId: wanted, name: inCloud ? "the cloud workspace" : "the primary machine" } : undefined;
+	// Named outright, so a question answered later moves the chat there or nowhere, whatever its agent is set to by then.
+	if (wanted === "auto" && inCloud) return placeNamed("cloud.workspace", inCloud);
+	return wanted === "auto" ? { runnerId: wanted, name: "the primary machine" } : undefined;
 }
 
 export function moveText(answer: MoveAnswer, asked: string, again: string): string {

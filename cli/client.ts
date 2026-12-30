@@ -244,7 +244,7 @@ const machinePath = (id: number) => `/conversations/${id === MAIN_CHAT ? "main" 
  * The lines `pt machines` and `/machine` print for a chat: its machines and where it runs, or, with `move`, what moving
  * it there answered (src/agent-do.ts moveChat: moved, its question first, or the agent asked to hand off the cloud's work).
  */
-async function machinesOf(conversationId: number, move: { machine: string; yes: boolean } | undefined, again: string): Promise<string[]> {
+async function machinesOf(conversationId: number, move: { machine: string; yes: boolean } | undefined, again: (machine: string) => string): Promise<string[]> {
 	if (move === undefined) {
 		const { machine, machines } = await api<{ machine: ChatMachineView | null; machines: MachineRow[] }>(machinePath(conversationId));
 		return [...(machine ? [chatMachineLine(machines, machine)] : []), ...machineLines(machines, machine ?? undefined)];
@@ -256,7 +256,7 @@ async function machinesOf(conversationId: number, move: { machine: string; yes: 
 	const named = placeNamed(move.machine, machine?.place === "cloud") ?? (found && { runnerId: found.runnerId, name: machineName(found) });
 	if (named === undefined) throw new Error(`no machine "${move.machine}" (${rows.map((row) => machineName(row)).join(", ") || "none paired"})`);
 	const answer = await asked<MoveAnswer>(machinePath(conversationId), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ machine: named.runnerId, ...(move.yes && { approved: true }) }) });
-	return [moveText(answer, named.name, again)];
+	return [moveText(answer, named.name, again(named.runnerId === "cloud.workspace" ? named.runnerId : move.machine))];
 }
 
 async function attach(chat?: string): Promise<void> {
@@ -405,7 +405,7 @@ async function attach(chat?: string): Promise<void> {
 				const args = argument.split(" ").filter(Boolean);
 				const yes = args.includes("--yes") || args.includes("-y");
 				const asked = args.filter((arg) => arg !== "--yes" && arg !== "-y").join(" ");
-				for (const line of await machinesOf(focus.conversationId ?? MAIN_CHAT, asked === "" ? undefined : { machine: asked, yes }, `/machine ${asked} --yes`)) printer.line(line);
+				for (const line of await machinesOf(focus.conversationId ?? MAIN_CHAT, asked === "" ? undefined : { machine: asked, yes }, (machine) => `/machine ${machine} --yes`)) printer.line(line);
 			} else if (command === "/chat")
 				await focus.switching(async () => {
 					if (!argument.trim()) throw new Error("usage: /chat <id|main|new|temp|agent name>");
@@ -526,7 +526,7 @@ async function main(): Promise<void> {
 		const { target } = await targetFor(chat);
 		if (typeof target === "object" && "new" in target) throw new Error(`${MACHINES_USAGE}\n(a new chat has no machine yet: name one that exists)`);
 		const id = target === "main" ? MAIN_CHAT : target.id;
-		const again = `pt${chat === undefined ? "" : ` --chat ${JSON.stringify(chat)}`} machines move ${parsed.kind === "move" ? parsed.machine : ""} --yes`;
+		const again = (machine: string) => `pt${chat === undefined ? "" : ` --chat ${JSON.stringify(chat)}`} machines move ${machine} --yes`;
 		for (const line of await machinesOf(id, parsed.kind === "move" ? { machine: parsed.machine, yes: parsed.yes } : undefined, again)) console.log(line);
 		return;
 	}
