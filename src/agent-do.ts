@@ -6428,7 +6428,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async claudeCodeElsewhere(conversationId: ConversationId, runnerId: string, taskId: string, ctx: Context, asked: { readonly task?: string; readonly folder?: string }): Promise<string | undefined> {
 		const label = this.machineLabel(runnerId);
-		const cloud = this.setToWorkspace(this.machineOwner(conversationId) ?? conversationId);
+		const cloud = this.inWorkspace(conversationId);
 		const stay = cloud ? "Do the task another way" : "Leave machine out to use this chat's machine or the primary";
 		const why = cloud ? `This chat works in the cloud, not on ${label}` : `${label} is neither this chat's machine nor the primary`;
 		// What the watch brought is other people's words: it neither runs work on another machine nor asks the user to.
