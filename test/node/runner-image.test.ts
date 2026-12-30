@@ -42,8 +42,10 @@ describe("what docker is given", () => {
 		expect(copied).toEqual([["pi-term", "./"], ["entrypoint.sh", "/usr/local/bin/pi-term-entrypoint"]]);
 		expect(readdirSync(context).sort()).toEqual(["Dockerfile", "entrypoint.sh", "pi-term"]);
 		expect(dockerfile).toContain("WORKDIR /opt/pi-term\n");
-		const started = /^exec node \/opt\/pi-term\/(\S+)$/m.exec(readFileSync(join(context, "entrypoint.sh"), "utf8"))![1]!;
-		expect(existsSync(join(context, "pi-term", started))).toBe(true);
+		const entry = readFileSync(join(context, "entrypoint.sh"), "utf8");
+		expect(entry).toContain(`BAKED_RUNNER="\${PI_TERM_BAKED_RUNNER:-/opt/pi-term}"`);
+		expect(entry).toContain(`RUNNER_ENTRY="$BAKED_RUNNER/runtime.js"`);
+		expect(existsSync(join(context, "pi-term/runtime.js"))).toBe(true);
 		// Fly.io, E2B, and Cloudflare from a snapshot start it by this path; Cloudflare from the image by ENTRYPOINT.
 		for (const command of [bootCommand(60), FRESH_ENTRYPOINT.at(-1)!]) expect(command).toMatch(/ \/usr\/local\/bin\/pi-term-entrypoint$/);
 		expect(dockerfile).toContain(`ENTRYPOINT ["/usr/local/bin/pi-term-entrypoint"]`);
@@ -83,11 +85,23 @@ describe("what docker is given", () => {
 		expect(hashOf(context, ["--platform", "linux/arm64", "--provenance=false"])).not.toBe(hash);
 	}, 60_000);
 
-	it("counts the form of its version, whose digits come from the hash", async () => {
-		const zeros = join(dir, "zeros");
-		mkdirSync(zeros);
-		await stage(zeros, imageVersion("0".repeat(64)));
-		expect(await inputsHash()).toBe(hashOf(zeros));
+	it("hashes only the base image (Dockerfile, entrypoint.sh, build flags), not runner code", async () => {
+		const base = join(dir, "base-only");
+		mkdirSync(join(base, "cloud"), { recursive: true });
+		writeFileSync(join(base, "cloud/Dockerfile"), readFileSync(join(context, "Dockerfile")));
+		writeFileSync(join(base, "cloud/entrypoint.sh"), readFileSync(join(context, "entrypoint.sh")));
+		const h0 = await inputsHash(base);
+		expect(h0).toBe(await inputsHash());
+		// Adding or editing runner files does NOT change the base image hash.
+		mkdirSync(join(base, "runner"), { recursive: true });
+		writeFileSync(join(base, "runner/main.ts"), "// changed runner\n");
+		expect(await inputsHash(base)).toBe(h0);
+		// Changing Dockerfile or entrypoint.sh DOES change the base image hash.
+		appendFileSync(join(base, "cloud/Dockerfile"), "\n# base change\n");
+		expect(await inputsHash(base)).not.toBe(h0);
+		writeFileSync(join(base, "cloud/Dockerfile"), readFileSync(join(context, "Dockerfile")));
+		appendFileSync(join(base, "cloud/entrypoint.sh"), "\n# entry change\n");
+		expect(await inputsHash(base)).not.toBe(h0);
 	}, 60_000);
 
 	it("is refused when a package isn't the one package-lock.json has", async () => {
@@ -241,10 +255,14 @@ describe("npm run image, and a deploy", () => {
 	}, 60_000);
 
 	it("stops Workers Builds before it builds the app", () => {
-		// With no temp folder the image's hash can't be worked out, whatever cloud/runner-image.json says today.
-		const { status, stderr } = spawnSync(process.execPath, ["scripts/build.ts"], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME, WORKERS_CI: "1", TMPDIR: "/nonexistent" } });
-		expect(stderr).toContain("The cloud machine's image is out of date");
-		expect(status).toBe(1);
+		const empty = mkdtempSync(join(tmpdir(), "pi-term-build-ci-"));
+		try {
+			const { status, stderr } = spawnSync(process.execPath, ["scripts/build.ts", empty], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME, WORKERS_CI: "1" } });
+			expect(stderr).toContain("The cloud machine's image is out of date");
+			expect(status).toBe(1);
+		} finally {
+			rmSync(empty, { recursive: true, force: true });
+		}
 	}, 60_000);
 
 	it("stops a deploy with a stale image, and says what to do", async () => {
@@ -263,7 +281,7 @@ describe("npm run image, and a deploy", () => {
 			expect(await staleReason(dir)).toMatch(/wrangler\.jsonc doesn't name/);
 			pushed("0".repeat(64));
 			const stale = await staleReason(dir);
-			expect(stale).toMatch(/what is in it changed/);
+			expect(stale).toMatch(/what is in the base image changed/);
 			expect(() => checkImage(stale, true)).toThrow(/out of date.*Run `npm run image` and commit wrangler\.jsonc and cloud\/runner-image\.json/);
 			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 			checkImage(stale, false);

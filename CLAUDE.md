@@ -21,4 +21,4 @@ pi-term is three Workers. Only the first deploys on its own.
 
   They share code, so deploy both, never just one. Deploy from an up-to-date `main` checkout.
 - **To see whether pi-term deployed,** check the "Workers Builds: pi-term" check run on the merge commit: `gh api repos/azs06/pi-term/commits/<sha>/check-runs`. New code can take a few minutes to go live after the build finishes; poll a route only the new code has before live checks.
-- **After changing `runner/`, `cloud/Dockerfile` or dependencies,** run `npm run image` and commit `cloud/runner-image.json`. Workers Builds fails on purpose when the runner image is stale.
+- **After changing `cloud/Dockerfile` or `cloud/entrypoint.sh` (the base image),** run `npm run image` and commit `wrangler.jsonc` and `cloud/runner-image.json`. Workers Builds fails on purpose when the base image is stale. Changes to `runner/`, `src/runner/protocol.ts`, or runner npm packages need **no** image rebuild: `scripts/build.ts` bundles the live runner into the Worker's assets and `cloud/entrypoint.sh` fetches and verifies it on start.

@@ -107,14 +107,33 @@ describe("the Box and its container's snapshot", () => {
 		stopTiming.snapshotMs = timing.stop;
 	});
 
-	it("starts from one made from the image there is now, and from the image otherwise", async () => {
+	it("starts from one made from the base image there is now, keeps it across runner bundle releases, and drops it on base-image change", async () => {
 		await bench("start", async ({ box, container }) => {
-			await box.start({ ...START, snapshot: { id: "s0", image: "img@1" } });
-			expect(container.started).toEqual([expect.objectContaining({ containerSnapshot: { id: "s0" }, entrypoint: FRESH_ENTRYPOINT, enableInternet: true, env: expect.objectContaining({ HOME: "/Users/me", PI_TERM_RUNNER_TOKEN: "t" }) })]);
+			const bundleV1 = { url: "https://pi.example/runner/cloud-bundle?agent=root", sha256: "1".repeat(64) };
+			const bundleV2 = { url: "https://pi.example/runner/cloud-bundle?agent=root", sha256: "2".repeat(64) };
+			await box.start({ ...START, snapshot: { id: "s0", image: "img@1" }, bundle: bundleV1 });
+			expect(container.started).toEqual([
+				expect.objectContaining({
+					containerSnapshot: { id: "s0" },
+					entrypoint: FRESH_ENTRYPOINT,
+					enableInternet: true,
+					env: expect.objectContaining({ HOME: "/Users/me", PI_TERM_RUNNER_TOKEN: "t", PI_TERM_RUNNER_BUNDLE_URL: bundleV1.url, PI_TERM_RUNNER_BUNDLE_SHA256: bundleV1.sha256 }),
+				}),
+			]);
 			expect(container.started[0]).not.toHaveProperty("image");
-			await box.start({ ...START, snapshot: { id: "s0", image: "img@0" } });
-			expect(container.started[1]).toMatchObject({ image: "img@1" });
-			expect(container.started[1]).not.toHaveProperty("containerSnapshot");
+			// After a runner-only release: same base image img@1, NEW bundle sha256 -> still starts from snapshot s0 with the new bundle!
+			await box.start({ ...START, snapshot: { id: "s0", image: "img@1" }, bundle: bundleV2 });
+			expect(container.started[1]).toEqual(
+				expect.objectContaining({
+					containerSnapshot: { id: "s0" },
+					entrypoint: FRESH_ENTRYPOINT,
+					env: expect.objectContaining({ PI_TERM_RUNNER_BUNDLE_URL: bundleV2.url, PI_TERM_RUNNER_BUNDLE_SHA256: bundleV2.sha256 }),
+				}),
+			);
+			// After a base-image change: snapshot image img@0 !== img@1 -> drops snapshot and starts from the new base image with the bundle.
+			await box.start({ ...START, snapshot: { id: "s0", image: "img@0" }, bundle: bundleV2 });
+			expect(container.started[2]).toMatchObject({ image: "img@1", env: expect.objectContaining({ PI_TERM_RUNNER_BUNDLE_SHA256: bundleV2.sha256 }) });
+			expect(container.started[2]).not.toHaveProperty("containerSnapshot");
 		});
 	});
 

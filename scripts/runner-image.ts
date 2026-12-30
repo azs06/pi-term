@@ -1,25 +1,26 @@
 /**
- * The cloud machine's image (cloud/Dockerfile), built here and pushed to Cloudflare's registry, so that deploying needs
- * no Docker: wrangler.jsonc names the pushed image by digest. Workers Builds, which deploys on every merge to main, has
- * no Docker since 2026-10-26.
+ * The cloud machine's base image (cloud/Dockerfile, cloud/entrypoint.sh), built here and pushed to Cloudflare's
+ * registry, so that deploying needs no Docker: wrangler.jsonc names the pushed image by digest. Workers Builds, which
+ * deploys on every merge to main, has no Docker since 2026-10-26.
  *
- * It holds the runner as pt's release does (scripts/build-pt.ts), without pt and without its Node. All that docker gets
- * is written into one folder first (`stage`), and the image's `inputs` are a hash of that folder. So whatever would
- * change the image changes the hash, and nothing else does: not the web app, nor pt, nor a package only they use.
+ * The live runner code is built by `scripts/build.ts` into the Worker's assets and fetched by `cloud/entrypoint.sh` on
+ * startup (verified by SHA-256), so runner and protocol changes need no image rebuild and do not invalidate Cloudflare
+ * Container disk snapshots. The base image still bakes in a fallback copy of the runner (`stage`), used if the bundle
+ * download ever fails; `inputsHash()` hashes only the base image's own files (`cloud/Dockerfile`, `cloud/entrypoint.sh`)
+ * and build flags, so `npm run image` is needed only when the OS/tools or entrypoint change.
  *
  * `npm run image` builds and pushes it when its inputs changed, then writes the new digest into wrangler.jsonc and
- * cloud/runner-image.json; commit both. scripts/build.ts works the hash out again before every deploy, so a runner
+ * cloud/runner-image.json; commit both. scripts/build.ts works the hash out again before every deploy, so a base-image
  * change can't ship without its image.
  *
  * Cloudflare's registry is private to the account, so the other sandbox providers (src/cloud/providers.ts) need a copy
  * they can pull: `npm run image -- --public ghcr.io/<owner>/pi-term-runner` pushes one there too, once `docker login`
  * has been done for that registry, checks that anyone can pull it, and records it as `public`. From then on every
- * `npm run image` pushes to both. It holds pi-term's runner and the tools cloud/Dockerfile installs, and no secrets.
+ * `npm run image` pushes to both. It holds pi-term's fallback runner and the tools cloud/Dockerfile installs, and no secrets.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -90,20 +91,26 @@ export function hashOf(folder: string, build = BUILD): string {
 	return sha256(Buffer.from(JSON.stringify([build, ...files.map((file) => [relative(folder, file), String(statSync(file).mode & 0o777), sha256(readFileSync(file))]).sort(([a], [b]) => (a! < b! ? -1 : 1))])));
 }
 
-/** The hash of what the image would hold now, with zeros for its own digits in the version. Needs neither Docker nor a network. */
-export async function inputsHash(): Promise<string> {
-	const folder = mkdtempSync(join(tmpdir(), "pi-term-image-"));
-	try {
-		await stage(folder, imageVersion("0".repeat(64)));
-		return hashOf(folder);
-	} finally {
-		rmSync(folder, { recursive: true, force: true });
-	}
+/** Base-image inputs that require a Docker rebuild when changed (relative to `cloud/`), with their staged modes. */
+const BASE_FILES: readonly (readonly [name: string, mode: number])[] = [
+	["Dockerfile", 0o644],
+	["entrypoint.sh", 0o755],
+];
+
+/**
+ * The hash of the base image's own inputs (`cloud/Dockerfile`, `cloud/entrypoint.sh`, and build flags). Runner code is
+ * delivered at startup by the Worker, so changing `runner/` or `src/runner/protocol.ts` does not change this hash.
+ * Needs neither Docker nor a network.
+ */
+export async function inputsHash(from = root, build = BUILD): Promise<string> {
+	const entries = BASE_FILES.map(([name, mode]) => [name, String(mode), sha256(readFileSync(join(from, "cloud", name)))]).sort(([a], [b]) => (a! < b! ? -1 : 1));
+	return sha256(Buffer.from(JSON.stringify([build, ...entries])));
 }
 
 /**
- * What the runner in the image says it is: an unreleased build, which PiTerm never compares with a release, and which
- * image. The first 16 digits of `inputs` are also the image's tag. The Worker keeps 32 characters of a version.
+ * What the fallback runner baked into the base image says it is: an unreleased build, which PiTerm never compares with
+ * a release, and which image. The first 16 digits of `inputs` are also the image's tag. The Worker keeps 32 characters
+ * of a version.
  */
 export const imageVersion = (inputs: string) => `0.0.0-dev+image.${inputs.slice(0, 16)}`;
 
@@ -115,17 +122,17 @@ export async function readLock(from = root): Promise<RunnerImage | undefined> {
 	}
 }
 
-/** Why the image wrangler.jsonc names isn't the one this checkout makes, or nothing when it is. `from`: another folder with those two files, for tests. */
+/** Why the base image wrangler.jsonc names isn't the one this checkout makes, or nothing when it is. `from`: another folder with those two files, for tests. */
 export async function staleReason(from = root): Promise<string | undefined> {
 	const lock = await readLock(from);
 	if (lock === undefined) return `${LOCK} is missing`;
 	let inputs: string;
 	try {
-		inputs = await inputsHash();
+		inputs = await inputsHash(from === root ? root : existsSync(join(from, "cloud/Dockerfile")) ? from : root);
 	} catch (error) {
 		return `it can't be built from these files (${error instanceof Error ? error.message : String(error)})`;
 	}
-	if (lock.inputs !== inputs) return "what is in it changed since it was pushed (cloud/Dockerfile, cloud/entrypoint.sh, runner/, src/runner/protocol.ts, or an npm package the runner uses)";
+	if (lock.inputs !== inputs) return "what is in the base image changed since it was pushed (cloud/Dockerfile or cloud/entrypoint.sh)";
 	const config = await readFile(join(from, "wrangler.jsonc"), "utf8");
 	if (!config.includes(`"image": "${lock.image}"`)) return `wrangler.jsonc doesn't name the image in ${LOCK}`;
 	return undefined;

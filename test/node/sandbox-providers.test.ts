@@ -23,7 +23,18 @@ const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof fetch;
 
 const ran = () => asked.map(({ method, url }) => `${method} ${url.pathname}`);
-const SPEC: SandboxSpec = { label: "pi.example_root", source: "ghcr.io/me/runner@sha256:aa", env: { HOME: "/Users/me", PI_TERM_RUNNER_TOKEN: "runner-secret" }, size: PROVIDERS.fly.size, deadlineS: 8100 };
+const SPEC: SandboxSpec = {
+	label: "pi.example_root",
+	source: "ghcr.io/me/runner@sha256:aa",
+	env: {
+		HOME: "/Users/me",
+		PI_TERM_RUNNER_TOKEN: "runner-secret",
+		PI_TERM_RUNNER_BUNDLE_URL: "https://pi.example/runner/cloud-bundle?agent=root",
+		PI_TERM_RUNNER_BUNDLE_SHA256: "b".repeat(64),
+	},
+	size: PROVIDERS.fly.size,
+	deadlineS: 8100,
+};
 
 beforeEach(() => {
 	asked = [];

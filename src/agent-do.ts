@@ -495,6 +495,7 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		...(CLAUDE_CODE_STATES.includes(hello.claudeCode as never) && { claudeCode: hello.claudeCode as ClaudeCodeState }),
 		...(sanitizeAccounts(hello.relayAccounts) !== undefined && { relayAccounts: sanitizeAccounts(hello.relayAccounts) }),
 		readers: hello.readers === true ? true : undefined,
+		...(typeof hello.bundleFallback === "string" && plain(hello.bundleFallback, 120) !== "" && { bundleFallback: plain(hello.bundleFallback, 120) }),
 	};
 }
 
@@ -1021,7 +1022,7 @@ function artifactsNotes(artifacts: Artifacts): NotesHub {
 /** Starts the cloud machine. The default drives the Box container; tests connect a fake runner instead. */
 export type CloudMachine = {
 	/** `host`: the account at another provider to start it on (src/cloud/sandbox.ts); none for the Box's own container. */
-	start(options: { token: string; home: string; author?: GitIdentity; size?: InstanceSize; host?: SandboxHost; snapshot?: { id: string; image: string } }): Promise<void>;
+	start(options: { token: string; home: string; author?: GitIdentity; size?: InstanceSize; host?: SandboxHost; snapshot?: { id: string; image: string }; bundle?: { url: string; sha256: string } }): Promise<void>;
 	touch(): Promise<void>;
 	/** Stop it now, its work saved first, unless a run is using it. */
 	stopIfIdle?(): Promise<void>;
@@ -2736,6 +2737,7 @@ export class AgentDO extends DurableObject<Env> {
 		const userEmail = request.headers.get(USER_EMAIL_HEADER)?.trim().toLowerCase();
 		if (userEmail && userEmail !== this.ctx.storage.kv.get<string>(OWNER_EMAIL_KEY)) this.ctx.storage.kv.put(OWNER_EMAIL_KEY, userEmail);
 		if (url.pathname === "/runner") return this.acceptRunner(request, url);
+		if (url.pathname === "/runner/cloud-bundle") return this.serveCloudRunnerBundle(request);
 		// A new machine, before it has a credential (Access bypasses /runner): its claim, and its asking after it.
 		if (url.pathname === "/runner/pair" && request.method === "POST") return this.claimPairing(request, url);
 		if (url.pathname === "/runner/pair/poll" && request.method === "POST") return this.collectPairing(request);
@@ -6466,7 +6468,10 @@ export class AgentDO extends DurableObject<Env> {
 				kv.put(CLOUD_HELLO_KEY, { stamp: attachment.credential, connected: true } satisfies CloudHello);
 			}
 			const hello = keepUnknown(this.ctx.storage.kv.get<RunnerHello>(`runner-hello:${runnerId}`), sanitizeHello(frame));
-			if (runnerId === CLOUD_RUNNER && !supported(hello)) return this.cloudTooOld(attachment.credential);
+			if (runnerId === CLOUD_RUNNER && hello.bundleFallback !== undefined) {
+				console.warn(`cloud machine fell back to baked-in runner (${hello.version}, protocol ${protocolOf(hello)}): ${hello.bundleFallback}`);
+			}
+			if (runnerId === CLOUD_RUNNER && !supported(hello)) return this.cloudTooOld(attachment.credential, hello.bundleFallback);
 			this.ctx.storage.kv.put(`runner-hello:${runnerId}`, hello);
 			this.ctx.storage.kv.put(runnerSeenKey(runnerId), Date.now());
 			socket.serializeAttachment({ ...attachment, hello, helloAt: Date.now() } satisfies RunnerAttachment);
@@ -10307,9 +10312,10 @@ export class AgentDO extends DurableObject<Env> {
 			kv.put(CLOUD_SIZE_KEY, size);
 			// Commits the agent makes there are the user's, as on the Mac (and as notes commits are).
 			const snapshot = host === undefined && mine !== undefined ? this.snapshotFor(instanceOf(provider, size).diskMb, mine) : undefined;
+			const bundle = await this.cloudRunnerBundle();
 			requested();
 			try {
-				await cloud.start({ token, home, author: this.gitIdentity(), size: instanceOf(provider, size), ...(host && { host }), ...(snapshot && { snapshot }) });
+				await cloud.start({ token, home, author: this.gitIdentity(), size: instanceOf(provider, size), ...(host && { host }), ...(snapshot && { snapshot }), ...(bundle && { bundle }) });
 			} catch (error) {
 				// A lost provider response can arrive after the runner connected. Only this start's restored runner counts.
 				if (mine === undefined || mine !== this.tokens.stamp(CLOUD_RUNNER) || !(await this.cloudReady()) || mine !== this.tokens.stamp(CLOUD_RUNNER)) throw error;
@@ -10358,8 +10364,10 @@ export class AgentDO extends DurableObject<Env> {
 	 * Nothing could be asked of it, a save included, so it is cut off (4003, which ends its runner) and its start failed
 	 * now, saying why, rather than when nothing had come for `cloudTiming.startMs`. A later start gets the new image.
 	 */
-	private cloudTooOld(stamp: number): void {
-		const reason = "its runner is older than this PiTerm works with; the cloud machine's image needs an update";
+	private cloudTooOld(stamp: number, bundleFallback?: string): void {
+		const reason = bundleFallback !== undefined
+			? `its runner fell back to the baked-in image (${bundleFallback}), which is older than this PiTerm works with`
+			: "its runner is older than this PiTerm works with; the cloud machine's image needs an update";
 		console.error(`cloud machine cut off: ${reason}`);
 		const kv = this.ctx.storage.kv;
 		kv.put(CLOUD_HELLO_KEY, { stamp, connected: false } satisfies CloudHello);
@@ -12081,6 +12089,62 @@ export class AgentDO extends DurableObject<Env> {
 		return Response.json(await this.media.answer(body));
 	}
 
+	/** Cached SHA-256 of `dist/_internal/cloud-runner.tgz` for this Worker version (null only on a real 404). */
+	private cloudBundleSha: string | null | undefined;
+
+	private async cloudRunnerBundle(): Promise<{ url: string; sha256: string } | undefined> {
+		if (this.env.PUBLIC_URL === undefined || this.env.ASSETS === undefined) return undefined;
+		if (this.cloudBundleSha === undefined) {
+			try {
+				const res = await this.env.ASSETS.fetch(new Request("https://assets.invalid/_internal/cloud-runner.json"));
+				if (res.status === 404) {
+					await res.body?.cancel().catch(() => {});
+					this.cloudBundleSha = null;
+				} else if (!res.ok) {
+					await res.body?.cancel().catch(() => {});
+					console.warn(`cloud runner bundle metadata fetch failed (HTTP ${res.status}); will retry on next start`);
+					return undefined;
+				} else {
+					const meta = (await res.json()) as { sha256?: unknown };
+					if (typeof meta.sha256 === "string" && /^[0-9a-f]{64}$/.test(meta.sha256)) {
+						this.cloudBundleSha = meta.sha256;
+					} else {
+						console.warn("cloud runner bundle metadata missing valid sha256; will retry on next start");
+						return undefined;
+					}
+				}
+			} catch (error) {
+				console.warn(`cloud runner bundle metadata fetch threw (${error instanceof Error ? error.message : String(error)}); will retry on next start`);
+				return undefined;
+			}
+		}
+		if (this.cloudBundleSha === null) return undefined;
+		const url = `${this.env.PUBLIC_URL.replace(/\/$/, "")}/runner/cloud-bundle?agent=${encodeURIComponent(this.ctx.id.name ?? "root")}`;
+		return { url, sha256: this.cloudBundleSha };
+	}
+
+	/**
+	 * Serve the Worker's built runner bundle to the cloud machine on start, authenticated by its own minted runner
+	 * credential (constant-time SHA-256 check via RunnerTokens.verify) with no redirects.
+	 */
+	private async serveCloudRunnerBundle(request: Request): Promise<Response> {
+		if (request.method !== "GET") return new Response("GET only", { status: 405, headers: { allow: "GET" } });
+		const token = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
+		if ((await this.tokens.verify(CLOUD_RUNNER, token)) === undefined) return new Response("unauthorized", { status: 401 });
+		if (this.env.ASSETS === undefined) return new Response("cloud runner bundle is not available", { status: 404 });
+		const asset = await this.env.ASSETS.fetch(new Request("https://assets.invalid/_internal/cloud-runner.tgz"));
+		if (!asset.ok || asset.status !== 200) return new Response("cloud runner bundle is not available", { status: 404 });
+		const length = asset.headers.get("content-length");
+		return new Response(asset.body, {
+			status: 200,
+			headers: {
+				"content-type": "application/gzip",
+				"cache-control": "no-store",
+				...(length !== null && { "content-length": length }),
+			},
+		});
+	}
+
 	/** A one-time URL the cloud machine fetches a saved copy (or delta) from. */
 	private workspaceUrl(key: string): string {
 		const token = randomId(32);
@@ -12708,7 +12772,7 @@ export class AgentDO extends DurableObject<Env> {
 		const agent = this.ctx.id.name ?? "root";
 		const box = () => BOX.get(BOX.idFromName(agent));
 		return {
-			start: ({ token, home, author, size, host, snapshot }) => box().start({ agent, token, stamp: this.tokens.stamp(CLOUD_RUNNER), url: PUBLIC_URL, home, author, size, host, snapshot }),
+			start: ({ token, home, author, size, host, snapshot, bundle }) => box().start({ agent, token, stamp: this.tokens.stamp(CLOUD_RUNNER), url: PUBLIC_URL, home, author, size, host, snapshot, bundle }),
 			touch: () => box().touch(),
 			stopIfIdle: () => box().stopIfIdle(),
 			usage: (timeZone) => box().usage(timeZone),

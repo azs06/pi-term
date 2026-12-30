@@ -67,6 +67,17 @@ sandboxed("turns a command's run key into the run's git settings, never a variab
 	}
 });
 
+sandboxed("gives commands their own PATH when the runner's leaves it out", async () => {
+	process.env.PI_TERM_COMMAND_PATH = `/commands/bin:${process.env.PATH}`;
+	try {
+		await call("exec", 'echo "path=$PATH"', { streamOutput: true }).done;
+		expect(frames.filter((f) => f.type === "output").map((f) => (f as { text: string }).text).join("")).toContain("path=/commands/bin:");
+		expect(process.env.PATH).not.toContain("/commands/bin");
+	} finally {
+		delete process.env.PI_TERM_COMMAND_PATH;
+	}
+});
+
 sandboxed("adds the shell variables the runner sets (git's GitHub route) to commands, without credentials", async () => {
 	process.env.PI_TERM_TEST_TOKEN = "secret";
 	setShellEnv({ GIT_CONFIG_COUNT: "1" });

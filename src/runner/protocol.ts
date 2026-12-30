@@ -129,6 +129,8 @@ export type RunnerHello = {
 	readonly readers?: boolean;
 	/** Supports bidirectional `/runner/skills` sync and `skills-sync` frames (older runners only send legacy `SkillsFrame`). */
 	readonly skillsSync?: boolean;
+	/** Set by cloud/entrypoint.sh when the live runner bundle could not be fetched/verified and the baked-in runner ran instead. */
+	readonly bundleFallback?: string;
 };
 
 /** A hello's protocol number; 0 when it has none, or no whole number of 0 or more. */

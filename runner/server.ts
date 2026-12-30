@@ -201,6 +201,12 @@ function tempPart(part: unknown, allowEmpty: boolean): boolean {
 	return typeof part === "string" && /^[A-Za-z0-9._-]{0,64}$/.test(part) && !/^\.+$/.test(part) && (allowEmpty || part !== "");
 }
 
+/** The commands' own PATH, where the runner's must leave out folders they can write (cloud/entrypoint.sh). */
+function commandPath(): { PATH?: string } {
+	const path = process.env.PI_TERM_COMMAND_PATH;
+	return path ? { PATH: path } : {};
+}
+
 /**
  * One NodeExecutionEnv per cwd, shared by every connection; the least recently used is dropped past the cap. Commands
  * run through the sandboxed shell, without credential-like environment variables, plus `setShellEnv`'s.
@@ -211,7 +217,7 @@ function envFor(cwd: string, access: AccessControl): NodeExecutionEnv {
 	if (env !== undefined) {
 		envs.delete(key);
 	} else {
-		env = new NodeExecutionEnv({ cwd, shellPath: access.shellPath, shellEnv: { ...scrubbedEnv(process.env), ...shellExtras } as NodeJS.ProcessEnv });
+		env = new NodeExecutionEnv({ cwd, shellPath: access.shellPath, shellEnv: { ...scrubbedEnv(process.env), ...commandPath(), ...shellExtras } as NodeJS.ProcessEnv });
 		if (envs.size >= MAX_CACHED_ENVS) envs.delete(envs.keys().next().value!);
 	}
 	envs.set(key, env);

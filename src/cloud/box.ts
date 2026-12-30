@@ -214,8 +214,10 @@ export type BoxStart = {
 	readonly size?: InstanceSize;
 	/** The user's account at another provider to start it on (Settings → Sandbox), rather than in this object's container. */
 	readonly host?: SandboxHost;
-	/** A snapshot of its own container's disk to start from, if the image is still the one it was made from. */
+	/** A snapshot of its own container's disk to start from, if the base image is still the one it was made from. */
 	readonly snapshot?: { readonly id: string; readonly image: string };
+	/** The Worker's own runner bundle for entrypoint.sh to fetch and verify, so snapshots survive runner releases. */
+	readonly bundle?: { readonly url: string; readonly sha256: string };
 };
 
 /** The Box's storage key for the machine it has at another provider. */
@@ -552,6 +554,10 @@ export class Box extends DurableObject<Env> {
 			PI_TERM_RUNNER_TOKEN: options.token,
 			PI_TERM_RELAY: "",
 			PI_TERM_HOSTNAME: CLOUD_RUNNER,
+			...(options.bundle && {
+				PI_TERM_RUNNER_BUNDLE_URL: options.bundle.url,
+				PI_TERM_RUNNER_BUNDLE_SHA256: options.bundle.sha256,
+			}),
 			...(options.author && {
 				GIT_AUTHOR_NAME: options.author.name,
 				GIT_AUTHOR_EMAIL: options.author.email,
