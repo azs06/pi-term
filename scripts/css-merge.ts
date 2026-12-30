@@ -73,7 +73,7 @@ export function leafRules(css: string): Rule[] {
 	return out;
 }
 
-function splitList(sel: string): string[] {
+export function splitList(sel: string): string[] {
 	const out = [""];
 	let depth = 0;
 	for (const c of sel) {
