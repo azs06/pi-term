@@ -61,14 +61,24 @@ export type BrowserConnector = {
 export function browserRunConnector(browser: BrowserRun): BrowserConnector {
 	return {
 		async connect(sessionId) {
-			let connection: BrowserRunConnection | undefined;
-			if (sessionId !== undefined) connection = await browser.connectSession(sessionId).catch(() => undefined);
-			connection ??= await browser.launch({ keepAlive: KEEP_ALIVE_MS });
-			const response = await connection.webSocket.fetch("https://browser/", { headers: { upgrade: "websocket" } });
-			const socket = response.webSocket;
-			if (!socket) throw new Error(`the browser refused the DevTools connection (${response.status})`);
-			socket.accept();
-			return { sessionId: connection.sessionId, socket: socket as unknown as CdpSocket };
+			const open = async (connection: BrowserRunConnection) => {
+				const response = await connection.webSocket.fetch("https://browser/", { headers: { upgrade: "websocket" } });
+				const socket = response.webSocket;
+				if (!socket) return { refused: response.status };
+				socket.accept();
+				return { sessionId: connection.sessionId, socket: socket as unknown as CdpSocket };
+			};
+			const kept = sessionId === undefined ? undefined : await browser.connectSession(sessionId).catch((error: unknown) => {
+				// Ended, by its own words. Anything else may pass, as below.
+				if (/\bsession(?: [\w-]{8,})? (?:was )?(?:not found|does not exist|no longer exists|has ended|has expired)\b|\bno such session\b|\bstatus(?: code)?:? ?(?:404|410)\b/i.test(String(error))) return undefined;
+				throw error;
+			});
+			let opened = kept && (await open(kept));
+			// connectSession answers for a session that ended too: only its socket says so. Any other refusal may pass, and
+			// a new session would lose what the user is logged in to.
+			if (opened === undefined || ("refused" in opened && (opened.refused === 404 || opened.refused === 410))) opened = await open(await browser.launch({ keepAlive: KEEP_ALIVE_MS }));
+			if ("refused" in opened) throw new Error(`the browser refused the DevTools connection (${opened.refused})`);
+			return opened;
 		},
 		async liveView(sessionId) {
 			const view = await browser.getLiveView(sessionId, { mode: "tab", expiresInMs: 30 * 60_000 });
