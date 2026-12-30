@@ -85,6 +85,8 @@ export type ConversationSummary = {
 	 * checked as an agent's `avatar` is); none for its name's first letter.
 	 */
 	readonly avatar?: string;
+	/** Main's row only: where it works (KV `main-place`, set by `PATCH /main`), as an agent's `place`; none for the primary machine. */
+	readonly place?: string;
 	/** An agent's row (kind "agent", docs/threads.md §18.8): who it is, and whether the user or a limit paused it. */
 	readonly agent?: {
 		readonly id: string;
@@ -167,6 +169,8 @@ export const MAIN_FACE_KEY = "main-face";
 export const MAIN_NAME_KEY = "main-name";
 /** The letters or emoji on Main's tile, as an agent's `avatar`; none for its name's first letter. */
 export const MAIN_AVATAR_KEY = "main-avatar";
+/** Where Main works, as an agent's `place` (src/agents/agents.ts `placeInput`); none for the primary machine. */
+export const MAIN_PLACE_KEY = "main-place";
 /** Set once the markers kept before `markSeen` checked them were brought into range (`repairSeen`). */
 export const SEEN_CHECKED_KEY = "seen-checked";
 
@@ -622,6 +626,7 @@ export class Conversations {
 		const face = this.mainFace();
 		const name = this.mainName();
 		const avatar = this.mainAvatar();
+		const place = this.mainPlace();
 		return {
 			id: id as unknown as number,
 			kind: "main",
@@ -629,6 +634,7 @@ export class Conversations {
 			...(face === undefined ? {} : { face }),
 			...(name === undefined ? {} : { name }),
 			...(avatar === undefined ? {} : { avatar }),
+			...(place === undefined ? {} : { place }),
 			...(agent?.model === undefined ? {} : { model: { provider: agent.model.provider, modelId: agent.model.modelId } }),
 			...(agent?.thinkingLevel === undefined ? {} : { thinkingLevel: agent.thinkingLevel }),
 			updatedAt: last?.at ?? 0,
@@ -671,6 +677,17 @@ export class Conversations {
 		if (avatar === "") this.deps.storage.kv.delete(MAIN_AVATAR_KEY);
 		else this.deps.storage.kv.put(MAIN_AVATAR_KEY, avatar);
 		return avatar || undefined;
+	}
+
+	/** Where Main works, if set: "cloud" or a machine's id. */
+	mainPlace(): string | undefined {
+		return this.deps.storage.kv.get<string>(MAIN_PLACE_KEY);
+	}
+
+	/** Main's place, as `placeInput` checked it. */
+	setMainPlace(place: string | undefined): void {
+		if (place === undefined) this.deps.storage.kv.delete(MAIN_PLACE_KEY);
+		else this.deps.storage.kv.put(MAIN_PLACE_KEY, place);
 	}
 
 	/** The name the user gave Main, if any (the app says "Main" without one). */

@@ -197,13 +197,14 @@ export const MAIN_ID = "main";
 
 /** Main as its page reads it, from its row in the summaries (it has no agent record): its name, face, model and reasoning level. */
 export function mainRecord(): Agent {
-	const row = current().summaries.find((r) => r.kind === "main") as { face?: string; avatar?: string; model?: { provider: string; modelId: string }; thinkingLevel?: string } | undefined;
+	const row = current().summaries.find((r) => r.kind === "main") as { face?: string; avatar?: string; place?: string; model?: { provider: string; modelId: string }; thinkingLevel?: string } | undefined;
 	return {
 		id: MAIN_ID,
 		name: mainName(current().summaries),
 		extensions: [],
 		...(row?.face ? { face: row.face } : {}),
 		...(row?.avatar ? { avatar: row.avatar } : {}),
+		...(row?.place ? { place: row.place } : {}),
 		...(row?.model ? { model: row.model } : {}),
 		...(row?.thinkingLevel ? { thinkingLevel: row.thinkingLevel } : {}),
 	} as Agent;
@@ -473,7 +474,7 @@ function saved(key: number, sent: Fields, record: Agent): void {
 }
 
 /**
- * Main's Save: its name and face (PATCH /main), then its model (its chat's, as the model picker sets it: POST
+ * Main's Save: its name, face and where it works (PATCH /main), then its model (its chat's, as the model picker sets it: POST
  * /configure), each only when changed. Its row comes back with the summaries, which its page reads.
  */
 async function submitMain(sheet: Sheet): Promise<void> {
@@ -495,6 +496,7 @@ async function submitMain(sheet: Sheet): Promise<void> {
 			...("name" in body ? { name: (body.name as string | null) ?? "Main" } : {}),
 			...("face" in body ? { face: (body.face as string | null) ?? undefined } : {}),
 			...("avatar" in body ? { avatar: (body.avatar as string | null) ?? undefined } : {}),
+			...("place" in body ? { place: (body.place as string | null) ?? undefined } : {}),
 			...(model ? { model } : {}),
 			...(thinkingLevel !== undefined ? { thinkingLevel: thinkingLevel ?? undefined } : {}),
 		} as Agent;
@@ -503,7 +505,7 @@ async function submitMain(sheet: Sheet): Promise<void> {
 	} catch (error) {
 		const message = (error as Error)?.message ?? String(error);
 		const field = agentErrorField(message);
-		change(key, { busy: false, errors: { [field === "name" || field === "face" || field === "model" || field === "thinkingLevel" ? field : "form"]: agentErrorText(message) } });
+		change(key, { busy: false, errors: { [field === "name" || field === "face" || field === "place" || field === "model" || field === "thinkingLevel" ? field : "form"]: agentErrorText(message) } });
 	}
 }
 

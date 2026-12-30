@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { chatMachineLine, findMachine, machineLines, moveText, parseMachines, placeNamed, StatusLines } from "../../cli/machines.ts";
 import { machineMedia } from "../../public/app/lib/markdown.ts";
 import { answerPath, emptyState, loginTitle, machineLabel, reduce, viaWords } from "../../public/app/state.js";
-import { canMove, chipText, deriveMachines, projectMachines, sheetOptions, showsMachineChip, usageMachineNamer } from "../../public/app/ui/machines/machines.ts";
+import { canMove, chipText, deriveMachines, placeOptions, projectMachines, sheetOptions, showsMachineChip, usageMachineNamer } from "../../public/app/ui/machines/machines.ts";
 import { renderUsage } from "../../public/app/usage.js";
 
 const NOW = Date.UTC(2026, 11, 1, 12);
@@ -370,5 +370,21 @@ describe("a machine's version", () => {
 			"  Linux box (box)  needs update  Linux, 0.1.0 (0.3.0 available: pt update)",
 			"  Cloud (cloud)  online",
 		]);
+	});
+});
+
+describe("where an agent works", () => {
+	it("offers the cloud, the primary, and each machine by name once there are several", () => {
+		expect(placeOptions([CLOUD], "")).toEqual([["cloud", "The cloud"], ["", "Your machines"]]);
+		expect(placeOptions([MAC, CLOUD], "").map(([id]) => id)).toEqual(["cloud", ""]);
+		const several = placeOptions([MAC, LINUX, CLOUD], LINUX.runnerId);
+		expect(several.map(([id]) => id)).toEqual(["cloud", "", MAC.runnerId, LINUX.runnerId]);
+		expect(placeOptions([MAC, CLOUD], "gone").at(-1)).toEqual(["gone", "A machine that is gone"]);
+	});
+
+	it("has Automatic follow the machine its agent is set to", () => {
+		const options = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, pref: "primary", own: LINUX.runnerId });
+		expect(options[0]).toMatchObject({ id: "auto", current: true });
+		expect(options[0]!.state).toContain(placeOptions([MAC, LINUX], LINUX.runnerId).at(-1)![1]);
 	});
 });

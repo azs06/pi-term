@@ -19,7 +19,7 @@ export function MachineSheet() {
 	useEffect(() => {
 		if (open && !shown) closeMachineSheet();
 	}, [open, shown]);
-	const name = (id: string) => (id === "cloud" ? "the cloud machine" : id === WORKSPACE ? "the cloud workspace" : id === AUTO_MACHINE ? "your primary machine while it's awake" : machineLabel(runners, id));
+	const name = (id: string) => (id === "cloud" ? "the cloud machine" : id === WORKSPACE ? "the cloud workspace" : id === AUTO_MACHINE ? (machine?.own ? `${machineLabel(runners, machine.own)} while it's awake` : "your primary machine while it's awake") : machineLabel(runners, id));
 	const options = machine ? sheetOptions(runners, machine) : [];
 	const now = machine ? chipText(runners, machine) : undefined;
 	const leavingCloud = machine?.handoff === true && picked !== undefined && picked !== "cloud" && picked !== WORKSPACE;

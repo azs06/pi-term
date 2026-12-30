@@ -142,8 +142,8 @@ export type AgentRecord = {
 	readonly whenMacSleeps: "fallback" | "wait";
 	/** The size its work starts the cloud machine at; none for the one in Settings, or what a task asks for. */
 	readonly sandboxSize?: SizeId;
-	/** Where its tools run unless a chat was moved: "cloud" for the cloud workspace (src/workspace/), none for the user's machines. */
-	readonly place?: "cloud";
+	/** Where its tools run unless a chat was moved: "cloud" for the cloud workspace (src/workspace/), one of the user's machines by id, none for the primary. */
+	readonly place?: string;
 	readonly shareUserMd: boolean;
 	/** Which skills this agent sees: all shared skills (never for scouts), explicitly selected slugs, or none. */
 	readonly skillMode: AgentSkillMode;
@@ -183,7 +183,7 @@ export type AgentInput = {
 	readonly whenMacSleeps?: unknown;
 	/** tiny, standard or large; null for the size in Settings. */
 	readonly sandboxSize?: unknown;
-	/** "cloud", or null for the user's machines. */
+	/** "cloud", a machine's id, or null for the primary machine (`placeInput`). */
 	readonly place?: unknown;
 	readonly shareUserMd?: unknown;
 	readonly skillMode?: unknown;
@@ -232,7 +232,7 @@ export type AgentInput = {
 export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpose" | "model" | "whenMacSleeps" | "shareUserMd" | "skillMode" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
 	readonly thinkingLevel: string | undefined;
 	readonly sandboxSize: SizeId | undefined;
-	readonly place: "cloud" | undefined;
+	readonly place: string | undefined;
 	readonly pickerModels: readonly string[] | undefined;
 	readonly imageGen?: boolean | undefined;
 	readonly skills: readonly string[] | undefined;
@@ -294,6 +294,8 @@ export type AgentChoices = {
 	 */
 	readonly gateProblem: (gate: Gate, extensions: readonly string[], schedule: Schedule) => string | undefined;
 	readonly scheduleOf: (agentId: string) => AgentSchedule | undefined;
+	/** The user's machines an agent can be set to work on, by id (`placeInput`). */
+	machines?(): readonly string[];
 };
 
 /** An input the server refuses, with why: a 400. */
@@ -302,6 +304,18 @@ export class AgentInputError extends Error {}
 const fail = (message: string): never => {
 	throw new AgentInputError(message);
 };
+
+/**
+ * Where an agent (or Main: PATCH /main) works after an edit: "cloud" for the cloud workspace (src/workspace/), the id of
+ * one of the user's machines (`machines`), or none for the primary machine. Left out, it stays; null or "" is none. One
+ * it already has is kept though that machine is gone: it then follows the primary until it is paired again.
+ */
+export function placeInput(value: unknown, current: string | undefined, machines: readonly string[]): string | undefined {
+	if (value === undefined) return current;
+	if (value === null || value === "") return undefined;
+	if (typeof value !== "string" || (value !== "cloud" && value !== current && !machines.includes(value))) throw new AgentInputError("place must be cloud, one of your machines, or null for your primary machine");
+	return value;
+}
 
 /**
  * The face an edit leaves worn (an agent's, or Main's: src/conversations/conversations.ts `setMainFace`): the one worn
@@ -487,12 +501,7 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		sandboxSize = input.sandboxSize as SizeId;
 	}
 
-	let place = current?.place;
-	if (input.place === null) place = undefined;
-	else if (given("place")) {
-		if (input.place !== "cloud") fail("place must be cloud, or null for your machines");
-		place = "cloud";
-	}
+	const place = placeInput(input.place, current?.place, choices.machines?.() ?? []);
 
 	let shareUserMd = current?.shareUserMd ?? true;
 	if (given("shareUserMd")) {
@@ -769,7 +778,7 @@ const fromRow = (row: Row): AgentRecord => ({
 	...(row.image_gen === null ? {} : { imageGen: row.image_gen === 1 }),
 	whenMacSleeps: row.when_mac_sleeps === "wait" ? "wait" : "fallback",
 	...(isSizeId(row.sandbox_size) ? { sandboxSize: row.sandbox_size } : {}),
-	...(row.place === "cloud" ? { place: "cloud" as const } : {}),
+	...(row.place ? { place: row.place } : {}),
 	shareUserMd: row.share_user_md === 1,
 	skillMode: row.skill_mode === "selected" || row.skill_mode === "none" ? row.skill_mode : "shared",
 	...(row.skills === null ? {} : { skills: JSON.parse(row.skills) as string[] }),

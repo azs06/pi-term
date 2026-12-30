@@ -120,6 +120,27 @@ export const WORKSPACE = "cloud.workspace";
 /** The sheet's "Automatic" choice, as the server's move takes it (use_machine "auto"). */
 export const AUTO_MACHINE = "auto";
 
+/**
+ * "Where it works" for an agent or Main, as [value, label]: the cloud, the primary machine whichever it is, and each
+ * machine by name once there are several. `current`: what it is set to, listed though that machine is gone.
+ */
+export function placeOptions(runners: readonly Runner[], current: string): [string, string][] {
+	const own = ownMachines([...runners]).filter((r) => !r.restricted);
+	const primary = primaryOf(own);
+	const options: [string, string][] = [
+		["cloud", "The cloud"],
+		["", primary === undefined ? "Your machines" : `Primary machine (${machineLabel([...runners], primary)})`],
+		...(own.length > 1 ? own.map((r): [string, string] => [r.runnerId, machineLabel([...runners], r.runnerId)]) : []),
+	];
+	if (!options.some(([id]) => id === current)) options.push([current, own.some((r) => r.runnerId === current) ? machineLabel([...runners], current) : "A machine that is gone"]);
+	return options;
+}
+
+/** The primary among the user's Personal machines: the one chosen, else the Mac, else the first paired. */
+function primaryOf(personal: readonly Runner[]): string | undefined {
+	return personal.find((r) => r.primary)?.runnerId ?? (personal.some((r) => r.runnerId === "mac") ? "mac" : personal[0]?.runnerId);
+}
+
 export type SheetOption = {
 	id: string;
 	name: string;
@@ -150,7 +171,9 @@ export type SheetOption = {
 export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): SheetOption[] {
 	const own = ownMachines([...runners]);
 	const personal = own.filter((r) => !r.restricted);
-	const primary = personal.find((r) => r.primary)?.runnerId ?? (personal.some((r) => r.runnerId === "mac") ? "mac" : personal[0]?.runnerId);
+	const primary = primaryOf(personal);
+	// What "Automatic" follows: the machine the chat's agent is set to, else the primary.
+	const auto = machine.own ?? primary;
 	const where = machine.work;
 	const locked = machine.locked === "project" ? "A project is open" : machine.locked === "helper" ? "A helper follows its chat" : machine.locked === "tools" ? "This agent has no files and shell tools" : undefined;
 	const refused = (runner: Runner) =>
@@ -164,7 +187,7 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 						: "Asleep: the cloud machine's work is copied to it first"
 					: undefined;
 	// The chat has no machine of its own: it follows the primary ("Automatic" is where it is).
-	const follows = machine.pref === "primary" && primary !== undefined && !machine.session && machine.place !== "cloud";
+	const follows = machine.pref === "primary" && auto !== undefined && !machine.session && machine.place !== "cloud";
 	const options: SheetOption[] = own.map((runner) => ({
 		id: runner.runnerId,
 		name: machineLabel([...runners], runner.runnerId),
@@ -174,13 +197,13 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 		restricted: runner.restricted === true,
 		state: machineState(runner),
 		...(versionLabel(runner) && { version: versionLabel(runner) }),
-		asks: runner.runnerId !== primary,
+		asks: runner.runnerId !== auto,
 	}));
 	if (machine.place === "cloud") {
 		options.unshift({ id: WORKSPACE, name: "Cloud workspace", ...(locked && { disabled: locked }), current: where === WORKSPACE, primary: false, restricted: false, state: "Always on", asks: true });
-	} else if (primary !== undefined && !machine.session) {
-		const name = machineLabel([...runners], primary);
-		const runner = own.find((r) => r.runnerId === primary);
+	} else if (auto !== undefined && !machine.session) {
+		const name = machineLabel([...runners], auto);
+		const runner = own.find((r) => r.runnerId === auto);
 		// Off the cloud machine it is the hand-off to the primary, as that machine's own row is.
 		const off = locked ?? (runner === undefined ? undefined : refused(runner));
 		options.unshift({ id: AUTO_MACHINE, name: "Automatic", ...(off && { disabled: off }), current: follows, primary: false, restricted: false, state: `${name} while it's awake${machine.cloud ? ", Cloud while it sleeps" : ""}`, asks: false });

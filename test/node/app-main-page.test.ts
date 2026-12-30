@@ -41,7 +41,7 @@ describe("Main's name", () => {
 
 	it("is checked as an agent's name is, and only what changed is sent (empty or Main is Main again)", () => {
 		const started = mainFormFields({ name: "Main", face: "fox", model: { provider: "a", modelId: "b" } });
-		expect(started).toEqual({ name: "", avatar: "", color: "", face: "fox", model: "a/b", thinkingLevel: "" });
+		expect(started).toEqual({ name: "", avatar: "", color: "", face: "fox", place: "", model: "a/b", thinkingLevel: "" });
 		expect(mainPayload(started, started)).toEqual({ errors: {}, body: {} });
 		expect(mainPayload({ ...started, name: "  Jarvis   one " }, started)).toEqual({ errors: {}, body: { name: "Jarvis one" } });
 		expect(mainPayload({ ...started, name: "x".repeat(61) }, started).errors.name).toBe("At most 60 characters.");
@@ -75,7 +75,7 @@ describe("Main's page", () => {
 		const sheet = sheetStore.getState().sheet!;
 		expect(sheet).toMatchObject({ id: "main", busy: false, record: { name: "Jarvis", face: "fox" } });
 		expect(calls).toEqual([]);
-		expect(Object.keys(sheetStore.getState().sheet!.fields).sort()).toEqual(["avatar", "color", "face", "model", "name", "thinkingLevel"]);
+		expect(Object.keys(sheetStore.getState().sheet!.fields).sort()).toEqual(["avatar", "color", "face", "model", "name", "place", "thinkingLevel"]);
 		change(sheet.key, (s) => ({ fields: { ...s.fields, name: "Ada" } }));
 		expect(sheetUnsaved()).toBe("its name");
 		await submitSheet();
@@ -85,6 +85,21 @@ describe("Main's page", () => {
 		change(sheet.key, (s) => ({ fields: { ...s.fields, name: "Other" } }));
 		discardSheetEdits();
 		expect(sheetStore.getState().sheet?.fields.name).toBe("Ada");
+	});
+
+	it("sets where it works, to the cloud or the primary again", async () => {
+		await openAgentSheet({ mode: "settings", agentId: MAIN_ID });
+		const sheet = sheetStore.getState().sheet!;
+		const html = renderToStaticMarkup(createElement(MainForm, { sheet }));
+		for (const each of ["Where it works", ">The cloud<"]) expect(html).toContain(each);
+		change(sheet.key, (s) => ({ fields: { ...s.fields, place: "cloud" } }));
+		expect(sheetUnsaved()).toBe("where it works");
+		await submitSheet();
+		expect(calls.at(-1)).toEqual({ path: "/main", method: "PATCH", body: { place: "cloud" } });
+		expect(sheetStore.getState().sheet).toMatchObject({ record: { place: "cloud" }, fields: { place: "cloud" } });
+		change(sheet.key, (s) => ({ fields: { ...s.fields, place: "" } }));
+		await submitSheet();
+		expect(calls.at(-1)).toEqual({ path: "/main", method: "PATCH", body: { place: null } });
 	});
 
 	it("offers no Delete and no Pause: Main is never deleted or paused", async () => {

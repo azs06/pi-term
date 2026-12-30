@@ -47,8 +47,9 @@ import { SavePill } from "../common/SavePill.tsx";
 import { type Agent, words } from "./agents.ts";
 import { Field } from "../common/Field.tsx";
 import { AvatarPicker, type TilePick } from "./AvatarPicker.tsx";
+import { placeOptions } from "../machines/machines.ts";
 import { useMainName } from "./main.ts";
-import { addGrant, agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, grantOptions, grantsQuery, revokeGrant, setExtensionsField, setField, setImageGenField, setModelField, type Sheet } from "./sheet.ts";
+import { addGrant, agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, grantOptions, grantsQuery, MAIN_ID, revokeGrant, setExtensionsField, setField, setImageGenField, setModelField, type Sheet } from "./sheet.ts";
 
 type TextField = "name" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
 
@@ -965,10 +966,12 @@ function ModelSection({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/** Where an agent with files and shell runs them. */
+/** Where an agent with files and shell, or Main, runs them. */
 function PlaceSection({ sheet }: { sheet: Sheet }) {
 	const { fields, errors } = sheet;
-	if (!fields.extensions.includes("coding-tools")) return null;
+	const runners = useConv((c) => c.runners);
+	// Main always has them.
+	if (sheet.id !== MAIN_ID && !fields.extensions.includes("coding-tools")) return null;
 	return (
 		<Section id="agent-sec-place" title="Where it works">
 			<Field label="Files and shell" error={errors.place} hint={fields.place === "cloud" ? "Files and Python in the cloud, always on. No git, npm or network in its shell." : undefined}>
@@ -976,10 +979,7 @@ function PlaceSection({ sheet }: { sheet: Sheet }) {
 					sheet={sheet}
 					field="place"
 					invalid={Boolean(errors.place)}
-					options={[
-						["", "Your machines"],
-						["cloud", "The cloud"],
-					]}
+					options={placeOptions(runners, fields.place ?? "")}
 				/>
 			</Field>
 		</Section>
@@ -1353,6 +1353,7 @@ export function MainForm({ sheet }: { sheet: Sheet }) {
 				</Field>
 				<ReasoningField sheet={sheet} />
 			</Section>
+			<PlaceSection sheet={sheet} />
 			<FormError sheet={sheet} />
 		</>
 	);
