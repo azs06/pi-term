@@ -78,7 +78,7 @@ import { opencodeGoClientProvider } from "./opencode-go-models.ts";
 import { type ChatMachine, CLIENT_TAG, ClientHub, loginEndedSocket, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus, type SandboxResult, type TaggedMessage } from "./clients.ts";
 import type { CloudUsage } from "./cloud/awake.ts";
 import { WorkspaceEnv } from "./workspace/env.ts";
-import { isInside, HOME as WORKSPACE_HOME, ROOT as WORKSPACE_ROOT, WORKSPACE } from "./workspace/paths.ts";
+import { isInside, HOME as WORKSPACE_HOME, ROOT as WORKSPACE_ROOT, TMP, WORKSPACE } from "./workspace/paths.ts";
 import { CLOUD_RUNNER, CLOUD_TOOLS, type CloudFlush, type KeptNotes, type TakenSnapshot } from "./cloud/box.ts";
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
 import { type InstanceSize, instanceOf, isSizeId, largerSize, lifetimeText, machineLabel, type ProviderId, type ProviderInfo, PROVIDERS, sizeAt, type SizeId, sizeText } from "./cloud/providers.ts";
@@ -4147,7 +4147,9 @@ export class AgentDO extends DurableObject<Env> {
 			if (requestId !== undefined) asked.push(requestId);
 		}
 		const kv = this.ctx.storage.kv;
-		const key = untrustedRunKey(id as unknown as number);
+		// A dedicated agent's mark (`readIn`) goes with its retry too, but makes nothing else ask.
+		const ofAgent = this.agentCaps?.agentFor(id) !== undefined;
+		const key = (ofAgent ? agentReadKey : untrustedRunKey)(id as unknown as number);
 		const mark = kv.get<UntrustedRun>(key);
 		const untrusted = mark?.inputs !== undefined && (sameRun(mark, failure.inputs.map(String)) || (mark.retry !== undefined && asked.includes(mark.retry)));
 		// Marked by its requestId before it can start, then by its input like the run it goes on from (its hosts too).
@@ -4163,7 +4165,7 @@ export class AgentDO extends DurableObject<Env> {
 				const head = id === ROOT_CONVERSATION_ID ? await tx.latestHeadMarker(id) : undefined;
 				if (head !== undefined && head.kind !== "pi.compaction" && head.head > failure.first!) throw new Error("This reply can't be picked up again. Send a message to continue.");
 				if (untrusted) {
-					kv.put(scoutToldInputKey(requestId), id as unknown as number);
+					if (!ofAgent) kv.put(scoutToldInputKey(requestId), id as unknown as number);
 					kv.put(key, { ...mark, retry: requestId } satisfies UntrustedRun);
 				}
 				if (telegram.length > 0) kv.put(`${TELEGRAM_REPLY_PREFIX}${requestId}`, Date.now());
@@ -7573,6 +7575,8 @@ export class AgentDO extends DurableObject<Env> {
 	private async pushDestination(conversationId: ConversationId, command: string): Promise<string | undefined> {
 		const probe = pushProbe(command);
 		if (probe === undefined) return undefined;
+		// Not on a borrowed machine the run may no longer have.
+		await this.leaveMac(conversationId);
 		const runnerId = await this.machineOf(conversationId);
 		const link = this.link(runnerId);
 		const hello = link?.alive ? link.hello : undefined;
@@ -7881,7 +7885,9 @@ export class AgentDO extends DurableObject<Env> {
 		// No machine chosen yet is the workspace too: a command beside this call chooses it.
 		const where = () => {
 			const at = kv.get<Pin>(key);
-			return at?.run === run && at.rechoose !== true ? `${at.runnerId} ${at.borrowed === true} ${at.stamp}` : `${WORKSPACE} false undefined`;
+			const pref = this.prefKeyOf(conversationId);
+			const moves = JSON.stringify([kv.get(machineMoveKey(conversationId)) ?? null, (pref !== undefined && kv.get(pref)) || null]);
+			return `${at?.run === run && at.rechoose !== true ? `${at.runnerId} ${at.borrowed === true} ${at.stamp}` : `${WORKSPACE} false undefined`} ${moves}`;
 		};
 		const began = where();
 		/** Whether the run is still going and its tools are where they were as this began: asked right before they change. */
@@ -7898,9 +7904,9 @@ export class AgentDO extends DurableObject<Env> {
 			const made = await workspace.createDir(folder, { recursive: true }, ctx);
 			const real = made.ok ? await workspace.canonicalPath(folder, ctx) : made;
 			if (!real.ok || real.value !== folder) return no(`${folder} can't take them: ${real.ok ? "it is, or is in, a link" : real.error.message}.`);
-			const copied = files.length === 0 ? { placed: [], skipped: [] } : await carry(this.borrowedEnv(conversationId, borrowed), workspace, files, folder, ctx);
+			const copied = files.length === 0 ? { placed: [], skipped: [] } : await carry(this.borrowedEnv(conversationId, borrowed), workspace, files, folder, ctx, TMP);
 			if ("error" in copied) return { text: `Not everything could be copied back, so you still have ${this.machineName(borrowed)}: ${copied.error}`, isError: true };
-			const text = `${copied.placed.length > 0 ? ` Copied here: ${copied.placed.join(", ")}.` : " Nothing was copied back."}${leftOut(copied.skipped)}`;
+			const text = `${copied.placed.length > 0 ? ` Copied here: ${copied.placed.join(", ")} (not executable: chmod +x a script).` : " Nothing was copied back."}${leftOut(copied.skipped)}`;
 			if (!(await same())) return { text: `Where your tools run changed meanwhile, and stays as it is.${text}`, isError: true };
 			const said = `Your tools are in the cloud workspace again, from your next call.${text}`;
 			kv.put(key, { runnerId: WORKSPACE, run, returned: { task: taskId, text: said } } satisfies Pin);
@@ -7976,7 +7982,7 @@ export class AgentDO extends DurableObject<Env> {
 		const inputs = (await this.harness.snapshot(LiveDoc, conversationId, context))?.run?.inputs ?? [];
 		for (const input of inputs) {
 			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
-			if (![TICK_PREFIX, MESSAGE_PREFIX, REPORT_PREFIX].some((prefix) => requestId?.startsWith(prefix))) return true;
+			if (isUsersRequest(requestId)) return true;
 		}
 		return false;
 	}
@@ -8016,7 +8022,10 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	private borrowedEnv(conversationId: ConversationId, runnerId: string): RemoteExecutionEnv {
-		return new RemoteExecutionEnv(runnerId, "/tmp", () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId));
+		// The pairing as it is now: once it is another, or Restricted, no more of a copy goes to it or comes from it.
+		const stamp = this.tokens.stamp(runnerId);
+		const link = () => (runnerId === CLOUD_RUNNER || (this.tokens.stamp(runnerId) === stamp && isPersonal(this.tokens.caps(runnerId))) ? this.link(runnerId) : undefined);
+		return new RemoteExecutionEnv(runnerId, "/tmp", link, undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId));
 	}
 
 	/**

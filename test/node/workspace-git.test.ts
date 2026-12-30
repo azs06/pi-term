@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, promises, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, promises, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -358,6 +358,19 @@ describe("the workspace's git", () => {
 		await ok(at("new"), "add", "a");
 		writeFileSync(at("new", "a"), "B\n");
 		expect(await ok(at("new"), "diff", "--cached")).toContain("+A\n");
+	});
+
+	it("clones into the empty folder it is in, and names a branch that is gone", async () => {
+		const { bare } = remote("here");
+		real(bare, "branch", "old");
+		mkdirSync(at("empty"));
+		await ok(at("empty"), "clone", "-q", URL_OF("here"), ".");
+		expect(real(at("empty"), "status", "--porcelain")).toBe("");
+		expect(readdirSync(folder).sort()).toEqual(["empty", "seed"]);
+		await ok(at("empty"), "fetch", "origin", "old");
+		real(bare, "branch", "-D", "old");
+		expect((await git(at("empty"), "fetch", "origin", "old")).exitCode).not.toBe(0);
+		expect((await git(folder, "clone", URL_OF("here"), "empty")).stderr).toContain("not an empty directory");
 	});
 
 	it("clones a tag, and shows a file byte for byte", async () => {

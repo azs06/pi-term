@@ -163,6 +163,9 @@ describe("borrowing a machine", () => {
 		);
 		expect([...mac.files.values()].map(({ length }) => length)).toEqual([5_000_000]);
 		expect(Math.max(...sizes)).toBeLessThan(3_000_000);
+		// Its pieces are no versions of anything.
+		const kept = await runInDurableObject(env.WORKSPACE!.get(env.WORKSPACE!.idFromName(stub.name ?? "root")), (_object, state) => state.storage.sql.exec("SELECT path FROM versions WHERE path LIKE '%carry%' OR path LIKE '%/back/%'").toArray());
+		expect(kept).toEqual([]);
 		expect((await run(() => ["bash", { command: "diff -q big.txt back/big.txt && echo same" }]))[0]).toContain("same");
 	});
 
@@ -184,7 +187,7 @@ describe("borrowing a machine", () => {
 		const { stub, runAs } = await open();
 		const mac = machine("the mac");
 		await fakeRunner(stub, { onCall: mac.onCall });
-		for (const id of ["agent-msg:x1", "background-report:x2", "tick:x3"]) expect((await runAs(id, () => ["borrow_machine", { action: "use", machine: "mac" }]))[0], id).toContain("not one of the user's own");
+		for (const id of ["agent-msg:x1", "background-report:x2", "tick:x3", "event:x4"]) expect((await runAs(id, () => ["borrow_machine", { action: "use", machine: "mac" }]))[0], id).toContain("not one of the user's own");
 		expect((await runAs("the-users-own", () => ["borrow_machine", { action: "use" }]))[0]).toContain("From your next call");
 	});
 
