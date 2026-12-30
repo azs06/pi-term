@@ -10,7 +10,9 @@ const CLOUD_RUNNER = "cloud";
 
 /**
  * A chat's machine preference (its own: a helper follows the chat it works for, a job has none).
- * - `pin`: the user or the agent moved the chat to `machine` (use_machine, stay_on_cloud). It never expires.
+ * - `pin`: the user or the agent moved the chat to `machine` (use_machine, stay_on_cloud). It never expires. `used`, on
+ *   the cloud machine: it was up then, or the chat's work was there already (else what is there is asked of the times:
+ *   src/agent-do.ts `hasCloudWork`).
  * - `pending`: the chat's machine (`from`) was asleep and `machine` was awake, so a run waits on the fallback card
  *   `card`. Until it is answered the chat counts as going to `machine`: an approval asked meanwhile is asked there, and
  *   a run that approves the card runs there.
@@ -24,7 +26,7 @@ const CLOUD_RUNNER = "cloud";
  * preference follows the primary, and goes to the cloud machine by itself while the primary is asleep.
  */
 export type MachinePref =
-	| { readonly kind: "pin"; readonly machine: string; readonly at: number }
+	| { readonly kind: "pin"; readonly machine: string; readonly at: number; readonly used?: true }
 	| { readonly kind: "pending"; readonly machine: string; readonly from: string; readonly pinned?: true; readonly card: string; readonly at: number }
 	| { readonly kind: "fallback"; readonly machine: string; readonly from: string; readonly pinned?: true; readonly since: number; readonly usedAt: number; readonly told?: true };
 

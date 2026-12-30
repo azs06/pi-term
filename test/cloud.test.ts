@@ -36,6 +36,8 @@ beforeEach(() => {
 	withNotes = false;
 	approvalsWanted = undefined;
 	cloudTiming.startMs = 5_000;
+	// The day's automatic retries are used up here: a failed start is the user's to try again (test/sandbox-start.test.ts has the retries).
+	cloudTiming.retriesPerDay = 0;
 	cloudTaskTiming.idleMs = 24 * 3_600_000;
 	approvalTiming.waitMs = 30 * 60_000;
 	setAgentDepsFactory(() => {
@@ -1362,7 +1364,7 @@ it("a start whose run gave up waiting still marks the machine when it fails, so 
 		await boot;
 	});
 	expect(starts).toHaveLength(1);
-	expect((await markOf(stub))?.reason).toBe("no hello within 0.15 s");
+	expect((await markOf(stub))?.reason).toBe("its runner did not connect within 0.15 s");
 
 	const results = scriptBash(1);
 	expect((await wait(stub, await submit(stub, "again"))).status).toBe("done");
@@ -1417,7 +1419,7 @@ it("a hello after its start gave up restores ~/cloud before the machine counts a
 	await run(stub, (_instance, state) => state.storage.kv.put("cloud-workspace", { savedAt: 1 }));
 	const results = scriptBash(1);
 	expect((await wait(stub, await submit(stub, "write a note"))).status).toBe("done");
-	expect(text(results[0])).toContain("no hello within 0.2 s");
+	expect(text(results[0])).toContain("its runner did not connect within 0.2 s");
 	expect(await markOf(stub)).toBeDefined();
 
 	// The machine says hello late; its restore is held.

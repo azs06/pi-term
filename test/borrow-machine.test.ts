@@ -151,6 +151,17 @@ describe("borrowing a machine", () => {
 		expect(await place()).toMatchObject({ machine: "cloud.workspace" });
 	});
 
+	it("tries a sandbox whose last start failed once more, in the next run, without a card", async () => {
+		const { stub, run, cards } = await open();
+		expect((await run(() => ["borrow_machine", { action: "use" }]))[0]).toContain("did not start");
+		const box = machine("the box");
+		const up = cloudUp(stub, box.onCall);
+		const heard = await run(...build);
+		await up;
+		expect(heard[4]).toContain("built from source");
+		expect(await cards()).toEqual([]);
+	});
+
 	it("carries a big file in pieces, whole", async () => {
 		const { stub, run } = await open();
 		const mac = machine("the mac");
