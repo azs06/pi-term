@@ -93,10 +93,19 @@ export type RunnerHello = {
 	readonly signIns?: SignInReports;
 	/** The folders this runner lets the agent use, from its access config. Informational: the runner enforces it. */
 	readonly access?: {
-		/** `note` says what the folder is (e.g. "your own source code"), from the config; the agent reads it. */
-		readonly folders: readonly { readonly path: string; readonly access: "read" | "read-write"; readonly note?: string }[];
+		/**
+		 * `note` says what the folder is (e.g. "your own source code"), from the config; the agent reads it. `projects` is
+		 * how many repos are in a folder opened to change, and `use` what PiTerm's own folders are for: the workspace, or
+		 * the copies that tasks work in. Older runners say neither.
+		 */
+		readonly folders: readonly { readonly path: string; readonly access: "read" | "read-write"; readonly note?: string; readonly projects?: number; readonly use?: "notes" | "copies" }[];
 		readonly error?: string;
 	};
+	/**
+	 * In every repo of the opened folders, it keeps what git runs from `.git` (hooks, config) from commands and file
+	 * methods (docs/folder-access.md). Without it, a session never works in the user's own clone by itself.
+	 */
+	readonly guardsGit?: true;
 	/** Where tools start when a conversation has no cwd of its own: inside a granted folder. */
 	readonly defaultCwd?: string;
 	/** The folder this runner keeps in sync (absolute): `~/workspace` unless set otherwise (PI_TERM_NOTES). */

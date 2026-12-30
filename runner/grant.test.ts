@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseJsonc, startsOutside } from "./access.ts";
-import { applyGrants, normalizeGrantPath, removeGrant } from "./grant.ts";
+import { applyGrants, normalizeGrantPath, openCopiesFolder, removeGrant } from "./grant.ts";
 
 let root: string;
 let savedHome: string | undefined;
@@ -148,6 +148,39 @@ describe("runner/grant.ts", () => {
 		expect(res.warnings.some((w) => w.includes("downgrading ~/workspace to read-only"))).toBe(true);
 	});
 
+	it("opens the folder for task copies once, where no folder can hold them, and leaves a file alone that it can't change in place", () => {
+		const configDir = join(root, ".config/pi-term");
+		const accessFile = join(configDir, "access.jsonc");
+		const other = join(root, "unrelated-runner");
+		const openIt = (always = false) => openCopiesFolder(accessFile, configDir, root, other, always);
+		mkdirSync(configDir, { recursive: true });
+		expect(openIt()).toBe(false);
+		const folders = (...lines: string[]) => writeFileSync(accessFile, `// Mine.\n{ "folders": [${lines.join(", ")}] }\n`);
+		const rw = (path: string) => JSON.stringify({ path, access: "read-write" });
+		const text = () => readFileSync(accessFile, "utf8");
+		for (const kept of ["{ broken", `{ "folders": [], "shell": "container" }`]) {
+			writeFileSync(accessFile, kept);
+			expect(openIt(), kept).toBe(false);
+			expect(text()).toBe(kept);
+		}
+		// One that can hold them, unless told to open it always (pt onboard).
+		folders(rw(join(root, "workspace")), rw(join(root, "code")));
+		expect(openIt()).toBe(false);
+		// A repo can't, nor one that is only read.
+		mkdirSync(join(root, "app/.git"), { recursive: true });
+		folders(rw(join(root, "app")), JSON.stringify({ path: join(root, "docs"), access: "read" }));
+		writeFileSync(join(root, "pi-term-sessions"), "a file");
+		expect(openIt()).toBe(false);
+		rmSync(join(root, "pi-term-sessions"));
+		expect(openIt()).toBe(true);
+		expect(text()).toMatch(/^\/\/ Mine\.[^]*"~\/pi-term-sessions", "access": "read-write"/);
+		expect(existsSync(join(root, "pi-term-sessions"))).toBe(true);
+		// The user took it away: it stays so.
+		removeGrant(accessFile, "~/pi-term-sessions", configDir, root, other);
+		expect([openIt(), openIt(true)]).toEqual([false, false]);
+		expect(text()).not.toContain("pi-term-sessions");
+	});
+
 	it("refuses a read-write grant where the agent may only read", () => {
 		const accessFile = join(root, ".config/pi-term/access.jsonc");
 		// The policy's own home, which it reads as it loads.
@@ -196,7 +229,7 @@ describe("runner/grant.ts", () => {
 		expect(parseJsonc(inline)).toEqual({ folders: [{ path: "~/pi-term-sessions", access: "read-write" }] });
 	});
 
-	it("enforces web grant upper bound, warns when removing nested read grants, handles symlinked home, single-line arrays, and duplicate spellings", () => {
+	it("warns when removing nested read grants, handles symlinked home, single-line arrays, and duplicate spellings", () => {
 		const configDir = join(root, ".config/pi-term");
 		const accessFile = join(configDir, "access.jsonc");
 		mkdirSync(configDir, { recursive: true });
@@ -213,22 +246,14 @@ describe("runner/grant.ts", () => {
 			],
 		});
 
-		// Web-originated grants refuse /, $HOME, and ancestors of $HOME, while allowing subfolders of $HOME.
-		for (const broad of ["/", "~", root, resolve(root, "..")]) {
-			expect(() =>
-				applyGrants(accessFile, [{ path: broad, access: "read-write" }], configDir, root, join(root, "unrelated-runner"), {
-					restrictHomeAndAbove: true,
-				}),
-			).toThrow(/from the web UI/);
-		}
-		expect(() =>
-			applyGrants(accessFile, [{ path: "~/pi-term-sessions", access: "read-write" }], configDir, root, join(root, "unrelated-runner"), {
-				restrictHomeAndAbove: true,
-			}),
-		).not.toThrow();
-
-		// Removing a nested read-only grant inside a read-write parent emits a widening warning.
-		applyGrants(accessFile, [{ path: "~/code/locked", access: "read" }], configDir, root, join(root, "unrelated-runner"));
+		// Removing a nested read-only grant inside a read-write parent warns that it widens access, and the web can't do it.
+		applyGrants(accessFile, [{ path: "~/code/locked", access: "read" }, { path: "~/code/locked/more", access: "read" }], configDir, root, join(root, "unrelated-runner"));
+		const web = (path: string) => removeGrant(accessFile, path, configDir, root, join(root, "unrelated-runner"), { narrowOnly: true });
+		const before = readFileSync(accessFile, "utf8");
+		expect(() => web("~/code/locked")).toThrow("~/code/locked is kept read-only inside ~/code. Without that the agent could change it, so do it on the device: pt grant remove ~/code/locked");
+		expect(readFileSync(accessFile, "utf8")).toBe(before);
+		// Around that one the nearest folder is read-only too.
+		expect(web("~/code/locked/more").removed).toBe("~/code/locked/more");
 		const removedNested = removeGrant(accessFile, "~/code/locked", configDir, root, join(root, "unrelated-runner"));
 		expect(removedNested.removed).toBe("~/code/locked");
 		expect(removedNested.warnings.some((w) => w.includes("makes it writable via ~/code"))).toBe(true);

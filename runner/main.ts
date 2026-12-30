@@ -24,7 +24,7 @@ import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
 import { type FromRunner, type GitIdentity, parseFrame, PROTOCOL, type RunnerHello, type RunnerOs, type RunnerSandbox, type ToRunner, UPDATE_REQUIRED, WORKSPACE_FOLDER } from "../src/runner/protocol.ts";
 import { AccessControl, type AccessSummary, expandHome } from "./access.ts";
-import { applyGrants, removeGrant } from "./grant.ts";
+import { COPIES_FOLDER, openCopiesFolder, removeGrant } from "./grant.ts";
 import { describeWsl, hostPlatform, runnerOs, runnerSandbox } from "./platform.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 import { InstructionsWatch } from "./instructions.ts";
@@ -128,6 +128,12 @@ function stop(): void {
 // Before anything writes the sandbox files: on Linux the shell wrapper names this process's git proxy port, so a second
 // runner started by mistake must exit before it replaces the live one's.
 await acquireLock(join(stateDir, RUNNER_SOCK));
+try {
+	// `pt update` does it too, but the pt that runs then may be one from before it did.
+	if (openCopiesFolder(join(stateDir, "access.jsonc"), stateDir)) log(`opened ${COPIES_FOLDER} for the copies that tasks work in`);
+} catch (error) {
+	log(`warning: could not open ${COPIES_FOLDER}: ${error instanceof Error ? error.message : error}`);
+}
 const access = new AccessControl(join(stateDir, "access.jsonc"), stateDir);
 
 /** Frames go to whichever connection is current. */
@@ -226,10 +232,15 @@ function defaultCwd(summary: AccessSummary): string {
 	return folder ? expandHome(folder.path) : homedir();
 }
 
+let accessLogged = "";
 function logAccess(summary: AccessSummary): void {
-	if (summary.error) log(`access: everything denied (${summary.error})`);
-	else log(`access: ${summary.folders.map((f) => `${f.path} (${f.access})`).join(", ") || "no folders granted"}`);
-	for (const warning of access.warnings()) log(`warning: ${warning}`);
+	const lines = [
+		summary.error ? `access: everything denied (${summary.error})` : `access: ${summary.folders.map((f) => `${f.path} (${f.access})`).join(", ") || "no folders granted"}`,
+		...access.warnings().map((warning) => `warning: ${warning}`),
+	];
+	// It is told of each new repo in them too.
+	if (accessLogged === (accessLogged = lines.join("\n"))) return;
+	for (const line of lines) log(line);
 }
 
 const socketUrl = `${baseUrl.replace(/^http/, "ws")}/runner?agent=${encodeURIComponent(agent)}&runner=${encodeURIComponent(runnerId)}&protocol=${PROTOCOL}`;
@@ -354,6 +365,7 @@ function connect(): void {
 				...(accounts !== undefined && { relayAccounts: accounts }),
 				...(claudeCode !== undefined && { claudeCode }),
 				access: summary,
+				...(access.guardsGit && { guardsGit: true as const }),
 				defaultCwd: defaultCwd(summary),
 				workspace: notesDir,
 				git,
@@ -401,21 +413,10 @@ function connect(): void {
 		}
 		if (frame.type === "access-grant") {
 			try {
-				if (frame.action === "add") {
-					const mode = frame.access === "read" ? "read" : "read-write";
-					const res = applyGrants(
-						access.file,
-						[{ path: frame.path, access: mode, ...(frame.note ? { note: frame.note } : {}) }],
-						stateDir,
-						undefined,
-						undefined,
-						{ restrictHomeAndAbove: true },
-					);
-					const summary = access.reload();
-					return send({ type: "result", id: frame.id, ok: true, value: { ...res, access: summary } });
-				}
+				// A server from before that was the device's alone still asks.
+				if (frame.action === "add") throw new Error("Open folders on the device: pt grant <folder>");
 				if (frame.action === "remove") {
-					const res = removeGrant(access.file, frame.path, stateDir);
+					const res = removeGrant(access.file, frame.path, stateDir, undefined, undefined, { narrowOnly: true });
 					const summary = access.reload();
 					return send({ type: "result", id: frame.id, ok: true, value: { ...res, access: summary } });
 				}
@@ -475,7 +476,7 @@ await gitProxy.start();
 access.forwardHostPorts([gitProxy.localPort]);
 setShellEnv(gitConfigEnv(gitProxy.base), (run) => gitConfigEnv(gitProxy.base, run));
 // Edits apply on the next tool call anyway; this notices them while idle, so the agent's prompt stays current.
-setInterval(() => access.policy(), 30_000).unref();
+setInterval(() => access.guard(), 30_000).unref();
 // Edits from the user's editor, or a notes pull, reach the agent within this long.
 setInterval(() => {
 	instructions.check(sendCurrent);
