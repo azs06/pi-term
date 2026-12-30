@@ -131,7 +131,7 @@ describe("the user's move of a chat", () => {
 		expect(asked.status).toBe(200);
 		expect(asked.body.ask).toEqual({
 			what: "Move this chat to Work laptop?",
-			detail: "This chat's later runs will use Work laptop instead of Mac, until it is moved again.\nWork laptop is Restricted: only the agent's file and shell tools run there (no GitHub, workspace sync or Artifacts).\nFiles, clones and processes don't move with the chat.",
+			detail: "This chat's later runs will be on Work laptop instead of Mac, until it is moved again.\nWork laptop is Restricted: only the agent's file and shell tools run there (no GitHub, workspace sync or Artifacts).\nFiles, clones and processes don't move with the chat.",
 		});
 		expect(await kvGet(stub, "machine-pref")).toBeUndefined();
 		const moved = await move(stub, { machine: "Work laptop", approved: true });
@@ -155,13 +155,13 @@ describe("the user's move of a chat", () => {
 		await machine(stub, "mac");
 		await mintRunnerToken(stub, "office", { preset: "restricted", name: "Office PC" });
 		await machine(stub, "office");
-		expect(await move(stub, { machine: "toaster" })).toEqual({ status: 404, body: { error: 'There is no machine "toaster".' } });
+		expect(await move(stub, { machine: "toaster" })).toEqual({ status: 404, body: { error: 'There is no runner "toaster".' } });
 		expect((await move(stub, {})).status).toBe(400);
 		await inside(stub, (instance) => {
 			instance.projects.openId = () => "p1";
 			instance.projects.opened = () => ({ id: "p1", name: "Site" });
 		});
-		expect(await move(stub, { machine: "office", approved: true })).toEqual({ status: 409, body: { error: 'The project "Site" is open, which keeps this chat on the cloud machine. Close it to move the chat.' } });
+		expect(await move(stub, { machine: "office", approved: true })).toEqual({ status: 409, body: { error: 'The project "Site" is open, which keeps this chat in the sandbox. Close it to move the chat.' } });
 		await inside(stub, (instance) => {
 			instance.projects.openId = () => undefined;
 			instance.projects.opened = () => undefined;
@@ -177,6 +177,7 @@ describe("the user's move of a chat", () => {
 		await mintRunnerToken(stub, "work", { name: "Work laptop" });
 		await machine(stub, "work");
 		await kvPut(stub, "machine-pref", { kind: "pin", machine: "cloud", at: Date.now() });
+		await kvPut(stub, "cloud-up-at", Date.now());
 		faux.setResponses([fauxAssistantMessage("I'll ask.")]);
 		const handed = await move(stub, { machine: "mac" });
 		expect(handed).toMatchObject({ status: 202, body: { handoff: true } });
@@ -349,18 +350,18 @@ describe("the user's move, against use_machine's rules and the chat's state", ()
 		const web = await make(["web"]);
 		const { machine: view } = (await (await stub.fetch(`https://agent/conversations/${web}/machine`)).json()) as { machine: ChatMachine };
 		expect(view.locked).toBe("tools");
-		expect(await move(stub, { machine: "cloud" }, web)).toEqual({ status: 409, body: { error: "This agent has no files and shell tools, so it isn't moved between machines." } });
+		expect(await move(stub, { machine: "cloud" }, web)).toEqual({ status: 409, body: { error: "This agent has no files and shell tools, so there is nothing to move." } });
 		expect(await kvGet(stub, `machine-pref:${web}`)).toBeUndefined();
 		// One with Claude Code but no files and shell: where Claude Code runs is the agent's to name, and the refusal says so.
 		const claude = await make(["claude-code"]);
 		expect(await move(stub, { machine: "work" }, claude)).toEqual({
 			status: 409,
-			body: { error: "This agent has no files and shell tools, so it isn't moved between machines. Its Claude Code runs on the primary machine, or the one it names: ask it in the chat." },
+			body: { error: "This agent has no files and shell tools, so there is nothing to move. Its Claude Code runs on the default runner, or the one it names: ask it in the chat." },
 		});
 		const shell = await make(["coding-tools"]);
 		const { machine: its } = (await (await stub.fetch(`https://agent/conversations/${shell}/machine`)).json()) as { machine: ChatMachine };
 		expect(its.locked).toBeUndefined();
-		expect(await move(stub, { machine: "cloud" }, shell)).toMatchObject({ status: 200, body: { moved: "cloud" } });
+		expect(await move(stub, { machine: "cloud" }, shell)).toMatchObject({ status: 202, body: { moved: "cloud", starting: true } });
 	});
 
 	it("hands off the cloud machine's work to a machine awake only, saying so before any turn is spent", async () => {
@@ -371,7 +372,8 @@ describe("the user's move, against use_machine's rules and the chat's state", ()
 		await mintRunnerToken(stub, "box", { name: "Linux box" });
 		// The chat's work kept on the cloud machine, and the machine asked asleep: nothing could be copied to it.
 		await kvPut(stub, "machine-pref", { kind: "pin", machine: "cloud", at: Date.now() });
-		expect(await move(stub, { machine: "box", approved: true })).toEqual({ status: 409, body: { error: "Linux box is asleep, and this chat's work on the cloud machine is copied to it before the chat moves. Try again once it is awake." } });
+		await kvPut(stub, "cloud-up-at", Date.now());
+		expect(await move(stub, { machine: "box", approved: true })).toEqual({ status: 409, body: { error: "Linux box is asleep, and this chat's work in the sandbox is copied to it before the chat moves. Try again once it is awake." } });
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "cloud" });
 	});
 
@@ -447,7 +449,7 @@ describe("the user's move while a run is on the cloud machine", () => {
 			const during = await startOnCloud(instance, state, async () => ({ answer: await post(instance, { machine: "box", approved: true }), pref: kv.get("machine-pref") }));
 			return { ...during, afterStart: kv.get("machine-pref"), view: instance.chatMachine(1) };
 		});
-		expect(out.answer).toEqual({ status: 409, body: { error: "The cloud machine is starting for this chat's run. Try again in a minute: the move then copies this chat's work from it first." } });
+		expect(out.answer).toEqual({ status: 409, body: { error: "The sandbox is starting for this chat, which takes 2 to 3 minutes. Try again once it is up: what the chat makes there is then copied first." } });
 		expect(out.pref).toBeUndefined();
 		expect(out.afterStart).toMatchObject({ kind: "fallback", machine: "cloud", from: "mac" });
 		expect(out.view).toMatchObject({ handoff: true });

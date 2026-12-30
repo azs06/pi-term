@@ -144,7 +144,7 @@ describe("an agent set to the cloud", () => {
 		const before = mac.calls.length;
 		// Told once, on its first call there, that nothing came along.
 		expect(told[0]).toContain("The two share no files");
-		expect((await move("auto", false)).body.ask.what).toBe("Move this chat to the cloud workspace?");
+		expect((await move("auto", false)).body.ask.what).toBe("Move this chat to Auto?");
 		expect((await move("auto")).status).toBe(200);
 		expect(await machine()).toMatchObject({ machine: "cloud.workspace" });
 		const [heard] = await run(["bash", { command: "cat a" }]);

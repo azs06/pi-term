@@ -13,6 +13,7 @@ import { type Photo, validPhotos } from "./photos.ts";
 import { cleanLabel, deviceId, type DeviceKind, deviceKind, labelFromUserAgent } from "./push/devices.ts";
 import { type RunnerOs, UPDATE_REQUIRED } from "./runner/protocol.ts";
 import { olderThan, versions } from "./runner/versions.ts";
+import type { SandboxView } from "./runner/where.ts";
 import { userReaction } from "./reactions.ts";
 import type { SignIn } from "./runner/protocol.ts";
 
@@ -183,6 +184,8 @@ export type ChatMachine = {
 	readonly work: string;
 	/** A chat can be kept on the cloud machine here (there is one, and it keeps ~/cloud between starts). */
 	readonly cloud?: true;
+	/** With `cloud`: the state of the sandbox (the cloud machine), whichever chats use it. */
+	readonly sandbox?: SandboxView;
 	/** How it got `machine` (src/runner/routing.ts Decision `why`). */
 	readonly why: string;
 	/** Its agent is set to the cloud workspace: "auto" is there, not the primary machine. */
@@ -202,7 +205,7 @@ export type ChatMachine = {
 	readonly session?: true;
 	/** Runner ids that cannot host this coding session (e.g. no working folder and no granted local path for its project). */
 	readonly unfit?: readonly string[];
-	/** Its work is on the cloud machine: a move off it first copies that work, which the agent does after the user's card. */
+	/** Its work is on the cloud machine (not so for one put there that hasn't come up since): a move off it first copies that work, which the agent does after the user's card. */
 	readonly handoff?: true;
 	/** For each relayed model the picker offers: the machine that relays it for this chat now, null when none does. */
 	readonly relay: Readonly<Record<string, string | null>>;
