@@ -18,7 +18,14 @@ const AT_ONCE = 2;
 /** The most of one picture held: this object has 128 MB for every chat. */
 const MOST_BYTES = 24 * 1024 * 1024;
 
-class TooBig extends Error {}
+class TooBig extends Error {
+	constructor(
+		message: string,
+		readonly size: ReturnType<typeof jpegSize>,
+	) {
+		super(message);
+	}
+}
 
 export function cloudShot(browser: BrowserRun): CloudShot {
 	const draw = async (engine: Engine, { url, width, height, full, png }: Shot, save: SaveShot, stopped: AbortSignal): Promise<void> => {
@@ -43,7 +50,7 @@ export function cloudShot(browser: BrowserRun): CloudShot {
 			);
 			if (!response.ok) throw new Error(`it answered ${response.status}: ${new TextDecoder().decode((await read(signal, response, 2_000)).bytes).slice(0, 300)}`);
 			const { bytes, more } = await read(signal, response, MOST_BYTES);
-			if (more) throw new TooBig(`its picture is over ${MOST_BYTES / 1024 / 1024} MB`);
+			if (more) throw new TooBig(`its picture is over ${MOST_BYTES / 1024 / 1024} MB`, jpegSize(bytes));
 			if (imageType(bytes) !== `image/${type}`) throw new Error(`it didn't answer with a ${type} picture`);
 			return bytes;
 		};
@@ -54,14 +61,14 @@ export function cloudShot(browser: BrowserRun): CloudShot {
 		}
 		// Too heavy to hold whole, it is long: its parts, up to the most there are, still fit.
 		const whole = await take("jpeg", { fullPage: true }).catch((error: unknown) => {
-			if (error instanceof TooBig) return undefined;
+			if (error instanceof TooBig && error.size !== undefined && error.size.height > FULL_PAGE_PART) return error;
 			throw error;
 		});
-		const size = whole === undefined ? { width, height: FULL_PAGE_PARTS * FULL_PAGE_PART + 1 } : jpegSize(whole);
+		const size = whole instanceof TooBig ? whole.size : jpegSize(whole);
 		if (size === undefined) throw new Error("its picture has no size");
 		const parts = Math.min(FULL_PAGE_PARTS, Math.ceil(size.height / FULL_PAGE_PART));
 		const jobs: { name: string; type: "jpeg" | "png"; y: number }[] = [];
-		if (parts === 1) await save("shot-1.jpg", whole!);
+		if (parts === 1) await save("shot-1.jpg", whole as Uint8Array);
 		for (let i = 0; i < parts; i++) {
 			if (parts > 1) jobs.push({ name: `shot-${i + 1}.jpg`, type: "jpeg", y: i * FULL_PAGE_PART });
 			if (png) jobs.push({ name: `shot-${i + 1}.png`, type: "png", y: i * FULL_PAGE_PART });
@@ -127,6 +134,8 @@ function until<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
 	return new Promise((resolve, reject) => {
 		const stop = () => reject(signal.reason);
 		signal.addEventListener("abort", stop, { once: true });
+		// Aborted already: no event comes any more.
+		if (signal.aborted) stop();
 		work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
 	});
 }

@@ -81,15 +81,22 @@ describe("screenshots by Browser Run", () => {
 	});
 
 	it("holds no more of an answer than it can, and stops while an error's words are still coming", async () => {
-		const endless = () => new ReadableStream<Uint8Array>({ pull: (to) => to.enqueue(new Uint8Array(1024 * 1024)) });
+		const endless = (head?: Uint8Array) => new ReadableStream<Uint8Array>({ start: (to) => void (head && to.enqueue(head)), pull: (to) => to.enqueue(new Uint8Array(1024 * 1024)) });
 		const huge = cloudShot({ quickAction: async () => new Response(endless()) } as any);
 		await expect(take(huge, { ...PHONE, full: false, png: false })).rejects.toThrow("over 24 MB");
-		const heavy = cloudShot({ quickAction: async (_action: string, { screenshotOptions: { clip } }: any) => new Response(clip ? jpeg(clip.height) : endless()) } as any);
-		expect(fullPageOf((await take(heavy, { ...PHONE, full: true, png: false })).files["parts.json"]!)).toMatchObject({ parts: 8, cut: true });
+		const heavy = cloudShot({ quickAction: async (_action: string, { screenshotOptions: { clip } }: any) => new Response(clip ? jpeg(clip.height) : endless(jpeg(32_000))) } as any);
+		expect(fullPageOf((await take(heavy, { ...PHONE, full: true, png: false })).files["parts.json"]!)).toMatchObject({ parts: 8, height: 32_000, cut: true });
 		const stop = new AbortController();
 		const stalled = take(cloudShot({ quickAction: async () => new Response(new ReadableStream({}), { status: 500 }) } as any), { ...PHONE, full: false, png: false }, stop.signal);
 		setTimeout(() => stop.abort(new Error("stopped")), 10);
 		await expect(stalled).rejects.toThrow("stopped");
+	});
+
+	it("ends though it was stopped just as an answer's body began", async () => {
+		const stop = new AbortController();
+		const response = new Response(new ReadableStream({}), { status: 200 });
+		const shoot = cloudShot({ quickAction: async () => (queueMicrotask(() => stop.abort(new Error("stopped"))), response) } as any);
+		await expect(take(shoot, { ...PHONE, full: false, png: false }, stop.signal)).rejects.toThrow("stopped");
 	});
 
 	it("ends when the run is stopped, and opens nothing more", async () => {
@@ -123,7 +130,7 @@ describe("the browser's session", () => {
 		// A refusal that may pass keeps it, with what the user is logged in to.
 		await expect(connect(503).connect("kept")).rejects.toThrow("(503)");
 		const failing = (why: string) => browserRunConnector({ connectSession: async () => Promise.reject(new Error(why)), launch: async () => (launched++, connection("new", 101)) } as any);
-		for (const why of ["Network connection lost.", "Connection ended unexpectedly"]) await expect(failing(why).connect("kept")).rejects.toThrow(why);
+		for (const why of ["Network connection lost.", "Connection ended unexpectedly", "Session token expired", "Connect timed out after 410 ms"]) await expect(failing(why).connect("kept")).rejects.toThrow(why);
 		expect(launched).toBe(1);
 		expect((await failing("Session not found").connect("kept")).sessionId).toBe("new");
 	});
