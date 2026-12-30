@@ -448,6 +448,16 @@ describe("Main, and a machine by name", () => {
 		expect(result).toMatchObject({ isError: true });
 	});
 
+	it("leaves no move for a chat whose work is on the cloud machine already", async () => {
+		const { stub } = await fresh();
+		await inside(stub, (instance, state) => {
+			state.storage.kv.put("machine-pref", { kind: "fallback", machine: "cloud", from: "mac", since: Date.now(), usedAt: Date.now() });
+			instance.pinning.set(root, new Promise(() => {}));
+		});
+		await call(stub, "/main", "PATCH", { place: "cloud" });
+		expect(await inside(stub, (_instance, state) => [state.storage.kv.get(`machine-move:${root}`), state.storage.kv.get<any>("machine-pref")?.machine])).toEqual([undefined, "cloud"]);
+	});
+
 	it("asks nothing when the machine was replaced while the card was being made", async () => {
 		const { stub, conversationId } = await open({});
 		await fakeRunner(stub);

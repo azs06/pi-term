@@ -6149,7 +6149,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** A run still choosing its machine (a cloud start or resize takes minutes) keeps its choice for itself, and leaves the chat's next run to the new setting (choose). */
 	private startsElsewhereNext(conversationId: ConversationId): void {
-		if (this.pinning.has(conversationId)) {
+		// One whose work is on the cloud machine already stays there (placeChanged), its time there kept fresh by this run.
+		if (this.pinning.has(conversationId) && this.cloudTask(conversationId) === undefined) {
 			const to = this.setToWorkspace(conversationId) ? WORKSPACE : (this.primaryFor(conversationId) ?? DEFAULT_RUNNER);
 			this.ctx.storage.kv.put(machineMoveKey(conversationId), { to, why: "the user changed where this agent works" } satisfies MachineMove);
 		}
