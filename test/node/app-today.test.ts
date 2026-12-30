@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { agenda, byDay, clock, dayHeading, dayLabel, daysFrom, fromNow, type JobLine, jobColumns, jobDetail, jobLine, reminderLine, runningLine, splitRunning, when } from "../../public/app/ui/pages/when.ts";
+import { agenda, byDay, clock, dayHeading, dayLabel, daysFrom, fromNow, type JobLine, jobColumns, jobDetail, jobLine, reminderText, runningLine, splitRunning, wallTime, when } from "../../public/app/ui/pages/when.ts";
 
 // Thu 12 Nov 2026, 15:12 in Dhaka (UTC+6).
 const now = Date.UTC(2026, 10, 12, 9, 12);
@@ -120,9 +120,13 @@ it("says Running now first in the running block, then what the job does and how 
 	expect(runningLine({ ...job, summary: "j3: something else" }, zone, now, "en-US")).toBe("Running now · something else");
 });
 
-it("quotes a reminder that says tomorrow until the day it is sent", () => {
+it("names the day a reminder's tomorrow is until the day it is sent", () => {
 	const reminder = { id: "r1", text: "Tomorrow (Thu 19 Nov): report cards, 10am", at: Date.UTC(2026, 10, 18, 14, 0) };
-	expect(reminderLine(reminder, zone, now, "en-US")).toEqual({ text: "“Tomorrow (Thu 19 Nov): report cards, 10am”", detail: "Reminder text for Wed, Nov 18" });
-	expect(reminderLine(reminder, zone, Date.UTC(2026, 10, 18, 3, 0), "en-US")).toEqual({ text: reminder.text, detail: "Reminder" });
-	expect(reminderLine({ ...reminder, text: "Thu 19 Nov: report cards" }, zone, now, "en-US")).toEqual({ text: "Thu 19 Nov: report cards", detail: "Reminder" });
+	const shown = (text: string, at = now) => reminderText({ ...reminder, text }, zone, at, "en-US");
+	expect(shown(reminder.text)).toBe("Thu 19 Nov: report cards, 10am");
+	expect(shown("Report cards tomorrow, pack tonight")).toBe("Report cards Thu, Nov 19, pack Wed, Nov 18 night");
+	expect(shown("Call the bank (it closes at 4)")).toBe("Call the bank (it closes at 4)");
+	expect(shown(reminder.text, Date.UTC(2026, 10, 18, 3, 0))).toBe(reminder.text);
+	expect(wallTime(reminder.at, zone)).toBe("2026-11-18T20:00");
+	expect(wallTime(Date.UTC(2026, 10, 18, 18, 5), zone)).toBe("2026-11-19T00:05");
 });

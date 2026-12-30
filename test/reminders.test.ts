@@ -139,6 +139,26 @@ describe("reminders in the agent", () => {
 		expect((await call(stub, "/reminders")).body.reminders).toEqual([]);
 	});
 
+	it("edits a pending reminder's words and time, checked as a new one's are", async () => {
+		const stub = agent("reminders-edit");
+		const send = (path: string, method: string, body: object) => call(stub, path, { method, body: JSON.stringify(body) });
+		const set = (await send("/reminders", "POST", { text: "Tomorrow: report cards", at: Date.now() + 3_600_000 })).body;
+		const year = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+		const edited = await send(`/reminders/${set.id}`, "PATCH", { text: " Report cards, 10am ", at: `${year}T19:30` });
+		expect(edited).toMatchObject({ status: 200, body: { id: set.id, text: "Report cards, 10am", createdAt: set.createdAt } });
+		expect((await call(stub, "/reminders")).body.reminders).toEqual([edited.body]);
+		expect(edited.body.at).toBeGreaterThan(set.at);
+		for (const wrong of [{ text: " ", at: set.at }, { text: "x", at: "soon" }, { text: "x", at: Date.now() - 3_600_000 }]) expect((await send(`/reminders/${set.id}`, "PATCH", wrong)).status).toBe(400);
+		expect((await call(stub, "/reminders")).body.reminders).toEqual([edited.body]);
+
+		// Brought forward, it is sent at its new time.
+		await send(`/reminders/${set.id}`, "PATCH", { text: "Now", at: Date.now() + 50 });
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		await runDurableObjectAlarm(stub);
+		expect((await cards(stub)).map((card) => card.text)).toEqual(["Now"]);
+		expect((await send(`/reminders/${set.id}`, "PATCH", { text: "Late", at: Date.now() + 60_000 })).status).toBe(404);
+	});
+
 	it("lets the agent set a reminder in the main chat", async () => {
 		const stub = agent("reminders-tool");
 		main.setResponses([

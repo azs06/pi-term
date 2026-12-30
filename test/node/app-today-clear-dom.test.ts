@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Today's failures can be cleared and their jobs deleted, from the rows that show them (ui/pages/TodayPage.tsx).
+// Today's failures can be cleared, their jobs deleted and its reminders edited, from the rows that show them (ui/pages/TodayPage.tsx).
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -16,6 +16,9 @@ let root: Root;
 let sent: string[];
 let jobs: object[];
 let attention: object[];
+let refuse = false;
+// Far ahead, 20:00 in Dhaka.
+const reminder = { id: "r1", text: "Tomorrow (Thu 14 Jan): report cards", at: Date.UTC(2099, 0, 13, 14, 0) };
 
 const failed = { at: Date.now() - 3_600_000, outcome: "failed", text: "the run failed" };
 const job = (id: string, title: string, more: object) => ({ id, title, summary: `${id}: "${title}", daily at 08:00, runs every time; web and GitHub only; next`, last: failed, ...more });
@@ -40,7 +43,11 @@ beforeEach(async () => {
 				attention = attention.filter((item) => (item as { jobId?: string }).jobId !== "b");
 			}
 		}
-		const body = path.startsWith("/activity") ? { events: [], attention } : path === "/jobs" ? { jobs } : path === "/reminders" ? { reminders: [] } : path === "/capture" ? { queued: [] } : {};
+		if (init?.method === "PATCH") {
+			sent.push(`${path} ${init.body}`);
+			return new Response(JSON.stringify(refuse ? { error: "It has passed" } : {}), { status: refuse ? 400 : 200, headers: { "content-type": "application/json" } });
+		}
+		const body = path.startsWith("/activity") ? { events: [], attention } : path === "/jobs" ? { jobs } : path === "/reminders" ? { timeZone: "Asia/Dhaka", reminders: [reminder] } : path === "/capture" ? { queued: [] } : {};
 		return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
 	});
 	app.setState((s) => ({ ui: { ...s.ui, tab: "today" }, session: { ...s.session, connected: true } }));
@@ -80,4 +87,26 @@ it("deletes a job from there once confirmed", async () => {
 	await settle();
 	expect(sent).toEqual(["/jobs/b"]);
 	expect(host.textContent).not.toContain("Digest");
+});
+
+it("edits a reminder, its day named, and keeps the dialog open with the reason when that fails", async () => {
+	expect(host.textContent).toContain("Thu 14 Jan: report cards");
+	expect(host.textContent).not.toContain("Tomorrow (");
+	const dialog = host.querySelector<HTMLDialogElement>("#reminder-edit")!;
+	dialog.showModal = () => dialog.setAttribute("open", "");
+	dialog.close = () => dialog.removeAttribute("open");
+	await act(async () => button("Edit Thu 14 Jan")!.click());
+	const field = dialog.querySelector("textarea")!;
+	expect([field.value, dialog.querySelector("input")!.value]).toEqual(["Thu 14 Jan: report cards", "2099-01-13T20:00"]);
+	const save = () => act(async () => void dialog.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+	refuse = true;
+	await save();
+	await settle();
+	expect(dialog.open).toBe(true);
+	expect(dialog.querySelector("[role=alert]")!.textContent).toBe("It has passed");
+	refuse = false;
+	await save();
+	await settle();
+	expect(dialog.open).toBe(false);
+	expect(sent.at(-1)).toBe('/reminders/r1 {"text":"Thu 14 Jan: report cards","at":"2099-01-13T20:00"}');
 });
