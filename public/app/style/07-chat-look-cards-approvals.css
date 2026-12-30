@@ -349,7 +349,8 @@ body:has(> #composer > #mention-menu) .starters {
 .item.assistant .body > :last-child {
 	margin-bottom: 0;
 }
-.item.assistant .body :not(pre) > code {
+/* Inline code only: a block's code sits in .code-scroll, not directly in its pre (codeBlocks.ts). */
+.item.assistant .body code:not(pre code) {
 	background: var(--color-fill);
 	border: 0;
 	padding: 1px var(--space-1);
