@@ -75,6 +75,8 @@ const MAC = {
 const kindOf = (script: string) =>
 	script.endsWith("echo looked") ? "find" : script.includes("refuse() {") ? (script.includes("\nfiles\n") ? "check" : "take") : script.endsWith("echo noted") ? "note" : script.endsWith("echo returned") ? "return" : script.includes("git clone --quiet") ? "copy" : undefined;
 
+const FORWARDER = "http://127.0.0.1:4455/abc123/";
+
 /** The user's clone as the fake runner has it. */
 type Clone = { branch: string; files: Record<string, string>; under?: string };
 
@@ -86,6 +88,8 @@ async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, he
 		/** The scripts asked for, in order, with the folder each was for. */
 		did: [] as string[],
 		calls: [] as CallFrame[],
+		/** The folders a push's destination was asked in. */
+		probed: [] as string[],
 		scripts: [] as string[],
 		/** Drops the connection when a script of this kind comes. */
 		dropAt: undefined as string | undefined,
@@ -95,6 +99,8 @@ async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, he
 		together: {} as Record<string, number>,
 		/** Answers scripts of this kind this late. */
 		lateMs: {} as Record<string, number>,
+		/** The switch back finds something in its way. */
+		stuck: false,
 	};
 	const waiting: Record<string, (() => void)[]> = {};
 	socket.addEventListener("message", (event) => {
@@ -124,6 +130,11 @@ async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, he
 		const kind = kindOf(script);
 		if (kind === undefined) {
 			if (!script.includes("/tmp/pi-term-claude-") && /\.pi-term-|\.tmp-repos|find \/tmp\//.test(JSON.stringify(frame.args))) return void socket.send(JSON.stringify({ type: "result", id: frame.id, ok: false, error: { kind: "exec", code: "unknown", message: "not in this test" } }));
+			// Where a push goes: origin is known in a clone only.
+			if (script.startsWith("printf 'forwarder")) {
+				machine.probed.push(frame.cwd);
+				return /shop/.test(frame.cwd) ? answer(`forwarder url.${FORWARDER}.insteadOf\n${FORWARDER}me/shop.git`) : answer("forwarder x\nfatal: not a git repository", 128);
+			}
 			machine.calls.push(frame);
 			return answer("ran");
 		}
@@ -154,7 +165,8 @@ async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, he
 				return answer(`${files()}\nnoted`);
 			case "return": {
 				const was = /was='([^']+)'/.exec(script)![1]!;
-				if (clone === undefined || dirty || clone.branch !== branch) return answer("left\tit has uncommitted changes");
+				if (clone?.branch !== branch) return answer("left\ton another branch");
+				if (dirty || machine.stuck) return answer("stays\tit has uncommitted changes");
 				clone.branch = was;
 				return answer("returned");
 			}
@@ -315,14 +327,17 @@ describe("a session on a runner that guards git", () => {
 		mac.clones[SHOP] = { branch: "hotfix", files: { "a.txt": "2:2" } };
 		seen = script(["pwd"], ["pwd"]);
 		await say(stub, session.conversationId);
+		expect(seen.results[0]).toContain("Moved to a copy: your folder has uncommitted changes. Not run yet");
 		expect(seen.results[0]).toContain("no longer works in");
 		expect(mac.calls.at(-1)?.cwd).toBe(copyOf(session));
 		expect(mac.clones[SHOP]).toEqual({ branch: "hotfix", files: { "a.txt": "2:2" } });
 		expect(await checkout(stub, session.conversationId)).toMatchObject({ own: false, why: "moved" });
-		// Finished, it has no say over the folder any more.
+		// The folder isn't on its branch, so it has no say over it any more, finished or not.
+		const asked = () => mac.did.filter((each) => each.startsWith("return")).length;
+		expect(asked()).toBe(1);
 		await merged(stub, session.branch);
 		await settle(stub);
-		expect(mac.did.some((each) => each.startsWith("return"))).toBe(false);
+		expect(asked()).toBe(1);
 	});
 
 	it("gives the folder to one of two sessions starting at the same moment", async () => {
@@ -374,7 +389,7 @@ describe("a session on a runner that guards git", () => {
 		const held = await stored();
 		read = true;
 		await said;
-		expect(held).toEqual({ text: expect.stringContaining("notes.md"), calls: [expect.any(String)] });
+		expect(held).toEqual({ said: expect.stringContaining("may have changed"), text: expect.stringContaining("notes.md"), calls: [expect.any(String)] });
 		expect(mac.calls.map((each) => each.args[0])).toEqual(["pwd", "git status"]);
 		expect(await stored()).toBeUndefined();
 	});
@@ -473,6 +488,87 @@ describe("a session on a runner that guards git", () => {
 		await until(() => mac.clones[SHOP]!.branch === "dev", "the folder is back on dev");
 	});
 
+	it("remembers the user's branch while the folder can't be switched back, and does it when it can", async () => {
+		const stub = agent("own-stays");
+		const clones = { [SHOP]: { branch: "dev", files: {} } as Clone };
+		let mac = await runner(stub, clones);
+		const { id } = await project(stub);
+		script(["pwd"]);
+		const session = await start(stub, id);
+		clones[SHOP]!.files["notes.md"] = "7:7";
+		expect((await stub.fetch(`https://agent/conversations/${session.conversationId}`, { method: "DELETE" })).status).toBeLessThan(300);
+		await until(() => mac.did.at(-1) === "return ~/code/shop", "the switch back was tried");
+		await settle(stub);
+		expect(clones[SHOP]!.branch).toBe(session.branch);
+		clones[SHOP]!.files = {};
+		mac.socket.close(1001, "lid closed");
+		await waitForRunnerGone(stub, MAC.hostname);
+		mac = await runner(stub, clones);
+		await until(() => clones[SHOP]!.branch === "dev", "the folder is back on dev");
+	});
+
+	it("hands the user's branch on to the next session, and never takes one of PiTerm's for it", async () => {
+		const stub = agent("own-handed-on");
+		const mac = await runner(stub, { [SHOP]: { branch: "dev", files: {} } });
+		const { id } = await project(stub);
+		const states = () => inside(stub, (_instance, state) => [...state.storage.kv.list<{ was?: string }>({ prefix: "own-folder:" })].map(([key, each]) => [Number(key.split(":").at(-1)), each.was]));
+		mac.stuck = true;
+		script(["pwd"]);
+		const one = await start(stub, id, "One");
+		await merged(stub, one.branch);
+		await until(() => mac.did.at(-1) === "return ~/code/shop", "the switch back was tried");
+		script(["pwd"]);
+		const two = await start(stub, id, "Two");
+		expect(mac.calls.at(-1)?.cwd).toBe(SHOP);
+		expect(await states()).toEqual([[two.conversationId, "dev"]]);
+		mac.stuck = false;
+		await merged(stub, two.branch);
+		await until(() => mac.clones[SHOP]!.branch === "dev", "the folder is back on dev");
+		// Nothing is known of this one.
+		mac.clones[SHOP]!.branch = "pi/long-gone";
+		script(["pwd"]);
+		const three = await start(stub, id, "Three");
+		await until(async () => (await states()).length === 1, "only the last one's state is there");
+		expect(await states()).toEqual([[three.conversationId, "main"]]);
+	});
+
+	it("goes back later too when a session was moved to a copy while the folder had changes", async () => {
+		const stub = agent("own-moved-stays");
+		const clones = { [SHOP]: { branch: "dev", files: {} } as Clone };
+		const mac = await runner(stub, clones);
+		const { id } = await project(stub);
+		script(["pwd"]);
+		const session = await start(stub, id);
+		clones[SHOP]!.files["notes.md"] = "7:7";
+		await call(stub, `/projects/${id}`, "PATCH", { copyOn: ["mac"] });
+		script(["pwd"], ["pwd"]);
+		await say(stub, session.conversationId);
+		expect(mac.calls.at(-1)?.cwd).toBe(copyOf(session));
+		expect(clones[SHOP]).toEqual({ branch: session.branch, files: { "notes.md": "7:7" } });
+		clones[SHOP]!.files = {};
+		await call(stub, `/projects/${id}`, "PATCH", { copyOn: [] });
+		script(["pwd"]);
+		const next = await start(stub, id, "Next");
+		expect(mac.calls.at(-1)?.cwd).toBe(SHOP);
+		await merged(stub, next.branch);
+		await until(() => clones[SHOP]!.branch === "dev", "the folder is back on dev");
+	});
+
+	it("reads where a push goes in the session's checkout, so it needs no card", async () => {
+		const stub = agent("own-push");
+		const mac = await runner(stub, { [SHOP]: { branch: "dev", files: {} } });
+		const { id } = await project(stub);
+		for (const [task, cwd] of [["Own", () => SHOP], ["Copy", copyOf]] as const) {
+			script(["pwd"]);
+			const session = await start(stub, id, task);
+			script(["git push origin HEAD"]);
+			await say(stub, session.conversationId);
+			expect(mac.probed.at(-1)).toBe(cwd(session));
+			expect(mac.calls.at(-1)).toMatchObject({ args: ["git push origin HEAD", expect.anything()], cwd: cwd(session) });
+			expect((await call(stub, "/approvals")).body.pending).toEqual([]);
+		}
+	});
+
 	it("asks before git that throws work away there, whatever is allowed, and not in a copy", async () => {
 		const stub = agent("own-destructive");
 		const mac = await runner(stub, { [SHOP]: { branch: "dev", files: {} } });
@@ -513,7 +609,7 @@ describe("GET /projects/<id>/folders", () => {
 		const entry = async () => (await call(stub, `/projects/${id}/folders`)).body.runners[0];
 		const clones = [
 			{ path: "~/code/shop", branch: "dev", dirty: false },
-			{ path: "~/code/old/shop", branch: "main", dirty: true },
+			{ path: "~/code/old/shop", branch: "main", dirty: true, why: "dirty" },
 		];
 		expect(await entry()).toEqual({ runnerId: "mac", name: expect.any(String), online: true, guardsGit: true, folder: "~/code/shop", clones, copy: false });
 		await call(stub, `/projects/${id}`, "PATCH", { localPaths: { mac: "~/code/old/shop" } });
@@ -581,7 +677,7 @@ describe("a runner that doesn't guard git", () => {
 		// The shorter path is the named one.
 		expect(mac.calls.at(-1)?.cwd).toBe(old);
 		const listed = (await call(stub, `/projects/${id}/folders`)).body.runners[0];
-		expect(listed.clones.map((each: { path: string; why?: string }) => [each.path, each.why])).toEqual([["~/code/shop", "many"], ["~/code/old/shop", undefined]]);
+		expect(listed.clones.map((each: { path: string; why?: string }) => [each.path, each.why])).toEqual([["~/code/shop", "many"], ["~/code/old/shop", "busy"]]);
 		// Set by hand, it is copied all the same.
 		await call(stub, `/projects/${id}`, "PATCH", { localPaths: { mac: "~/code/shop" } });
 		expect((await call(stub, `/projects/${id}/folders`)).body.runners[0].folder).toBeUndefined();

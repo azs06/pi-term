@@ -28,8 +28,9 @@ Defaults taken where the user didn't decide (each can be changed):
   open/close mode until a follow-up. (Since 2026-12-26 it also has chats of its own, §8.)
 - **Merged or closed PRs.** Asking about one again starts a new session. The old session stays under the project as history.
 - **Checkouts.** On a runner a session works in the user's own clone when that is free, else in a copy (§3a). A copy goes
-  under the first read-write folder the runner grants, in `pi-term-sessions/<owner>/<repo>/<slug>`. In the sandbox it goes in `~/cloud/sessions/<owner>/<repo>/<slug>`, so it
-  is saved when the machine stops. On the Mac, the folder the tools start in is preferred, and the synced notes folder
+  in `~/pi-term-sessions/<owner>/<repo>/<slug>` when that is open to agents, else in a `pi-term-sessions` in the opened
+  folder the tools start in, else in the first opened one. In the sandbox it goes in `~/cloud/sessions/<owner>/<repo>/<slug>`, so it
+  is saved when the machine stops. The synced notes folder
   (`~/workspace`) is never used: a clone there would be pushed through notes sync.
   - **Finished ones go (2026-12-28).** In the sandbox, a session's checkout is deleted once its PR is merged or
     closed, or the session is deleted: just before the save of the machine's next stop, or of a clean (so the save has
@@ -128,12 +129,16 @@ What it does and why is in [folder-access.md](folder-access.md); this is how. Th
 - **Before each run's first call** the folder is looked at again. On the session's branch nothing is changed. Its changed
   files are compared, by checksum, with those noted at the last run's end (`own-folder:<runner>:<session>`), up to 300.
 - **The agent hears first.** When the user changed files, or the session had to move to a copy, the calls the model had
-  already written in that turn don't run: they fail with what happened, and the model decides again. The hold is stored
+  already written in that turn don't run: they fail with what happened (its first sentence is for the user: the app shows it under the step), and the model decides again. The hold is stored
   (`session-held:<session>`), so a restart of the server keeps it.
 - **Moving to a copy** brings the branch's commits with a fetch from the folder. If they can't be brought the move fails.
   Uncommitted work stays in the folder, and the agent is told so.
 - **Finished.** On a merge, a close, a delete, the end of a run or the runner's connection, folders of finished sessions
-  are switched back. A folder left as it is isn't tried again.
+  are switched back, and so are those a session left for a copy. Commits not pushed stay on the session's branch. When
+  it can't be done (uncommitted changes, an ignored file in the way, a merge or rebase), the user's branch is kept and it
+  is tried again at the next of these, or when the next session looks for a folder, while the folder is on the session's
+  branch. A session that takes the folder first takes the user's branch over. A `pi/` branch is never recorded as the
+  user's: with nothing known, it is the branch the session starts from.
 - **Staging by name.** The user may edit while a run goes, and such files can't be told from the run's own (its commands
   write files too). So `git add -A`, `git add .`, `git commit -a` and their like are refused there, with that reason.
 - **SSH aliases.** An origin like `git@github.com-work:owner/repo.git` is the repo's too. The runner's git forwarder

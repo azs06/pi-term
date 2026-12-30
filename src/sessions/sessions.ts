@@ -265,8 +265,9 @@ export function matchingWritableRoot(targetPath: string, hello: RunnerHello | un
  * the runner lets the script run there). The cloud machine: under ~/cloud, saved when it stops. On a user's machine:
  * - if the project has a configured `localPath` on this machine and it has effective `read-write` access (outside
  *   `~/workspace`), use that folder directly (`direct: true`);
- * - otherwise, under a read-write folder its runner grants (preferring a dedicated `.../pi-term-sessions` folder, then
- *   the folder tools start in, then the first usable grant), never the synced notes folder.
+ * - otherwise in `~/pi-term-sessions` when that is open (by itself or with the home folder), else in another opened
+ *   folder of that name, else in a `pi-term-sessions` made in the folder tools start in, else in the first usable one;
+ *   never the synced notes folder.
  * Returns `undefined` when no usable folder is granted.
  */
 export function checkoutPath(
@@ -305,7 +306,9 @@ export function checkoutPath(
 			const sessions = path.endsWith("/pi-term-sessions") ? path : `${path}/pi-term-sessions`;
 			return !withinPosix(sessions, synced) && !withinPosix(synced, sessions) && effectiveFolderAccess(sessions, hello) === "read-write";
 		});
-	const dedicated = usable.find((path) => path.endsWith("/pi-term-sessions"));
+	// Where the runner makes the folder for copies; open too when the home folder is.
+	const own = `${home}/pi-term-sessions`;
+	const dedicated = usable.find((path) => path === own) ?? usable.find((path) => path === home) ?? usable.find((path) => path.endsWith("/pi-term-sessions"));
 	const start = hello.defaultCwd ? normalizePosix(hello.defaultCwd) : undefined;
 	const found = dedicated ?? usable.find((path) => start !== undefined && withinPosix(start, path)) ?? usable[0];
 	if (found === undefined) return undefined;
@@ -319,19 +322,23 @@ export function hasCheckoutFolder(hello: RunnerHello | undefined, localPath?: st
 	return checkoutPath(PROBE_SESSION, hello, false, localPath) !== undefined;
 }
 
-/** Clone `url` to $dir unless a repo is there, setting $fresh; exits 3 when it can't, or something else is there. */
-export function cloneLines(url: string): string[] {
+/**
+ * Clone `url` to $dir unless a repo is there, setting $fresh; exits 3 when it can't, or something else is there. Old
+ * files' contents are fetched as git needs them, unless `full`.
+ */
+export function cloneLines(url: string, full = false): string[] {
+	const clone = `git clone --quiet ${full ? "" : "--filter=blob:none "}${quote(url)}`;
 	return [
 		`if [ ! -e "$dir/.git" ]; then`,
 		`  echo "${STAGE}clone"`,
 		`  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo "refusing to clone inside an existing git repository ($(pwd)): grant a folder outside git repos (e.g. ~/pi-term-sessions)"; exit 3; fi`,
 		`  if [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then echo "checkout path already exists and is not a git repo: $dir"; exit 3; fi`,
 		`  if [ -d "$dir" ]; then`,
-		`    git clone --quiet --filter=blob:none ${quote(url)} "$dir" || { find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true; echo "git clone failed"; exit 3; }`,
+		`    ${clone} "$dir" || { find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true; echo "git clone failed"; exit 3; }`,
 		`  else`,
 		`    mkdir -p "$(dirname "$dir")" || { echo "git clone failed"; exit 3; }`,
 		`    tmp=$(mktemp -d "$(dirname "$dir")/.pi-term-clone.XXXXXX") || { echo "git clone failed"; exit 3; }`,
-		`    git clone --quiet --filter=blob:none ${quote(url)} "$tmp" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
+		`    ${clone} "$tmp" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
 		// Made meanwhile by someone else: moving into it would leave a clone inside their folder.
 		`    [ ! -e "$dir" ] || { rm -rf "$tmp"; echo "checkout path already exists: $dir"; exit 3; }`,
 		`    mv "$tmp" "$dir" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,

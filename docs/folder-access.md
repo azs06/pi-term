@@ -16,17 +16,17 @@ Decided once, when its checkout is first made there, and kept (the sticky checko
 2. The folder set for the project on this runner (`localPaths`), else the clone found in an opened read-write folder outside `~/workspace` and `~/pi-term-sessions`. Found means its `origin` is the project's GitHub repo, up to 3 folders deep, no symlinks followed, hidden folders and `node_modules` skipped. Several: the one last used by this project, else the shortest path; the project page shows which, and lets the user pick another.
    - Free (no uncommitted change, untracked files included; no merge or rebase under way; no other live session in it) and the runner guards git (below): the session works there, on its branch.
    - Else a copy, and the session's first tool result and its chat say why in one line.
-3. No clone found, and a folder of projects is opened (read-write, not itself a repo, holding at least one git repo, the first such one in the access file): cloned to `<folder>/<repo name>` if nothing is there, and used as in 2.
+3. No clone found, and a folder of projects is opened (read-write, not itself a repo, holding at least one git repo, the first such one in the access file): cloned whole (no partial clone) to `<folder>/<repo name>` if nothing is there, and used as in 2.
 4. Else a copy.
 
-A copy goes in `~/pi-term-sessions/<owner>/<repo>/…`, cloned from GitHub as today.
+A copy goes in `~/pi-term-sessions/<owner>/<repo>/…`, cloned from GitHub as today. Where that isn't open: in a `pi-term-sessions` in the opened folder the tools start in, else in the first opened one.
 
 ### In the user's folder
 
 - Before each run's first call there: HEAD must be the session's branch. If the user switched away and the tree is clean, it is switched back to it. If it isn't clean, the session moves to a copy: cloned from GitHub, then its branch fetched from the user's clone (`git fetch <folder> refs/heads/<branch>:refs/heads/<branch>`), so commits not pushed come along. The chat says so in one line.
 - At each run's end the changed files are noted. If they differ when the next run starts, the user worked there: the agent is told which files, and not to commit, change or remove them without asking.
 - `git clean`, `git reset --hard`, `git checkout`/`git restore` of paths, `git stash drop`/`clear` and `git branch -D` ask on a card there, whatever the chat's usual rule: they can destroy work no commit holds, ignored files among it.
-- When the session is finished (merged, archived, deleted): switched back to the branch the folder was on, only if HEAD is the session's branch, nothing is uncommitted, every commit is pushed, and git does it without overwriting any file (ignored ones included). Else left as it is. A runner offline then does it when it is next connected.
+- When the session is finished (merged, archived, deleted): switched back to the branch the folder was on, only if HEAD is the session's branch, nothing is uncommitted, no merge or rebase is under way, and git does it without overwriting any file (ignored ones included). Commits not pushed stay on the session's branch, in the clone. Else it is left as it is and tried again later (the runner connects, a session ends, the next session there), while HEAD is the session's branch; a session that takes the folder first takes over which branch was the user's. The same when a session moves to a copy.
 
 ## Git's own files
 
@@ -79,5 +79,5 @@ A runner that does this says `guardsGit: true` in its hello. Without it a sessio
 
 - Hello: `guardsGit?: true`; `gitGuard?: {off: "many" | "windows" | "sandbox" | "planted", repos?: string[]}`: what isn't guarded. With `repos` (as `~/code/app`, at most 100) `guardsGit` is true and holds for all others: a session never works in one of those, nor in a folder inside one. Without `repos`, nothing is guarded and `guardsGit` is absent; `access.folders[]` gains `projects?: number` (repos found in it), `use?: "notes" | "copies"`.
 - `Project` gains `copyOn?: string[]` (runner ids that always use a copy). `PATCH /projects/<id>` takes `copyOn` and, as today, `localPaths` (now a choice among found clones).
-- `GET /projects/<id>/folders`: `{runners: [{runnerId, name, online, guardsGit, why?: "outdated" | "many" | "planted" | "unguarded", folder?: string, clones: [{path, branch?, dirty?: boolean, why?}], copy: boolean}]}`; `folder` is what a session would use now, absent for a copy. Asks awake runners only, 3 s at most each, and keeps the last answer for those asleep.
+- `GET /projects/<id>/folders`: `{runners: [{runnerId, name, online, guardsGit, why?: "outdated" | "many" | "planted" | "unguarded", folder?: string, clones: [{path, branch?, dirty?: boolean, why?}], copy: boolean}]}`; a clone's `why` is also `"busy"` (another session works in it) or `"dirty"`: a new session gets a copy; `folder` is what a session would use now, absent for a copy. Asks awake runners only, 3 s at most each, and keeps the last answer for those asleep.
 - `ChatMachine` of a session gains `checkout?: {dir: string, own: boolean, why?: "dirty" | "busy" | "chosen" | "outdated" | "many" | "planted" | "unguarded" | "moved"}`; `own`: the user's folder. `many`: too many repos on the runner to guard; `planted`: a repo in the folder could run programs; `unguarded`: it can't guard them for another reason; `moved`: the session had to leave the folder.
