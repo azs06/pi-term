@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type AgentChange, type Conversation, type ConversationId, type Harness, type SubmissionId, type SubmissionRecord, UsageDoc } from "@earendil-works/pi-durable";
 import { watchEvents } from "../conversations/events.ts";
+import { failureReason } from "../failures.ts";
 import { WAITS_FOR_MAC } from "../runner/relay-provider.ts";
 import { framed } from "../web/extension.ts";
 import { describeGate, type Gate, type GateDeps, type GateReading, gateProblem, isPluginGate, readGate } from "./gate.ts";
@@ -841,7 +842,7 @@ export class Jobs {
 		if (status.status === "done") return { outcome: "answered" };
 		if (status.reason === "aborted") return { outcome: "skipped", why: "it was stopped" };
 		if (JSON.stringify(status.detail ?? "").includes(WAITS_FOR_MAC)) return { outcome: "skipped", why: "the Mac went to sleep" };
-		return { outcome: "failed", why: `the run failed (${status.reason})` };
+		return { outcome: "failed", why: failureReason(status.reason, status.detail) };
 	}
 
 	/**
@@ -964,10 +965,11 @@ export class Jobs {
 				if (run.submissionId === undefined) this.deps.kv.put(runKey(run.jobId), { ...run, submissionId: submission.id });
 				submitted();
 				const settled = await submission.wait(context);
-				await this.finish(run, conversation, settled.status === "done", stopped);
+				await this.finish(run, conversation, settled.status === "done", stopped, settled.status === "done" ? undefined : failureReason(settled.reason, settled.detail));
 			} catch (error) {
 				submitted();
-				await this.finish(run, conversation, false, stopped, error instanceof Error ? error.message : String(error));
+				console.warn(`job ${run.jobId}: run failed: ${String(error)}`);
+				await this.finish(run, conversation, false, stopped, failureReason(undefined, error instanceof Error ? error.message : String(error)));
 			} finally {
 				clearTimeout(timer);
 				await stream.stop().catch(() => {});
@@ -995,8 +997,7 @@ export class Jobs {
 			const why = stopped === "timed-out" ? `it ran longer than ${jobTiming.runMs / 60_000} min` : `it reached the spend limit (${money(PER_RUN_CAP_USD)} a run, ${money(this.deps.dailyCapUsd)} a day)`;
 			await this.failed(job, why, cost, stopped);
 		} else if (!answered || mine === undefined) {
-			const last = view?.messages.at(-1);
-			const reason = error ?? (last?.role === "assistant" && last.errorMessage ? last.errorMessage : answered ? "the run ended without a report" : "the run failed");
+			const reason = error ?? "the run ended without a report";
 			await this.failed(job, reason, cost, answered ? "no-report" : "failed");
 		} else {
 			// It finished well: what the gate saw is the baseline for the next check.

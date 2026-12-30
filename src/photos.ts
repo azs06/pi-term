@@ -1,5 +1,4 @@
-import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import type { MutableModels } from "@earendil-works/pi-ai/models";
+import type { ImageContent, Models, TextContent } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
 
 /**
@@ -36,7 +35,7 @@ const DESCRIBE =
 	"You describe a photo for an assistant who cannot see it. Say what it shows, precisely and briefly; copy any text in it word for word (receipts, signs, screens, handwriting). No preamble.";
 
 export type PhotoDeps = {
-	readonly models: MutableModels;
+	readonly models: Pick<Models, "getModel" | "completeSimple">;
 	readonly model: ModelRef;
 	/** A vision model to describe photos with when the answering model can't see them; none: send them as they are. */
 	readonly describer?: ModelRef;
@@ -58,7 +57,9 @@ export async function photoInput(text: string, photos: readonly Photo[], deps: P
 				});
 				const said = reply.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim();
 				if (reply.stopReason === "error" || said === "") throw new Error(reply.errorMessage ?? "no description");
-				return `[Photo ${index + 1}, described by ${describer.name ?? describer.id} because ${answering.name ?? answering.id} can't see images: ${said}]`;
+				// Another model may have stood in for the describer (src/stand-ins.ts).
+				const by = deps.models.getModel(reply.provider, reply.model) ?? describer;
+				return `[Photo ${index + 1}, described by ${by.name ?? by.id} because ${answering.name ?? answering.id} can't see images: ${said}]`;
 			} catch (error) {
 				return `[Photo ${index + 1}: could not be described (${error instanceof Error ? error.message : String(error)}); ask the user what it shows or to switch to a model that sees images]`;
 			}
