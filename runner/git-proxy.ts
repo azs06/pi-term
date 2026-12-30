@@ -172,7 +172,7 @@ export function gitConfigEnv(base: string, run?: string): Record<string, string>
 /**
  * `git` (what `gitConfigEnv` gives) with what commands need in the folders the user opened, where git can't save
  * settings (runner/git-guard.ts): a new branch doesn't try to note its upstream, and a push goes to the branch of the
- * same name without one. husky's hooks are off, as installing them is a setting too.
+ * same name without one. Installing hooks is one too: husky and simple-git-hooks are told not to.
  */
 export function openedFolderEnv(git: Readonly<Record<string, string>>): Record<string, string> {
 	const from = Number(git.GIT_CONFIG_COUNT ?? 0);
@@ -180,7 +180,7 @@ export function openedFolderEnv(git: Readonly<Record<string, string>>): Record<s
 		["branch.autoSetupMerge", "false"],
 		["push.default", "current"],
 	] as const;
-	const env: Record<string, string> = { ...git, HUSKY: "0", GIT_CONFIG_COUNT: String(from + settings.length) };
+	const env: Record<string, string> = { ...git, HUSKY: "0", SKIP_INSTALL_SIMPLE_GIT_HOOKS: "1", GIT_CONFIG_COUNT: String(from + settings.length) };
 	for (const [i, [key, value]] of settings.entries()) {
 		env[`GIT_CONFIG_KEY_${from + i}`] = key;
 		env[`GIT_CONFIG_VALUE_${from + i}`] = value;

@@ -18,9 +18,10 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
-import { RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
+import { type RunnerHello, RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
 import { CHECKOUT, CODE_READS, CODE_ROOT, SANDBOX_SETUP, sandboxChoice } from "./root.ts";
-import { findGuards, folderUse, type GitGuards, gitOwned, guardedPaths, guardRules } from "./git-guard.ts";
+import { findGuards, folderUse, type GitGuards, gitOwned, guardedPaths, guardRules, type Unguarded } from "./git-guard.ts";
+import { Planted } from "./git-planted.ts";
 import { detectPlatform, type HostPlatform, hostFacts, letterFolders, onWindowsDrive, windowsDriveOf, windowsDrives, type WslInfo } from "./platform.ts";
 import {
 	type BundledTool,
@@ -1046,7 +1047,7 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 			if (dir === "/") break;
 		}
 	}
-	const git = policy.git ?? { dirs: [], files: [], pins: [] };
+	const git = policy.git ?? { dirs: [], files: [], pins: [], own: [] };
 	// Only here, past what compares each mount with every other: there may be hundreds.
 	for (const pin of git.pins) add(pin, true);
 	// Drives a mount above would show, each a folder (a file or link at a letter is no drive's mount point) not already
@@ -1155,16 +1156,16 @@ export function denyPlaceholders(
 }
 
 /**
- * On Linux, what bubblewrap needs there to hold git's own files: an empty `hooks` and `config.worktree` where a repo has
- * none, which change nothing for git. Never a `config`: without one it is no repo. Returns why one could not be made.
+ * On Linux, what bubblewrap needs there to hold git's own files: an empty `hooks` where a repo has none, and an empty
+ * `config.worktree` where its config turns that on, which change nothing for git. Never a `config`: without one it is no repo. Returns why one could not be made.
  */
 export function gitPlaceholders(git: Pick<GitGuards, "dirs" | "files"> | undefined): string | undefined {
-	const worktrees = (git?.files ?? []).filter((path) => basename(path) === "config.worktree").map(dirname);
-	for (const dir of [...(git?.dirs ?? []), ...worktrees]) {
+	const named = (git?.files ?? []).filter((path) => basename(path) === "config.worktree").map(dirname);
+	for (const dir of new Set([...(git?.dirs ?? []), ...named])) {
 		try {
 			if (pathKind(dir) !== "dir") continue;
-			if (!worktrees.includes(dir) && pathKind(join(dir, "hooks")) === "missing") mkdirSync(join(dir, "hooks"));
-			if (pathKind(join(dir, "config.worktree")) === "missing") writeFileSync(join(dir, "config.worktree"), "", { flag: "wx" });
+			if (git!.dirs.includes(dir) && pathKind(join(dir, "hooks")) === "missing") mkdirSync(join(dir, "hooks"));
+			if (named.includes(dir) && pathKind(join(dir, "config.worktree")) === "missing") writeFileSync(join(dir, "config.worktree"), "", { flag: "wx" });
 		} catch (error) {
 			// What the runner may not create, commands may not either, and the user may have made or deleted it by now.
 			if (["EEXIST", "ENOENT", "EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
@@ -1935,8 +1936,15 @@ export function wslDriveStamp(
 	return windowsDrives(mountinfo, automountRoot, directory).join("\0");
 }
 
+/** A real path as the hello and the log show it. */
+const tilded = (path: string) => (within(path, canonical(home)) ? `~${path.slice(canonical(home).length)}` : path);
+
 /** How often repos are looked through for others inside them. */
 const WHOLE_LOOK_MS = 30_000;
+/** How often, while commands run, what they put in the user's repos is looked at. */
+const PLANTED_MS = 2_000;
+/** How many repos that aren't guarded the hello names. */
+const MOST_NAMED = 100;
 
 /** The policy for this machine, reloaded when the config file changes, with the sandbox files kept in step. */
 export class AccessControl {
@@ -1964,6 +1972,10 @@ export class AccessControl {
 	/** On Linux, what commands' bubblewrap mounts from the host, and those of it that some policy let commands move. */
 	private bound: readonly string[] = [];
 	private movable: readonly string[] = [];
+	private readonly planted = new Planted();
+	private watch: ReturnType<typeof setInterval> | undefined;
+	/** Repos found since the last command ended (`plantedFound`). */
+	private found: string[] = [];
 	private readonly running = new Set<{ readonly reach: Reach; readonly bound: ReadonlySet<string> }>();
 	/** When repos were last looked for, and how long that holds. */
 	private looked = { at: 0, lasts: 0, whole: 0 };
@@ -2030,13 +2042,42 @@ export class AccessControl {
 			this.writeSandbox(looked);
 		}
 		this.current = looked;
-		if (JSON.stringify(looked.summary) !== JSON.stringify(policy.summary) || looked.git?.partial !== policy.git?.partial) this.onChange(looked.summary);
+		this.lookForPlanted();
+		if (JSON.stringify(looked.summary) !== JSON.stringify(policy.summary) || JSON.stringify([...(looked.git?.unguarded ?? [])]) !== JSON.stringify([...(policy.git?.unguarded ?? [])])) this.onChange(looked.summary);
 		return this.current;
 	}
 
-	/** Whether git's own files are kept from the agent in every repo of the user's folders. */
-	get guardsGit(): boolean {
-		return this.policy().git?.partial === false && this.sandboxUnavailable() === undefined;
+	/**
+	 * Whether git's own files are kept from the agent in the user's folders, and what isn't, for the hello: some repos, or
+	 * without `repos` none at all. Nothing where commands have a container of their own.
+	 */
+	get gitGuard(): Partial<Pick<RunnerHello, "guardsGit" | "gitGuard">> {
+		const { git, shell } = this.policy();
+		if (shell !== "sandbox") return {};
+		if (git === undefined || this.sandboxUnavailable() !== undefined) return { gitGuard: { off: "sandbox" } };
+		const left = new Map<string, Unguarded | "planted">([...git.unguarded, ...[...this.planted.left].map((at) => [git.trees.find((tree) => tree.at !== at && within(at, tree.at))?.at ?? at, "planted"] as const)]);
+		if (left.size === 0) return { guardsGit: true };
+		const off = (["planted", "windows", "many"] as const).find((why) => [...left.values()].includes(why))!;
+		// Too many to name: then none is said to be guarded.
+		return left.size > MOST_NAMED ? { gitGuard: { off } } : { guardsGit: true, gitGuard: { off, repos: [...left.keys()].map((path) => tilded(path)) } };
+	}
+
+	/** Notes the repos commands put in the user's own that would run something (runner/git-planted.ts). */
+	private lookForPlanted(): void {
+		const git = this.current?.git;
+		if (git === undefined) return;
+		const left = this.planted.left.size;
+		const found = this.running.size > 0 ? this.planted.check(git) : this.planted.settle(git);
+		for (const at of found) {
+			this.found.push(tilded(at));
+			console.log(`${new Date().toISOString()} warning: a git repo appeared in ${at} while a command ran, and its settings or hooks run something. Look at it before you use git there`);
+		}
+		if (found.length > 0 || left !== this.planted.left.size) this.onChange(this.current.summary);
+	}
+
+	/** The folders of such repos found since this was last asked. */
+	plantedFound(): string[] {
+		return this.found.splice(0);
 	}
 
 	/** Whether `path` is in a folder the user opened, PiTerm's own left out. */
@@ -2052,7 +2093,7 @@ export class AccessControl {
 		// On Linux a new command mounts by name, which one that runs since before could turn into a symlink meanwhile. It
 		// can write in that repo anyway, so the repo waits until it has ended.
 		const held = (paths: readonly string[]) => process.platform === "linux" && [...this.running].some(({ reach, bound }) => paths.some((path) => !bound.has(path) && plantable(path, [reach])));
-		const git = findGuards(policy, { notes, known: this.current?.git?.repos, found: whole ? undefined : policy.git?.found, held });
+		const git = findGuards(policy, { notes, known: this.current?.git?.repos, found: whole ? undefined : policy.git?.found, links: this.planted?.links, held });
 		const now = performance.now();
 		// So that looking takes a twentieth of the time at most.
 		this.looked = { at: now, lasts: Math.min(5_000, 20 * (now - began)), whole: whole ? now : this.looked.whole };
@@ -2067,11 +2108,25 @@ export class AccessControl {
 	/** Notes that a command runs under the current policy; call what it returns once that has ended. */
 	commandStarted(): () => void {
 		const command = { reach: reachOf(this.current), bound: new Set(this.bound) };
+		if (this.running.size === 0) {
+			this.lookForPlanted();
+			this.planted.started();
+		}
 		this.running.add(command);
+		this.watch ??= setInterval(() => this.lookForPlanted(), PLANTED_MS).unref();
 		const { git } = this.current;
 		if (process.platform === "linux") holdCommondirs(git);
 		return () => {
-			this.running.delete(command);
+			try {
+				this.lookForPlanted();
+			} finally {
+				this.running.delete(command);
+				if (this.running.size === 0) {
+					clearInterval(this.watch);
+					this.watch = undefined;
+					this.planted.ended();
+				}
+			}
 			if (git?.waiting || this.current.git?.waiting) this.looked.lasts = 0;
 			if (process.platform === "linux" && this.running.size === 0) for (const each of new Set([git, this.current.git])) releaseCommondirs(each);
 		};
@@ -2091,7 +2146,15 @@ export class AccessControl {
 	/** What the policy leaves out, and on WSL, the runner's code or granted folders that are on a Windows drive. */
 	warnings(): string[] {
 		const policy = this.policy();
-		return [...(policy.skipped ?? []), ...windowsDriveWarnings(policy)];
+		const unguarded = [...(policy.git?.unguarded ?? [])];
+		const many = unguarded.filter(([, why]) => why === "many").map(([path]) => tilded(path));
+		const drives = unguarded.length - many.length;
+		return [
+			...(policy.skipped ?? []),
+			...windowsDriveWarnings(policy),
+			...(many.length > 0 ? [`too many repos to keep git's settings and hooks from commands in ${many.length} of them, so tasks work in copies of those: ${many.slice(0, 5).join(", ")}${many.length > 5 ? ", ..." : ""}`] : []),
+			...(drives > 0 ? [`git's settings and hooks can't be kept from commands on a Windows drive, so tasks work in copies of the ${drives} repo${drives === 1 ? "" : "s"} there`] : []),
+		];
 	}
 
 	/** Why commands and the file helper cannot be confined here, or undefined when they can. */

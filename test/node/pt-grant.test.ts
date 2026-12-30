@@ -71,6 +71,16 @@ describe("pt grant", () => {
 		expect(pt(["~/code", "~/more"]).out).toBe("~/code is granted already (read-write, 1 project).\nGranted ~/more (read-write).\n");
 	});
 
+	it.runIf(process.platform === "darwin")("says which projects tasks copy", () => {
+		for (const path of ["code/a/.git/worktrees/wt", "code/b/.git"]) folder(path);
+		const deep = join(home, "code", ...Array.from({ length: 4 }, () => "d".repeat(230)));
+		mkdirSync(deep, { recursive: true });
+		writeFileSync(join(deep, ".git"), `gitdir: ${join(home, "code/a/.git/worktrees/wt")}\n`);
+		writeFileSync(join(home, "code/a/.git/worktrees/wt/gitdir"), `${join(deep, ".git")}\n`);
+		pt(["~/code"]);
+		expect(pt([]).out).toBe("~/workspace  notes\n~/code       read-write, 2 projects\nTasks work in copies of 1 project, as git's settings can't be protected there: ~/code/a\n");
+	});
+
 	it("follows symlinks, and shows what it saves", () => {
 		folder("real/place");
 		symlinkSync(join(home, "real/place"), join(home, "link"));
