@@ -2507,10 +2507,15 @@ export class AgentDO extends DurableObject<Env> {
 							const start = (checkout?.ok ? checkout.dir : undefined) ?? cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
 							// The agent's calls on the cloud machine and saves of ~/cloud take turns, and wait out a move off it
 							// (gateAgentCall); each call records where it went, for its result (afterTool).
+							const pinNow = ctx.storage.kv.get<Pin>(pinKey(conversationId));
+							const loan = pinNow?.borrowed === true && pinNow.runnerId === runnerId ? pinNow : undefined;
 							const gate =
 								runnerId === CLOUD_RUNNER
 									? (call: () => Promise<Settled>) => this.gateAgentCall(conversationId, call)
-									: (call: () => Promise<Settled>) => {
+									: async (call: () => Promise<Settled>): Promise<Settled> => {
+											// A tool keeps this environment for all its calls: each asks whether the loan still holds.
+											const over = loan === undefined ? undefined : await this.loanOver(conversationId, loan);
+											if (over !== undefined) return { ok: false, error: { kind: "exec", code: "shell_unavailable", message: `${this.machineName(runnerId)}, which you borrowed, ${over}: nothing was done there.` } };
 											this.dispatched.set(conversationId, runnerId);
 											return call();
 										};
@@ -7885,6 +7890,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (action === "return" && done?.run === run && done.returned?.task === taskId) return { text: done.returned.text };
 		const pin = kv.get<Pin>(key);
 		const now = pin !== undefined && pin.run === run ? pin : undefined;
+		// One the chat is being moved off (stay_on_cloud) is no loan any more, and the move stands.
+		if (now?.borrowed === true && now.rechoose === true) return no("This chat is being moved to another machine, from your next bash, read, write or edit.");
 		const borrowed = now?.borrowed === true ? now.runnerId : undefined;
 		// No machine chosen yet is the workspace too: a command beside this call chooses it.
 		const where = () => {
@@ -7991,6 +7998,16 @@ export class AgentDO extends DurableObject<Env> {
 		return false;
 	}
 
+	/** Why nothing more may go to a machine under this loan, if so: the run gave it back or lost it, or it may not go on. */
+	private async loanOver(conversationId: ConversationId, loan: Pin): Promise<string | undefined> {
+		const held = () => {
+			const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
+			return pin?.borrowed === true && pin.runnerId === loan.runnerId && pin.run === loan.run && pin.stamp === loan.stamp;
+		};
+		const ends = held() ? await this.loanEnds(conversationId, loan) : undefined;
+		return ends ?? (held() ? undefined : "isn't yours any more");
+	}
+
 	/** Why a loan can't go on, if it can't: asked before each call on the machine. The cloud machine's always can. */
 	private async loanEnds(conversationId: ConversationId, { runnerId, stamp }: Pin): Promise<string | undefined> {
 		if (runnerId === CLOUD_RUNNER) return undefined;
@@ -8003,7 +8020,7 @@ export class AgentDO extends DurableObject<Env> {
 	/** The machine this conversation's run has borrowed. */
 	private async borrowedNow(conversationId: ConversationId): Promise<string | undefined> {
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
-		return pin?.borrowed === true && pin.run === (await this.currentRun(conversationId)) ? pin.runnerId : undefined;
+		return pin?.borrowed === true && pin.rechoose !== true && pin.run === (await this.currentRun(conversationId)) ? pin.runnerId : undefined;
 	}
 
 	/** The machine borrow_machine takes: the one named, else the user's first awake one (`own`: it may be theirs), else the cloud machine. */

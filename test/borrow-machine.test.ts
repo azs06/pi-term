@@ -232,6 +232,51 @@ describe("borrowing a machine", () => {
 		expect(mac.commands).toEqual([]);
 	});
 
+	it("sends nothing to a machine it lost through an environment resolved before, nor copies from it once the chat is being moved", async () => {
+		const { stub, conversationId, run } = await open();
+		const mac = machine("the mac");
+		let reached = 0;
+		await fakeRunner(stub, { onCall: (frame, send) => (reached++, mac.onCall(frame, send)) });
+		let agent: any;
+		await inside(stub, (instance) => void (agent = instance));
+		const pins = () => [...agent.ctx.storage.kv.list({ prefix: "pinned-runner" })].find(([, value]: any) => value.borrowed) as [string, any];
+		let read = false;
+		await inside(stub, (instance) => (instance.untrusted = async () => read));
+		let first = 0;
+		const heard = await run(
+			() => ["borrow_machine", { action: "use" }],
+			() => ["bash", { command: "one" }],
+			() => {
+				const [key, pin] = pins();
+				agent.ctx.storage.kv.put(key, { ...pin, rechoose: true });
+				read = true;
+				first = reached;
+				return ["borrow_machine", { action: "return", files: ["/etc/hosts"] }];
+			},
+		);
+		expect(heard[2]).toContain("being moved");
+		expect(reached).toBe(first);
+		read = false;
+		// The run's gate, as a tool that resolved the machine earlier still holds it.
+		await run(
+			() => ["borrow_machine", { action: "use" }],
+			() => {
+				const [key, pin] = pins();
+				void (async () => {
+					expect(await agent.loanOver(conversationId, pin)).toBeUndefined();
+					read = true;
+					expect(await agent.loanOver(conversationId, pin)).toContain("other people wrote");
+					read = false;
+					agent.ctx.storage.kv.put(key, { runnerId: "cloud.workspace", run: pin.run });
+					expect(await agent.loanOver(conversationId, pin)).toContain("isn't yours");
+					agent.checked = true;
+				})();
+				return ["bash", { command: "sleep 0.1" }];
+			},
+		);
+		expect(await inside(stub, (instance) => instance.checked)).toBe(true);
+	});
+
 	it("ends a loan when its machine is Restricted or another is paired under its name", async () => {
 		for (const change of ["caps", "stamp"] as const) {
 			const { stub, run } = await open();
