@@ -121,9 +121,12 @@ it("says why a start failed, tries again, and leaves for Auto with the server's 
 	expect(app.getState().ui.toast?.text).toBe("This chat uses Auto from its next run.");
 });
 
-it("offers a coding session no Auto when its sandbox didn't start", () => {
-	show({ ...PINNED, session: true, unfit: [], sandbox: { state: "failed", at: 1 } }, [MAC]);
+it("offers a coding session Auto when its sandbox never came up, not once it has work there", () => {
+	const failed = { ...PINNED, session: true as const, unfit: [], sandbox: { state: "failed" as const, at: 1 } };
+	show(failed, [MAC]);
 	expect(status()).toBe("The sandbox didn't start.");
+	expect([button("Try again") !== undefined, button("Use Auto") !== undefined]).toEqual([true, true]);
+	show({ ...failed, handoff: true }, [MAC]);
 	expect([button("Try again") !== undefined, button("Use Auto")]).toEqual([true, undefined]);
 });
 
