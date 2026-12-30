@@ -7,9 +7,10 @@ import { quote, SNAPSHOT_MARK as MARK } from "./workspace.ts";
  * https://developers.cloudflare.com/containers/guides/snapshots/), beside the tarball of ~/cloud in R2 (workspace.ts).
  * A snapshot needs no room on the disk it saves, and a start from it has ~/cloud there already, packages and all.
  *
- * It never replaces the tarball: a snapshot works only with the image it was made from (every runner update makes a new
- * one), expires 30 days after its last use, and is Cloudflare's own container only. Whenever it can't be used, a start
- * restores the tarball and the deltas as before.
+ * It never replaces the tarball: a snapshot works only with the base image it was made from (runner-only releases
+ * fetch their runner bundle at startup and keep the snapshot; base-image OS/entrypoint changes make a new one), expires
+ * 30 days after its last use, and is Cloudflare's own container only. Whenever it can't be used, a start restores the
+ * tarball and the deltas as before.
  *
  * Only ~/cloud is taken from it (FRESH_ENTRYPOINT): /tmp, /var/tmp, the notes clone and the runner's own files start afresh, as
  * they do on a machine started from the image.
@@ -63,7 +64,7 @@ export function sameDisk(snapshot: CloudSnapshot, usedBytes: number | undefined)
 export const FRESH_ENTRYPOINT = [
 	"/bin/sh",
 	"-c",
-	`: "\${HOME:?}"; rm -rf -- "$HOME/workspace" /var/lib/pi-term; find /tmp /var/tmp -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; exec /usr/local/bin/pi-term-entrypoint`,
+	`: "\${HOME:?}"; rm -rf -- "$HOME/workspace" /var/lib/pi-term /var/lib/pi-term-runner /var/lib/pi-term-runner.tmp; find /tmp /var/tmp -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; exec /usr/local/bin/pi-term-entrypoint`,
 ];
 
 type Shell = Pick<RemoteExecutionEnv, "exec">;

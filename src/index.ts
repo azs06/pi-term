@@ -188,9 +188,12 @@ export default {
 		// Every request the AgentDO gets says who signed in only if the Worker checked it (forUser).
 		const agent = (identity?: Identity) => agentStub(env, url, identity !== undefined)?.fetch(forUser(request, identity)) ?? noAgent();
 
+		// Internal build assets (e.g. cloud-runner.tgz) are served only through authenticated Worker/DO routes.
+		if (url.pathname.startsWith("/_internal/")) return new Response("not found", { status: 404 });
+
 		// Runners authenticate with their own per-runner token, checked by the AgentDO (Access bypasses this path); a
 		// file upload, a saved ~/cloud, and a folder project's file (src/projects/) carry a one-time token the AgentDO checks.
-		if (url.pathname === "/runner" || url.pathname.startsWith("/runner/upload/") || url.pathname.startsWith("/runner/workspace/") || url.pathname.startsWith("/runner/project/")) return agent();
+		if (url.pathname === "/runner" || url.pathname === "/runner/cloud-bundle" || url.pathname.startsWith("/runner/upload/") || url.pathname.startsWith("/runner/workspace/") || url.pathname.startsWith("/runner/project/")) return agent();
 		// Notes videos (src/notes/media.ts): requests carry the runner's credential, downloads a one-time token.
 		if (url.pathname === "/runner/media" || url.pathname.startsWith("/runner/media/")) return agent();
 		// Hybrid skills sync (src/skills/routes.ts): requests carry the runner's credential (personal runners only).

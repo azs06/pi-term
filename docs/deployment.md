@@ -13,7 +13,7 @@ npx wrangler secret put OPENCODE_API_KEY  # optional: DeepSeek, GLM, and Gemini 
 npx wrangler secret put PI_TERM_TOKEN   # owner credential for bearer-mode requests
 ```
 
-Day to day, Cloudflare Workers Builds deploys every merge to `main` (`npm ci`, then `wrangler deploy`); the [development checks](development.md) run beside it in GitHub Actions and don't gate it. The Worker's `console.warn`/`console.error` output, its only error channel, is kept in Workers Logs (`observability` in `wrangler.jsonc`; dashboard → Workers → pi-term → Logs), with request query strings redacted. The apps Worker logs the same way once it is next deployed (by hand: it isn't on Workers Builds).
+Day to day, Cloudflare Workers Builds deploys every merge to `main` (`npm ci`, then `wrangler deploy`); the [development checks](development.md) run beside it in GitHub Actions and don't gate it. `scripts/build.ts` bundles the cloud machine's live runner into the Worker's assets (`dist/_internal/cloud-runner.tgz`) on every deploy, so runner and protocol changes need no Docker image rebuild and keep Cloudflare Container disk snapshots valid; only changes to `cloud/Dockerfile` or `cloud/entrypoint.sh` require `npm run image` (Workers Builds refuses to deploy past a stale base image). The Worker's `console.warn`/`console.error` output, its only error channel, is kept in Workers Logs (`observability` in `wrangler.jsonc`; dashboard → Workers → pi-term → Logs), with request query strings redacted. The apps Worker logs the same way once it is next deployed (by hand: it isn't on Workers Builds).
 
 ## Self-deploy
 

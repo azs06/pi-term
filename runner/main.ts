@@ -85,6 +85,9 @@ if (self.warning) console.warn(self.warning);
 const { url: baseUrl, runnerId, agent, token } = self;
 /** The name the user gave this machine when pairing it, for the log. */
 const pairedName = self.name;
+/** Non-empty when cloud/entrypoint.sh fell back to the baked-in runner instead of the Worker's live bundle. */
+const bundleFallback = process.env.PI_TERM_RUNNER_FALLBACK?.trim() || undefined;
+if (bundleFallback !== undefined) console.warn(`running baked-in runner (bundle fallback: ${bundleFallback})`);
 const relayProviders = (process.env.PI_TERM_RELAY ?? "openai,openai-codex,zai").split(",").filter(Boolean);
 
 /** Lets the runner through Access even without a /runner bypass. */
@@ -357,6 +360,7 @@ function connect(): void {
 				checks: true,
 				readers: true,
 				skillsSync: true,
+				...(bundleFallback !== undefined && { bundleFallback }),
 			};
 		};
 		notes.connected();

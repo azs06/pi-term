@@ -1,6 +1,7 @@
-# The cloud machine: pi-term's own runner, connecting back to the Worker as runner "cloud" when the Mac is asleep.
-# Built and pushed to Cloudflare's registry by `npm run image` (scripts/runner-image.ts), which writes its digest into
-# wrangler.jsonc. The build context is a folder it makes: this file, entrypoint.sh, and pi-term/, the built runner.
+# The cloud machine's base image: OS tools plus a baked-in fallback copy of pi-term's runner. On start,
+# cloud/entrypoint.sh fetches and verifies the live runner bundle from the Worker so runner changes need no image
+# rebuild and keep Cloudflare Container disk snapshots valid. Built and pushed by `npm run image`
+# (scripts/runner-image.ts), which writes its digest into wrangler.jsonc.
 # One image for any project: native builds, Node, Python, Go, and the usual command-line tools. Heavy layers that
 # rarely change come first, so a change to the runner rebuilds only the last few.
 FROM node:24-bookworm-slim

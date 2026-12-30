@@ -17,6 +17,7 @@ import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { SHELL_SCRIPT_HASHES } from "../src/app-shell.ts";
+import { buildCloudRunner } from "./cloud-runner-bundle.ts";
 import { staleReason } from "./runner-image.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url).href);
@@ -67,6 +68,7 @@ export async function build(outdir = `${root}dist`): Promise<void> {
 	if (blocked.length > 0) throw new Error(`build: index.html has ${blocked.join(", ")}; the page's Content-Security-Policy would block it`);
 	await writeFile(`${outdir}/index.html`, page);
 	await Promise.all(COPIED.map((file) => cp(`${root}public/${file}`, `${outdir}/${file}`)));
+	await buildCloudRunner(outdir);
 }
 
 /**
@@ -96,6 +98,6 @@ export function checkImage(stale: string | undefined, deploying: boolean): void 
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-	checkImage(await staleReason(), Boolean(process.env.WORKERS_CI));
+	checkImage(await staleReason(process.argv[2]), Boolean(process.env.WORKERS_CI));
 	await build();
 }
