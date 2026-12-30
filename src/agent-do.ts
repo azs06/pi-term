@@ -161,6 +161,7 @@ import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEA
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
+import { JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
@@ -1126,6 +1127,8 @@ export type AgentDeps = {
 	fallbacks?: readonly ModelRef[];
 	/** The model scheduled jobs run on (default: FALLBACK_MODEL). */
 	jobModel?: ModelRef;
+	/** What answers, in order, when the jobs' model's provider refuses the account or is down (default: nothing). */
+	jobStandIns?: readonly StandIn[];
 	/** Where a new install's Main and each new agent work until the user says otherwise (default: the primary machine). */
 	newPlace?: "cloud";
 	/** The model the advisor answers on (default: ADVISOR_MODEL, Claude Opus 5.6). */
@@ -1255,13 +1258,16 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 	const flash = go ? [GO_FALLBACK_MODEL, FALLBACK_MODEL] : [FALLBACK_MODEL];
 	const fallbacks = env.ANTHROPIC_API_KEY ? [CLAUDE_FALLBACK_MODEL, ...flash] : flash;
 	const memory = compactorFrom(env, models);
+	const jobModel = env.ANTHROPIC_API_KEY ? JOB_MODEL : flash[0];
 	return {
 		models,
 		// A new chat or agent starts on a model the Worker's own keys answer, with no machine awake (the owner's decision,
 		// 2026-12-03): the first of the models that already answer when a relayed one can't. A relayed model is a choice.
 		model: fallbacks[0],
 		fallbacks,
-		jobModel: env.ANTHROPIC_API_KEY ? JOB_MODEL : flash[0],
+		jobModel,
+		// Memory's stand-ins, in its order.
+		jobStandIns: compactorFallbacks(env, models, jobModel),
 		// Cloud first (the owner's decision, 2026-12-30): a machine is a choice, so nothing starts out waiting for one.
 		...(env.WORKSPACE !== undefined && env.LOADER !== undefined && { newPlace: "cloud" as const }),
 		// Nothing stands in for Opus when the key is missing: an advisor is a stronger model or it isn't one (ADVISOR_MODEL alone).
@@ -1410,6 +1416,8 @@ export class AgentDO extends DurableObject<Env> {
 	private sessionNamings = new Map<number, Promise<void>>();
 	/** The model that names chats, and so sessions' branches; and a call to it counted in the usage. Set with the threads. */
 	private namingModel: ModelRef | undefined;
+	/** The jobs' model with what stands in for it: names, notes tidies and photo descriptions ask through it. */
+	private jobModels: JobModels | undefined;
 	private recordNaming: (reply: Parameters<typeof callFrom>[0]) => void = () => {};
 	/** Follows threads that are working, for what their runs' ends need (src/conversations/watchers.ts). */
 	private threads!: ThreadWatchers;
@@ -1663,7 +1671,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
 			this.migrateCloudTasks();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, newPlace, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, cloudShots, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, jobStandIns = [], newPlace, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, cloudShots, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -1704,6 +1712,10 @@ export class AgentDO extends DurableObject<Env> {
 					}),
 				);
 			}
+			// One session per agent (COMPACTOR_SESSION_ID).
+			const ownSession = (id: string | undefined) => (id === undefined ? undefined : `${id}-${ctx.id.toString()}`);
+			const jobModels = new JobModels(models, jobModel, jobStandIns.map((each) => ({ ...each, sessionId: ownSession(each.sessionId) })));
+			this.jobModels = jobModels;
 			const registry = createRegistry();
 			this.approvals = new Approvals({
 				kv: ctx.storage.kv,
@@ -1966,6 +1978,7 @@ export class AgentDO extends DurableObject<Env> {
 						// An agent's limits hold a helper its unattended run started (src/agents/caps.ts); a no-op for any other.
 						agentCapsTools,
 						...this.agentPlugins(parent),
+						jobModels.extension,
 						toolFailures,
 						today,
 					],
@@ -2067,7 +2080,7 @@ export class AgentDO extends DurableObject<Env> {
 			});
 			// A reader answers an agent's question from Main's memory (src/agents/profile.ts): those tools, read-only, and nothing else.
 			// Today's date too, last as in every chat: "yesterday" in a question is a date recall is given in the user's zone.
-			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, resultLimits, agentCapsTools, toolFailures, today] });
+			const readerAgent = (): AgentChange => ({ model: jobModel, thinkingLevel: "low", tools: [...memoryTools.tools!, ...readerTools.tools!].filter((tool) => (READER_TOOLS as readonly string[]).includes(tool.name)), extensions: [memoryTools, readerTools, usageTap, resultLimits, agentCapsTools, jobModels.extension, toolFailures, today] });
 			// Every agent's, outside the tools the user picks: its profile section, agent_notes and ask_main.
 			const profileTools = agentProfileExtension({
 				harness: () => this.harness,
@@ -2251,7 +2264,7 @@ export class AgentDO extends DurableObject<Env> {
 			mainChat.push(toolFailures, resultLimits, today);
 			const jobRun = jobRunExtension(() => this.jobs);
 			const threadReactions = threadReactionsExtension({ conversation: (id, context) => this.harness.conversation(id, context) });
-			const builtIn = [...mainChat, jobRun, jobAgentReads, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools, ...(reviewReads === undefined ? [] : [reviewReads])];
+			const builtIn = [...mainChat, jobModels.extension, jobRun, jobAgentReads, threadReactions, this.tempNotice, agentCapsTools, profileTools, commsTools, readerTools, ...(reviewReads === undefined ? [] : [reviewReads])];
 			// Integrations (src/plugins/), each an extension named by its id: one that would take a built-in extension's or
 			// tool's name (installed here or not) is left out. Their writes only with approvals on, and a temporary chat's are refused.
 			const reserved = { extensions: [...builtIn.map((extension) => extension.name), ...AGENT_EXTENSIONS, "attachments", "codemode", "deploy", "email"], tools: [...builtIn.flatMap((extension) => (extension.tools ?? []).map((tool) => tool.name)), "send_email", "deploy"] };
@@ -2424,6 +2437,7 @@ export class AgentDO extends DurableObject<Env> {
 						...(scout ? [] : [jobAgentReads]),
 						...(isPluginGate(job.gate) ? this.plugins!.extensions().filter((extension) => extension.name === (job.gate as { plugin: string }).plugin) : []),
 						jobRun,
+						jobModels.extension,
 						toolFailures,
 						today,
 					],
@@ -2445,13 +2459,14 @@ export class AgentDO extends DurableObject<Env> {
 				get: (target, key) => {
 					if (key === "completeSimple") {
 						return async (...args: Parameters<typeof target.completeSimple>) => {
-							const reply = await target.completeSimple(...args);
+							const reply = await (jobModels.covers(args[0], args[2]) ? jobModels : target).completeSimple(...args);
 							await this.recordCompaction(reply, args[2]?.sessionId).catch((error: unknown) => console.warn(`usage: compaction not recorded: ${String(error)}`));
 							return reply;
 						};
 					}
 					if (key === "streamSimple") {
 						return (model: Parameters<typeof target.streamSimple>[0], ctx: Parameters<typeof target.streamSimple>[1], options?: Parameters<typeof target.streamSimple>[2]) => {
+							if (jobModels.covers(model, options)) return jobModels.stream(model, ctx, options);
 							const capped = this.capAdvisorStream(model, options);
 							return target.streamSimple(capped.model, ctx, capped.options);
 						};
@@ -2474,7 +2489,7 @@ export class AgentDO extends DurableObject<Env> {
 					// The main chat's compacts within a long run only: each run starts from OptChat's view, not the transcript.
 					// Conversations that don't choose their own extensions (the main chat) get everything but a job run's. Main's
 					// list is read each turn: the integrations it holds join it while they are added and used by Main.
-					settings: { compaction: { enabled: false, modelOverrides: compactionByModel(models.getModels()) }, get extensions() { return mainExtensions(); } },
+					settings: { compaction: { enabled: false, modelOverrides: compactionByModel(models.getModels()) }, retry: modelRetry, get extensions() { return mainExtensions(); } },
 					// The conversation's folder if it has one; otherwise a guess (for prompts read before any tool runs) until
 					// the machine is chosen, whose own starting folder then applies: the machines grant different folders.
 					env: ({ conversationId, cwd }) => {
@@ -2578,8 +2593,6 @@ export class AgentDO extends DurableObject<Env> {
 			this.root = await this.harness.root(context, { agent: { model, compaction: AUTO_COMPACT } });
 			// One made before Main compacted its long runs (docs/threads.md §6).
 			if ((await this.harness.snapshot(AgentDoc, this.root.id, context))?.compaction?.enabled !== true) await this.root.configure({ compaction: AUTO_COMPACT }, context);
-			// One compactor session per agent (COMPACTOR_SESSION_ID).
-			const ownSession = (id: string | undefined) => (id === undefined ? undefined : `${id}-${ctx.id.toString()}`);
 			const compactorSessionId = ownSession(memoryOptions?.compactorSessionId);
 			const fallbackCompactors = memoryOptions?.compactorFallbacks?.map((each) => ({ ...each, sessionId: ownSession(each.sessionId) }));
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, compactorFallbacks: fallbackCompactors, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
@@ -2692,7 +2705,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.threads = new ThreadWatchers({
 				harness: () => this.harness,
 				conversations: this.conversations,
-				models: () => this.registry,
+				models: () => jobModels,
 				titleModel: () => jobModel,
 				onEvents: (conversationId, events) => {
 					void this.notifyFrom(conversationId, events).catch((error) => console.error(`push: ${String(error)}`));
@@ -3618,7 +3631,7 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** A tidy of an agent's notes by the job model, checked (`finishTidy`). Its cost is recorded as the naming model's is. */
 	private async tidyNotes(record: AgentRecord): Promise<ReturnType<typeof finishTidy>> {
-		const models = this.registry;
+		const models = this.jobModels;
 		const ref = this.namingModel;
 		const model = ref === undefined ? undefined : models?.getModel(ref.provider, ref.modelId);
 		if (models === undefined || model === undefined) throw new TidyError("no model is set up to tidy notes");
@@ -11206,7 +11219,7 @@ export class AgentDO extends DurableObject<Env> {
 		const typed = lines.filter((line) => !ATTACHED_LINE.test(line) && !/^\[Tagged /.test(line)).join("\n").trim();
 		const files = lines.flatMap((line) => /^\[Attached file "([^"]+)"/.exec(line)?.[1] ?? []);
 		const said = typed !== "" ? typed.slice(0, 2000) : files.length > 0 ? `(No words: only these files were attached.) ${files.join(", ")}` : "";
-		const models = this.registry;
+		const models = this.jobModels;
 		const ref = this.namingModel;
 		const model = ref === undefined ? undefined : models?.getModel(ref.provider, ref.modelId);
 		if (models === undefined || model === undefined) return undefined;
@@ -11274,7 +11287,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private photoContent(text: string, photos: readonly Photo[], model: ModelRef | undefined): Promise<string | (TextContent | ImageContent)[]> {
 		if (model === undefined) return Promise.resolve([{ type: "text", text }, ...photos.map((p) => ({ type: "image" as const, data: p.data, mimeType: p.mimeType }))]);
-		return photoInput(text, photos, { models: this.registry!, model, describer: this.env.ANTHROPIC_API_KEY ? JOB_MODEL : undefined });
+		return photoInput(text, photos, { models: this.jobModels!, model, describer: this.env.ANTHROPIC_API_KEY ? JOB_MODEL : undefined });
 	}
 
 	/**

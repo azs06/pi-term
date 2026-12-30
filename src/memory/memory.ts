@@ -4,14 +4,10 @@ import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-dur
 import { entryToMessages, type LogKind, origin } from "./log.ts";
 import { compactRequest } from "./prompts.ts";
 import { localIso, localTime, zonedTime } from "../jobs/schedule.ts";
+import { PASS_OVER, PassedOver } from "../stand-ins.ts";
 import { MemoryStore } from "./store.ts";
 import { type CompactorFallback, CompactorError, cutMiddle, LINE, summarize } from "./summarize.ts";
 import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, type TreeReader, viewBefore } from "./view.ts";
-
-/** Whether a provider's error is the account's doing (no credit, a bad key): trying again soon gives the same answer. */
-export function accountRefusal(error: string): boolean {
-	return /^\W*40[123]\b|insufficient[ _](balance|credit|funds|quota)|credit balance|out of credit|exceeded your current quota|invalid[ _]api[ _]key|api key not valid|unauthorized/i.test(error);
-}
 
 export { cutBytes } from "./summarize.ts";
 export type { CompactorFallback };
@@ -73,8 +69,7 @@ export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
 	jobs: 8,
 	retryMs: 10_000,
 	stallMs: 10 * 60_000,
-	downMs: 60_000,
-	refusedMs: 10 * 60_000,
+	...PASS_OVER,
 	// Checked 2026-10-12 on 53 real stretches (docs/compactor-eval.md): with the <stretch> tags, the filler scale line and
 	// 8 KB of context, Flash without reasoning wrote as few false lines as at high (once it summarized the context
 	// instead of the message), at a seventh of the cost. It overshoots the size more often, hence the last try at high.
@@ -138,7 +133,6 @@ const RAW = { line: 4_000, user: 8_000, speech: 12_000, tools: 4_000, lines: 400
 
 const context = BACKGROUND_CONTEXT;
 const nodeKey = (l: number, i: number) => `${l}:${i}`;
-const modelKey = ({ provider, modelId }: ModelRef) => `${provider}/${modelId}`;
 
 export class Memory {
 	readonly store: MemoryStore;
@@ -151,8 +145,7 @@ export class Memory {
 	private generation = 0;
 	private spend = 0;
 	private lastProgressAt = Date.now();
-	/** Models that failed, by `modelKey`, until they next answer. In memory only: a new instance tries each again. */
-	private readonly down = new Map<string, number>();
+	private readonly passed: PassedOver;
 
 	constructor(
 		storage: DurableObjectStorage,
@@ -162,6 +155,7 @@ export class Memory {
 		private readonly log: (message: string) => void = (message) => console.log(`[memory] ${message}`),
 	) {
 		this.store = new MemoryStore(storage);
+		this.passed = new PassedOver(options, log);
 		this.view = this.store.view() ?? refold(this.store.total, this.store, options.view, options.floor);
 		this.spend = Number(this.store.meta("compactor_spend") ?? 0);
 	}
@@ -341,19 +335,19 @@ export class Memory {
 		const chat = renderBare(viewBefore(this.view, contextEnd), this.store, this.options.context);
 		const messages = compactRequest(lines ?? source, chat, limit);
 		let failure: unknown;
-		for (const compactor of this.compactorsToTry()) {
+		for (const compactor of this.passed.up(this.compactors)) {
 			if (generation !== this.generation) return;
 			try {
 				put(
 					await summarize(this.models(), compactor, messages, this.options, (reply) => {
-						this.down.delete(modelKey(compactor));
+						this.passed.answered(compactor);
 						this.addSpend(reply);
 					}),
 				);
 				return;
 			} catch (error) {
 				failure = error;
-				if (error instanceof CompactorError) this.failed(compactor, error.message);
+				if (error instanceof CompactorError) this.passed.failed(compactor, error.message);
 			}
 		}
 		throw failure;
@@ -363,19 +357,6 @@ export class Memory {
 	private get compactors(): readonly CompactorFallback[] {
 		const { compactor, compactorReasoning, compactorSessionId, compactorFallbacks = [] } = this.options;
 		return [{ ...compactor, reasoning: compactorReasoning, sessionId: compactorSessionId }, ...compactorFallbacks];
-	}
-
-	/** Those not passed over just now; all of them when that leaves none. */
-	private compactorsToTry(): readonly CompactorFallback[] {
-		const up = this.compactors.filter((each) => (this.down.get(modelKey(each)) ?? 0) <= Date.now());
-		return up.length > 0 ? up : this.compactors;
-	}
-
-	private failed(compactor: CompactorFallback, message: string): void {
-		const key = modelKey(compactor);
-		const wait = accountRefusal(message) ? this.options.refusedMs : this.options.downMs;
-		if (!this.down.has(key)) this.log(`${key} failed, passed over for ${wait / 1000}s: ${message}`);
-		this.down.set(key, Date.now() + wait);
 	}
 
 	private addSpend(reply: AssistantMessage): void {

@@ -1,12 +1,12 @@
 import type { AssistantMessage, Context, Message, Models, ThinkingLevel } from "@earendil-works/pi-ai";
-import type { ModelRef } from "@earendil-works/pi-durable";
+import { type StandIn, unthinking } from "../stand-ins.ts";
 import { COMPACT } from "./prompts.ts";
 import { bytes, CUT } from "./view.ts";
 
 // Apart from Memory so that `npm run eval:memory` (evals/memory.ts) runs what production runs.
 
 /** A model that summarizes, and how it is asked. */
-export type CompactorFallback = ModelRef & { readonly reasoning?: ThinkingLevel; readonly sessionId?: string };
+export type CompactorFallback = StandIn;
 
 export type LineOptions = { readonly node: number; readonly tries: number; readonly callMs: number; readonly lastTryReasoning?: ThinkingLevel };
 
@@ -42,12 +42,6 @@ function assistantText(message: AssistantMessage): string {
 		.trim();
 }
 
-/**
- * Flash on OpenCode Go thinks unless told not to, and pi-ai's catalog says it can't be told. It can (docs/compactor-eval.md):
- * the line comes in a third of the time. Here and not in the provider, as a chat with no level set should think.
- */
-const thinksUnasked = ({ provider, modelId }: CompactorFallback) => provider === "opencode-go" && modelId === "deepseek-v4.1-flash";
-
 /** One line from one model, the shortest of its tries. `onReply`: each reply that was paid for. */
 export async function summarize(models: Models, compactor: CompactorFallback, request: readonly Message[], options: LineOptions, onReply: (reply: AssistantMessage) => void): Promise<string> {
 	const model = models.getModel(compactor.provider, compactor.modelId);
@@ -65,7 +59,7 @@ export async function summarize(models: Models, compactor: CompactorFallback, re
 				reasoning,
 				sessionId: compactor.sessionId,
 				signal: AbortSignal.timeout(callMs),
-				...(reasoning === undefined && thinksUnasked(compactor) && { onPayload: (payload: unknown) => ({ ...(payload as object), thinking: { type: "disabled" } }) }),
+				...unthinking(compactor, reasoning),
 			});
 		} catch (error) {
 			if (last) return shortest(); // that try only shortens a line there is already
