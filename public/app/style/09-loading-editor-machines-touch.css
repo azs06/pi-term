@@ -802,6 +802,12 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	color: var(--color-text-muted);
 	white-space: nowrap;
 }
+.machine-chip-checkout {
+	min-width: 0;
+	max-width: var(--size-200);
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 .machine-sheet p {
 	margin: 0 0 var(--space-2);
 }
@@ -1045,76 +1051,123 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	flex-wrap: wrap;
 	gap: var(--space-1) var(--space-2);
 }
-.machine-folders-editor,
-.project-local-rows {
+/* The folders open on a runner, under its name: path, what for, close, in columns (settings/RunnerFolders.tsx) */
+.machine-item > .machine-row {
+	min-height: var(--size-52);
+	padding: var(--space-2) var(--space-3);
+}
+.runner-folders {
 	display: grid;
-	gap: var(--space-2);
-	margin-top: var(--space-2);
+	grid-template-columns: minmax(0, 1fr) max-content var(--control-h-sm);
+	column-gap: var(--space-3);
+	margin: 0;
+	padding: 0 var(--space-3) var(--space-2) calc(var(--space-3) + var(--size-36) + var(--space-3));
+	list-style: none;
 }
-.machine-folder-pills {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-1-5);
-}
-.machine-folder-pill {
-	gap: var(--space-1-5);
-	padding-block: 3px;
-	white-space: normal;
-}
-.machine-folder-mode {
-	color: var(--color-text-muted);
-}
-.machine-folder-remove {
-	border: 0;
-	background: none;
-	color: var(--color-text-muted);
-	cursor: pointer;
-	padding: 0 var(--space-0-5);
-	line-height: 1;
-}
-.machine-folder-remove:hover {
-	color: var(--color-text);
-}
-.machine-folder-form,
-.project-local-controls {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-1-5);
+.runner-folder {
+	display: grid;
+	grid-column: 1 / -1;
+	grid-template-columns: subgrid;
 	align-items: center;
+	min-height: var(--control-h-sm);
 }
-.machine-folder-form input,
-.project-local-controls input {
-	flex: 1 1 var(--size-200);
+.runner-folder-path,
+.project-folder-path {
+	font: var(--type-code-sm);
+	color: var(--color-text);
+	overflow-wrap: anywhere;
+}
+.runner-folder-use {
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.icon-button.runner-folder-close {
+	width: var(--control-h-sm);
+	height: var(--control-h-sm);
 	min-width: 0;
-	padding: var(--space-1) var(--space-2);
-	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-md);
-	background: var(--color-surface);
-	color: var(--color-text);
-	font: var(--type-small);
+	min-height: 0;
 }
-.machine-folder-form select {
-	padding: var(--space-1) var(--space-2);
-	border: 1px solid var(--color-border-subtle);
-	border-radius: var(--radius-md);
-	background: var(--color-surface);
-	color: var(--color-text);
-	font: var(--type-small);
+.icon-button.runner-folder-close[aria-disabled="true"] {
+	color: var(--color-disabled-text);
+	background: transparent;
+	cursor: not-allowed;
 }
-.machine-folder-error {
+.folder-error {
+	grid-column: 1 / -1;
+	padding-bottom: var(--space-1);
 	color: var(--color-danger);
 	font: var(--type-small);
 }
-.project-local-row {
+.settings .runner-folders-note {
+	margin-top: var(--space-2);
+}
+@media (max-width: 719px) {
+	.runner-folders {
+		grid-template-columns: minmax(0, 1fr) var(--control-h-sm);
+	}
+	.runner-folder-use {
+		grid-row: 2;
+	}
+	.runner-folder {
+		padding-block: var(--space-1);
+	}
+	.runner-folder-close {
+		grid-area: 1 / 2 / 3;
+	}
+}
+
+/* Where a project's sessions work on each runner (projects/ProjectFolders.tsx) */
+.project-folders {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.project-folder {
 	display: grid;
-	gap: var(--space-1);
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--space-1) var(--space-4);
+	padding-block: var(--space-2);
 }
-.project-local-machine {
-	font: var(--type-label-sm);
+.project-folder + .project-folder {
+	border-top: 1px solid var(--color-border-faint);
 }
-.project-local-state {
+.project-folder-main {
+	display: grid;
+	justify-items: start;
+	gap: var(--space-0-5);
+	min-width: 0;
+}
+.project-folder-runner {
+	font: var(--type-label);
+}
+.project-folder-state,
+.project-folder-copy,
+.project-folder-switch {
 	font: var(--type-small);
 	color: var(--color-text-muted);
+}
+.project-folder-choice {
+	max-width: 100%;
+	min-height: var(--control-h-sm);
+	font: var(--type-code-sm);
+}
+.project-folder-switch {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	cursor: pointer;
+}
+@media (max-width: 719px) {
+	.project-folder {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@media (pointer: coarse) {
+	.project-folder-switch {
+		min-height: var(--touch-target);
+	}
 }
 
 /* Git change highlights, changed-only filter toggle, and inline diff container in FilesPanel */

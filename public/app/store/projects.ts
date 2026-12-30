@@ -52,7 +52,10 @@ export type Project = {
 	/** Main was asked to update the notes (Ask Main to update) and hasn't yet: when. */
 	notesAskedAt?: number | null;
 	context?: { files?: string[]; cachedAt: number; error?: string | null } | null;
+	/** By runner id: the folder its sessions use there. */
 	localPaths?: Record<string, string>;
+	/** The runners where a session always uses a copy. */
+	copyOn?: string[];
 	machine?: { state: string; error?: string | null };
 	files?: number;
 	bytes?: number;

@@ -2069,7 +2069,7 @@ body:is([data-tab="artifacts"], [data-tab="files"], [data-tab="today"], [data-ta
 		order: 1;
 	}
 	#project-instructions,
-	#project-local-folder {
+	#project-folders {
 		order: 2;
 	}
 	.project-grid #project-notes {

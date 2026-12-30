@@ -9,8 +9,8 @@ export { explainFailure };
  * @typedef {{ type: string, text?: string, thinking?: string, id?: string, name?: string, arguments?: any }} Block
  * @typedef {{ id: number, kind: string, model?: any[], data?: any, conversationId?: number, head?: number }} Entry
  * @typedef {{ callId: string, name: string, args?: any, output: string, status: string }} LiveTool
- * @typedef {{ runnerId: string, hostname: string, online: boolean, models: string[], name?: string, primary?: boolean, state?: "online" | "asleep" | "never", os?: string, lastSeenAt?: number, restricted?: boolean, folders?: { path: string, access: "read" | "read-write", note?: string }[], canHostSessions?: boolean, version?: string, newVersion?: string, needsUpdate?: true }} Runner
- * @typedef {{ machine: string, home: string, work: string, cloud?: true, why: string, place?: "cloud", own?: string, stage?: "machine" | "files" | "checkout", pref: "pin" | "fallback" | "pending" | "primary", locked?: "project" | "helper" | "tools", session?: true, unfit?: string[], handoff?: true, relay: Record<string, string | null> }} ChatMachine
+ * @typedef {{ runnerId: string, hostname: string, online: boolean, models: string[], name?: string, primary?: boolean, state?: "online" | "asleep" | "never", os?: string, lastSeenAt?: number, restricted?: boolean, folders?: { path: string, access: "read" | "read-write", note?: string, projects?: number, use?: "notes" | "copies" }[], canHostSessions?: boolean, version?: string, newVersion?: string, needsUpdate?: true }} Runner
+ * @typedef {{ machine: string, home: string, work: string, cloud?: true, why: string, place?: "cloud", own?: string, stage?: "machine" | "files" | "checkout", pref: "pin" | "fallback" | "pending" | "primary", locked?: "project" | "helper" | "tools", session?: true, unfit?: string[], handoff?: true, checkout?: { dir: string, own: boolean, why?: "dirty" | "busy" | "chosen" | "outdated" | "moved" }, relay: Record<string, string | null> }} ChatMachine
  * @typedef {{
  *   entries: Entry[],
  *   live: any | null,

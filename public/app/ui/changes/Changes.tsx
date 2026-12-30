@@ -11,6 +11,7 @@ import { closePage, useRoute } from "../../store/route.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { Icon } from "../common/Icon.tsx";
 import { BACK_ICON, CHEVRON_RIGHT_ICON, CLOSE_ICON } from "../common/icons.ts";
+import { checkoutWords } from "../machines/folders.ts";
 import { diffNote, drawPatch } from "../projects/patch.ts";
 
 /** Sets body[data-changes], which style.css makes room for. */
@@ -68,7 +69,9 @@ function ChangesView({ session, back = false, onClose }: { session: number; back
 			if (!next.delete(path)) next.add(path);
 			return next;
 		});
-	const where = data ? `${data.branch} → ${baseName(data.base)} · ${data.source === "github" ? "pushed, on GitHub" : data.source === "mac" ? `on ${data.machine ?? "your runner"}` : "in the sandbox"}` : "";
+	// The checkout is the shown chat's: another session's changes say only the machine.
+	const checkout = useConv((c) => (c.focusId === session ? checkoutWords(c.machine, true) : undefined));
+	const where = data ? `${data.branch} → ${baseName(data.base)} · ${data.source === "github" ? "pushed, on GitHub" : data.source === "mac" ? `on ${data.machine ?? "your runner"}${checkout ? `, ${checkout}` : ""}` : "in the sandbox"}` : "";
 	return (
 		<>
 			<header className="changes-head">

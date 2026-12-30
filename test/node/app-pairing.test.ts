@@ -71,40 +71,17 @@ describe("Settings → Runners → Add runner", () => {
 			},
 		];
 		const rows = machineRows(runners);
-		expect(rows[0]).toMatchObject({
-			id: "mac",
-			folders: "Folders: ~/workspace (read-write), ~/code/pi-term (read)",
-		});
-		expect(rows[0]!.sessionHint).toContain("--grant");
+		expect(rows[0]).toMatchObject({ id: "mac", sessionHint: "Coding sessions need pt update" });
 		expect(rows[1]).toEqual({
 			id: "studio",
 			name: "Studio",
 			about: "Personal · Linux · online",
-			folders: "Folders: ~/workspace (read-write), ~/pi-term-sessions (read-write)",
 		});
 		expect(rows[2]).toEqual({
 			id: "office",
 			name: "Office",
 			about: "Restricted · Linux · online",
-			folders: "Folders: ~/workspace (read-write)",
 		});
-		// Most-specific-grant-wins keeps narrower read grants read-only even inside a read-write parent.
-		const overlapping = machineRows([
-			{
-				runnerId: "mac",
-				hostname: "mac-host",
-				online: true,
-				models: [],
-				primary: true,
-				os: "darwin",
-				folders: [
-					{ path: "~/code", access: "read-write" },
-					{ path: "~/code/pi-term", access: "read" },
-				],
-				canHostSessions: true,
-			},
-		]);
-		expect(overlapping[0]!.folders).toBe("Folders: ~/code (read-write), ~/code/pi-term (read)");
 	});
 });
 

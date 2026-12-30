@@ -138,3 +138,14 @@ it("shows a refusal as the server words it, and a failure of the server's in pla
 	await press("Move");
 	expect(host.querySelector("[role=alert]")!.textContent).toBe("The chat wasn't moved. Try again.");
 });
+
+it("says where a coding session works: the user's folder, or a copy and why", () => {
+	const session = { ...VIEW, session: true, pref: "pin" };
+	const line = () => host.querySelector(".machine-sheet-checkout")?.textContent;
+	show({ ...session, checkout: { dir: "~/code/app", own: true } }, [MAC]);
+	expect(line()).toBe("~/code/app");
+	act(() => machineFrame({ ...session, checkout: { dir: "~/pi-term-sessions/me/app/x", own: false, why: "dirty" } }));
+	expect(line()).toBe("A copy (your folder has unsaved changes)");
+	act(() => machineFrame(session));
+	expect(line()).toBeUndefined();
+});

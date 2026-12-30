@@ -64,23 +64,13 @@ export function claimWords(claim: PairClaim, now = Date.now()): { said: string; 
 }
 
 /** Settings' list of the user's machines (every paired one but the cloud machine), each with what it is and its state. */
-export function machineRows(runners: readonly Runner[]): { id: string; name: string; about: string; folders?: string; sessionHint?: string }[] {
+export function machineRows(runners: readonly Runner[]): { id: string; name: string; about: string; sessionHint?: string }[] {
 	return ownMachines([...runners]).map((runner) => {
-		const folders =
-			runner.folders === undefined
-				? undefined
-				: runner.folders.length === 0
-					? "No folders granted"
-					: `Folders: ${runner.folders.map((folder) => `${folder.path} (${folder.access})`).join(", ")}`;
-		const sessionHint =
-			!runner.restricted && runner.canHostSessions === false
-				? "Coding sessions need a read-write folder outside ~/workspace: run ./runner/install.sh --grant ~/pi-term-sessions on it"
-				: undefined;
+		const sessionHint = !runner.restricted && runner.canHostSessions === false ? "Coding sessions need pt update" : undefined;
 		return {
 			id: runner.runnerId,
 			name: machineLabel([...runners], runner.runnerId),
 			about: [runner.restricted ? "Restricted" : "Personal", platformLabel(runner.os), machineState(runner), versionLabel(runner) && `${versionLabel(runner)}${runner.newVersion ? ": pt update" : ""}`].filter(Boolean).join(" · "),
-			...(folders !== undefined && { folders }),
 			...(sessionHint !== undefined && { sessionHint }),
 		};
 	});
