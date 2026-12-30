@@ -291,7 +291,7 @@ describe("borrowing a machine", () => {
 		expect(pieces).toBe(1);
 	});
 
-	it("goes where the run is now, though its machine was returned while a tool was finding it", async () => {
+	it("does nothing on a machine that was returned while a tool was finding it, and the next call is in the workspace", async () => {
 		const { stub, run } = await open();
 		const mac = machine("the mac");
 		await fakeRunner(stub, { onCall: mac.onCall });
@@ -305,8 +305,10 @@ describe("borrowing a machine", () => {
 				agent.machineFor = async () => ((agent.machineFor = machineFor), "mac");
 				return ["bash", { command: "pwd" }];
 			},
+			() => ["bash", { command: "pwd" }],
 		);
-		expect(heard[2]).toContain("/home/pi/workspace");
+		expect(heard[2]).toContain("Call it again");
+		expect(heard[3]).toContain("/home/pi/workspace");
 		expect(mac.commands).toEqual([]);
 	});
 

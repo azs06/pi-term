@@ -2472,12 +2472,15 @@ export class AgentDO extends DurableObject<Env> {
 						const guess = likely === WORKSPACE ? WORKSPACE_ROOT : (cwd ?? known?.defaultCwd ?? known?.home ?? "/");
 						return new DeferredExecutionEnv(guess, async (signal) => {
 							const waiting = new StageClock("wait", { chat: conversationId as unknown as number });
-							let runnerId = await this.machineFor(conversationId, signal);
-							// A tool beside this one may have borrowed or returned a machine meanwhile: the pin says where the run is now.
-							const pinNow = () => ctx.storage.kv.get<Pin>(pinKey(conversationId));
-							for (let i = 0; i < 5 && pinNow() !== undefined && pinNow()!.runnerId !== runnerId; i++) runnerId = await this.machineFor(conversationId, signal);
-							const lent = pinNow();
-							const loan = lent?.borrowed === true && lent.runnerId === runnerId ? lent : undefined;
+							const runnerId = await this.machineFor(conversationId, signal);
+							const pinNow = ctx.storage.kv.get<Pin>(pinKey(conversationId));
+							const loan = pinNow?.borrowed === true && pinNow.runnerId === runnerId ? pinNow : undefined;
+							// A tool beside this one returned the machine, or the chat was moved, as this was found: nothing goes there, nor
+							// elsewhere by itself (a command may be approved for this one only). The next call finds the run's machine anew.
+							const refused =
+								pinNow !== undefined && pinNow.runnerId !== runnerId
+									? async (): Promise<Settled> => ({ ok: false, error: { kind: "exec", code: "shell_unavailable", message: "Where this chat's tools run changed just as this call began, so nothing was done. Call it again." } })
+									: loan && this.unlessLent(runnerId, () => this.loanOver(conversationId, loan));
 							// Always there: nothing to start, wait for or lose.
 							if (runnerId === WORKSPACE) return this.workspaceEnv(conversationId, cwd !== undefined && isInside(cwd, WORKSPACE_HOME) ? cwd : undefined);
 							const chosen = helloOf(runnerId);
@@ -2522,7 +2525,7 @@ export class AgentDO extends DurableObject<Env> {
 										};
 							// Each command carries its run's git key, so git traffic from a process the run leaves behind is nobody's.
 							// A machine that is offline: why, and what the agent can do about it (the Mac's says so only when no machine is left).
-							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), isSession ? undefined : reconnect, gate, () => this.gitRunEnv(conversationId, runnerId), offline, loan && this.unlessLent(runnerId, () => this.loanOver(conversationId, loan)));
+							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), isSession ? undefined : reconnect, gate, () => this.gitRunEnv(conversationId, runnerId), offline, refused);
 						}, async (resolved) => {
 							// The run's machine changed (it left a cloud machine marked unavailable, or went back once a wake started
 							// it), or the Mac went away or stay_on_cloud asked for the cloud machine, and the run chooses again.
