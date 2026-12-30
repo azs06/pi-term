@@ -67,6 +67,8 @@ export type Project = {
 	readonly context?: RepoContext;
 	/** github only: optional per-machine local repo path (by runnerId), used directly by coding sessions when granted read-write. */
 	readonly localPaths?: Readonly<Record<string, string>>;
+	/** github only: the runners (by id) whose coding sessions always use a copy, never the user's clone (docs/folder-access.md). */
+	readonly copyOn?: readonly string[];
 	readonly createdAt: number;
 	readonly openedAt?: number;
 };
@@ -288,11 +290,12 @@ export class Projects {
 		return project;
 	}
 
-	update(id: string, change: { name?: string; icon?: string; color?: string; instructions?: string; localPaths?: Readonly<Record<string, string>> }): Project | undefined {
+	update(id: string, change: { name?: string; icon?: string; color?: string; instructions?: string; localPaths?: Readonly<Record<string, string>>; copyOn?: readonly string[] }): Project | undefined {
 		const project = this.get(id);
 		if (project === undefined) return undefined;
-		const { localPaths: prevLocalPaths, icon: prevIcon, color: prevColor, ...rest } = project;
+		const { localPaths: prevLocalPaths, copyOn: prevCopyOn, icon: prevIcon, color: prevColor, ...rest } = project;
 		const nextLocalPaths = change.localPaths !== undefined ? (Object.keys(change.localPaths).length > 0 ? change.localPaths : undefined) : prevLocalPaths;
+		const nextCopyOn = change.copyOn ?? prevCopyOn ?? [];
 		const nextIcon = change.icon !== undefined ? (change.icon !== "" ? change.icon : undefined) : prevIcon;
 		const nextColor = change.color !== undefined ? (change.color !== "" ? change.color : undefined) : prevColor;
 		const next: Project = {
@@ -302,6 +305,7 @@ export class Projects {
 			...(nextColor !== undefined && { color: nextColor }),
 			...(change.instructions !== undefined && { instructions: change.instructions }),
 			...(nextLocalPaths !== undefined && { localPaths: nextLocalPaths }),
+			...(nextCopyOn.length > 0 && { copyOn: nextCopyOn }),
 		};
 		this.kv.put(PROJECT_PREFIX + id, next);
 		return next;
@@ -488,6 +492,7 @@ export function projectView(project: Project, state: { open: boolean; machine: M
 		...(project.kind === "github" && {
 			context: project.context === undefined ? null : { files: project.context.files.map((file) => file.name), cachedAt: project.context.cachedAt, error: project.context.error ?? null },
 			...(project.localPaths !== undefined && { localPaths: project.localPaths }),
+			...(project.copyOn !== undefined && { copyOn: project.copyOn }),
 		}),
 		machine: { state: machine?.state ?? "absent", error: machine?.error ?? null },
 		...(project.kind === "folder" && { files: state.listing?.files.length ?? 0, bytes: state.listing?.bytes ?? 0 }),

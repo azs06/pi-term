@@ -284,6 +284,7 @@ describe("project icons and colours", () => {
 			chats: () => [],
 			ask: async () => ({}),
 			askNotes: async (project: Project) => project,
+			folders: async () => ({ runners: [] }),
 		};
 		const call = (path: string, method: string, body?: unknown) =>
 			projectsRoute(
