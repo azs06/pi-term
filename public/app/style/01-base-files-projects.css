@@ -828,7 +828,8 @@ body[data-tab="agent-page"] {
 	display: flex;
 	align-items: center;
 	gap: var(--space-1-5);
-	flex: none;
+	flex: 0 1 auto;
+	max-width: 100%;
 	flex-wrap: wrap;
 }
 .files-view-actions a.action-pill {

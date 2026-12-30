@@ -6,7 +6,7 @@ import { filesFor, type PythonInput, type PythonResult, save } from "./python.ts
 import { PYTHON_RUNNER } from "./python-runner.ts";
 import shellCode, { SHELL_ID } from "./shell-bundle.js";
 import { TMP } from "./paths.ts";
-import { type Content, type Entry, FileStore, StoreError, type Version, type Writer } from "./store.ts";
+import { type ByteRange, type Content, type DeletedBatch, type Entry, FileStore, StoreError, type Version, type Writer } from "./store.ts";
 
 /**
  * The cloud workspace: the files every agent has without a machine (store.ts), and a shell over them (shell-worker.ts).
@@ -196,14 +196,14 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 			return scanner.finish();
 		});
 	}
-	/** A whole file, streamed. */
-	stream(path: string): Promise<Reply<{ entry: Entry; body: ReadableStream<Uint8Array> }>> {
-		return reply(() => {
+	/** A file (or byte range of it), streamed, never past the opened entry's size. */
+	stream(path: string, range?: ByteRange): Promise<Reply<{ entry: Entry; body: ReadableStream<Uint8Array> }>> {
+		return reply(async () => {
 			const { entry, blob } = this.store.open(path);
-			return { entry, body: this.store.stream(blob, entry.size) };
+			return { entry, body: await this.store.stream(blob, entry.size, range) };
 		});
 	}
-	write(path: string, content: Content, writer: Writer, options?: { parents?: boolean; exclusive?: boolean }): Promise<Reply<void>> {
+	write(path: string, content: Content, writer: Writer, options?: { parents?: boolean; exclusive?: boolean; expected?: { readonly mtimeMs: number; readonly size: number }; within?: string }): Promise<Reply<void>> {
 		return this.change(() => this.store.write(path, content, writer, options));
 	}
 	append(path: string, content: Content, writer: Writer): Promise<Reply<void>> {
@@ -212,8 +212,12 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 	truncate(path: string, size: number, writer: Writer): Promise<Reply<void>> {
 		return this.change(() => this.store.truncate(path, size, writer));
 	}
-	rename(from: string, to: string, writer: Writer): Promise<Reply<void>> {
-		return this.change(() => this.store.rename(from, to, writer));
+	rename(from: string, to: string, writer: Writer, options?: { exclusive?: boolean }): Promise<Reply<void>> {
+		return this.change(() => this.store.rename(from, to, writer, options));
+	}
+	/** Where a path leads once its links are followed (`last`: the final name's too), whether or not anything is there. */
+	resolved(path: string, last: boolean): Promise<Reply<string>> {
+		return reply(() => this.store.resolve(path, last));
 	}
 	mkdir(path: string, recursive: boolean): Promise<Reply<void>> {
 		return this.change(() => this.store.mkdir(path, { recursive }));
@@ -236,11 +240,17 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 	versions(path: string, most?: number): Promise<Reply<Version[]>> {
 		return reply(() => this.store.versions(path, most));
 	}
-	restore(id: number, writer: Writer): Promise<Reply<string>> {
-		return this.change(() => this.store.restore(id, writer));
+	readVersion(id: number, maxBytes?: number): Promise<Reply<{ version: Version; bytes: Uint8Array }>> {
+		return reply(() => this.store.readVersion(id, maxBytes));
 	}
-	restoreBatch(batch: string, writer: Writer): Promise<Reply<string[]>> {
-		return this.change(() => this.store.restoreBatch(batch, writer));
+	deletedBatches(path: string, most?: number): Promise<Reply<DeletedBatch[]>> {
+		return reply(() => this.store.deletedBatches(path, most));
+	}
+	restore(id: number, writer: Writer, within?: string): Promise<Reply<string>> {
+		return this.change(() => this.store.restore(id, writer, within));
+	}
+	restoreBatch(batch: string, writer: Writer, within?: string): Promise<Reply<string[]>> {
+		return this.change(() => this.store.restoreBatch(batch, writer, within));
 	}
 
 	// ---- Shell

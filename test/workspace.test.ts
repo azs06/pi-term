@@ -534,3 +534,130 @@ describe("workspace python, what a review found", () => {
 		expect((await sh("python3 -c 'print(3)'")).stdout).toBe("3\n");
 	});
 });
+
+async function drain(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+	const chunks: Uint8Array[] = [];
+	const reader = stream.getReader();
+	for (;;) {
+		const next = await reader.read();
+		if (next.done) break;
+		chunks.push(next.value);
+	}
+	const total = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+	const out = new Uint8Array(total);
+	let at = 0;
+	for (const chunk of chunks) {
+		out.set(chunk, at);
+		at += chunk.byteLength;
+	}
+	return out;
+}
+
+describe("workspace stream ranges, version preview, deleted batches, and conflict check", () => {
+	it("streams byte ranges clamped to entry size and ignores bytes appended in place afterward", async () => {
+		await withStore(async (store) => {
+			const sameBatch = { by: "chat 1", batch: "append-batch" };
+			await store.write(`${ROOT}/grow.txt`, bytes("0123456789"), sameBatch);
+			// Open a stream for [3, 3 + 100) before an in-place append grows the blob.
+			const { entry, blob } = store.open(`${ROOT}/grow.txt`);
+			expect(entry.size).toBe(10);
+			const ranged = await store.stream(blob, entry.size, { offset: 3, length: 100 });
+			const full = await store.stream(blob, entry.size);
+			await store.append(`${ROOT}/grow.txt`, bytes("ABCDEFGHIJ"), sameBatch);
+			expect(store.stat(`${ROOT}/grow.txt`).size).toBe(20);
+			// Neither stream may yield any byte past the opened entry's size (10).
+			expect(new TextDecoder().decode(await drain(ranged))).toBe("3456789");
+			expect(new TextDecoder().decode(await drain(full))).toBe("0123456789");
+			// Offset at/past EOF yields empty stream; invalid range throws.
+			expect((await drain(await store.stream(blob, entry.size, { offset: 10, length: 5 }))).byteLength).toBe(0);
+			await expect(store.stream(blob, entry.size, { offset: -1, length: 5 })).rejects.toThrow("Not a byte range");
+		});
+	});
+
+	it("streams byte ranges of R2-backed files through WorkspaceDO.stream", async () => {
+		const { stub } = open();
+		const big = new Uint8Array(INLINE_BYTES + 2048).map((_, i) => i % 251);
+		const written = await stub.write(`${ROOT}/big.bin`, new Blob([big]).stream(), writer);
+		expect(written).toEqual({ ok: true, value: undefined });
+		const slice = await stub.stream(`${ROOT}/big.bin`, { offset: INLINE_BYTES - 10, length: 32 });
+		expect(slice.ok).toBe(true);
+		if (!slice.ok) return;
+		expect(slice.value.entry.size).toBe(big.byteLength);
+		expect(await drain(slice.value.body)).toEqual(big.slice(INLINE_BYTES - 10, INLINE_BYTES + 22));
+		// Clamped past EOF.
+		const tail = await stub.stream(`${ROOT}/big.bin`, { offset: big.byteLength - 5, length: 100 });
+		expect(tail.ok).toBe(true);
+		if (!tail.ok) return;
+		expect(await drain(tail.value.body)).toEqual(big.slice(big.byteLength - 5));
+	});
+
+	it("reads saved versions for preview and groups deleted batches excluding recreated files", async () => {
+		const { stub, sh, write } = open("agent 1");
+		await write("a.txt", "version-one");
+		await write("a.txt", "version-two");
+		await write("dir/b.txt", "bee");
+		await write("dir/c.txt", "cee");
+		await write("dir/d.txt", "dee");
+		await write("dir/e.txt", "eee");
+
+		const history = await stub.versions(`${ROOT}/a.txt`);
+		expect(history.ok).toBe(true);
+		if (!history.ok) return;
+		const preview = await stub.readVersion(history.value[0]!.id, 1024);
+		expect(preview.ok).toBe(true);
+		if (preview.ok) {
+			expect(new TextDecoder().decode(preview.value.bytes)).toBe("version-one");
+			expect(preview.value.version.path).toBe(`${ROOT}/a.txt`);
+		}
+		const tooBig = await stub.readVersion(history.value[0]!.id, 4);
+		expect(tooBig).toMatchObject({ ok: false, error: { code: "invalid" } });
+
+		expect((await sh("rm -rf dir")).code).toBe(0);
+		expect((await sh("rm a.txt")).code).toBe(0);
+
+		const batches = await stub.deletedBatches(ROOT);
+		expect(batches.ok).toBe(true);
+		if (!batches.ok) return;
+		expect(batches.value).toHaveLength(2);
+		// Newest first: single file a.txt, then 4-file dir batch.
+		expect(batches.value[0]).toMatchObject({ count: 1, sample: [`${ROOT}/a.txt`], size: 11 });
+		expect(batches.value[0]!.id).toBeTypeOf("number");
+		expect(batches.value[1]).toMatchObject({ count: 4, sample: [`${ROOT}/dir/b.txt`, `${ROOT}/dir/c.txt`, `${ROOT}/dir/d.txt`] });
+
+		// Recreating one deleted file excludes it from the deleted batch count.
+		await write("dir/b.txt", "new-bee");
+		const afterRecreate = await stub.deletedBatches(ROOT);
+		expect(afterRecreate.ok && afterRecreate.value[1]).toMatchObject({ count: 3, sample: [`${ROOT}/dir/c.txt`, `${ROOT}/dir/d.txt`, `${ROOT}/dir/e.txt`] });
+
+		// Restoring the batch clears it from deletedBatches.
+		await stub.restoreBatch(batches.value[1]!.batch, writer);
+		const afterRestore = await stub.deletedBatches(ROOT);
+		expect(afterRestore.ok && afterRestore.value.map((b) => b.sample)).toEqual([[`${ROOT}/a.txt`]]);
+	});
+
+	it("refuses a write with CONFLICT when the file changed since it was read", async () => {
+		await withStore(async (store, clock) => {
+			await store.write(`${ROOT}/doc.md`, bytes("initial"), writer);
+			const before = store.stat(`${ROOT}/doc.md`);
+			// Matching mtimeMs + size succeeds.
+			clock.now += 1000;
+			await store.write(`${ROOT}/doc.md`, bytes("edit-1"), writer, { expected: { mtimeMs: before.mtimeMs, size: before.size } });
+			expect(await text(store, `${ROOT}/doc.md`)).toBe("edit-1");
+			// Agent edits meanwhile (new mtimeMs and size).
+			const afterEdit1 = store.stat(`${ROOT}/doc.md`);
+			clock.now += 1000;
+			await store.write(`${ROOT}/doc.md`, bytes("agent-edit"), { by: "agent", batch: "a1" });
+			// Stale save fails with CONFLICT and leaves agent-edit intact.
+			await expect(
+				store.write(`${ROOT}/doc.md`, bytes("stale-user-edit"), writer, { expected: { mtimeMs: afterEdit1.mtimeMs, size: afterEdit1.size } }),
+			).rejects.toMatchObject({ code: "invalid", errno: "CONFLICT" });
+			expect(await text(store, `${ROOT}/doc.md`)).toBe("agent-edit");
+			// Deleted file also fails CONFLICT.
+			const latest = store.stat(`${ROOT}/doc.md`);
+			store.remove(`${ROOT}/doc.md`, { by: "agent", batch: "a2" });
+			await expect(
+				store.write(`${ROOT}/doc.md`, bytes("stale"), writer, { expected: { mtimeMs: latest.mtimeMs, size: latest.size } }),
+			).rejects.toMatchObject({ code: "invalid", errno: "CONFLICT" });
+		});
+	});
+});

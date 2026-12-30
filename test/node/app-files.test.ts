@@ -216,9 +216,9 @@ describe("folders store", () => {
 		openFolder("/Users/me/code/pi-term/src");
 		await vi.waitFor(() => expect(files.getState().dirs["/Users/me/code/pi-term/src"]?.status).toBe("ready"));
 		await openFile("/Users/me/code/pi-term/src/browse.ts");
-		expect(files.getState().selection).toEqual({ kind: "file", path: "/Users/me/code/pi-term/src/browse.ts" });
+		expect(files.getState().selection).toEqual({ kind: "file", scope: "machine", path: "/Users/me/code/pi-term/src/browse.ts" });
 		await loadTree();
-		expect(files.getState().selection).toEqual({ kind: "file", path: "/Users/me/code/pi-term/src/browse.ts" });
+		expect(files.getState().selection).toEqual({ kind: "file", scope: "machine", path: "/Users/me/code/pi-term/src/browse.ts" });
 	});
 
 	it("clears cached listings and open file when switching machines even with identical root paths", async () => {
@@ -259,7 +259,7 @@ describe("folders store", () => {
 		fileContent = "from cloud";
 		await loadTree();
 		expect(files.getState().machine).toBe("Cloud");
-		expect(files.getState().selection).toEqual({ kind: "dir", path: "/workspace" });
+		expect(files.getState().selection).toEqual({ kind: "dir", scope: "machine", path: "/workspace" });
 		expect(files.getState().body).toEqual({ kind: "pick" });
 	});
 
@@ -291,7 +291,7 @@ describe("folders store", () => {
 		await loadTree();
 		expect(files.getState()).toMatchObject({ status: "error", listed: false, error: "no machine is connected" });
 
-		vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ machine: "Mac", roots: [] }), { status: 200 })));
+		vi.stubGlobal("fetch", vi.fn(async (input: string) => (String(input).startsWith("/workspace/") ? new Response("{}", { status: 404 }) : new Response(JSON.stringify({ machine: "Mac", roots: [] }), { status: 200 }))));
 		await loadTree();
 		expect(files.getState()).toMatchObject({ status: "empty", listed: false, machine: "Mac" });
 	});
@@ -338,7 +338,7 @@ describe("folders store", () => {
 		openFolder("/repo/sub");
 		resolveSlowFile(new Response(JSON.stringify({ path: "/repo/sub/slow.ts", text: "late" }), { status: 200 }));
 		await pending;
-		expect(files.getState().selection).toEqual({ kind: "dir", path: "/repo/sub" });
+		expect(files.getState().selection).toEqual({ kind: "dir", scope: "machine", path: "/repo/sub" });
 		expect(files.getState().body).toEqual({ kind: "pick" });
 
 		await loadDir("/repo/bad");
@@ -469,7 +469,7 @@ describe("folders store", () => {
 			"/Users/me/code/pi-term": true,
 			"/Users/me/code/pi-term/src": true,
 		});
-		expect(s.selection).toEqual({ kind: "file", path: "/Users/me/code/pi-term/src/git-status.ts" });
+		expect(s.selection).toEqual({ kind: "file", scope: "machine", path: "/Users/me/code/pi-term/src/git-status.ts" });
 		expect(s.fileView).toBe("diff");
 		expect(s.view).toBe("tree");
 		expect(s.filter).toBe("");
