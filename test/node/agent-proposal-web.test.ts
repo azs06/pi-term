@@ -37,6 +37,13 @@ describe("a proposed agent's card", () => {
 		]);
 	});
 
+	it("says where one with a shell works", () => {
+		const works = (agent: object) => agentProposalRows({ ...proposed, ...agent }, choices).find((row: { label: string }) => row.label === "Works on")?.text;
+		expect(works({ extensions: ["coding-tools"], place: "cloud" })).toBe("Cloud workspace");
+		expect(works({ extensions: ["coding-tools"] })).toBe("Primary machine");
+		expect(works({ place: "cloud" })).toBeUndefined();
+	});
+
 	it("names the default model when Main gives none", () => {
 		const { model: _model, ...unset } = proposed;
 		expect(agentProposalRows(unset, choices)[0]).toEqual({ label: "Model", text: "The default model" });

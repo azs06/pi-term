@@ -6121,14 +6121,16 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Once, as an install first starts: with no machine paired and nothing said to Main, Main works in the cloud
+	 * Once, as an install first starts: with no machine paired and no chat used, Main works in the cloud
 	 * (`newPlace`). It is stored, so pairing a machine later doesn't move Main there; and one in use already, which
 	 * follows its primary machine without having been set to, stays as it is.
 	 */
 	private async startInCloudIfNew(): Promise<void> {
 		const kv = this.ctx.storage.kv;
 		if (kv.get(PLACE_DECIDED_KEY) !== undefined) return;
-		const used = this.machines().length > 0 || (await this.conversations.last(ROOT_CONVERSATION_ID)) !== undefined;
+		// Any other chat counts too, deleted ones as well: an install may be used through threads or agents alone.
+		const chats = this.ctx.storage.sql.exec("SELECT 1 FROM pt_conversations WHERE id <> ? LIMIT 1", ROOT_CONVERSATION_ID as unknown as number).toArray().length > 0;
+		const used = chats || this.machines().length > 0 || (await this.conversations.last(ROOT_CONVERSATION_ID)) !== undefined;
 		if (!used && this.conversations.mainPlace() === undefined) this.conversations.setMainPlace(this.newPlace);
 		kv.put(PLACE_DECIDED_KEY, true);
 	}
@@ -10012,7 +10014,8 @@ export class AgentDO extends DurableObject<Env> {
 					runsPerDay: input.runsPerDay === undefined ? AGENT_DEFAULT_RUNS : input.runsPerDay,
 					whenMacSleeps: input.whenMacSleeps ?? "fallback",
 					...(isSizeId(input.sandboxSize) && { sandboxSize: input.sandboxSize }),
-					...(typeof input.place === "string" && input.place !== "" && { place: input.place }),
+					// One proposed before agents had a default place says none: it is made with the default, so the card says that.
+					...((input.place === undefined ? this.newPlace : input.place) && { place: input.place ?? this.newPlace }),
 					shareUserMd: input.shareUserMd ?? true,
 					// The Runs row: the schedule and gate as proposed, and in words ("When you message it" with none).
 					schedule: input.schedule ?? null,

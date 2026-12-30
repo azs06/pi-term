@@ -598,7 +598,6 @@ describe("a new install", () => {
 	it("follows the primary machine once the user says so, also after a restart", async () => {
 		newPlace = "cloud";
 		const stub = started();
-		await fakeRunner(stub);
 		await call(stub, "/main", "PATCH", { place: null });
 		await inside(stub, async (instance) => {
 			await instance.startInCloudIfNew();
@@ -606,14 +605,16 @@ describe("a new install", () => {
 		});
 	});
 
-	it("leaves an install in use as it is: one with a machine, or with a chat", async () => {
+	it("leaves an install in use as it is: one with a machine, a chat, or only a thread", async () => {
 		const paired = started();
 		await fakeRunner(paired);
 		const chatted = started();
 		faux.setResponses([fauxAssistantMessage("Hi.")]);
 		const sent = await call(chatted, "/submit", "POST", { text: "hello" });
 		await call(chatted, `/wait?submission=${sent.body.submissionId}`);
-		for (const stub of [paired, chatted])
+		const threaded = started();
+		await inside(threaded, (instance) => instance.conversations.create("thread"));
+		for (const stub of [paired, chatted, threaded])
 			await inside(stub, async (instance, state) => {
 				// As before this setting existed.
 				state.storage.kv.delete("main-place-decided");
@@ -632,7 +633,13 @@ describe("a new install", () => {
 		// One Main proposes says so on its card, which fills the form.
 		await inside(stub, (instance) => {
 			instance.proposeAgent({ ...WORKER, name: "Three" }, "", "ask-1");
-			expect(instance.pendingWithProposals().find((card: any) => card.kind === "agent").agent.place).toBe("cloud");
+			const card = (name: string) => instance.pendingWithProposals().find((each: any) => each.kind === "agent" && each.agent.name === name).agent;
+			expect(card("Three").place).toBe("cloud");
+			instance.proposeAgent({ ...WORKER, name: "Four", place: null }, "", "ask-2");
+			expect(card("Four").place).toBeUndefined();
+			// Kept from before agents had a default place: made in the cloud, so its card says so.
+			instance.drafts.add({ kind: "create", input: { ...WORKER, name: "Five" }, brief: "" }, "ask-3");
+			expect(card("Five").place).toBe("cloud");
 		});
 	});
 });

@@ -3629,6 +3629,7 @@ export function agentProposalRows(agent, choices = []) {
 		{ label: "Runs", text: scheduleWords(agent.schedule ?? null, agent.gate ?? null) },
 		chips.length === 0 ? { label: "Tools", text: "None" } : { label: "Tools", chips },
 		{ label: "Limits", text: agent.whenMacSleeps === "wait" ? `${limits} · waits for the Mac` : limits },
+		...((agent.extensions ?? []).includes("coding-tools") ? [{ label: "Works on", text: agent.place === "cloud" ? "Cloud workspace" : "Primary machine" }] : []),
 		...(agent.sandboxSize ? [{ label: "Sandbox size", text: sandboxSizeLabel(agent.sandboxSize) }] : []),
 		{ label: "Preferences", text: settingText("shareUserMd", agent.shareUserMd, choices) },
 	];
