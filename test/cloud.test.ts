@@ -885,7 +885,7 @@ it("tries one start a run: a failed one says why, marks the machine at once, and
 	expect(results.every((result) => result.isError)).toBe(true);
 	expect(text(results[0])).toContain("no capacity in this region");
 	expect(text(results[0])).toContain("No machine is available: the cloud machine failed to start at");
-	expect(text(results[0])).toContain('ask with cloud_machine with action \\"start\\" (once; the user approves)');
+	expect(text(results[0])).toContain('cloud_machine with action \\"start\\" asks them to approve one more start');
 	expect((await markOf(stub))?.reason).toBe("no capacity in this region");
 	expect(await cards(stub)).toEqual([]);
 
@@ -952,7 +952,7 @@ it("after a failed start, a chat whose work is on the cloud machine waits for it
 	expect(results.every((result) => result.isError)).toBe(true);
 	expect(text(results[0])).toContain("The cloud machine could not start (at ");
 	expect(text(results[0])).toContain("container failed to start), and this chat's work is there, so its tools wait for it rather than run on the user's computer");
-	expect(text(results[0])).toContain('cloud_machine with action \\"start\\" asks them to approve a wake');
+	expect(text(results[0])).toContain('cloud_machine with action \\"start\\" asks them to approve one more start');
 	expect(text(results[0])).toContain("stay_on_cloud with stay=false and then force=true (which asks them) moves this chat there without its cloud work");
 	expect(results.map(text).join("")).toContain("Chats whose work is on the cloud machine wait for it: their machine tools fail until it is up again or the user moves the chat.");
 	expect(mac.calls).toHaveLength(0);

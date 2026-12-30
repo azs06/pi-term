@@ -317,15 +317,25 @@ describe("the one automatic retry", () => {
 		expect(starts).toHaveLength(1);
 		expect(await cards(stub)).toEqual([]);
 
-		// The run that failed asks; the user says no, and the next run doesn't go behind that.
+		// The run that failed asks nobody: the retry is the next run's.
+		const quiet = agent("sandbox-retry-quiet");
+		expect((await run(quiet, [bash(), ["cloud_machine", { action: "start" }]])).at(-1)).toContain("Nothing was asked");
+		expect(await cards(quiet)).toEqual([]);
+		expect(starts).toHaveLength(2);
+		await run(quiet, [bash()]);
+		expect(starts).toHaveLength(3);
+		starts = starts.slice(0, 1);
+
+		// That one failed too: asked now, the user says no, and the next run doesn't go behind that.
 		const asked = agent("sandbox-retry-denied");
+		await mark(asked, { spent: true });
 		const asking = run(asked, [bash(), ["cloud_machine", { action: "start" }]]);
 		await until(async () => (await cards(asked)).length === 1, "a wake card");
 		await call(asked, `/approvals/${encodeURIComponent((await cards(asked))[0]!.id)}`, { approve: false });
 		await asking;
-		expect(starts).toHaveLength(2);
+		expect(starts).toHaveLength(1);
 		await run(asked, [bash()]);
-		expect(starts).toHaveLength(2);
+		expect(starts).toHaveLength(1);
 	});
 
 	it("isn't spent by cloud_machine start in a run that works elsewhere", async () => {
