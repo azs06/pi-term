@@ -266,6 +266,21 @@ describe("Files view Cloud + Machine state", () => {
 		expect(files.getState()).toMatchObject({ refreshError: "cloud down", machineLost: false, cloudVisible: true, selection: { kind: "file", scope: "cloud" }, body: { kind: "text", text: "c" } });
 	});
 
+	it("keeps the cloud file that is open when the cloud holds nothing else to show", async () => {
+		let entries: unknown[] = [{ name: "a.md", path: `${CLOUD_ROOT}/a.md`, kind: "file", size: 1, mtimeMs: 1 }];
+		mockFetch((url) => {
+			if (url.pathname === "/workspace/list") return Response.json({ path: CLOUD_ROOT, entries, more: false });
+			if (url.pathname === "/workspace/read") return Response.json({ path: `${CLOUD_ROOT}/a.md`, text: "a", size: 1, mtimeMs: 1 });
+			if (url.searchParams.has("path")) return Response.json({ path: "/Users/me/w", entries: [], more: false });
+			return Response.json({ machine: "Mac", runnerId: "mac", roots: [{ path: "/Users/me/w", access: "read-write" }] });
+		});
+		await loadTree({ hasPairedMachine: true });
+		await openFile(`${CLOUD_ROOT}/a.md`, undefined, { scope: "cloud" });
+		entries = [];
+		await loadTree({ hasPairedMachine: true });
+		expect(files.getState()).toMatchObject({ cloudVisible: true, selection: { kind: "file", scope: "cloud", path: `${CLOUD_ROOT}/a.md` } });
+	});
+
 	it("asks before showing anything else over unsaved edits", async () => {
 		mockFetch((url) => (url.pathname === "/workspace/read" ? Response.json({ path: url.searchParams.get("path"), text: "t", size: 1, mtimeMs: 1 }) : Response.json({ path: CLOUD_ROOT, entries: [], more: false })));
 		const at = () => files.getState().selection?.path;

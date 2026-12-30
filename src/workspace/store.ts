@@ -300,7 +300,7 @@ export class FileStore {
 		return real;
 	}
 
-	async write(path: string, content: Content, writer: Writer, options: { parents?: boolean; exclusive?: boolean; expected?: { readonly mtimeMs: number; readonly size: number } } = {}): Promise<void> {
+	async write(path: string, content: Content, writer: Writer, options: { parents?: boolean; exclusive?: boolean; expected?: { readonly mtimeMs: number; readonly size: number }; within?: string } = {}): Promise<void> {
 		const parents = options.parents === true;
 		const check = () => {
 			if (writer.ended?.() === true) throw new StoreError("aborted", "The command was stopped", path);
@@ -311,6 +311,8 @@ export class FileStore {
 					throw new StoreError("invalid", `${path} changed since it was opened`, path, "CONFLICT");
 				}
 			}
+			// Checked again once all of it has arrived: a link can be made meanwhile.
+			if (options.within !== undefined && !isInside(this.resolve(path), options.within)) throw new StoreError("permission_denied", `${path} leads outside ${options.within}`, path);
 			return this.target(path, parents);
 		};
 		check();

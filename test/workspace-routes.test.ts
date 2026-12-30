@@ -265,6 +265,22 @@ describe("/workspace/* routes", () => {
 		expect(await send(`/workspace/list?${at("l")}`)).toBe(403);
 		expect(await send(`/workspace/file?${at("l/new.txt")}`, { method: "PUT", body: "x" })).toBe(403);
 		expect(await send(`/workspace/file?${at("l/keep.txt")}`, { method: "DELETE" })).toBe(403);
+		// A folder that becomes such a link while the upload is still arriving.
+		await stub.mkdir(`${ROOT}/up`, false);
+		let first = true;
+		const slow = new ReadableStream<Uint8Array>({
+			async pull(controller) {
+				if (!first) return controller.close();
+				first = false;
+				// Past the check made before anything arrives.
+				await new Promise((resolve) => setTimeout(resolve, 300));
+				await stub.remove(`${ROOT}/up`, writer);
+				await runInDurableObject(stub, (instance) => (instance as unknown as { store: { symlink(target: string, path: string): void } }).store.symlink("/tmp/away", `${ROOT}/up`));
+				controller.enqueue(bytes("x"));
+			},
+		});
+		expect(await send(`/workspace/file?${at("up/late.txt")}`, { method: "PUT", body: slow })).toBe(403);
+		expect((await stub.stat("/tmp/away/late.txt")).ok).toBe(false);
 		expect(await post("/workspace/mkdir", { path: `${ROOT}/l/d` })).toBe(403);
 		expect(await post("/workspace/rename", { from: `${ROOT}/a.md`, to: `${ROOT}/l/a.md` })).toBe(403);
 		expect(await post("/workspace/rename", { from: `${ROOT}/l/keep.txt`, to: `${ROOT}/k.txt` })).toBe(403);

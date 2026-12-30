@@ -306,8 +306,9 @@ export async function loadTree(options: { hasPairedMachine?: boolean } = {}): Pr
 	const cloudHasContent = cloudList !== undefined && (cloudList.entries.length > 0 || cloudList.hasDeleted === true);
 	// Shown only when it holds files/deleted items or no personal machine is paired (or user interacted with Cloud this session).
 	// One that can't be read now keeps what was loaded, and the file open in it.
+	const cloudFileOpen = prevState.selection?.kind === "file" && prevState.selection.scope === "cloud";
 	const keepCloud = !cloudOk && prevState.listed && prevState.cloudVisible;
-	const cloudVisible = keepCloud || (cloudOk && (cloudHasContent || !hasPairedMachine || prevState.cloudPinned));
+	const cloudVisible = keepCloud || (cloudOk && (cloudHasContent || !hasPairedMachine || prevState.cloudPinned || cloudFileOpen));
 
 	const machineOk = machineOutcome.status === "fulfilled";
 	const machineResult = machineOk ? machineOutcome.value : undefined;

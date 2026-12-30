@@ -203,7 +203,7 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 			return { entry, body: await this.store.stream(blob, entry.size, range) };
 		});
 	}
-	write(path: string, content: Content, writer: Writer, options?: { parents?: boolean; exclusive?: boolean; expected?: { readonly mtimeMs: number; readonly size: number } }): Promise<Reply<void>> {
+	write(path: string, content: Content, writer: Writer, options?: { parents?: boolean; exclusive?: boolean; expected?: { readonly mtimeMs: number; readonly size: number }; within?: string }): Promise<Reply<void>> {
 		return this.change(() => this.store.write(path, content, writer, options));
 	}
 	append(path: string, content: Content, writer: Writer): Promise<Reply<void>> {

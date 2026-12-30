@@ -228,8 +228,6 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 			if (mtimeMs === undefined || size === undefined) return Response.json({ error: "invalid expected version" }, { status: 400 });
 			expected = { mtimeMs, size };
 		}
-		const away = await outside(workspace, path, true);
-		if (away !== undefined) return away;
 		const exclusive = url.searchParams.get("exclusive") === "1";
 		const parents = url.searchParams.get("parents") === "1";
 		const content: Uint8Array | ReadableStream<Uint8Array> =
@@ -237,7 +235,7 @@ export async function workspaceRoute(request: Request, url: URL, workspace: Dura
 		const writer = userWriter();
 		let written: Awaited<ReturnType<typeof workspace.write>>;
 		try {
-			written = await workspace.write(path, content, writer, { parents, exclusive, ...(expected !== undefined && { expected }) });
+			written = await workspace.write(path, content, writer, { parents, exclusive, within: ROOT, ...(expected !== undefined && { expected }) });
 		} catch (error) {
 			if (error instanceof UploadTooLarge) return Response.json({ error: error.message }, { status: 413 });
 			throw error;
