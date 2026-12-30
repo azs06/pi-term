@@ -32,6 +32,8 @@ export type Agent = AgentRecord & {
 	whenMacSleeps?: string;
 	/** "tiny", "standard" or "large"; none for the size in Settings. */
 	sandboxSize?: string;
+	/** "cloud" for the cloud workspace; none for the user's machines. */
+	place?: string;
 	status?: string;
 	paused?: boolean;
 	dailyUsd?: number | null;

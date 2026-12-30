@@ -6,7 +6,7 @@
  * @typedef {{ id: number, kind: string, model?: any[], data?: any, conversationId?: number, head?: number }} Entry
  * @typedef {{ callId: string, name: string, args?: any, output: string, status: string }} LiveTool
  * @typedef {{ runnerId: string, hostname: string, online: boolean, models: string[], name?: string, primary?: boolean, state?: "online" | "asleep" | "never", os?: string, lastSeenAt?: number, restricted?: boolean, folders?: { path: string, access: "read" | "read-write", note?: string }[], canHostSessions?: boolean, version?: string, newVersion?: string, needsUpdate?: true }} Runner
- * @typedef {{ machine: string, home: string, work: string, cloud?: true, why: string, stage?: "machine" | "files" | "checkout", pref: "pin" | "fallback" | "pending" | "primary", locked?: "project" | "helper" | "tools", session?: true, unfit?: string[], handoff?: true, relay: Record<string, string | null> }} ChatMachine
+ * @typedef {{ machine: string, home: string, work: string, cloud?: true, why: string, place?: "cloud", stage?: "machine" | "files" | "checkout", pref: "pin" | "fallback" | "pending" | "primary", locked?: "project" | "helper" | "tools", session?: true, unfit?: string[], handoff?: true, relay: Record<string, string | null> }} ChatMachine
  * @typedef {{
  *   entries: Entry[],
  *   live: any | null,
@@ -2200,6 +2200,7 @@ const FIELD_WORDS = {
 	noRunLimit: "its limits",
 	whenMacSleeps: "what it does when the Mac sleeps",
 	sandboxSize: "its sandbox size",
+	place: "where it works",
 	shareUserMd: "sharing your preferences",
 	briefFromMain: "Main's brief",
 	triggers: "what wakes it",
@@ -3860,7 +3861,7 @@ export function agentTextConflict(error) {
  * so each mistake shows by its field, and turned into POST /agents's (or PATCH's) body. A ticked "No limit" sends null;
  * the dollar field takes "$0.50" or "0.5". When it runs is `schedule` (null: only when messaged) and `gate` (the watch).
  * @param {{ name: string, avatar: string, color: string, face?: string, purpose: string, model: string, extensions: string[], connectors?: string[],
- *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, sandboxSize?: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
+ *   shareUserMd: boolean, briefFromMain?: boolean, whenMacSleeps: string, sandboxSize?: string, place?: string, dailyUsd: string, noDailyLimit: boolean, runsPerDay: string,
  *   noRunLimit: boolean, runs?: string, everyCount?: string, everyUnit?: string, dailyAt?: string, days?: number[], watch?: string, watchPlugin?: any }} form
  * `briefFromMain` is the New agent form's only ("Main writes it a short brief"): settings' fields have none, so a save
  * never sends it. `brief` (none for one of pi-term's scouts) and `notes` (an agent's edit only) are sent as typed,
@@ -3928,6 +3929,7 @@ export function agentPayload(form) {
 			...(form.skillMode === "selected" ? { skills: [...new Set(form.skills ?? [])] } : {}),
 			whenMacSleeps: form.whenMacSleeps === "wait" ? "wait" : "fallback",
 			sandboxSize: form.sandboxSize || null,
+			place: form.place || null,
 			dailyUsd,
 			runsPerDay,
 			schedule,
@@ -3965,6 +3967,7 @@ export function agentErrorField(message) {
 	if (/skill/i.test(text)) return "skillMode";
 	if (/sandboxSize/.test(text)) return "sandboxSize";
 	if (/whenMacSleeps/.test(text)) return "whenMacSleeps";
+	if (/^place /.test(text)) return "place";
 	return "form";
 }
 
@@ -3996,6 +3999,7 @@ export function agentFormFields(record) {
 		...(record === undefined ? { briefFromMain: false } : {}),
 		whenMacSleeps: record?.whenMacSleeps === "wait" ? "wait" : "fallback",
 		sandboxSize: record?.sandboxSize ?? "",
+		place: record?.place ?? "",
 		// A stored limit as it is ($0.125 stays so: rounded, a save would raise it); to the cent when it has no more.
 		dailyUsd: record?.dailyUsd === null || record?.dailyUsd === undefined ? (record ? "" : AGENT_LIMITS.dailyUsd.toFixed(2)) : usdField(record.dailyUsd),
 		noDailyLimit: record !== undefined && record?.dailyUsd === null,
@@ -4036,6 +4040,7 @@ export function agentChanges(record, body, started) {
 		extensions: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
 		// None on the record, null in the body: the size in Settings.
 		sandboxSize: (a, b) => (a ?? null) === (b ?? null),
+		place: (a, b) => (a ?? null) === (b ?? null),
 		// None given is stored as none (undefined) and typed as [].
 		connectors: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),
 		skills: (a, b) => new Set(a ?? []).size === new Set(b ?? []).size && (a ?? []).every((each) => (b ?? []).includes(each)),

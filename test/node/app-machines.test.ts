@@ -54,6 +54,16 @@ describe("the machine chip and sheet", () => {
 		expect(chipText([MAC, LINUX], { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep", pref: "pin" })).toEqual({ name: "Cloud", note: "Linux box asleep", state: "online" });
 	});
 
+	it("names the cloud workspace for an agent set to the cloud, and offers it as the way back from a machine", () => {
+		const there = { ...VIEW, machine: "workspace", home: "workspace", work: "workspace", place: "cloud" as const };
+		expect(chipText([MAC, LINUX], there)).toEqual({ name: "Cloud workspace", state: "online" });
+		expect(sheetOptions([MAC, LINUX, CLOUD], there)[0]).toMatchObject({ id: "auto", name: "Cloud workspace", current: true });
+		expect(sheetOptions([MAC, LINUX, CLOUD], there).filter((o) => o.current)).toHaveLength(1);
+		const moved = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, pref: "pin", place: "cloud" });
+		expect(moved[0]).toMatchObject({ id: "auto", current: false });
+		expect(canMove(moved, "auto")).toBe(true);
+	});
+
 	it("offers Automatic, each machine and the cloud machine, marks the chat's, and refuses a Restricted one to a coding session", () => {
 		const options = sheetOptions([MAC, LINUX, OFFICE, CLOUD], VIEW);
 		// A chat with no machine of its own is on Automatic: the primary's own row can be picked, to put the chat on it.

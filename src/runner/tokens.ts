@@ -7,7 +7,7 @@ const PREFIX = "runner-token:";
 const RUNNER_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 /** Ids pi-term mints for its own machines: a user's credential for one would take that machine's place. */
-export const RESERVED_RUNNER_IDS: ReadonlySet<string> = new Set(["cloud"]);
+export const RESERVED_RUNNER_IDS: ReadonlySet<string> = new Set(["cloud", "workspace"]);
 
 /**
  * What a machine may do beyond running the agent's tools: sync the workspace, relay models with its logins, use the

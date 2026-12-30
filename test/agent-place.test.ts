@@ -1,0 +1,151 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { fakeRunner } from "./helpers.ts";
+
+/** An agent set to the cloud (src/agents/agents.ts `place`): its files, shell and Python with no machine paired, ever. */
+const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
+const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
+
+beforeEach(() => {
+	faux.setResponses([]);
+	cheap.setResponses(Array.from({ length: 12 }, () => fauxAssistantMessage("A title")));
+	setAgentDepsFactory(() => {
+		const models = createModels();
+		models.setProvider(faux.provider);
+		models.setProvider(cheap.provider);
+		return { models, model: { provider: "faux", modelId: "chat" }, jobModel: { provider: "cheap", modelId: "small" } };
+	});
+});
+
+const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
+const WORKER = { name: "Writer", purpose: "Write", model: { provider: "faux", modelId: "chat" }, extensions: ["coding-tools"] };
+
+async function call(stub: DurableObjectStub, path: string, method = "GET", body?: unknown) {
+	const response = await stub.fetch(`https://agent${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+	return { status: response.status, body: (await response.json()) as any };
+}
+
+async function open(extra: object = { place: "cloud" }) {
+	const stub = env.AGENT.get(env.AGENT.idFromName(`place-${crypto.randomUUID()}`));
+	const made = await call(stub, "/agents", "POST", { ...WORKER, ...extra });
+	expect(made.status).toBe(201);
+	const { id, conversationId } = made.body as { id: string; conversationId: number };
+	/** One run that makes these calls, one after the other; what each answered, as the model read it. */
+	const run = async (...calls: [string, object][]) => {
+		const heard: string[] = [];
+		const last = (context: any) => JSON.stringify(context.messages.at(-1));
+		faux.setResponses([
+			...calls.map(([name, args], i) => async (context: unknown) => {
+				if (i > 0) heard.push(last(context));
+				return fauxAssistantMessage([fauxToolCall(name, args as Parameters<typeof fauxToolCall>[1])], { stopReason: "toolUse" });
+			}),
+			async (context: unknown) => {
+				heard.push(last(context));
+				return fauxAssistantMessage("Done.");
+			},
+		]);
+		const submitted = await call(stub, `/submit?conversation=${conversationId}`, "POST", { text: "go" });
+		expect(submitted.status).toBe(200);
+		await call(stub, `/wait?submission=${submitted.body.submissionId}`);
+		await inside(stub, (instance) => instance.harness.waitForIdle(BACKGROUND_CONTEXT));
+		return heard;
+	};
+	const machine = async () => (await call(stub, `/conversations/${conversationId}/machine`)).body.machine;
+	const move = (to: string, approved = true) => call(stub, `/conversations/${conversationId}/machine`, "POST", { machine: to, approved });
+	return { stub, id, conversationId, run, machine, move };
+}
+
+describe("an agent set to the cloud", () => {
+	it("writes, reads, edits and runs commands and Python with no machine paired", async () => {
+		const { stub, run, machine } = await open();
+		expect((await call(stub, "/runners")).body).toEqual([]);
+		const heard = await run(
+			["write", { path: "notes/a.csv", content: "n\n1\n2\n" }],
+			["bash", { command: "pwd; wc -l notes/a.csv" }],
+			["bash", { command: `python3 -c "import csv; print(sum(int(r['n']) for r in csv.DictReader(open('notes/a.csv'))))"` }],
+			["edit", { path: "notes/a.csv", edits: [{ oldText: "2", newText: "5" }] }],
+			["read", { path: "/home/pi/workspace/notes/a.csv" }],
+		);
+		expect(heard[1]).toContain("/home/pi/workspace");
+		expect(heard[2]).toContain("3");
+		expect(heard[4]).toContain("1\\n5");
+		for (const each of heard) expect(each).not.toMatch(/offline|asleep/);
+		expect(await machine()).toMatchObject({ machine: "workspace", home: "workspace", work: "workspace", place: "cloud" });
+	});
+
+	it("keeps its files for the next run, and shows a picture from them in the chat", async () => {
+		const { stub, run } = await open();
+		await run(["bash", { command: "printf '<svg/>' > chart.svg" }]);
+		expect((await run(["bash", { command: "ls" }]))[0]).toContain("chart.svg");
+		const shown = await stub.fetch(`https://agent/file?path=${encodeURIComponent("/home/pi/workspace/chart.svg")}`);
+		expect([shown.status, shown.headers.get("content-type"), await shown.text()]).toEqual([200, "image/svg+xml", "<svg/>"]);
+	});
+
+	it("stays there while a machine is awake, and moves to one and back only when asked", async () => {
+		const { stub, run, machine, move } = await open();
+		const mac = await fakeRunner(stub);
+		await run(["write", { path: "a", content: "cloud" }]);
+		expect(mac.calls).toEqual([]);
+		expect((await move("mac")).status).toBe(200);
+		expect(await machine()).toMatchObject({ machine: "mac", home: "mac", pref: "pin", place: "cloud" });
+		await run(["write", { path: "/Users/mac/a", content: "mac" }]);
+		expect(mac.calls.length).toBeGreaterThan(0);
+		const before = mac.calls.length;
+		expect((await move("auto", false)).body.ask.what).toBe("Move this chat to the cloud workspace?");
+		expect((await move("auto")).status).toBe(200);
+		expect(await machine()).toMatchObject({ machine: "workspace" });
+		const [heard] = await run(["bash", { command: "cat a" }]);
+		expect(heard).toContain("cloud");
+		expect(heard).toContain("now run in the cloud workspace");
+		expect(mac.calls.length).toBe(before);
+	});
+
+	it("sends a file from there to the bucket whole, in parts", async () => {
+		const { stub, conversationId, run } = await open();
+		await run(["bash", { command: "seq 1 2000 > big.txt" }]);
+		const { size, stored, wanted } = await inside(stub, async (instance) => {
+			const from = instance.workspaceEnv(conversationId);
+			const path = "/home/pi/workspace/big.txt";
+			const wanted = (await from.readTextFile(path, BACKGROUND_CONTEXT)).value as string;
+			const { token, url } = await instance.shares.begin("test/big.txt", {});
+			const sent = await from.uploadFile(path, url, 5 * 1024 * 1024, BACKGROUND_CONTEXT);
+			const size = await instance.shares.finish(token, sent.value.parts);
+			return { size, wanted, stored: await (await instance.env.FILES.get("test/big.txt")).text() };
+		});
+		expect(size).toBe(wanted.length);
+		expect(stored).toBe(wanted);
+	});
+
+	it("asks the user before the agent moves itself to a machine, which its helpers then follow", async () => {
+		const { stub, conversationId, run, machine } = await open();
+		await fakeRunner(stub);
+		const running = run(["use_machine", { machine: "primary" }]);
+		let card: { id: string; what: string } | undefined;
+		for (let i = 0; i < 300 && card === undefined; i++) {
+			card = (await call(stub, "/approvals")).body.pending[0];
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		expect(card?.what).toMatch(/^Move this chat to /);
+		expect(await machine()).toMatchObject({ machine: "workspace" });
+		await call(stub, `/approvals/${encodeURIComponent(card!.id)}`, "POST", { approve: true });
+		await running;
+		expect(await machine()).toMatchObject({ machine: "mac", pref: "pin" });
+		expect(await inside(stub, (instance) => instance.inWorkspace(conversationId))).toBe(false);
+	});
+
+	it("is off unless set, and is kept through other edits", async () => {
+		const { stub, id, machine } = await open({});
+		expect((await call(stub, `/agents/${id}`)).body.place).toBeUndefined();
+		expect((await machine()).machine).not.toBe("workspace");
+		expect((await call(stub, `/agents/${id}`, "PATCH", { place: "moon" })).status).toBe(400);
+		expect((await call(stub, `/agents/${id}`, "PATCH", { place: "cloud" })).body.place).toBe("cloud");
+		expect((await call(stub, `/agents/${id}`, "PATCH", { purpose: "Else" })).body.place).toBe("cloud");
+		expect((await machine()).machine).toBe("workspace");
+		expect((await call(stub, `/agents/${id}`, "PATCH", { place: null })).body.place).toBeUndefined();
+	});
+});
