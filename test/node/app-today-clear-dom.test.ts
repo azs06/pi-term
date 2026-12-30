@@ -67,7 +67,7 @@ afterEach(() => {
 });
 
 it("shows a git repo that appeared, and clears it", async () => {
-	const text = "A git repo with its own hooks appeared in ~/code/my_app/x while a task ran. If you didn't make it, remove it before you use git there.";
+	const text = "If you didn't make ~/code/my_app/x, remove it before you use git there. It appeared while a task ran, and has its own hooks or git settings.";
 	attention = [{ kind: "repo", id: "repo:mac:~/code/my_app/x", title: "New git repo on Mac", text, at: 1 }];
 	await act(async () => void (await queryClient.invalidateQueries()));
 	await settle();

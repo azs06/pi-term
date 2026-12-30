@@ -673,7 +673,7 @@ describe("a git repo that appeared while a command ran", () => {
 
 		await say(mac, "~/code/shop/x");
 		expect(await attention()).toEqual([x]);
-		expect(told).toEqual([expect.objectContaining({ body: "A git repo with its own hooks appeared in ~/code/shop/x while a task ran. If you didn't make it, remove it before you use git there.", url: "/#today" })]);
+		expect(told).toEqual([expect.objectContaining({ body: "If you didn't make ~/code/shop/x, remove it before you use git there. It appeared while a task ran, and has its own hooks or git settings.", url: "/#today" })]);
 		await say(mac, "~/code/shop/x", "~/code/shop/y#1");
 		await say(mac, "~/code/shop/y#1", "~/code/shop/x");
 		expect(told).toHaveLength(2);

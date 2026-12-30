@@ -11443,7 +11443,7 @@ export class AgentDO extends DurableObject<Env> {
 	private plantedNotice(runnerId: string, path: string): { title: string; text: string } {
 		// A command may have named the folder.
 		const shown = path.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ").slice(0, 300);
-		return { title: `New git repo on ${this.machineShown(runnerId)}`, text: `A git repo with its own hooks appeared in ${shown} while a task ran. If you didn't make it, remove it before you use git there.` };
+		return { title: `New git repo on ${this.machineShown(runnerId)}`, text: `If you didn't make ${shown}, remove it before you use git there. It appeared while a task ran, and has its own hooks or git settings.` };
 	}
 
 	/**
