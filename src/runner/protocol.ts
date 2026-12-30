@@ -102,10 +102,17 @@ export type RunnerHello = {
 		readonly error?: string;
 	};
 	/**
-	 * In every repo of the opened folders, it keeps what git runs from `.git` (hooks, config) from commands and file
+	 * In the repos of the opened folders, but for those in `gitGuard`, it keeps what git runs from `.git` (hooks, config) from commands and file
 	 * methods (docs/folder-access.md). Without it, a session never works in the user's own clone by itself.
 	 */
 	readonly guardsGit?: true;
+	/**
+	 * What isn't guarded, and why. With `repos` (as `~/code/app`) only those, and `guardsGit` is there; without, nothing is.
+	 * `many`: more than the sandbox takes. `windows`: on a Windows drive. `sandbox`: there is none that works. `planted`: a
+	 * command put a repo in it that runs something, and it couldn't be turned off. Several reasons: the first of planted,
+	 * windows, many.
+	 */
+	readonly gitGuard?: { readonly off: "many" | "windows" | "sandbox" | "planted"; readonly repos?: readonly string[] };
 	/** Where tools start when a conversation has no cwd of its own: inside a granted folder. */
 	readonly defaultCwd?: string;
 	/** The folder this runner keeps in sync (absolute): `~/workspace` unless set otherwise (PI_TERM_NOTES). */

@@ -70,7 +70,7 @@ it("opens a folder for task copies as it starts, and says what each folder is fo
 			{ path: "~/pi-term-sessions", access: "read-write", use: "copies" },
 		],
 	});
-	expect(hello().guardsGit).toBe(sandboxed ? true : undefined);
+	expect([hello().guardsGit, hello().gitGuard]).toEqual(sandboxed ? [true, undefined] : [undefined, { off: "sandbox" }]);
 });
 
 it("opens no folder for the server, nor one kept read-only, and takes one away", async () => {
@@ -85,7 +85,8 @@ it("opens no folder for the server, nor one kept read-only, and takes one away",
 });
 
 it.runIf(sandboxed)("tells of a repo made since, before the next command runs", async () => {
-	expect(await ask({ type: "call", method: "exec", cwd: join(home, "app"), args: ["git init -q new && echo $HUSKY"] })).toMatchObject({ ok: true });
+	expect(await ask({ type: "call", method: "exec", cwd: join(home, "app"), args: ["true"] })).toMatchObject({ ok: true });
+	mkdirSync(join(home, "app/new/.git"), { recursive: true });
 	mkdirSync(join(home, "app/group/lib/.git"), { recursive: true });
 	await vi.waitFor(async () => {
 		await ask({ type: "call", method: "exec", cwd: join(home, "app"), args: ["true"] });

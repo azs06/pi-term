@@ -36,7 +36,10 @@ What git, or an editor asking git, would run from inside `.git` is read-only to 
 - A `.git` that is a file is read-only itself; its `gitdir:` and `commondir` are followed and guarded where they lie in an opened folder.
 - On Linux a guard path that is missing gets a placeholder only while its `.git` is there, and never a folder for `config`.
 - The file helper's profile is fixed as it starts, so its own check must refuse these paths too, found afresh.
-- The limit is about 200 repos on macOS: each command then starts in 72 ms instead of 14 (18 with 50 repos); 500 cost over 300 ms. On Linux it is about 65, reckoned and not measured. Past it `guardsGit` is not said.
+- On macOS the paths share a few regexes, and it guards about 1000 repos: a command starts in 24 ms with 183 repos and 43 worktrees, 40 ms with 400 and 100, instead of 13. On Linux each is a mount, and about 120 repos fit (5 mounts each, as many for a worktree; reckoned, not measured). The rest are not guarded, those that were guarded before keep their place, and the hello names them (`gitGuard`).
+- In a guarded repo on macOS, no `.git/config` or hook can be written at any depth, so `git init`, `git clone` and a first `git submodule update` in it fail ("Operation not permitted"). In the folders above repos (`~/code`), no `.git` can be made. Beside them both work.
+- A folder can still be moved in with a repo in it, and on Linux one can be made there. So the runner looks at each repo that appears where the user's git would ask it (named in the index of one of theirs, up to 3 folders deep in one, or around some) as a command ends, and every 2 seconds while one runs. If its config holds anything but what git and a clone write, or it has a hook, its `.git` is renamed `.git-disabled`, and the command's output says so. What was there before, or was made while no command ran, is left alone.
+- So the user's `git status` could run something of the agent's for up to 2 seconds. One deeper than 3 folders that no index names is seen only once one does. On macOS a program a command left running can still make one after it, which counts as the user's; on Linux none is left.
 - A folder that can't be read is read-only whole: a command could close it to hide its repo from the next look.
 - On Linux a repo or worktree found while an older command runs is guarded once that has ended, and a missing `commondir` gets a placeholder only while commands run.
 
@@ -74,7 +77,7 @@ A runner that does this says `guardsGit: true` in its hello. Without it a sessio
 
 ## Shapes the parts share
 
-- Hello: `guardsGit?: true`; `access.folders[]` gains `projects?: number` (repos found in it), `use?: "notes" | "copies"`.
+- Hello: `guardsGit?: true`; `gitGuard?: {off: "many" | "windows" | "sandbox" | "planted", repos?: string[]}`: what isn't guarded. With `repos` (as `~/code/app`, at most 100) `guardsGit` is true and holds for all others: a session never works in one of those, nor in a folder inside one. Without `repos`, nothing is guarded and `guardsGit` is absent; `access.folders[]` gains `projects?: number` (repos found in it), `use?: "notes" | "copies"`.
 - `Project` gains `copyOn?: string[]` (runner ids that always use a copy). `PATCH /projects/<id>` takes `copyOn` and, as today, `localPaths` (now a choice among found clones).
 - `GET /projects/<id>/folders`: `{runners: [{runnerId, name, online, guardsGit, why?: "outdated" | "many" | "unguarded", folder?: string, clones: [{path, branch?, dirty?: boolean}], copy: boolean}]}`; `folder` is what a session would use now, absent for a copy. Asks awake runners only, 3 s at most each, and keeps the last answer for those asleep.
 - `ChatMachine` of a session gains `checkout?: {dir: string, own: boolean, why?: "dirty" | "busy" | "chosen" | "outdated" | "many" | "unguarded" | "moved"}`; `own`: the user's folder. `many`: too many repos on the runner to guard; `unguarded`: it can't guard them for another reason; `moved`: the session had to leave the folder.

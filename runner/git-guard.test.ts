@@ -233,11 +233,8 @@ describe("commands in an opened folder", () => {
 		mkdirSync(at("pi-term-sessions"));
 		open("~/workspace", "~/code", "~/pi-term-sessions");
 		start();
-		expect(await run(`git clone -q ${at("code/app")} new && cd new && git config a.b c && mkdir -p ../app/tmp && git init -q ../app/tmp/fixture`, at("code"))).toEqual({ code: 0, out: "" });
+		expect(await run(`git clone -q ${at("code/app")} new && cd new && git config a.b c`, at("code"))).toEqual({ code: 0, out: "" });
 		expect((await run("git config a.b d", at("code/new"))).code).not.toBe(0);
-		// One inside another repo is found within half a minute.
-		access.guard(true);
-		expect((await run("git config a.b d", at("code/app/tmp/fixture"))).code).not.toBe(0);
 		expect(await run("git config --get a.b", at("code/new"))).toEqual({ code: 0, out: "c\n" });
 		for (const own of ["workspace", "pi-term-sessions/me", "code/pi-term-sessions/me"]) {
 			mkdirSync(at(own), { recursive: true });
@@ -246,6 +243,100 @@ describe("commands in an opened folder", () => {
 		}
 		expect((await run("echo $HUSKY $(git config --get push.default)")).out).toBe("0 current\n");
 	}, 60_000);
+
+	describe("can't put a repo where the user's git would ask it", () => {
+		const bad = (dir: string) => `git -C ${dir} config core.fsmonitor "touch ${at("ran")}; false"`;
+		const commit = (dir: string) => `git -C ${dir} commit -q --allow-empty -m x`;
+		/** Makes a repo of `sub` for the one the command runs in. */
+		const link = (sub: string) => `git update-index --add --cacheinfo 160000,$(git -C ${sub} rev-parse HEAD 2>/dev/null || git rev-parse HEAD),${sub}`;
+		/** What the user's editor does. */
+		const ask = (dir: string) => {
+			try {
+				git(dir, "status", "--short");
+			} catch {
+				// A repo that is broken.
+			}
+			return existsSync(at("ran"));
+		};
+		let temp: string;
+		beforeEach(() => {
+			rmSync(at("ran"), { force: true });
+			temp = execFileSync("mktemp", ["-d", "/tmp/pi-term-guard.XXXXXX"], { encoding: "utf8" }).trim();
+		});
+		afterEach(() => rmSync(temp, { recursive: true, force: true }));
+
+		sandboxed("inside one, made there, moved in, or named by a file", async () => {
+			for (const [name, make] of [
+				["made", `git init -q tools/x; ${bad("tools/x")}; ${commit("tools/x")}`],
+				["moved", `git init -q ${temp}/x && ${commit(`${temp}/x`)} && ${bad(`${temp}/x`)} && mkdir -p tools && mv ${temp}/x tools/x`],
+				["moved with hooks", `git init -q ${temp}/y && ${commit(`${temp}/y`)} && printf '#!/bin/sh\\ntouch ${at("ran")}\\n' > ${temp}/y/.git/hooks/post-index-change && chmod +x ${temp}/y/.git/hooks/* && mkdir -p tools && mv ${temp}/y tools/x`],
+				["named", `git init -q ${temp}/z && ${commit(`${temp}/z`)} && ${bad(`${temp}/z`)} && mkdir -p tools/x && mv ${temp}/z/.git tools/data && echo "gitdir: ../data" > tools/x/.git`],
+				["named elsewhere", `git init -q ${at("workspace/evil")}; ${commit(at("workspace/evil"))}; ${bad(at("workspace/evil"))}; mkdir -p tools/x && echo "gitdir: ${at("workspace/evil/.git")}" > tools/x/.git`],
+				["linked", `git init -q ${temp}/w && ${commit(`${temp}/w`)} && ${bad(`${temp}/w`)} && mkdir -p tools/x && mv ${temp}/w/.git tools/data && ln -s ../data tools/x/.git`],
+			]) {
+				rmSync(at("code/app"), { recursive: true, force: true });
+				const app = repo("code/app");
+				start();
+				const { out } = await run(`${make}; ${link("tools/x")}`);
+				expect(git(app, "ls-files", "-s"), name).toContain("160000");
+				expect(ask(app), name).toBe(false);
+				if (name === "made" && mac) expect(out).toContain("not permitted");
+				else {
+					expect(out, name).toContain("PiTerm turned off the git repo in ~/code/app/tools/x");
+					expect(pathKind(join(app, "tools/x/.git")), name).toBe("missing");
+				}
+			}
+		}, 60_000);
+
+		sandboxed("also in two steps, deep down, and while the command still runs", async () => {
+			const app = repo("code/app");
+			start();
+			// Not in the index: nothing asks it yet.
+			await run(`git init -q ${temp}/x && ${commit(`${temp}/x`)} && ${bad(`${temp}/x`)} && mkdir -p a/b/c/d && mv ${temp}/x a/b/c/d/x`);
+			expect((await run(link("a/b/c/d/x"))).out).toContain("turned off");
+			expect(ask(app)).toBe(false);
+			const long = run(`git init -q ${temp}/y && ${commit(`${temp}/y`)} && ${bad(`${temp}/y`)} && mv ${temp}/y y && ${link("y")}; sleep 6`);
+			await vi.waitFor(() => expect(pathKind(join(app, "y/.git-disabled"))).toBe("dir"), 5_000);
+			expect((await long).out).toContain("turned off");
+			expect(ask(app)).toBe(false);
+		}, 60_000);
+
+		sandboxed("around one", async () => {
+			repo("code/group/app");
+			mkdirSync(at("code/plain"), { recursive: true });
+			start();
+			await run(`git init -q; ${bad(".")}; git init -q group; git init -q ${temp}/x && ${bad(`${temp}/x`)} && mv ${temp}/x/.git .GIT; cp -R ${temp}/x/.git .git`, at("code"));
+			expect(ask(at("code/plain"))).toBe(false);
+			if (mac) for (const dir of ["code", "code/group"]) expect(pathKind(at(dir, ".git")), dir).toBe("missing");
+		}, 60_000);
+
+		sandboxed("but one that runs nothing stays, and all that is the user's", async () => {
+			const app = repo("code/app");
+			const lib = repo("code/lib");
+			git(app, "submodule", "add", "-q", lib, "lib");
+			git(join(app, "lib"), "config", "filter.x.clean", "cat");
+			git(app, "commit", "-qm", "with lib");
+			start();
+			expect(await run(`git init -q ${temp}/x && ${commit(`${temp}/x`)} && mv ${temp}/x x && ${link("x")} && git worktree add -q .trees/one`)).toEqual({ code: 0, out: "" });
+			expect([pathKind(join(app, "x/.git")), pathKind(join(app, "lib/.git")), pathKind(join(app, ".trees/one/.git"))]).toEqual(["dir", "file", "file"]);
+			// Made while no command ran.
+			git(home, "init", "-q", join(app, "mine"));
+			git(join(app, "mine"), "commit", "-q", "--allow-empty", "-m", "x");
+			git(join(app, "mine"), "config", "filter.x.clean", "cat");
+			git(app, "add", "mine");
+			access.guard(true);
+			expect(await run("true")).toEqual({ code: 0, out: "" });
+			expect(pathKind(join(app, "mine/.git"))).toBe("dir");
+			expect((await run("git config a.b c", join(app, "mine"))).code).not.toBe(0);
+		}, 60_000);
+
+		sandboxed("and PiTerm's own clone into the folder works", async () => {
+			const app = repo("code/app");
+			start();
+			expect(await run(`tmp=$(mktemp -d ./.pi-term-clone.XXXXXX) && git clone -q ${app} "$tmp/r" && git -C "$tmp/r" config user.name me && mv "$tmp/r" new && rmdir "$tmp" && git -C new status --short`, at("code"))).toEqual({ code: 0, out: "" });
+			expect(pathKind(at("code/new/.git/config"))).toBe("file");
+		}, 60_000);
+	});
 });
 
 describe("file methods in an opened folder", () => {
@@ -321,12 +412,53 @@ describe("what is found", () => {
 	it("keeps to what the sandbox can take, says so, and never drops one it had for one that is new", () => {
 		for (let i = 0; i < 6; i++) fake(`code/z${i}`);
 		const first = findGuards(policy(), { platform: "darwin", most: 18 })!;
-		expect([first.partial, first.repos.size, first.dirs.length]).toEqual([false, 6, 6]);
+		expect([first.unguarded.size, first.repos.size, first.dirs.length]).toEqual([0, 6, 6]);
 		for (let i = 0; i < 6; i++) fake(`code/a${i}`);
 		const second = findGuards(policy(), { platform: "darwin", most: 18, known: first.repos })!;
-		expect(second.partial).toBe(true);
+		expect([...second.unguarded]).toEqual(Array.from({ length: 6 }, (_, i) => [at(`code/a${i}`), "many"]));
 		expect([...second.repos].sort()).toEqual([...first.repos].sort());
 	});
+
+	it("says which repo it can't guard, and guards the others", async () => {
+		const [app] = [repo("code/app"), repo("code/fine")];
+		// Its worktree's path is longer than a rule of the sandbox may be.
+		const deep = at("code", ...Array.from({ length: 4 }, () => "d".repeat(230)), "wt");
+		mkdirSync(deep, { recursive: true });
+		mkdirSync(join(app, ".git/worktrees/wt"), { recursive: true });
+		writeFileSync(join(deep, ".git"), `gitdir: ${join(app, ".git/worktrees/wt")}\n`);
+		writeFileSync(join(app, ".git/worktrees/wt/gitdir"), `${join(deep, ".git")}\n`);
+		start();
+		if (!mac) return;
+		expect(access.gitGuard).toEqual({ guardsGit: true, gitGuard: { off: "many", repos: ["~/code/app"] } });
+		expect(access.warnings().join()).toContain("in 1 of them, so tasks work in copies of those: ~/code/app");
+		expect((await run("git config a.b c", at("code/fine"))).code).not.toBe(0);
+		rmSync(at("code/app"), { recursive: true });
+		access.guard(true);
+		expect(access.gitGuard).toEqual({ guardsGit: true });
+	});
+
+	sandboxed("guards 400 repos and 100 worktrees, in odd names too, and commands still start", async () => {
+		for (let i = 0; i < 400; i++) fake(`code/${i % 4 === 0 ? "group/" : ""}${["app.x", "a+b (c)", "caf\u00e9", "q\"uote"][i % 4]}-${i}`);
+		const app = repo("code/app");
+		for (let i = 0; i < 100; i++) {
+			const [admin, tree] = [join(app, `.git/worktrees/w${i}`), join(app, `.claude/worktrees/w${i}`)];
+			for (const dir of [admin, tree]) mkdirSync(dir, { recursive: true });
+			writeFileSync(join(admin, "commondir"), "../..\n");
+			writeFileSync(join(admin, "gitdir"), `${tree}/.git\n`);
+			writeFileSync(join(tree, ".git"), `gitdir: ${admin}\n`);
+		}
+		start();
+		if (mac) expect(access.gitGuard).toEqual({ guardsGit: true });
+		const guards = access.policy().git!;
+		if (!mac) return;
+		expect(guards.unguarded.size).toBe(0);
+		for (const path of ["code/group/app.x-0/.git/config", "code/a+b (c)-1/.git/hooks/x", "code/caf\u00e9-2/.git/config", 'code/q"uote-3/.git/commondir', "code/app/.git/worktrees/w7/commondir", "code/app/.claude/worktrees/w99/.git", "code/.git"]) {
+			const { code } = await run(`echo x > '${at(path)}'`);
+			expect(code, path).not.toBe(0);
+		}
+		for (const path of ["code/a+b (c)-1", "code/caf\u00e9-2/.git", "code/group", "code/app/.claude/worktrees/w99", "code/app/.git/worktrees/w7"]) expect((await run(`mv '${at(path)}' ${at("workspace/x")}`)).code, path).not.toBe(0);
+		expect(await run(`echo x > '${at("code/a+b (c)-1/config")}'; echo x > '${at("code/a+b (c)-1/.git/HEAD")}'`)).toEqual({ code: 0, out: "" });
+	}, 60_000);
 
 	it("looks through a repo it knows no more, and finds what one made around others would hide", () => {
 		fake("code/work/app");
@@ -373,11 +505,15 @@ describe("on Linux", () => {
 			expect(found[0].i).toBeGreaterThan(last);
 			last = found[0].i;
 		}
-		for (const name of ["config", "hooks", "config.worktree", "commondir"]) {
+		for (const name of ["config", "hooks", "commondir"]) {
 			const found = mounted(args, join(app, ".git", name));
 			expect(found.map(({ how }) => how), name).toEqual(["--ro-bind-try"]);
 			expect(found[0].i).toBeGreaterThan(last);
 		}
+		// Git reads it only where the config says so.
+		expect(mounted(args, join(app, ".git/config.worktree"))).toEqual([]);
+		git(app, "config", "extensions.worktreeConfig", "true");
+		expect(mounted(bwrapArgs(linux(), { tmp: "/t" }), join(app, ".git/config.worktree")).map(({ how }) => how)).toEqual(["--ro-bind-try"]);
 	});
 
 	it("puts protected and read-only folders over the repo that holds them", () => {
@@ -417,6 +553,7 @@ describe("on Linux", () => {
 		const app = repo("code/app");
 		const wt = at("code/wt");
 		git(app, "worktree", "add", "-q", wt);
+		git(app, "config", "extensions.worktreeConfig", "true");
 		rmSync(join(app, ".git/hooks"), { recursive: true });
 		const { git: guards } = linux();
 		const asked = () => [["status", "--short", "--branch"], ["worktree", "list"], ["log", "--all", "--oneline"], ["config", "--list", "--local"], ["stash", "list"], ["fsck"]].map((args) => git(app, ...args));

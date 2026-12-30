@@ -474,6 +474,7 @@ export class RunnerServer {
 			return toResultFrame(id, await env.exec(command, { ...options, onOutput }, context));
 		} finally {
 			ended();
+			for (const path of this.access.turnedOff()) onOutput?.(`\nPiTerm turned off the git repo in ${path}: its settings or hooks would run something from the user's own git. Its .git is now .git-disabled.\n`, context, { stream: "stderr" } as ShellOutputInfo);
 			flush(); // output always precedes the result
 		}
 	}
