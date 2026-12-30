@@ -61,14 +61,16 @@ export type BrowserConnector = {
 export function browserRunConnector(browser: BrowserRun): BrowserConnector {
 	return {
 		async connect(sessionId) {
-			let connection: BrowserRunConnection | undefined;
-			if (sessionId !== undefined) connection = await browser.connectSession(sessionId).catch(() => undefined);
-			connection ??= await browser.launch({ keepAlive: KEEP_ALIVE_MS });
-			const response = await connection.webSocket.fetch("https://browser/", { headers: { upgrade: "websocket" } });
-			const socket = response.webSocket;
-			if (!socket) throw new Error(`the browser refused the DevTools connection (${response.status})`);
-			socket.accept();
-			return { sessionId: connection.sessionId, socket: socket as unknown as CdpSocket };
+			const open = async (connection: BrowserRunConnection) => {
+				const response = await connection.webSocket.fetch("https://browser/", { headers: { upgrade: "websocket" } });
+				const socket = response.webSocket;
+				if (!socket) throw new Error(`the browser refused the DevTools connection (${response.status})`);
+				socket.accept();
+				return { sessionId: connection.sessionId, socket: socket as unknown as CdpSocket };
+			};
+			// A session that ended is still handed out by connectSession: only its socket says so (404). A new one then.
+			const kept = sessionId === undefined ? undefined : await browser.connectSession(sessionId).then(open).catch(() => undefined);
+			return kept ?? (await open(await browser.launch({ keepAlive: KEEP_ALIVE_MS })));
 		},
 		async liveView(sessionId) {
 			const view = await browser.getLiveView(sessionId, { mode: "tab", expiresInMs: 30 * 60_000 });

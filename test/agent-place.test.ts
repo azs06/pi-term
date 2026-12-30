@@ -20,7 +20,7 @@ beforeEach(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
 		models.setProvider(cheap.provider);
-		return { models, model: { provider: "faux", modelId: "chat" }, jobModel: { provider: "cheap", modelId: "small" } };
+		return { models, model: { provider: "faux", modelId: "chat" }, jobModel: { provider: "cheap", modelId: "small" }, cloudShots: async ({ png }) => ({ "shot.jpg": new Uint8Array([0xff, 0xd8, 0xff, 1]), ...(png && { "shot.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]) }) }) };
 	});
 });
 
@@ -63,6 +63,20 @@ async function open(extra: object = { place: "cloud" }) {
 }
 
 describe("an agent set to the cloud", () => {
+	it("takes a screenshot with no machine, and keeps it in its workspace", async () => {
+		const { run } = await open();
+		const heard = await run(
+			["screenshot", { url: "https://apps.example/preview/x/t/", width: 390, height: 844, save_to: "~/workspace/shots/phone.png" }],
+			["bash", { command: "ls ~/workspace/shots; ls /tmp" }],
+			["screenshot", { url: "http://localhost:5173/" }],
+		);
+		expect(heard[0]).toContain("Kept at /home/pi/workspace/shots/phone.png");
+		expect(heard[0]).toContain("image/jpeg");
+		expect(heard[1]).toContain("phone.png");
+		expect(heard[1]).not.toContain("pi-term-screenshot");
+		expect(heard[2]).toContain("publish the page with app");
+	});
+
 	it("writes, reads, edits and runs commands and Python with no machine paired", async () => {
 		const { stub, run, machine } = await open();
 		expect((await call(stub, "/runners")).body).toEqual([]);

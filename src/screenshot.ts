@@ -4,13 +4,15 @@ import { Type } from "typebox";
 import { MAX_RESULT_IMAGE_CHARS } from "./result-limits.ts";
 import { RUNNER_BROWSER_DIR } from "./runner/protocol.ts";
 import { MAX_REQUEST_IMAGE_CHARS } from "./tool-images.ts";
+import type { CloudShot } from "./browser/shot.ts";
+import { WORKSPACE } from "./workspace/paths.ts";
 
 /**
  * Screenshots on the run's machine (tracker rank 24): headless Chromium opens a page, usually the agent's own dev
  * server on localhost, and the picture comes back to the model. The cloud image ships Chromium (cloud/Dockerfile); on
  * the Mac it uses only the headless browser the runner's install offers (runner/install.sh --browser), and says
  * screenshots aren't set up when it isn't there. This complements the `browser` tool (Browser Run), which can't reach
- * a machine's localhost.
+ * a machine's localhost. In the cloud workspace, which has no browser, Browser Run takes it (src/browser/shot.ts).
  */
 
 export const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
@@ -46,7 +48,7 @@ export function fullPageOf(bytes: Uint8Array): FullPage | undefined {
  * the tool to its purpose; it is not the boundary: a page there can still embed other file:// URLs, and what the
  * browser can read is decided by the machine's sandbox, as for any command.
  */
-const SAFE_FILE_PATH = /^(?:\/tmp\/|\/Users\/[^/]+\/(?:workspace|cloud)\/)/;
+const SAFE_FILE_PATH = /^(?:\/tmp\/|\/(?:Users|home)\/[^/]+\/(?:workspace|cloud)\/)/;
 export function isAllowedPageUrl(url: string): boolean {
 	if (/\s/.test(url)) return false;
 	let parsed: URL;
@@ -311,12 +313,13 @@ const Parameters = Type.Object({
  * its path, which the app reads from the chat's machine, or, with several machines paired, by `/file?runner=` with the
  * machine's id as the path's prefix, so the picture loads from the machine that has it, whichever the chat moves to.
  * `watch`: the tool that watches a video there (src/video.ts), which comes with these wherever they do.
+ * `cloud`: takes it for a chat in the cloud workspace, where there is one.
  */
-export function screenshotExtension(embed: (runnerId: string | undefined, path: string) => string = (_runnerId, path) => markdownPath(path), watch: readonly ToolRegistration[] = []) {
+export function screenshotExtension(embed: (runnerId: string | undefined, path: string) => string = (_runnerId, path) => markdownPath(path), watch: readonly ToolRegistration[] = [], cloud?: CloudShot) {
 	const screenshot = defineTool({
 		name: "screenshot",
 		description:
-			"Take a screenshot of a web page (HTML) as headless Chromium on the machine shows it, and look at it: your own dev server on localhost, any http(s) page, or a local .html page under file:///tmp/…, ~/workspace or ~/cloud. Never an image file: for a png, jpg, gif, webp or svg file use view_image, which draws an svg for you, and show the user such a file by embedding it; a screenshot of it adds nothing. Only what's in the viewport, after the page loads and settles for 1.5 s, unless full_page asks for the whole page; no clicking. Use it to check UI work before saying it's done, at a phone width (390×844) too. A screenshot is shown to you, not to the user: to show them one, give save_to and embed the kept file in your reply. On a Mac it needs the headless browser the runner's install offers; if it says screenshots aren't set up, tell the user rather than working around it.",
+			"Take a screenshot of a web page (HTML) as headless Chromium on the machine shows it, and look at it: your own dev server on localhost, any http(s) page, or a local .html page under file:///tmp/…, ~/workspace or ~/cloud. Never an image file: for a png, jpg, gif, webp or svg file use view_image, which draws an svg for you, and show the user such a file by embedding it; a screenshot of it adds nothing. Only what's in the viewport, after the page loads and settles for 1.5 s, unless full_page asks for the whole page; no clicking. Use it to check UI work before saying it's done, at a phone width (390×844) too. A screenshot is shown to you, not to the user: to show them one, give save_to and embed the kept file in your reply. In the cloud workspace it opens web pages only, no localhost or file:// page: publish the page with app and use its preview link. On a Mac it needs the headless browser the runner's install offers; if it says screenshots aren't set up, tell the user rather than working around it.",
 		parameters: Parameters,
 		async execute(args, api, context) {
 			const out = (text: string, isError = false) => ({ output: [{ type: "text" as const, text }], ...(isError && { isError: true }) });
@@ -341,18 +344,33 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 			const dir = `/tmp/pi-term-screenshot-${crypto.randomUUID()}`;
 			let errors = "";
 			try {
-				const ran = await api.env.exec(screenshotCommand(url, width, height, dir, full, saveTo !== undefined), { timeout: full ? FULL_PAGE_SECONDS + 10 : 60, onOutput: (text) => (errors = (errors + text).slice(-2000)) }, context);
-				if (!ran.ok) return out(`Could not take the screenshot: ${ran.error.message}`, true);
-				if (ran.value.exitCode === NOT_SET_UP_ON_MAC) return out(notSetUpOnMac(errors.trim()), true);
-				const said = `Could not take the screenshot (exit ${ran.value.exitCode}): ${errors.trim() || "no output"}`;
+				const inCloud = cloud !== undefined && (await (api.env as { machine?: (context: unknown) => Promise<string | undefined> }).machine?.(context)) === WORKSPACE;
+				if (inCloud) {
+					if (/^file:/i.test(url) || /^https?:\/\/(?:localhost|127\.|\[::1\]|0\.0\.0\.0)/i.test(url)) return out("The cloud workspace's screenshots open web pages only: publish the page with app, then take the screenshot of its preview link.", true);
+					let shots: Record<string, Uint8Array>;
+					try {
+						shots = await cloud({ url, width, height, full, png: saveTo !== undefined });
+					} catch (error) {
+						return out(`Could not take the screenshot: ${error instanceof Error ? error.message : String(error)}`, true);
+					}
+					for (const [name, bytes] of Object.entries(shots)) {
+						const wrote = await api.env.writeFile(`${dir}/${name}`, bytes, context);
+						if (!wrote.ok) return out(`Could not take the screenshot: ${wrote.error.message}`, true);
+					}
+				}
+				const ran = inCloud ? undefined : await api.env.exec(screenshotCommand(url, width, height, dir, full, saveTo !== undefined), { timeout: full ? FULL_PAGE_SECONDS + 10 : 60, onOutput: (text) => (errors = (errors + text).slice(-2000)) }, context);
+				if (ran !== undefined && !ran.ok) return out(`Could not take the screenshot: ${ran.error.message}`, true);
+				const exitCode = ran?.value.exitCode ?? 0;
+				if (exitCode === NOT_SET_UP_ON_MAC) return out(notSetUpOnMac(errors.trim()), true);
+				const said = `Could not take the screenshot (exit ${exitCode}): ${errors.trim() || "no output"}`;
 				// The runner's sandbox keeps the browser from loading (Chrome in /Applications on the Mac): nothing the agent tries changes that.
-				if (ran.value.exitCode !== 0 && /blocked by sandbox/.test(errors)) {
+				if (exitCode !== 0 && /blocked by sandbox/.test(errors)) {
 					return out(
 						`Screenshots can't be taken on this machine: its sandbox keeps the browser from starting. Retrying won't help, nor will installing a browser or starting a server, and the browser tool can't reach this machine's localhost or files. Tell the user, and don't describe the page as if you saw it.\n\n${said}`,
 						true,
 					);
 				}
-				if (ran.value.exitCode !== 0) return out(said, true);
+				if (exitCode !== 0) return out(said, true);
 				let page: FullPage | undefined;
 				if (full) {
 					const manifest = await api.env.readBinaryFile(`${dir}/parts.json`, context);

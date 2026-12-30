@@ -152,6 +152,7 @@ import { authorizeUrl, type Client, discover as discoverSignIn, exchangeCode, ra
 import { type ConnectorSecret, Connectors, MAX_CONNECTORS, MAX_TOKEN_CHARS, type ConnectorMention, connectorMentionedIn, REMOVED_CONNECTOR_KEEP_MS, REMOVED_CONNECTORS_KEY, type RemovedConnectors } from "./mcp/store.ts";
 import { accessNow, TokenTurns } from "./plugins/broker.ts";
 import { type BrowserConnector, browserExtension, browserRunConnector, BrowserTab } from "./browser/browser.ts";
+import { type CloudShot, cloudShot } from "./browser/shot.ts";
 import { draftKey } from "./drafts.ts";
 import { finishTidy, forgetInNotes, NotesHistory, notesNear, type NotesBy, TIDY_PROMPT, TidyError, tidyRequest } from "./agents/notes.ts";
 import { AgentEvents, checkTriggers, EVENT_DEFAULT_MINUTES, EVENT_RETRY_MS, EVENT_TEXT_CHARS, EVENT_TRIES, eventContent, EventError, type EventInput, eventRequestId, forgetInEvents, GITHUB_SOURCE, hookEvent, parseEvent, testEvent } from "./agents/events.ts";
@@ -1093,6 +1094,8 @@ export type AgentDeps = {
 	runningVersion?: Running;
 	/** The interactive browser's sessions (default: Browser Run); tests supply a fake. */
 	browserConnector?: BrowserConnector;
+	/** Screenshots in the cloud workspace (Browser Run when it is bound); tests supply a fake. */
+	cloudShots?: CloudShot;
 	mcpFetch?: typeof fetch;
 	/** The key connector credentials are encrypted with (default: the CONNECTORS_KEY secret); tests supply one. */
 	connectorsKey?: string;
@@ -1602,7 +1605,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
 			this.migrateCloudTasks();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, cloudShots, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
@@ -1917,7 +1920,8 @@ export class AgentDO extends DurableObject<Env> {
 			// One instance each, shared by the main chat and threads: a conversation selects extensions by name.
 			const attachments = env.FILES && env.PUBLIC_URL ? attachmentsExtension(env.FILES, env.PUBLIC_URL, async (conversationId, context) => ((await this.machineFor(conversationId, context.abortSignal)) === WORKSPACE ? this.workspaceEnv(conversationId) : undefined)) : undefined;
 			// With several machines, a kept screenshot is embedded by the machine that has it (`/file?runner=`).
-			const screenshot = screenshotExtension((runnerId, path) => (runnerId === undefined || this.single() ? markdownPath(path) : machineFilePath(runnerId, path)), [watchVideoTool(env.AI ? workersAiTimedTranscriber(env.AI) : undefined)]);
+			const shots = cloudShots ?? (env.BROWSER ? cloudShot(env.BROWSER) : undefined);
+			const screenshot = screenshotExtension((runnerId, path) => (runnerId === undefined || this.single() ? markdownPath(path) : machineFilePath(runnerId, path)), [watchVideoTool(env.AI ? workersAiTimedTranscriber(env.AI) : undefined)], shots);
 			this.baseImageMakers = images;
 			const imageTools = images.length > 0 && env.FILES && env.PUBLIC_URL ? imagesExtension((conversationId) => this.imageMakersFor(conversationId), env.FILES, env.PUBLIC_URL) : undefined;
 			const files = filesExtension(
