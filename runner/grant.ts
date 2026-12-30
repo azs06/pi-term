@@ -1,7 +1,7 @@
 /**
  * Safely adds, updates, or removes folder grants in `~/.config/pi-term/access.jsonc` (used by `runner/install.sh
- * --grant` / `--grant-read`, by the runner when the authenticated user manages folders from the web UI, or directly via
- * `node runner/grant-cli.ts <access.jsonc> <read|read-write> <path> ...`).
+ * --grant` / `--grant-read`, `pt grant`, or directly via `node runner/grant-cli.ts <access.jsonc> <read|read-write>
+ * <path> ...`), and by the runner when the authenticated user takes one away in the web UI, which can open none.
  *
  * Preserves user comments in JSONC, skips writes on no-op, guards against protected paths and the runner's own checkout
  * (automatically keeping the runner's checkout read-only under most-specific-grant-wins when a parent working folder is
@@ -11,6 +11,7 @@
 import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { COPIES } from "./git-guard.ts";
 import { canonical, type FolderAccess, parseJsonc, policyFrom, within } from "./access.ts";
 import { CHECKOUT } from "./root.ts";
 
@@ -369,13 +370,14 @@ export function unmakeable(folder: string): string | undefined {
 }
 
 /** `make`: folders to create once the config is known to be right, and before it grants them. */
-function writeValidatedConfig(accessFile: string, stateDir: string, existingText: string | undefined, doc: AccessFile, rawUpdates: ReadonlyMap<string, FolderUpdate>, added: readonly GrantSpec[], removals: ReadonlySet<string>, warnings: string[], make: readonly string[] = [], dryRun = false): void {
+function writeValidatedConfig(accessFile: string, stateDir: string, existingText: string | undefined, doc: AccessFile, rawUpdates: ReadonlyMap<string, FolderUpdate>, added: readonly GrantSpec[], removals: ReadonlySet<string>, warnings: string[], make: readonly string[] = [], { dryRun = false, keepText = false }: ApplyGrantOptions = {}): void {
 	let nextText: string;
 	if (existingText !== undefined) {
 		const patched = patchFoldersJsonc(existingText, rawUpdates, added, removals);
 		if (patched !== undefined && policyFrom(patched, accessFile, stateDir).summary.error === undefined) {
 			nextText = patched;
-		} else {
+		} else if (keepText) throw new Error(`could not patch ${accessFile} in place`);
+		else {
 			const header = [
 				'// Folders the agent may use: "read" or "read-write". Everything else is denied. Edits apply to the next tool call.',
 				'// "note" (optional) tells the agent what a folder is, e.g. "note": "your own source code".',
@@ -418,10 +420,10 @@ function writeValidatedConfig(accessFile: string, stateDir: string, existingText
 }
 
 export type ApplyGrantOptions = {
-	/** Refuse granting `/`, `$HOME`, or ancestors of `$HOME` (used for web-originated `access-grant` frames). */
-	readonly restrictHomeAndAbove?: boolean;
 	/** Only throw what would be wrong with them; change nothing. */
 	readonly dryRun?: boolean;
+	/** Throw where the file can't be changed in place, with its comments kept, rather than write it anew. */
+	readonly keepText?: boolean;
 };
 
 /**
@@ -458,7 +460,6 @@ function applyGrantsNow(
 	}
 
 	const baseline = policyFrom(existingText ?? JSON.stringify(doc), accessFile, stateDir);
-	const homeCanon = canonical(home);
 	const runnerCanon = runnerDir ? canonical(runnerDir) : undefined;
 	const workspaceCanon = canonical(expandWithHome("~/workspace", home));
 	const warnings: string[] = [];
@@ -466,11 +467,6 @@ function applyGrantsNow(
 
 	for (const grant of normalized) {
 		const target = canonical(expandWithHome(grant.path, home));
-		if (options?.restrictHomeAndAbove && within(homeCanon, target)) {
-			throw new Error(
-				`refusing to grant ${grant.path} from the web UI: grant a subfolder inside ~ (such as ~/pi-term-sessions or ~/code), or edit ~/.config/pi-term/access.jsonc locally`,
-			);
-		}
 		const denied = baseline.deny.find((root) => within(target, root));
 		if (denied !== undefined) {
 			throw new Error(`refusing to grant ${grant.path}: inside protected path ${denied}`);
@@ -541,7 +537,7 @@ function applyGrantsNow(
 	}
 
 	const make = [...added, ...updated].filter((grant) => grant.access === "read-write").map((grant) => expandWithHome(grant.path, home));
-	writeValidatedConfig(accessFile, stateDir, existingText, doc, rawUpdates, added, new Set(), warnings, make.filter((folder) => !existsSync(folder)), options?.dryRun);
+	writeValidatedConfig(accessFile, stateDir, existingText, doc, rawUpdates, added, new Set(), warnings, make.filter((folder) => !existsSync(folder)), options);
 	return { added, updated, warnings };
 }
 
@@ -554,7 +550,12 @@ export function removeGrant(accessFile: string, ...rest: RemoveArguments): Remov
 	return alone(accessFile, () => removeGrantNow(accessFile, ...rest));
 }
 
-type RemoveArguments = [rawPath: string, stateDir?: string, home?: string, runnerDir?: string];
+export type RemoveGrantOptions = {
+	/** Refuse taking a read-only rule out of a read-write folder, which would let the agent change what is there: for the web. */
+	readonly narrowOnly?: boolean;
+};
+
+type RemoveArguments = [rawPath: string, stateDir?: string, home?: string, runnerDir?: string, options?: RemoveGrantOptions];
 
 function removeGrantNow(
 	accessFile: string,
@@ -562,6 +563,7 @@ function removeGrantNow(
 	stateDir = dirname(accessFile),
 	home = homedir(),
 	runnerDir: string | undefined = CHECKOUT,
+	options: RemoveGrantOptions = {},
 ): RemoveGrantResult {
 	const path = normalizeGrantPath(rawPath);
 	const target = canonical(expandWithHome(path, home));
@@ -584,6 +586,14 @@ function removeGrantNow(
 		throw new Error(`cannot remove read-only grant on ${matches[0]!.path} while a parent folder is read-write (the runner runs from it)`);
 	}
 
+	// The nearest folder around it decides what the agent may do there then; one named twice is writable if either says so.
+	const depth = (entry: FolderEntry) => canonical(expandWithHome(entry.path, home)).length;
+	const nearest = Math.max(...parents.map(depth));
+	const next = parents.find((entry) => entry.access === "read-write" && depth(entry) === nearest);
+	if (options.narrowOnly && next !== undefined && matches.every((entry) => entry.access === "read")) {
+		throw new Error(`${matches[0]!.path} is kept read-only inside ${next.path}. Without that the agent could change it, so do it on the device: pt grant remove ${matches[0]!.path}`);
+	}
+
 	const warnings: string[] = [];
 	if (hadReadOnly && writableParent !== undefined) {
 		warnings.push(`warning: removing read-only grant on ${matches[0]!.path} makes it writable via ${writableParent.path}`);
@@ -594,4 +604,36 @@ function removeGrantNow(
 	doc.folders = remaining;
 	writeValidatedConfig(accessFile, stateDir, existingText, doc, new Map(), [], new Set(matches.map((m) => m.path)), warnings);
 	return { removed: matches[0]!.path, warnings };
+}
+
+/** Where PiTerm puts the copies that tasks work in. */
+export const COPIES_FOLDER = `~/${COPIES}`;
+/** In the state folder, once `openCopiesFolder` has opened it: a user who then removes it isn't given it again. */
+const COPIES_OPENED = "copies-folder";
+
+/**
+ * Makes and opens `~/pi-term-sessions`, once on a machine, where no opened folder can hold copies (or `always`). For pt
+ * and the runner as it starts, never for the web or the agent. Leaves alone an access.jsonc that isn't there, is invalid,
+ * or can't be changed with its comments kept. Returns whether it opened it.
+ */
+export function openCopiesFolder(accessFile: string, stateDir = dirname(accessFile), home = homedir(), runnerDir: string | undefined = CHECKOUT, always = false): boolean {
+	const marker = join(stateDir, COPIES_OPENED);
+	if (existsSync(marker) || !existsSync(accessFile)) return false;
+	const text = readFileSync(accessFile, "utf8");
+	const policy = policyFrom(text, accessFile, stateDir);
+	if (policy.summary.error !== undefined || policy.shell === "container") return false;
+	const target = canonical(expandWithHome(COPIES_FOLDER, home));
+	const workspace = canonical(expandWithHome("~/workspace", home));
+	const holds = (path: string) => !within(path, workspace) && enclosingGitRepo(path) === undefined;
+	if (policy.grants.some((grant) => grant.path === target || (!always && grant.write && holds(grant.path)))) return false;
+	if (statSync(target, { throwIfNoEntry: false })?.isDirectory() === false) return false;
+	const grant: GrantSpec[] = [{ path: COPIES_FOLDER, access: "read-write" }];
+	try {
+		applyGrants(accessFile, grant, stateDir, home, runnerDir, { dryRun: true, keepText: true });
+	} catch {
+		return false;
+	}
+	writeFileSync(marker, "", { mode: 0o600 });
+	applyGrants(accessFile, grant, stateDir, home, runnerDir, { keepText: true });
+	return true;
 }

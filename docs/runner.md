@@ -37,7 +37,7 @@ pt doctor                 # what is right and wrong here, and what helps
 
 - **The install script** (`scripts/install.sh`, published with each release) is for macOS on Apple silicon, and Linux and WSL 2 with glibc, on x64 and arm64. It needs `curl` or `wget` (without `curl`: `wget -qO- <address>/install.sh | sh`), and runs without sudo; it refuses root. It checks the download, puts it in `~/.local/share/pi-term/versions`, and writes `~/.local/bin/pt`. It changes no dotfile: when `pt` isn't on your PATH, or another `pt` comes first, it prints the line to add. It never goes back to an older version without `--downgrade`. A runner that is up goes on with its version until `pt runtime restart`.
 - **`pt doctor`** only looks: it changes, starts and asks nothing. Exit 1 means that something keeps `pt` or the runner from working; a warning or a note doesn't.
-- **`pt onboard`** first looks at everything that could stop it, and asks what it needs to; only then does it show a pairing code. `--grant <folder>` and `--grant-read <folder>` may be repeated. `--browser` or `--no-browser` (macOS), `--sandbox-tools=auto|system|bundled` (Linux, WSL), `--no-service`, and `--yes` for where it would ask. Without an address it takes the one this machine is paired with, then, for a machine that isn't paired yet, the last login's, then `PI_TERM_URL`.
+- **`pt onboard`** first looks at everything that could stop it, and asks what it needs to; only then does it show a pairing code. It asks where your code is: one folder or several, with a space between them (`~/code ~/work`), quoted if a name has one. It also makes and opens `~/pi-term-sessions`, for the copies that tasks work in. `--grant <folder>` and `--grant-read <folder>` may be repeated. `--browser` or `--no-browser` (macOS), `--sandbox-tools=auto|system|bundled` (Linux, WSL), `--no-service`, and `--yes` for where it would ask. Without an address it takes the one this machine is paired with, then, for a machine that isn't paired yet, the last login's, then `PI_TERM_URL`.
 - **Run it again** after a Ctrl-C or a failure, or to add a grant: it goes on with what is missing, and pairs no second time. Another address than the one the machine is paired with is refused.
 - `--re-pair` gives the machine a new credential, or moves it to another PiTerm. The old pairing works until the new one is approved, and the machine stays listed at the old PiTerm until you remove it there.
 - It is no login: `pt login` is approved by itself, and a Restricted machine needs none.
@@ -45,6 +45,7 @@ pt doctor                 # what is right and wrong here, and what helps
 - The browser is the build `install.sh` pins, from Google's own storage, checked against a sha256 in `cli/browser.ts` before it is unpacked. Google publishes none: it is of the file as downloaded, whose md5 was the one Google's storage gives.
 
 - **`pt update`** takes only a release that is signed with a key this `pt` has, newer than the installed one. It tries it before use, waits up to 2 minutes for what the agent does on this machine, and has the service start again. If the new runner isn't up in 30 seconds, the old version comes back, and `pt` says why. Meanwhile the agent is told to try again in a minute. Stopped anywhere, run it again: it first ends what was begun.
+  - Where no opened folder can hold the copies that tasks work in, it makes and opens `~/pi-term-sessions`. The runner does the same as it starts. Once: remove that folder, and it stays closed. An `access.jsonc` that is invalid, or can't be changed with its comments kept, is left alone.
   - A runner started with `pt runtime run` is stopped, for you to start again. One that runs from a checkout goes on; update that with git.
   - The last two versions stay, and any that a process still runs from.
   - `pt update 0.3.0` takes that version, also a pre-release, or one you rolled back.
@@ -59,15 +60,28 @@ pt doctor                 # what is right and wrong here, and what helps
 
 ### Folder access
 
-The agent may use only the folders listed in `~/.config/pi-term/access.jsonc` on the Mac; everything else is denied. The cloud cannot change this file, and edits apply to the next tool call (no restart). Edit it, or use `pt grant`, which keeps your comments:
+The agent may use only the folders listed in `~/.config/pi-term/access.jsonc` on the Mac; everything else is denied. Folders are opened on the device only: Settings shows them and can take one away, but not a read-only folder inside a read-write one, since that would open it. Edits apply to the next tool call (no restart). Edit the file, or use `pt grant`, which keeps your comments:
 
 ```bash
-pt grant                          # list
-pt grant ~/code/app               # read-write; --read, --note "<text>"
+pt grant                          # list: what each is for, and how many projects are in it
+pt grant ~/code ~/work            # read-write, one or several; --read, --note "<text>" (for one)
 pt grant remove ~/code/app        # or rm
 ```
 
 A folder named like a command: `pt grant ./list`. A read-write grant that holds your shell's startup files or a link to them (`~`, `/`, a dotfiles folder), or a folder on your `PATH`, leaves the sandbox no protection, so `pt` warns and asks first; without a terminal it needs `--yes`.
+
+An opened folder gives the agent everything in it, to read and change, but for git's own files.
+
+#### Git's own files
+
+In your folders, the agent can't change what git runs from inside `.git`: `hooks`, `config`, `config.worktree` and `commondir` of each repo, of its submodules (`.git/modules`) and of its worktrees, and a `.git` that is a file. Else your editor, which asks git for the status, could run something of the agent's outside the sandbox. The repo's folder can't be moved or deleted by the agent either. It can commit, fetch, branch, merge, rebase, stash and push. `~/workspace` and `~/pi-term-sessions` are PiTerm's own, and not guarded.
+
+- So git can't save settings there. `git push -u`, `git remote add`, `git submodule init` and `git lfs install` fail; `git push origin HEAD` works. Commands in those folders get `branch.autoSetupMerge=false`, `push.default=current` and `HUSKY=0`.
+- **It is no wall.** What you run from the repo yourself (`npm run dev`, a Makefile, tracked `.husky/` hooks, a file your git config includes) may have been changed by the agent, as with any coding agent. So may a rebase it left unfinished: look at it before `git rebase --continue`.
+- Repos are looked for 3 folders deep, without `node_modules`, and through no symlink. One made by the agent is guarded from about the next command on; one inside another repo, within half a minute. The file methods refuse these files at any depth.
+- The sandbox takes about 200 repos on macOS and 65 on Linux (fewer with many worktrees or submodules), as each makes every command start later. Past that, or on a Windows drive, some are not guarded, and tasks use copies instead of your folders.
+- A folder in there that can't be read (`chmod 000`) can't be changed either: it could hide a repo.
+- On Linux, the runner puts an empty `hooks` folder and `config.worktree` in a repo without them, and a `commondir` that says "here" while commands run: bubblewrap can hold only what is there. It can't hold a symlink, so a `.git` with its `config` or `hooks` as one is read-only whole, and a repo whose `.git` is one is too. A repo that appears while a command runs is guarded once that has ended.
 
 ```jsonc
 {

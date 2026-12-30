@@ -57,11 +57,12 @@ sandboxed("turns a command's run key into the run's git settings, never a variab
 		const { done } = call("exec", 'echo "count=$GIT_CONFIG_COUNT key=$GIT_CONFIG_VALUE_1 var=${PI_TERM_GIT_RUN-unset} own=$OWN"', { streamOutput: true, env: { PI_TERM_GIT_RUN: "1.abc", OWN: "kept" } });
 		await done;
 		const first = frames.filter((f) => f.type === "output").map((f) => (f as { text: string }).text).join("");
-		expect(first).toContain("count=2 key=1.abc var=unset own=kept\n");
+		// In a folder the user opened, two more follow (`openedFolderEnv`).
+		expect(first).toContain("count=4 key=1.abc var=unset own=kept\n");
 		// Without one, the shared settings.
 		frames = [];
 		await call("exec", 'echo "count=$GIT_CONFIG_COUNT key=$GIT_CONFIG_VALUE_1"', { streamOutput: true }).done;
-		expect(frames.filter((f) => f.type === "output").map((f) => (f as { text: string }).text).join("")).toContain("count=1 key=\n");
+		expect(frames.filter((f) => f.type === "output").map((f) => (f as { text: string }).text).join("")).toContain("count=3 key=false\n");
 	} finally {
 		setShellEnv({});
 	}
@@ -85,7 +86,7 @@ sandboxed("adds the shell variables the runner sets (git's GitHub route) to comm
 		const { done } = call("exec", 'echo "count=$GIT_CONFIG_COUNT token=$PI_TERM_TEST_TOKEN"', { streamOutput: true });
 		await done;
 		const output = frames.filter((f) => f.type === "output").map((f) => (f as { text: string }).text).join("");
-		expect(output).toContain("count=1 token=\n");
+		expect(output).toContain("count=3 token=\n");
 	} finally {
 		setShellEnv({});
 		delete process.env.PI_TERM_TEST_TOKEN;

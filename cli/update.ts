@@ -12,6 +12,7 @@ import { basename, dirname, join } from "node:path";
 import { CHECKOUT } from "../runner/root.ts";
 import { type Answer, askRunner, type Drain, drainRunner, REACH_MS, stopRunner } from "../runner/status.ts";
 import { SIGNALS } from "./ask.ts";
+import { openCopies } from "./onboard.ts";
 import { download, fetchSmall } from "./download.ts";
 import published from "./release.json" with { type: "json" };
 import { newestUrl, releaseUrl } from "./release-address.ts";
@@ -68,6 +69,10 @@ export async function update(host: UpdateHost, options: UpdateOptions = {}, sour
 	const stage = makeStage(home);
 	try {
 		await (options.rollback ? rollBack : goOn)(host, stage, options, source);
+		if (!options.rollback) {
+			const service = readService(host);
+			openCopies(host, runtimeHome(host, service), service?.checkout);
+		}
 	} finally {
 		rmSync(stage, { recursive: true, force: true });
 		unlock();

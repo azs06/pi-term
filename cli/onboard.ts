@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { plantedOn, policyFrom } from "../runner/access.ts";
-import { applyGrants, unmakeable } from "../runner/grant.ts";
+import { applyGrants, COPIES_FOLDER, openCopiesFolder, unmakeable } from "../runner/grant.ts";
 import { accessHeaders, finishPairing, keepAccessAddress, LOST_PAIRING, pair, pairingWaits, readPaired, RUNNER_JSON, RUNNER_TOKEN, workerAddress } from "../runner/pair.ts";
 import { runnerOs } from "../runner/platform.ts";
 import { CHECKOUT } from "../runner/root.ts";
@@ -133,14 +133,13 @@ export async function onboard(command: OnboardCommand, host: Host & { readonly f
 	}
 	const wanted = [...command.grants];
 	if (fresh && wanted.length === 0 && ask !== undefined) {
-		const path = await askFolder(ask, say);
+		for (const path of await askFolders(ask, say)) wanted.push({ path, read: false });
 		stopHere();
-		if (path !== undefined) wanted.push({ path, read: false });
 	}
 	const grants: (() => void)[] = [];
 	const { checkout = CHECKOUT } = old ?? {};
 	for (const { path, read } of wanted) {
-		grants.push(await planGrant({ kind: "add", path, read, yes: command.yes, short: false }, { stateDir, home: host.home, env: host.env, checkout, say, warn: say, ...(ask && { ask }) }));
+		grants.push(await planGrant({ kind: "add", paths: [path], read, yes: command.yes, short: false }, { stateDir, home: host.home, env: host.env, checkout, say, warn: say, ...(ask && { ask }) }));
 		stopHere();
 	}
 	let browser = mac ? (command.browser ?? browserAnswer(stateDir)) : undefined;
@@ -172,11 +171,10 @@ export async function onboard(command: OnboardCommand, host: Host & { readonly f
 		stopHere();
 		if (!existsSync(accessFile)) {
 			mkdirSync(join(host.home, "workspace"), { recursive: true });
-			if (grants.length === 0) {
-				applyGrants(accessFile, [{ path: "~/workspace", access: "read-write" }], stateDir, host.home, checkout);
-				say("Granted ~/workspace (read-write). For more: pt grant <folder>");
-			}
+			applyGrants(accessFile, [{ path: "~/workspace", access: "read-write" }], stateDir, host.home, checkout);
+			say(`Granted ~/workspace (read-write).${grants.length === 0 ? " For more: pt grant <folder>" : ""}`);
 		}
+		openCopies(host, stateDir, checkout, fresh);
 		while (grants.length > 0) {
 			grants[0]!();
 			grants.shift();
@@ -213,14 +211,27 @@ export async function onboard(command: OnboardCommand, host: Host & { readonly f
 
 export const inShell = (path: string) => (/^[\w~./@%+=:,-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`);
 
-/** The folder for coding sessions, if any. A word that is no path is no answer: it would name a folder to make. */
-async function askFolder(ask: NonNullable<OnboardIo["ask"]>, say: Host["say"]): Promise<string | undefined> {
+/** Opens the folder for task copies, once on a machine, and says so. That it can't be is no reason to stop. */
+export function openCopies(host: Pick<Host, "home" | "say">, stateDir: string, checkout: string | undefined, always = false): void {
+	try {
+		if (openCopiesFolder(join(stateDir, "access.jsonc"), stateDir, host.home, checkout, always)) host.say(`Granted ${COPIES_FOLDER} (read-write), for the copies that tasks work in.`);
+	} catch (error) {
+		host.say(`Warning: could not open ${COPIES_FOLDER} for task copies: ${(error as Error).message}`);
+	}
+}
+
+/** The words of a line, as a shell takes them apart: a space in a path is quoted, or has a backslash before it. */
+export const pathWords = (line: string): string[] => [...line.matchAll(/(?:"[^"]*"|'[^']*'|\\.|[^\s"'\\])+|["'\\]/g)].map(([word]) => word.replaceAll(/"([^"]*)"|'([^']*)'|\\(.)/g, "$1$2$3"));
+
+/** The folders of the user's code, if any. A word that is no path is no answer: it would name a folder to make. */
+async function askFolders(ask: NonNullable<OnboardIo["ask"]>, say: Host["say"]): Promise<string[]> {
 	for (;;) {
-		const answer = (await ask("A folder for coding sessions? The agent may change what is in it. [y: ~/pi-term-sessions, or a path; Enter: none] ")).trim();
-		if (/^(no?)?$/i.test(answer)) return undefined;
-		if (saidYes(answer)) return "~/pi-term-sessions";
-		if (/^~|\//.test(answer)) return answer;
-		say(`"${answer}" is no path: give one like ~/code.`);
+		const answer = (await ask("Where is your code? One folder or several. The agent may change what is in them. [~/code ~/work, Enter: skip] ")).trim();
+		if (/^(no?|skip)?$/i.test(answer)) return [];
+		const paths = pathWords(answer);
+		const wrong = paths.find((path) => !/^~|\//.test(path));
+		if (wrong === undefined) return paths;
+		say(`"${wrong}" is no path: give one like ~/code.`);
 	}
 }
 
