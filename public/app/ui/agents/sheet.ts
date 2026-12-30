@@ -486,8 +486,11 @@ async function submitMain(sheet: Sheet): Promise<void> {
 	const { errors, body, model, thinkingLevel } = mainPayload(sheet.fields, sheet.pristine);
 	if (!body) return void change(key, { errors, ...focusOn("[aria-invalid='true']") });
 	change(key, { errors, busy: true });
+	/** What PATCH /main stored, should the model after it fail: the page starts from that now, so an edit made since stays one. */
+	let stored: Partial<Fields> = {};
 	try {
 		if (Object.keys(body).length > 0) await api("/main", { method: "PATCH", body: JSON.stringify(body) });
+		stored = Object.fromEntries(Object.keys(body).map((field) => [field, sheet.fields[field as keyof Fields]]));
 		if (model || thinkingLevel !== undefined) {
 			await api("/configure", {
 				method: "POST",
@@ -509,7 +512,7 @@ async function submitMain(sheet: Sheet): Promise<void> {
 	} catch (error) {
 		const message = (error as Error)?.message ?? String(error);
 		const field = agentErrorField(message);
-		change(key, { busy: false, errors: { [field === "name" || field === "face" || field === "place" || field === "model" || field === "thinkingLevel" ? field : "form"]: agentErrorText(message) } });
+		change(key, (now) => ({ busy: false, ...(now.pristine && { pristine: { ...now.pristine, ...stored } }), errors: { [field === "name" || field === "face" || field === "place" || field === "model" || field === "thinkingLevel" ? field : "form"]: agentErrorText(message) } }));
 		// The row that came meanwhile (part of it may be saved).
 		if (shown()?.key === key) followMainRow();
 	}

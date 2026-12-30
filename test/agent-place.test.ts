@@ -433,6 +433,35 @@ describe("Main, and a machine by name", () => {
 		expect(id).toBeTruthy();
 	});
 
+	it("doesn't take a yes for a machine that was removed and another paired under its id", async () => {
+		const { stub, conversationId } = await open({});
+		await fakeRunner(stub);
+		await fakeRunner(stub, { runnerId: "pi" });
+		const result = await inside(stub, async (instance) => {
+			const stamp = instance.tokens.stamp.bind(instance.tokens);
+			const asked = instance.moveCard(conversationId, "pi", "t10", BACKGROUND_CONTEXT, true);
+			for (let i = 0; i < 100 && instance.approvals.find("machine-move:t10:auto") === undefined; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+			instance.tokens.stamp = (id: string) => (id === "pi" ? (stamp(id) ?? 0) + 1 : stamp(id));
+			instance.approvals.decide("machine-move:t10:auto", true);
+			try { return await asked; } finally { instance.tokens.stamp = stamp; }
+		});
+		expect(result).toMatchObject({ isError: true });
+	});
+
+	it("leaves a thread of Main's that is starting the cloud machine to the new setting too", async () => {
+		const { stub } = await fresh();
+		const thread = await inside(stub, (instance, state) => {
+			const id = 77;
+			const user = instance.conversations.userConversation.bind(instance.conversations);
+			instance.conversations.userConversation = (each: number) => (each === id ? { kind: "thread" } : user(each));
+			instance.startingCloud = { since: 1, done: new Promise(() => {}), requested: false, spends: [] };
+			state.storage.kv.put(`pinned-runner:${id}`, { runnerId: "cloud", up: false });
+			return id;
+		});
+		await call(stub, "/main", "PATCH", { place: "cloud" });
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`machine-move:${thread}`))).toMatchObject({ to: "cloud.workspace" });
+	});
+
 	it("sends a chat set to the cloud back there when the machine it stood in for is removed, never to the primary", async () => {
 		const { stub } = await fresh();
 		await call(stub, "/main", "PATCH", { place: "cloud" });
