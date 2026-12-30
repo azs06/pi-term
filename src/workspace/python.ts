@@ -87,10 +87,12 @@ export async function filesFor(store: FileStore, input: PythonInput): Promise<Py
 	const cwd = find(input.cwd)?.path ?? input.cwd;
 	folders.add(cwd);
 	const around = [cwd, ...(script === undefined ? [] : [parentOf(script.path)]), ...wanted.filter(({ kind }) => kind === "directory").map(({ path }) => path)];
-	for (const folder of new Set(around)) {
+	const trees = [...new Set(around)]
 		// All of the workspace's parents would be everything.
-		if ((!isInside(folder, ROOT) && !isInside(folder, TMP)) || store.at(folder)?.entry.kind !== "directory") continue;
-		const entries = store.tree(folder, FOLDER_ENTRIES);
+		.filter((folder) => (isInside(folder, ROOT) || isInside(folder, TMP)) && store.at(folder)?.entry.kind === "directory")
+		.map((folder) => ({ folder, entries: store.tree(folder, FOLDER_ENTRIES) }));
+	// The smallest first: a full workspace the command runs in leaves room for the folder the script is about.
+	for (const { folder, entries } of trees.sort((a, b) => a.entries.length - b.entries.length)) {
 		cut ||= entries.length === FOLDER_ENTRIES;
 		folders.add(folder);
 		for (const entry of entries) {
