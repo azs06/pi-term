@@ -2,9 +2,13 @@
  * Types for what state.js gives the app. state.js is plain JavaScript with JSDoc (the `pt` CLI shares it), so its
  * typedefs come through allowJs; the transcript's display items it builds as untyped objects are written out here.
  */
-import type { ChatMachine, Entry, Mark, Runner, State as StateDoc, Summary } from "../state.js";
+import type { ChatMachine as ChatMachineDoc, Entry, Mark, Runner, State as StateDoc, Summary } from "../state.js";
 
-export type { ChatMachine, Entry, Mark, Runner, Summary };
+export type { Entry, Mark, Runner, Summary };
+
+/** The sandbox's state (src/runner/where.ts): `reason` and `at` (its last failed start) with "failed". */
+export type SandboxView = { readonly state: "ready" | "asleep" | "starting" | "restoring" | "failed"; readonly at?: number; readonly reason?: string };
+export type ChatMachine = ChatMachineDoc & { sandbox?: SandboxView };
 
 /** An approval waiting for the user (src/approvals/), as the `approvals` frame lists it. */
 export type Approval = { id: string; kind?: string; parkedAt?: number; expiresAt?: number; [field: string]: unknown };
@@ -12,7 +16,7 @@ export type Approval = { id: string; kind?: string; parkedAt?: number; expiresAt
 export type Ticker = { id: string; updatedAt?: number; ended?: boolean; [field: string]: unknown };
 
 /** state.js's State with the fields reduce adds beyond its typedef. */
-export type State = StateDoc & { approvals?: Approval[]; handoffs?: Handoff[]; tickers?: Ticker[]; tickerSkew?: number; plugins?: unknown[] };
+export type State = StateDoc & { machine?: ChatMachine | null; approvals?: Approval[]; handoffs?: Handoff[]; tickers?: Ticker[]; tickerSkew?: number; plugins?: unknown[] };
 
 /** A server frame. Only the fields the app routes on are typed; state.js reads the rest. */
 export type Frame = {

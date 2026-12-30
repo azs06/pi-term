@@ -14,7 +14,8 @@ export function MachineChip() {
 			className="changes-chip machine-chip"
 			data-state={state}
 			aria-haspopup="dialog"
-			title={`This chat's tools run on ${name}${note ? ` (${note})` : ""}: move it, or choose the primary machine`}
+			aria-label={`Where this chat runs: ${name}${note ? `, ${note}` : ""}`}
+			title="Where this chat runs"
 			onClick={() => openMachineSheet(focusId)}
 		>
 			<span className="device-dot" data-state={state} aria-hidden="true"></span>
