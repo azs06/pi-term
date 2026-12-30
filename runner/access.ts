@@ -1982,9 +1982,10 @@ export class AccessControl {
 	private movable: readonly string[] = [];
 	private readonly planted = new Planted();
 	private watch: ReturnType<typeof setInterval> | undefined;
-	/** Repos found since the last command ended (`plantedFound`). */
-	private found: string[] = [];
-	private readonly running = new Set<{ readonly reach: Reach; readonly bound: ReadonlySet<string> }>();
+	/** A command ended since the last whole look. */
+	private ranSince = false;
+	/** `found`: the repos that appeared while it ran and would run something. */
+	private readonly running = new Set<{ readonly reach: Reach; readonly bound: ReadonlySet<string>; readonly cwd: string; readonly since: number; readonly found: string[] }>();
 	/** When repos were last looked for, and how long that holds. */
 	private looked = { at: 0, lasts: 0, whole: 0 };
 	onChange: (summary: AccessSummary) => void = () => {};
@@ -2084,22 +2085,20 @@ export class AccessControl {
 		return names.length > 0 ? [...new Set(names)] : [tilded(path)];
 	}
 
-	/** Notes the repos commands put in the user's own that would run something (runner/git-planted.ts). */
+	/**
+	 * Notes the repos commands put in the user's own that would run something (runner/git-planted.ts), for each command
+	 * that ran as one appeared: which of them made it can't be told.
+	 */
 	private lookForPlanted(): void {
 		const git = this.current?.git;
 		if (git === undefined) return;
 		const left = this.planted.left.size;
-		const found = this.running.size > 0 ? this.planted.check(git) : this.planted.settle(git);
-		for (const at of found) {
-			this.found.push(tilded(at));
+		const found = this.running.size > 0 ? this.planted.check(git, [...this.running]) : this.planted.settle(git);
+		for (const { at, since } of found) {
+			for (const command of this.running) if (command.since <= since) command.found.push(tilded(at));
 			console.log(`${new Date().toISOString()} warning: a git repo appeared in ${at} while a command ran, and its settings or hooks run something. Look at it before you use git there`);
 		}
 		if (found.length > 0 || left !== this.planted.left.size) this.onChange(this.current.summary);
-	}
-
-	/** The folders of such repos found since this was last asked. */
-	plantedFound(): string[] {
-		return this.found.splice(0);
 	}
 
 	/** Whether `path` is in a folder the user opened, PiTerm's own left out. */
@@ -2118,6 +2117,7 @@ export class AccessControl {
 		const git = findGuards(policy, { notes, known: this.current?.git?.repos, found: whole ? undefined : policy.git?.found, links: this.planted?.links, held });
 		const now = performance.now();
 		// So that looking takes a twentieth of the time at most.
+		if (whole) this.ranSince = false;
 		this.looked = { at: now, lasts: Math.min(5_000, 20 * (now - began)), whole: whole ? now : this.looked.whole };
 		const folders = policy.summary.folders.map(({ path, access, note }): AccessFolder => {
 			const use = folderUse(path, notes);
@@ -2127,9 +2127,18 @@ export class AccessControl {
 		return { ...policy, git, summary: { ...policy.summary, folders } };
 	}
 
-	/** Notes that a command runs under the current policy; call what it returns once that has ended. */
-	commandStarted(): () => void {
-		const command = { reach: reachOf(this.current), bound: new Set(this.bound) };
+	/** For a timer: looks for repos in all of the opened folders soon after a command, and else now and then. */
+	keepLooking(): void {
+		this.guard(this.ranSince);
+	}
+
+	/**
+	 * Notes that a command runs under the current policy, in `cwd`; call what it returns once that has ended, for the
+	 * folders of the repos that appeared meanwhile and would run something from the user's git.
+	 */
+	commandStarted(cwd: string): () => string[] {
+		// File times come from a coarser clock, which is behind.
+		const command = { reach: reachOf(this.current), bound: new Set(this.bound), cwd: canonical(cwd), since: Date.now() - 20, found: [] };
 		if (this.running.size === 0) {
 			this.lookForPlanted();
 			this.planted.started();
@@ -2143,6 +2152,7 @@ export class AccessControl {
 				this.lookForPlanted();
 			} finally {
 				this.running.delete(command);
+				this.ranSince = true;
 				if (this.running.size === 0) {
 					clearInterval(this.watch);
 					this.watch = undefined;
@@ -2151,6 +2161,7 @@ export class AccessControl {
 			}
 			if (git?.waiting || this.current.git?.waiting) this.looked.lasts = 0;
 			if (process.platform === "linux" && this.running.size === 0) for (const each of new Set([git, this.current.git])) releaseGitFiles(each);
+			return command.found;
 		};
 	}
 
