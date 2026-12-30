@@ -70,7 +70,7 @@ export function browserRunConnector(browser: BrowserRun): BrowserConnector {
 			};
 			const kept = sessionId === undefined ? undefined : await browser.connectSession(sessionId).catch((error: unknown) => {
 				// Ended, by its own words. Anything else may pass, as below.
-				if (/not found|no such|expired|ended|\b(?:404|410)\b/i.test(String(error))) return undefined;
+				if (/\bsession\b[^.]{0,60}\b(?:not found|expired|does not exist|has ended|is closed)\b|\bno such session\b|\b(?:404|410)\b/i.test(String(error))) return undefined;
 				throw error;
 			});
 			let opened = kept && (await open(kept));

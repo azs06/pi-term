@@ -18,8 +18,13 @@ const AT_ONCE = 2;
 /** The most of one picture held: this object has 128 MB for every chat. */
 const MOST_BYTES = 24 * 1024 * 1024;
 
+class TooBig extends Error {}
+
 export function cloudShot(browser: BrowserRun): CloudShot {
-	const draw = async (engine: Engine, { url, width, height, full, png }: Shot, save: SaveShot, signal: AbortSignal): Promise<void> => {
+	const draw = async (engine: Engine, { url, width, height, full, png }: Shot, save: SaveShot, stopped: AbortSignal): Promise<void> => {
+		// One picture that fails ends this engine's others at once: the next engine needs the time.
+		const failed = new AbortController();
+		const signal = AbortSignal.any([stopped, failed.signal]);
 		const take = async (type: "jpeg" | "png", part?: { fullPage: true } | { clip: { x: number; y: number; width: number; height: number } }): Promise<Uint8Array> => {
 			signal.throwIfAborted();
 			const response = await until(
@@ -38,7 +43,7 @@ export function cloudShot(browser: BrowserRun): CloudShot {
 			);
 			if (!response.ok) throw new Error(`it answered ${response.status}: ${new TextDecoder().decode((await read(signal, response, 2_000)).bytes).slice(0, 300)}`);
 			const { bytes, more } = await read(signal, response, MOST_BYTES);
-			if (more) throw new Error(`its picture is over ${MOST_BYTES / 1024 / 1024} MB${part !== undefined && "fullPage" in part ? ": the page is too long for full_page" : ""}`);
+			if (more) throw new TooBig(`its picture is over ${MOST_BYTES / 1024 / 1024} MB`);
 			if (imageType(bytes) !== `image/${type}`) throw new Error(`it didn't answer with a ${type} picture`);
 			return bytes;
 		};
@@ -47,12 +52,16 @@ export function cloudShot(browser: BrowserRun): CloudShot {
 			if (png) await save("shot.png", await take("png"));
 			return;
 		}
-		const whole = await take("jpeg", { fullPage: true });
-		const size = jpegSize(whole);
+		// Too heavy to hold whole, it is long: its parts, up to the most there are, still fit.
+		const whole = await take("jpeg", { fullPage: true }).catch((error: unknown) => {
+			if (error instanceof TooBig) return undefined;
+			throw error;
+		});
+		const size = whole === undefined ? { width, height: FULL_PAGE_PARTS * FULL_PAGE_PART + 1 } : jpegSize(whole);
 		if (size === undefined) throw new Error("its picture has no size");
 		const parts = Math.min(FULL_PAGE_PARTS, Math.ceil(size.height / FULL_PAGE_PART));
 		const jobs: { name: string; type: "jpeg" | "png"; y: number }[] = [];
-		if (parts === 1) await save("shot-1.jpg", whole);
+		if (parts === 1) await save("shot-1.jpg", whole!);
 		for (let i = 0; i < parts; i++) {
 			if (parts > 1) jobs.push({ name: `shot-${i + 1}.jpg`, type: "jpeg", y: i * FULL_PAGE_PART });
 			if (png) jobs.push({ name: `shot-${i + 1}.png`, type: "png", y: i * FULL_PAGE_PART });
@@ -71,6 +80,7 @@ export function cloudShot(browser: BrowserRun): CloudShot {
 			Array.from({ length: AT_ONCE }, () =>
 				work().catch((error: unknown) => {
 					jobs.length = 0;
+					failed.abort(error);
 					throw error;
 				}),
 			),
@@ -93,7 +103,7 @@ export function cloudShot(browser: BrowserRun): CloudShot {
 	};
 }
 
-/** The first `most` bytes of an answer, and whether there were more; the rest is not waited for. */
+/** An answer of at most `most` bytes; of a longer one only its first piece (`more`), and the rest is not waited for. */
 async function read(signal: AbortSignal, response: Response, most: number): Promise<{ bytes: Uint8Array; more: boolean }> {
 	const reader = response.body?.getReader();
 	const pieces: Uint8Array[] = [];
@@ -108,7 +118,8 @@ async function read(signal: AbortSignal, response: Response, most: number): Prom
 	} finally {
 		void reader?.cancel().catch(() => {});
 	}
-	return { bytes: new Uint8Array(await new Blob(pieces as Uint8Array<ArrayBuffer>[]).arrayBuffer()).subarray(0, most), more: size > most };
+	if (size > most) return { bytes: pieces[0]!.subarray(0, most), more: true };
+	return { bytes: new Uint8Array(await new Blob(pieces as Uint8Array<ArrayBuffer>[]).arrayBuffer()), more: false };
 }
 
 /** What `work` gives, unless `signal` aborts first: Browser Run's calls take no signal. */
