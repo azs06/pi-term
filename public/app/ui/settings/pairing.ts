@@ -66,7 +66,8 @@ export function claimWords(claim: PairClaim, now = Date.now()): { said: string; 
 /** Settings' list of the user's machines (every paired one but the cloud machine), each with what it is and its state. */
 export function machineRows(runners: readonly Runner[]): { id: string; name: string; about: string; sessionHint?: string }[] {
 	return ownMachines([...runners]).map((runner) => {
-		const sessionHint = !runner.restricted && runner.canHostSessions === false ? "Coding sessions need pt update" : undefined;
+		// The line above says `pt update` already when a newer version is known.
+		const sessionHint = !runner.restricted && runner.canHostSessions === false && !runner.newVersion ? "Coding sessions need pt update" : undefined;
 		return {
 			id: runner.runnerId,
 			name: machineLabel([...runners], runner.runnerId),
