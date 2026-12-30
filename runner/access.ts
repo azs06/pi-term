@@ -1798,6 +1798,9 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv): Record<string, undefined> {
 	return removed;
 }
 
+/** Runs as root to become the commands' user, with their PATH already set: by its full path, never one of theirs. */
+const SETPRIV = "/usr/bin/setpriv";
+
 /** How to start a confined process: the command and the arguments before the program's own. */
 export type Confinement = { readonly command: string; readonly args: readonly string[] };
 
@@ -2044,7 +2047,7 @@ export class AccessControl {
 		if (policy.shell === "container") {
 			const user = policy.shellUser;
 			if (!user) return { command: process.execPath, args: [] };
-			return { command: "setpriv", args: [`--reuid=${user}`, `--regid=${user}`, "--init-groups", process.execPath] };
+			return { command: SETPRIV, args: [`--reuid=${user}`, `--regid=${user}`, "--init-groups", process.execPath] };
 		}
 		const unavailable = sandboxUnavailable(policy, this.stateDir) ?? this.placeholderFailure ?? this.unsettled();
 		if (unavailable !== undefined || !probed?.ok) return { unavailable: unavailable ?? "no sandbox" };
@@ -2140,7 +2143,7 @@ export class AccessControl {
 		let scrub = "";
 		if (process.platform === "darwin") command = `exec /usr/bin/sandbox-exec -f ${quoted} /bin/bash "$@"`;
 		else if (policy.shell === "container") {
-			command = user ? `exec setpriv --reuid=${user} --regid=${user} --init-groups /bin/bash "$@"` : `exec /bin/bash "$@"`;
+			command = user ? `exec ${SETPRIV} --reuid=${user} --regid=${user} --init-groups /bin/bash "$@"` : `exec /bin/bash "$@"`;
 		} else {
 			// The agent's /tmp: shared by its commands and the file helper, apart from the host's (and its sockets).
 			const tmp = join(dirname(this.profilePath), "tmp");

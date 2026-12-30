@@ -31,7 +31,6 @@ cat > "$PI_TERM_HOME/access.jsonc" <<'ACCESS'
 }
 ACCESS
 
-# Before ~/cloud/.local/bin joins PATH below: all of this runs as root, and "agent" can put a `curl` there.
 sha256_of() {
 	if command -v sha256sum >/dev/null 2>&1; then
 		sha256sum "$1" | awk '{print $1}'
@@ -158,7 +157,8 @@ tools="$HOME/cloud/.local"
 export XDG_CACHE_HOME="$HOME/cloud/.cache" XDG_DATA_HOME="$tools/share" XDG_BIN_HOME="$tools/bin"
 export npm_config_cache="$XDG_CACHE_HOME/npm" npm_config_prefix="$tools"
 export GOPATH="$HOME/cloud/.go" GOBIN="$tools/bin"
-export PATH="$tools/bin:/usr/local/go/bin:$PATH"
+# For commands only (runner/server.ts): the runner is root, and must not run a `git` that "agent" put there.
+export PI_TERM_COMMAND_PATH="$tools/bin:/usr/local/go/bin:$PATH"
 # Home isn't writable by "agent": agent-browser keeps its daemon socket in /tmp instead.
 export AGENT_BROWSER_SOCKET_DIR=/tmp/agent-browser
 

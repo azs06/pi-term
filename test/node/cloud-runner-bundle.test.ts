@@ -197,6 +197,16 @@ describe("cloud/entrypoint.sh bundle fetch, verify and fallback (no Docker)", ()
 		expect(existsSync(join(work, "planted/ran"))).toBe(false);
 	});
 
+	it("leaves ~/cloud out of the runner's own PATH, and gives it to its commands", async () => {
+		const own = join(work, "own-path");
+		mkdirSync(own);
+		writeFileSync(join(own, "runtime.js"), "console.log(JSON.stringify([process.env.PATH, process.env.PI_TERM_COMMAND_PATH]));\n");
+		const r = await runEntrypoint("paths", { PI_TERM_BAKED_RUNNER: own });
+		const [path, commands] = JSON.parse(r.stdout.trim()) as [string, string];
+		expect(path).toBe(process.env.PATH);
+		expect(commands).toBe(`${r.home}/cloud/.local/bin:/usr/local/go/bin:${path}`);
+	});
+
 	it("falls back visibly on wrong sha256 without retrying", async () => {
 		handler = (_req, res) => res.writeHead(200).end(validArchive);
 		const r = await runEntrypoint("wrong-sha", { PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`, PI_TERM_RUNNER_BUNDLE_SHA256: "0".repeat(64), PI_TERM_RUNNER_BUNDLE_TIMEOUT_S: "10" });
