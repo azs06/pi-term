@@ -49,6 +49,9 @@ export interface HostFiles {
 	setTime(path: string, mtimeMs: number): Promise<Reply<void>>;
 	python(input: PythonInput): Promise<{ exitCode: number; stdout: string; stderr: string }>;
 	git(request: GitRequest): Promise<Reply<GitAnswer>>;
+	/** Waits until no other command of the workspace is in its git; `gitDone` lets the next one in. */
+	gitTurn(): Promise<Reply<void>>;
+	gitDone(): Promise<void>;
 	/** Settles when the command is to stop, with why. */
 	stopped(): Promise<Stop>;
 }
