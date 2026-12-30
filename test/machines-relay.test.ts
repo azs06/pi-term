@@ -27,7 +27,7 @@ beforeEach(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
 		models.setProvider(claude.provider);
-		return { models, model: { provider: "faux", modelId: "tools" }, memory: { settleMs: 0 }, fallbacks: [{ provider: "anthropic", modelId: "claude-sonnet-5-5" }] };
+		return { models, model: { provider: "faux", modelId: "tools" }, fallbacks: [{ provider: "anthropic", modelId: "claude-sonnet-5-5" }] };
 	});
 });
 

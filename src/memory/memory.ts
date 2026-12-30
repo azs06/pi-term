@@ -1,12 +1,12 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Conversation, EntryRecord, ModelRef } from "@earendil-works/pi-durable";
-import { entryToMessages, type LogKind } from "./log.ts";
+import { entryToMessages, type LogKind, origin } from "./log.ts";
 import { compactRequest } from "./prompts.ts";
 import { localIso, localTime, zonedTime } from "../jobs/schedule.ts";
 import { MemoryStore } from "./store.ts";
-import { type CompactorFallback, CompactorError, LINE, summarize } from "./summarize.ts";
-import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, viewBefore } from "./view.ts";
+import { type CompactorFallback, CompactorError, cutMiddle, LINE, summarize } from "./summarize.ts";
+import { allBuilt, append, bytes, end, firstUnbuilt, fit, type Part, PLACEHOLDER, refold, render, renderBare, renderLine, renderSplit, span, splitUnbuilt, start, type TreeReader, viewBefore } from "./view.ts";
 
 /** Whether a provider's error is the account's doing (no credit, a bad key): trying again soon gives the same answer. */
 export function accountRefusal(error: string): boolean {
@@ -32,10 +32,10 @@ export type MemoryOptions = {
 	readonly jobs: number;
 	/** Attempts per node to get under `node` (spec TRIES). */
 	readonly tries: number;
-	/** Wait before retrying a failed node (spec RETRY). Fixed, never exponential: the next turn waits on it. */
+	/** Longest one compactor call may take: a hung one would hold up every later message. */
+	readonly callMs: number;
+	/** Wait before retrying a failed node (spec RETRY). Fixed, never exponential: every later message waits on it. */
 	readonly retryMs: number;
-	/** Longest a turn waits for its view to be summarized before going ahead with placeholders. */
-	readonly settleMs: number;
 	/** A compactor that has only failed for this long stops retrying (and keeping the object awake) until new activity. */
 	readonly stallMs: number;
 	readonly compactor: ModelRef;
@@ -72,7 +72,6 @@ export const DEFAULT_MEMORY_OPTIONS: MemoryOptions = {
 	floor: 24_000,
 	jobs: 8,
 	retryMs: 10_000,
-	settleMs: 90_000,
 	stallMs: 10 * 60_000,
 	downMs: 60_000,
 	refusedMs: 10 * 60_000,
@@ -134,6 +133,9 @@ export function snippet(text: string, words: readonly string[]): string {
 	return `${from > 0 ? "…" : ""}${flat.slice(from, to)}${to < flat.length ? "…" : ""}`;
 }
 
+/** Messages shown before they have a summary: bytes of one, of all by whose they are, and how many are looked at. */
+const RAW = { line: 4_000, user: 8_000, speech: 12_000, tools: 4_000, lines: 400 };
+
 const context = BACKGROUND_CONTEXT;
 const nodeKey = (l: number, i: number) => `${l}:${i}`;
 const modelKey = ({ provider, modelId }: ModelRef) => `${provider}/${modelId}`;
@@ -150,7 +152,7 @@ export class Memory {
 	private spend = 0;
 	private lastProgressAt = Date.now();
 	/** Models that failed, by `modelKey`, until they next answer. In memory only: a new instance tries each again. */
-	private readonly down = new Map<string, { readonly until: number; readonly refused: boolean }>();
+	private readonly down = new Map<string, number>();
 
 	constructor(
 		storage: DurableObjectStorage,
@@ -218,7 +220,7 @@ export class Memory {
 		return this.reported.size > 0 && Date.now() - this.lastProgressAt > this.options.stallMs;
 	}
 
-	/** New activity (a message, a turn waiting on its view): give a stalled compactor a fresh window and pump. */
+	/** New activity (a message, a turn): give a stalled compactor a fresh window and pump. */
 	resume(): void {
 		if (this.stalled) this.lastProgressAt = Date.now();
 		this.pump();
@@ -304,7 +306,6 @@ export class Memory {
 							this.reported.add(k);
 							this.log(`node ${l}:${i} failed (retrying every ${this.options.retryMs / 1000}s): ${String(error)}`);
 						}
-						if (this.allRefused) this.notify(); // a turn waiting on its view goes ahead
 						if (this.stalled) {
 							this.busy.delete(k); // no timer: a stalled compactor waits for activity
 							this.notify();
@@ -366,21 +367,15 @@ export class Memory {
 
 	/** Those not passed over just now; all of them when that leaves none. */
 	private compactorsToTry(): readonly CompactorFallback[] {
-		const up = this.compactors.filter((each) => (this.down.get(modelKey(each))?.until ?? 0) <= Date.now());
+		const up = this.compactors.filter((each) => (this.down.get(modelKey(each)) ?? 0) <= Date.now());
 		return up.length > 0 ? up : this.compactors;
-	}
-
-	/** Every provider refused the account when last asked: waiting for a summary is no use. */
-	private get allRefused(): boolean {
-		return this.compactors.every((each) => this.down.get(modelKey(each))?.refused === true);
 	}
 
 	private failed(compactor: CompactorFallback, message: string): void {
 		const key = modelKey(compactor);
-		const refused = accountRefusal(message);
-		const wait = refused ? this.options.refusedMs : this.options.downMs;
+		const wait = accountRefusal(message) ? this.options.refusedMs : this.options.downMs;
 		if (!this.down.has(key)) this.log(`${key} failed, passed over for ${wait / 1000}s: ${message}`);
-		this.down.set(key, { until: Date.now() + wait, refused });
+		this.down.set(key, Date.now() + wait);
 	}
 
 	private addSpend(reply: AssistantMessage): void {
@@ -426,44 +421,49 @@ export class Memory {
 
 	/**
 	 * The view a run sees: the history before its first message, rendered once and reused for every step of the run so
-	 * the request prefix stays cacheable. Waits (bounded) until every line is a summary. Two text blocks once the view
-	 * has folded: the settled lines, unchanged from run to run until the next fold, then the rest.
+	 * the request prefix stays cacheable. Never waits for the compactor: a message with no summary yet is shown itself
+	 * (`unsummarized`). Two text blocks once the view has folded: the settled lines, unchanged from run to run until the
+	 * next fold, then the rest.
 	 */
-	async runView(run: number, firstEntry: number, signal?: AbortSignal): Promise<string[]> {
+	async runView(run: number, firstEntry: number): Promise<string[]> {
 		const stored = this.store.runView(run);
 		if (stored !== undefined) return stored;
 		await this.index();
 		const cut = this.store.firstIndexFromEntry(firstEntry);
 		this.resume();
-		const settled = await this.settle(cut, signal);
-		if (!settled) this.log(`run ${run}: view not fully summarized; going ahead`);
-		const view = renderSplit(viewBefore(this.view, cut), this.store, this.store.settled());
+		const parts = viewBefore(this.view, cut);
+		const behind = parts.filter((part) => !this.store.has(part.l, part.i)).length;
+		if (behind > 0) this.log(`run ${run}: ${behind} lines not summarized yet`);
+		const view = renderSplit(parts, this.unsummarized(parts), this.store.settled());
 		this.store.setRunView(run, view);
 		return view;
 	}
 
-	/** Resolve true once every line of the view before `cut` is a summary, false on timeout or abort. */
-	private settle(cut: number, signal?: AbortSignal): Promise<boolean> {
-		const done = () => allBuilt(viewBefore(this.view, cut), this.store);
-		if (done()) return Promise.resolve(true);
-		this.pump();
-		if (this.allRefused) return Promise.resolve(false);
-		return new Promise((resolve) => {
-			const finish = (result: boolean) => {
-				clearTimeout(timer);
-				this.waiters.delete(check);
-				signal?.removeEventListener("abort", aborted);
-				resolve(result);
-			};
-			const check = () => {
-				if (done()) finish(true);
-				else if (this.allRefused) finish(false);
-			};
-			const aborted = () => finish(false);
-			const timer = setTimeout(() => finish(false), this.options.settleMs);
-			this.waiters.add(check);
-			signal?.addEventListener("abort", aborted, { once: true });
-		});
+	/**
+	 * The tree, with the newest messages that have no summary yet as they are, long ones cut in their middle. The user's
+	 * words have room of their own, and Main's newest reply has some kept for it, so neither is lost to a pile of reports.
+	 * Long text from outside stays out: a later run would read other people's words without the mark of the run that
+	 * fetched them. The call before it and Main's reply after it say what it was.
+	 */
+	private unsummarized(parts: readonly Part[]): TreeReader {
+		const raw = new Map<number, string>();
+		const room = { user: RAW.user, speech: RAW.speech, tools: RAW.tools };
+		let replied = false;
+		const missing = parts.filter((part) => part.l === 0 && !this.store.has(0, part.i));
+		for (const { i } of missing.slice(-RAW.lines).reverse()) {
+			const message = this.store.message(i)!;
+			const from = origin(message);
+			const whole = `${message.kind}: ${message.text}`;
+			if (from === "outside" && bytes(whole) > this.options.node) continue;
+			const line = cutMiddle(whole, from === "call" ? this.options.node : RAW.line);
+			const pool = from === "user" ? "user" : from === "reply" || from === "said" ? "speech" : "tools";
+			const kept = pool === "speech" && from !== "reply" && !replied ? RAW.line : 0;
+			if (bytes(line) > room[pool] - kept) continue;
+			room[pool] -= bytes(line);
+			if (from === "reply") replied = true;
+			raw.set(i, line);
+		}
+		return { text: (l, i) => this.store.text(l, i) ?? (l === 0 ? raw.get(i) : undefined) };
 	}
 
 	/** Resolve true once the compactor needs nothing more, false on timeout or abort. Leaves no timer behind. */

@@ -36,7 +36,6 @@ beforeEach(() => {
 		return {
 			models,
 			model: { provider: "faux", modelId: "tools" },
-			memory: { settleMs: 0 },
 			github: fakeGitHub,
 			cloud: { start: async (options) => void starts.push(options), touch: async () => {} },
 		};

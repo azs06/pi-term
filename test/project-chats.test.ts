@@ -30,7 +30,6 @@ function depsFactory(approvals?: boolean) {
 		return {
 			models,
 			model: { provider: "faux", modelId: "tools" },
-			memory: { settleMs: 0 },
 			github: fakeGitHub,
 			...(approvals === undefined ? {} : { approvals }),
 			cloud: { start: async (options) => void starts.push(options), touch: async () => {} },

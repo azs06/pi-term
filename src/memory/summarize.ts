@@ -1,17 +1,17 @@
 import type { AssistantMessage, Context, Message, Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import { COMPACT } from "./prompts.ts";
-import { bytes } from "./view.ts";
+import { bytes, CUT } from "./view.ts";
 
 // Apart from Memory so that `npm run eval:memory` (evals/memory.ts) runs what production runs.
 
 /** A model that summarizes, and how it is asked. */
 export type CompactorFallback = ModelRef & { readonly reasoning?: ThinkingLevel; readonly sessionId?: string };
 
-export type LineOptions = { readonly node: number; readonly tries: number; readonly lastTryReasoning?: ThinkingLevel };
+export type LineOptions = { readonly node: number; readonly tries: number; readonly callMs: number; readonly lastTryReasoning?: ThinkingLevel };
 
 /** What each means: MemoryOptions. */
-export const LINE: LineOptions = { node: 512, tries: 3, lastTryReasoning: "high" };
+export const LINE: LineOptions = { node: 512, tries: 3, callMs: 30_000, lastTryReasoning: "high" };
 
 /** The model could not be asked, or its provider answered with an error. */
 export class CompactorError extends Error {}
@@ -21,6 +21,17 @@ export function cutBytes(text: string, limit: number): string {
 	const encoded = new TextEncoder().encode(text);
 	if (encoded.byteLength <= limit) return text;
 	return new TextDecoder().decode(encoded.slice(0, limit)).replace(/�$/, "");
+}
+
+/** Cut text to at most `limit` UTF-8 bytes, keeping its start and its end: a reply's question is at its end. */
+export function cutMiddle(text: string, limit: number): string {
+	const encoded = new TextEncoder().encode(text);
+	if (encoded.byteLength <= limit) return text;
+	const mark = ` … ${CUT} … `;
+	const half = Math.floor((limit - bytes(mark)) / 2);
+	let from = encoded.byteLength - half;
+	while ((encoded[from]! & 0xc0) === 0x80) from++; // not inside a character
+	return `${cutBytes(text, half)}${mark}${new TextDecoder().decode(encoded.subarray(from))}`;
 }
 
 function assistantText(message: AssistantMessage): string {
@@ -42,8 +53,9 @@ export async function summarize(models: Models, compactor: CompactorFallback, re
 	const model = models.getModel(compactor.provider, compactor.modelId);
 	if (model === undefined) throw new CompactorError(`compactor model ${compactor.provider}/${compactor.modelId} is not available`);
 	const messages = [...request];
-	const { node: limit, tries: most, lastTryReasoning } = options;
+	const { node: limit, tries: most, callMs, lastTryReasoning } = options;
 	const tries: string[] = [];
+	const shortest = () => tries.reduce((a, b) => (bytes(b) < bytes(a) ? b : a));
 	for (;;) {
 		const last = tries.length === most;
 		const reasoning = last ? lastTryReasoning : compactor.reasoning;
@@ -52,12 +64,16 @@ export async function summarize(models: Models, compactor: CompactorFallback, re
 			reply = await models.completeSimple(model, { systemPrompt: COMPACT, messages } satisfies Context, {
 				reasoning,
 				sessionId: compactor.sessionId,
+				signal: AbortSignal.timeout(callMs),
 				...(reasoning === undefined && thinksUnasked(compactor) && { onPayload: (payload: unknown) => ({ ...(payload as object), thinking: { type: "disabled" } }) }),
 			});
 		} catch (error) {
+			if (last) return shortest(); // that try only shortens a line there is already
 			throw new CompactorError(error instanceof Error ? error.message : String(error));
 		}
-		if (reply.stopReason === "error" || reply.stopReason === "aborted") throw new CompactorError(reply.errorMessage ?? reply.stopReason);
+		const failed = reply.stopReason === "error" || reply.stopReason === "aborted";
+		if (failed && last) return shortest();
+		if (failed) throw new CompactorError(reply.errorMessage ?? reply.stopReason);
 		onReply(reply);
 		const line = assistantText(reply);
 		if (!line) throw new Error("empty summary");
@@ -70,5 +86,5 @@ export async function summarize(models: Models, compactor: CompactorFallback, re
 			timestamp: Date.now(),
 		});
 	}
-	return tries.reduce((a, b) => (bytes(b) < bytes(a) ? b : a));
+	return shortest();
 }
