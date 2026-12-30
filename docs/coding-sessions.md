@@ -27,12 +27,10 @@ Defaults taken where the user didn't decide (each can be changed):
 - **Folder projects.** v1 sessions are for GitHub projects only. A folder project has no branches, so it keeps today's
   open/close mode until a follow-up. (Since 2026-12-26 it also has chats of its own, §8.)
 - **Merged or closed PRs.** Asking about one again starts a new session. The old session stays under the project as history.
-- **Checkouts.** Each session has a clone of its own on each machine it runs on. The user's own clones are never touched,
-  and nothing is switched in them. On the Mac it goes under the first read-write folder the runner grants, in
-  `pi-term-sessions/<owner>/<repo>/<slug>`. In the sandbox it goes in `~/cloud/sessions/<owner>/<repo>/<slug>`, so it
+- **Checkouts.** On a runner a session works in the user's own clone when that is free, else in a copy (§3a). A copy goes
+  under the first read-write folder the runner grants, in `pi-term-sessions/<owner>/<repo>/<slug>`. In the sandbox it goes in `~/cloud/sessions/<owner>/<repo>/<slug>`, so it
   is saved when the machine stops. On the Mac, the folder the tools start in is preferred, and the synced notes folder
-  (`~/workspace`) is never used: a clone there would be pushed through notes sync. (Using a worktree of a clone the user
-  already has is a follow-up: telling which folder is that clone is guesswork.)
+  (`~/workspace`) is never used: a clone there would be pushed through notes sync.
   - **Finished ones go (2026-12-28).** In the sandbox, a session's checkout is deleted once its PR is merged or
     closed, or the session is deleted: just before the save of the machine's next stop, or of a clean (so the save has
     the room). It stays if git finds anything GitHub doesn't have (changed or untracked files, a stash, commits not on
@@ -110,6 +108,29 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 - **Stranded work.** The user accepted that a session moves machines. The session section tells the agent to commit and
   push its branch before its turn ends. On the other machine the checkout is made from the pushed branch, and anything not
   pushed is on the first machine only.
+
+## 3a. The user's own folder
+
+What it does and why is in [folder-access.md](folder-access.md); this is how. The scripts are in
+`src/sessions/own-folder.ts`, the decisions in `AgentDO.placeSession`.
+
+- **Which runners.** Those whose hello says `guardsGit`. On an older one a session works in a copy, or in the folder set
+  by hand, as before.
+- **Decided once.** The session's first tool call on the runner looks for the project's clones with one read-only script,
+  picks a folder, claims it (one live session per folder) and puts the session's branch in it. The answer is kept in
+  `session-checkout:<session>:<runner>`. If the runner goes away meanwhile nothing is kept, and the next call decides again.
+- **A copy instead** when the folder isn't free, git can't switch without writing over a file (one it ignores too), the
+  folder is a submodule or on no branch, the clones can't be listed in 20 seconds, or approvals are off.
+- **Before each run's first call** the folder is looked at again. On the session's branch nothing is changed. Its changed
+  files are compared, by checksum, with those noted at the last run's end (`own-folder:<runner>:<session>`), up to 300.
+- **The agent hears first.** When the user changed files, or the session had to move to a copy, the calls the model had
+  already written in that turn don't run: they fail with what happened, and the model decides again.
+- **Moving to a copy** brings the branch's commits with a fetch from the folder. If they can't be brought the move fails.
+  Uncommitted work stays in the folder, and the agent is told so.
+- **Finished.** On a merge, a close, a delete, the end of a run or the runner's connection, folders of finished sessions
+  are switched back. A folder left as it is isn't tried again.
+- **Git that throws work away** (`destructiveGit` in `src/approvals/shell.ts`) always asks there. It reads the command
+  line only: a script's own git commands and git aliases are not seen, nor are Claude Code's (`claude_code`).
 
 ## 4. The session's prompt and tools
 

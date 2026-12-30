@@ -35,7 +35,9 @@ export type ProjectsRouteDeps = {
 	askNotes(project: Project, requestId: string | undefined): Promise<Project>;
 	/** Tracked pull requests for `repo` (from webhook/agent KV), used to enrich live GitHub PRs with CI/review state. */
 	prs?(repo: string): readonly TrackedPr[];
-	/** Called when a project's per-machine local path changes so clients get refreshed machine availability. */
+	/** Where its coding sessions work on each runner, for its page (docs/folder-access.md): `{runners}`. */
+	folders(project: Project): Promise<unknown>;
+	/** Called when a project's folders per runner (`localPaths`, `copyOn`) change, so clients get refreshed machine availability. */
 	onLocalPathChanged?(): void;
 };
 
@@ -48,6 +50,12 @@ export class StartRefused extends Error {
 		super(message);
 	}
 }
+
+/** A runner's id, as a project's folders name it; the sandbox has no folder to choose. */
+const runnerName = (raw: unknown): string | undefined => {
+	const id = typeof raw === "string" ? raw.trim() : "";
+	return id === "" || id === "cloud" || id.length > 64 || !/^[a-z0-9-]+$/i.test(id) ? undefined : id;
+};
 
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
 
@@ -163,10 +171,10 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			deps.remove(project.id);
 			return Response.json({ removed: true });
 		}
-		if (request.method !== "PUT") return fail("Use PUT or DELETE here.", 405);
+		if (request.method !== "PUT" && request.method !== "PATCH") return fail("Use PATCH, PUT or DELETE here.", 405);
 		const body = await jsonBody(request);
 		if (body === undefined) return fail("Send a JSON object.");
-		const change: { name?: string; icon?: string; color?: string; instructions?: string; localPaths?: Readonly<Record<string, string>> } = {};
+		const change: { name?: string; icon?: string; color?: string; instructions?: string; localPaths?: Readonly<Record<string, string>>; copyOn?: readonly string[] } = {};
 		if (body.name !== undefined) {
 			if (project.kind !== "folder") return fail("A GitHub project is named after its repo.");
 			const name = projectName(body.name);
@@ -192,10 +200,8 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			if (project.kind !== "github") return fail("Local paths are for GitHub projects.");
 			const entry = body.localPath as { runnerId?: unknown; path?: unknown } | null;
 			if (entry === null || typeof entry !== "object") return fail("localPath must be { runnerId, path }.");
-			const runnerId = typeof entry.runnerId === "string" ? entry.runnerId.trim() : "";
-			if (runnerId === "" || runnerId === "cloud" || runnerId.length > 64 || !/^[a-z0-9-]+$/i.test(runnerId)) {
-				return fail("localPath.runnerId must name one of your runners.");
-			}
+			const runnerId = runnerName(entry.runnerId);
+			if (runnerId === undefined) return fail("localPath.runnerId must name one of your runners.");
 			const next: Record<string, string> = { ...(project.localPaths ?? {}) };
 			if (entry.path === null || entry.path === "") {
 				delete next[runnerId];
@@ -205,6 +211,25 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 				next[runnerId] = checked;
 			}
 			change.localPaths = next;
+		}
+		if (body.localPaths !== undefined) {
+			if (project.kind !== "github") return fail("Local paths are for GitHub projects.");
+			if (body.localPaths === null || typeof body.localPaths !== "object" || Array.isArray(body.localPaths)) return fail("localPaths must be {<runner id>: <path>}.");
+			const next: Record<string, string> = {};
+			for (const [key, path] of Object.entries(body.localPaths)) {
+				const runnerId = runnerName(key);
+				if (runnerId === undefined) return fail("localPaths must name your runners.");
+				const checked = validLocalPath(path);
+				if (typeof checked !== "string") return fail(checked.error);
+				next[runnerId] = checked;
+			}
+			change.localPaths = next;
+		}
+		if (body.copyOn !== undefined) {
+			if (project.kind !== "github") return fail("copyOn is for GitHub projects.");
+			const ids = Array.isArray(body.copyOn) ? body.copyOn.map(runnerName) : [undefined];
+			if (ids.length > 64 || !ids.every((each) => each !== undefined)) return fail("copyOn must be a list of your runners' ids.");
+			change.copyOn = [...new Set(ids)];
 		}
 		// The agent's notes, corrected by the user: against the revision the page read (notesRevision), so an edit made over
 		// notes the agent rewrote meanwhile is refused rather than dropping its update (409, with the notes as they are).
@@ -216,7 +241,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			if (saved === "conflict") return Response.json({ error: "The agent changed the notes since you opened them: copy your changes, and edit them again.", project: await view(projects.get(project.id)!) }, { status: 409 });
 		}
 		const updated = projects.update(project.id, change)!;
-		if (change.localPaths !== undefined) deps.onLocalPathChanged?.();
+		if (change.localPaths !== undefined || change.copyOn !== undefined) deps.onLocalPathChanged?.();
 		return Response.json({ project: await view(updated) });
 	}
 
@@ -238,6 +263,12 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		const body = (await jsonBody(request)) ?? {};
 		if (body.requestId !== undefined && (typeof body.requestId !== "string" || body.requestId.trim() === "" || body.requestId.length > 100)) return fail("requestId must be text, 1 to 100 characters.");
 		return Response.json({ project: await view(await deps.askNotes(project, body.requestId as string | undefined)) }, { status: 202 });
+	}
+
+	if (part === "folders" && sub === undefined) {
+		if (request.method !== "GET") return fail("Use GET here.", 405);
+		if (project.kind !== "github") return fail("Only a GitHub project's coding sessions work in folders on your runners.");
+		return Response.json(await deps.folders(project));
 	}
 
 	// Coding sessions: GitHub projects only (a folder has no branches, docs/coding-sessions.md §0).

@@ -199,7 +199,7 @@ describe("a machine below the minimum", () => {
 		expect(code).toEqual({ error: expect.stringContaining("The Mac needs an update before PiTerm can use it") });
 		expect((await stub.fetch("https://agent/browse")).status).toBe(503);
 		expect(await (await stub.fetch("https://agent/git")).json()).toMatchObject({ machine: null, repos: [] });
-		const folders = await stub.fetch("https://agent/machines/mac/folders", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "~/x" }) });
+		const folders = await stub.fetch("https://agent/machines/mac/folders", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "~/x" }) });
 		expect([folders.status, await folders.text()]).toEqual([409, expect.stringContaining("needs an update")]);
 		expect(await queued()).toBe(1);
 
