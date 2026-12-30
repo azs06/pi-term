@@ -280,6 +280,19 @@ describe("workspace python", () => {
 		expect((await sh("python3 gone.py")).stderr).toContain("No such file");
 	});
 
+	it("gives a script the folders it names, run from a workspace too full to give whole", async () => {
+		const { stub, sh, write, read } = open();
+		await runInDurableObject(stub, async (object) => {
+			const { store } = object as unknown as { store: FileStore };
+			for (let n = 0; n < 1100; n++) await store.write(`${ROOT}/many/${n}`, bytes("x"), writer, { parents: true });
+		});
+		await write("site/index.html", "the page before this one");
+		await write("tools/build.py", "import os, sys\ntext = open(os.path.join(sys.argv[1], 'log.md')).read()\nout = os.path.expanduser('~/workspace/site/')\nwith open(out + 'index.html', 'w') as f:\n    f.write(text)\nprint('built')\n");
+		const built = await sh("mkdir -p /tmp/repo && echo 'a log longer than any of the others' > /tmp/repo/log.md && python3 ~/workspace/tools/build.py /tmp/repo");
+		expect(built).toMatchObject({ code: 0, stdout: "built\n" });
+		expect(await read("site/index.html")).toBe("a log longer than any of the others\n");
+	});
+
 	it("keeps nothing between runs, and takes them one at a time", async () => {
 		const { sh, workspace } = open();
 		await sh("SECRET=1 python3 -c 'import builtins, os; open(\"/tmp/left\", \"w\").write(\"x\"); os.chdir(\"/\")'; rm /tmp/left");
