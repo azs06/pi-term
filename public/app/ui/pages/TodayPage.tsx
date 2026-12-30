@@ -16,6 +16,7 @@ import {
 	EXTERNAL_ICON as OUT_ICON,
 	PAUSE_ICON,
 	PLAY_ICON as RUN_ICON,
+	PENCIL_ICON,
 	PLUS_ICON,
 	REPEAT_ICON,
 	RUN_NOW_ICON,
@@ -26,7 +27,8 @@ import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu, type Rect } from "../common/Menu.tsx";
 import { askMain } from "./ask.ts";
 import { PageHead } from "./PageHead.tsx";
-import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobColumns, jobDetail, type Reminder, reminderLine, runningLine, splitRunning, when } from "./when.ts";
+import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobColumns, jobDetail, type Reminder, reminderText, runningLine, splitRunning, when } from "./when.ts";
+import { editReminder, ReminderDialog } from "./ReminderDialog.tsx";
 import { KeepWords } from "../common/KeepWords.tsx";
 import { Quoted } from "../common/Quoted.tsx";
 import { plainWords } from "../../lib/plain.ts";
@@ -105,7 +107,7 @@ function DeleteJob({ id, title }: { id: string; title: string }) {
 function cancelReminder(reminder: Reminder, zone: string | undefined): void {
 	askToConfirm({
 		title: "Cancel this reminder?",
-		body: `“${reminder.text}” won't be sent (${when(reminder.at, zone)}).`,
+		body: `“${reminderText(reminder, zone)}” won't be sent (${when(reminder.at, zone)}).`,
 		action: "Cancel reminder",
 		keep: "Keep it",
 		run: async () => {
@@ -128,16 +130,23 @@ function JobActions({ job }: { job: JobLine }) {
 }
 
 function ReminderActions({ reminder, zone }: { reminder: Reminder; zone: string | undefined }) {
+	const text = reminderText(reminder, zone);
 	return (
-		<button type="button" className="ghost today-action" aria-label={`Cancel ${reminder.text}`} title="Cancel" onClick={() => cancelReminder(reminder, zone)}>
-			<Icon path={CANCEL_ICON} />
-			<span className="today-action-label">Cancel</span>
-		</button>
+		<>
+			<button type="button" className="ghost today-action" aria-label={`Edit ${text}`} title="Edit" onClick={() => editReminder(reminder)}>
+				<Icon path={PENCIL_ICON} />
+				<span className="today-action-label">Edit</span>
+			</button>
+			<button type="button" className="ghost today-action" aria-label={`Cancel ${text}`} title="Cancel" onClick={() => cancelReminder(reminder, zone)}>
+				<Icon path={CANCEL_ICON} />
+				<span className="today-action-label">Cancel</span>
+			</button>
+		</>
 	);
 }
 
 function itemDetail(item: AgendaItem, zone: string | undefined, now: number): string {
-	return item.kind === "reminder" ? reminderLine(item.reminder, zone, now).detail : jobDetail(item.job, zone, now);
+	return item.kind === "reminder" ? "Reminder" : jobDetail(item.job, zone, now);
 }
 
 function itemWhen(item: AgendaItem, zone: string | undefined, now: number): string {
@@ -170,12 +179,12 @@ function Running({ job, zone, now }: { job: JobLine; zone: string | undefined; n
 }
 
 function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefined; now: number }) {
-	const text = item.kind === "reminder" ? reminderLine(item.reminder, zone, now).text : item.job.title;
+	const text = item.kind === "reminder" ? reminderText(item.reminder, zone, now) : item.job.title;
 	const words = itemWhen(item, zone, now);
 	// The time itself in the row, unless the job waits for the Mac (no time to give); the words don't say it again.
 	const time = clock(item.at, zone);
 	const showTime = item.kind === "reminder" || item.job.waitingSince === undefined;
-	const said = showTime && words.endsWith(time) ? words.slice(0, -time.length).trimEnd() : words;
+	const said = showTime && words.endsWith(time) ? words.slice(0, -time.length).replace(/[,\s]+$/, "") : words;
 	return (
 		<div className="today-next-item">
 			<p className="today-next-when">{said}</p>
@@ -285,7 +294,7 @@ const columnsOf = (item: AgendaItem, zone: string | undefined, now: number) => (
 function ItemRow({ item, zone, now }: { item: AgendaItem; zone: string | undefined; now: number }) {
 	if (item.kind === "reminder")
 		return (
-			<Row time={clock(item.at, zone)} main={reminderLine(item.reminder, zone, now).text} sub={itemDetail(item, zone, now)}>
+			<Row time={clock(item.at, zone)} main={reminderText(item.reminder, zone, now)} sub={itemDetail(item, zone, now)}>
 				<ReminderActions reminder={item.reminder} zone={zone} />
 			</Row>
 		);
@@ -564,6 +573,7 @@ export function TodayPage() {
 					</section>
 				</div>
 			)}
+			<ReminderDialog zone={zone} onSaved={reloadToday} />
 		</section>
 	);
 }

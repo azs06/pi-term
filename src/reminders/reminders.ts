@@ -80,8 +80,8 @@ export class Reminders {
 		return `${reminder.id}: ${localTime(reminder.at, this.deps.timeZone)} "${reminder.text}"`;
 	}
 
-	/** `deliverTo`: the thread setting it; none for the main chat. */
-	async add(text: string, at: number, deliverTo?: number): Promise<Reminder> {
+	/** A reminder's words and time as they are kept, or an error to say. */
+	private checked(text: string, at: number): { text: string; at: number } {
 		const trimmed = text.trim();
 		if (trimmed === "") throw new Error("a reminder needs text");
 		if (trimmed.length > MAX_REMINDER_CHARS) throw new Error(`a reminder is at most ${MAX_REMINDER_CHARS} characters and this is ${trimmed.length}, so it was not set: cut at least ${trimmed.length - MAX_REMINDER_CHARS}`);
@@ -89,13 +89,31 @@ export class Reminders {
 		const now = this.now();
 		if (at < now - 60_000) throw new Error(`${localTime(at, this.deps.timeZone)} has passed (it is ${localTime(now, this.deps.timeZone)} now)`);
 		if (at > now + MAX_AHEAD_MS) throw new Error("that is more than 400 days ahead");
+		return { text: trimmed, at: Math.max(at, now) };
+	}
+
+	/** `deliverTo`: the thread setting it; none for the main chat. */
+	async add(text: string, at: number, deliverTo?: number): Promise<Reminder> {
+		const checked = this.checked(text, at);
 		const list = this.list();
 		if (list.length >= MAX_REMINDERS) throw new Error(`at most ${MAX_REMINDERS} reminders are pending`);
 		const id = `r${[...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
-		const reminder: Reminder = { id, text: trimmed, at: Math.max(at, now), createdAt: now, ...(deliverTo === undefined ? {} : { deliverTo }) };
+		const reminder: Reminder = { id, ...checked, createdAt: this.now(), ...(deliverTo === undefined ? {} : { deliverTo }) };
 		this.save([...list, reminder]);
 		await this.deps.alarmBy(reminder.at);
 		return reminder;
+	}
+
+	/** The user's new words and time for one still pending; it stays in its chat. */
+	async edit(id: string, text: string, at: number): Promise<Reminder | undefined> {
+		const checked = this.checked(text, at);
+		const list = this.list();
+		const found = list.find((r) => r.id === id);
+		if (found === undefined) return undefined;
+		const edited: Reminder = { ...found, ...checked, attempts: undefined, retryAt: undefined };
+		this.save(list.map((r) => (r.id === id ? edited : r)));
+		await this.deps.alarmBy(edited.at);
+		return edited;
 	}
 
 	cancel(id: string): Reminder | undefined {

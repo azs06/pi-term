@@ -10505,17 +10505,19 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * One-off reminders for the user: `GET /reminders` lists them; `POST /reminders` `{text, at}` sets one (`at` in epoch
-	 * ms, or local "YYYY-MM-DD HH:MM"); `DELETE /reminders/{id}` cancels one.
+	 * ms, or local "YYYY-MM-DD HH:MM"); `PATCH /reminders/{id}` `{text, at}` edits one and `DELETE` cancels it.
 	 */
 	private async remindersRoute(request: Request, url: URL): Promise<Response> {
 		const id = url.pathname.split("/")[2];
 		try {
 			if (id === undefined && request.method === "GET") return Response.json({ timeZone: this.reminders.timeZone, reminders: this.reminders.list() });
-			if (id === undefined && request.method === "POST") {
+			if ((id === undefined && request.method === "POST") || (id !== undefined && request.method === "PATCH")) {
 				const body = (await request.json()) as { text?: string; at?: number | string };
 				const at = typeof body.at === "string" ? parseLocal(body.at, this.reminders.timeZone) : body.at;
 				if (at === undefined) throw new Error('at must be epoch ms or "YYYY-MM-DD HH:MM"');
-				return Response.json(await this.reminders.add(String(body.text ?? ""), at));
+				if (id === undefined) return Response.json(await this.reminders.add(String(body.text ?? ""), at));
+				const edited = await this.reminders.edit(id, String(body.text ?? ""), at);
+				return edited ? Response.json(edited) : Response.json({ error: "This reminder was already sent or cancelled." }, { status: 404 });
 			}
 			if (id !== undefined && request.method === "DELETE") return Response.json({ cancelled: this.reminders.cancel(id) !== undefined });
 			return Response.json({ error: "not found" }, { status: 404 });

@@ -159,16 +159,23 @@ function jobParts(job: JobLine, timeZone: string | undefined, now: number, local
 
 export type Reminder = { id: string; text: string; at: number };
 
-const RELATIVE_DAY = /\b(?:today|tonight|tomorrow|yesterday|(?:this|next) (?:morning|afternoon|evening|week|month))\b/i;
+/** `at` as a datetime-local field has it, in `timeZone`: "2027-01-13T20:00". */
+export function wallTime(at: number, timeZone?: string): string {
+	return `${dayIn(at, timeZone)}T${new Date(at).toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" })}`;
+}
 
 /**
- * A reminder's row. Its text is what is sent when it is due, so before that day a "tomorrow" in it isn't this
- * tomorrow: the text is quoted then, and the line under it names the day it is for.
+ * A reminder's words before the day it is sent: they are written for that day, so its "tomorrow" is a day named here,
+ * the one written beside it ("Tomorrow (Thu 14 Jan)") or the one it comes to.
  */
-export function reminderLine(reminder: Reminder, timeZone?: string, now = Date.now(), locale?: string): { text: string; detail: string } {
-	if (!RELATIVE_DAY.test(reminder.text) || daysFrom(reminder.at, timeZone, now) <= 0) return { text: reminder.text, detail: "Reminder" };
-	const day = new Date(reminder.at).toLocaleDateString(locale ? [locale] : [], { timeZone, weekday: "short", day: "numeric", month: "short" });
-	return { text: `“${reminder.text}”`, detail: `Reminder text for ${day}` };
+export function reminderText(reminder: Reminder, timeZone?: string, now = Date.now(), locale?: string): string {
+	if (daysFrom(reminder.at, timeZone, now) <= 0) return reminder.text;
+	return reminder.text.replace(/\b(today|tonight|tomorrow)\b(?:\s*\(([^()]*\d[^()]*)\))?/gi, (_, word: string, written?: string) => {
+		if (written !== undefined) return written;
+		const day = new Date(reminder.at + (word.toLowerCase() === "tomorrow" ? 86_400_000 : 0));
+		const name = day.toLocaleDateString(locale ? [locale] : [], { timeZone, weekday: "short", day: "numeric", month: "short" });
+		return word.toLowerCase() === "tonight" ? `${name} night` : name;
+	});
 }
 
 /** One thing on Today's list, by when it comes: a reminder, or a job's next run (now, for one running or waiting). */
