@@ -31,16 +31,7 @@ cat > "$PI_TERM_HOME/access.jsonc" <<'ACCESS'
 }
 ACCESS
 
-# Commands run as "agent", who can write only ~/workspace and ~/cloud, so caches and user installs (npm -g, go install,
-# uv tool) go under ~/cloud; the commands inherit these.
-tools="$HOME/cloud/.local"
-export XDG_CACHE_HOME="$HOME/cloud/.cache" XDG_DATA_HOME="$tools/share" XDG_BIN_HOME="$tools/bin"
-export npm_config_cache="$XDG_CACHE_HOME/npm" npm_config_prefix="$tools"
-export GOPATH="$HOME/cloud/.go" GOBIN="$tools/bin"
-export PATH="$tools/bin:/usr/local/go/bin:$PATH"
-# Home isn't writable by "agent": agent-browser keeps its daemon socket in /tmp instead.
-export AGENT_BROWSER_SOCKET_DIR=/tmp/agent-browser
-
+# Before ~/cloud/.local/bin joins PATH below: all of this runs as root, and "agent" can put a `curl` there.
 sha256_of() {
 	if command -v sha256sum >/dev/null 2>&1; then
 		sha256sum "$1" | awk '{print $1}'
@@ -52,7 +43,7 @@ sha256_of() {
 BAKED_RUNNER="${PI_TERM_BAKED_RUNNER:-/opt/pi-term}"
 # Root-owned, world-readable directory outside chmod-700 PI_TERM_HOME so "agent" can run file-helper.js.
 LIVE_RUNNER="${PI_TERM_RUNNER_DIR:-/var/lib/pi-term-runner}"
-NODE_BIN="${PI_TERM_NODE:-node}"
+NODE_BIN="${PI_TERM_NODE:-$(command -v node)}"
 RUNNER_ENTRY="$BAKED_RUNNER/runtime.js"
 
 bundle_fallback() {
@@ -160,6 +151,16 @@ if [ -n "${PI_TERM_RUNNER_BUNDLE_URL:-}" ] || [ -n "${PI_TERM_RUNNER_BUNDLE_SHA2
 		rm -f "$err"
 	fi
 fi
+
+# Commands run as "agent", who can write only ~/workspace and ~/cloud, so caches and user installs (npm -g, go install,
+# uv tool) go under ~/cloud; the commands inherit these.
+tools="$HOME/cloud/.local"
+export XDG_CACHE_HOME="$HOME/cloud/.cache" XDG_DATA_HOME="$tools/share" XDG_BIN_HOME="$tools/bin"
+export npm_config_cache="$XDG_CACHE_HOME/npm" npm_config_prefix="$tools"
+export GOPATH="$HOME/cloud/.go" GOBIN="$tools/bin"
+export PATH="$tools/bin:/usr/local/go/bin:$PATH"
+# Home isn't writable by "agent": agent-browser keeps its daemon socket in /tmp instead.
+export AGENT_BROWSER_SOCKET_DIR=/tmp/agent-browser
 
 umask 002
 exec "$NODE_BIN" "$RUNNER_ENTRY"

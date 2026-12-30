@@ -182,6 +182,21 @@ describe("cloud/entrypoint.sh bundle fetch, verify and fallback (no Docker)", ()
 		expect(statSync(join(r.live, "file-helper.js")).mode & 0o777).toBe(0o644);
 	});
 
+	it("runs none of its own commands from ~/cloud, where the agent can write, though the agent's commands find theirs there", async () => {
+		handler = (_req, res) => {
+			res.writeHead(200, { "content-type": "application/gzip" }).end(validArchive);
+		};
+		const bin = join(work, "planted/home/cloud/.local/bin");
+		mkdirSync(bin, { recursive: true });
+		for (const name of ["curl", "sha256sum", "shasum", "awk", "tar", "find", "chmod", "mv", "rm", "grep", "date", "mkdir", "node"]) {
+			writeFileSync(join(bin, name), `#!/bin/sh\necho ran >> "${join(work, "planted/ran")}"\nexit 1\n`, { mode: 0o755 });
+		}
+		const r = await runEntrypoint("planted", { PI_TERM_NODE: undefined, PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`, PI_TERM_RUNNER_BUNDLE_SHA256: validSha });
+		expect(r.status, r.stderr).toBe(0);
+		expect(JSON.parse(r.stdout.trim())).toEqual({ which: "downloaded", fallback: null });
+		expect(existsSync(join(work, "planted/ran"))).toBe(false);
+	});
+
 	it("falls back visibly on wrong sha256 without retrying", async () => {
 		handler = (_req, res) => res.writeHead(200).end(validArchive);
 		const r = await runEntrypoint("wrong-sha", { PI_TERM_RUNNER_BUNDLE_URL: `${baseUrl}/runner/cloud-bundle`, PI_TERM_RUNNER_BUNDLE_SHA256: "0".repeat(64), PI_TERM_RUNNER_BUNDLE_TIMEOUT_S: "10" });
