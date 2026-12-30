@@ -68,7 +68,11 @@ export function browserRunConnector(browser: BrowserRun): BrowserConnector {
 				socket.accept();
 				return { sessionId: connection.sessionId, socket: socket as unknown as CdpSocket };
 			};
-			const kept = sessionId === undefined ? undefined : await browser.connectSession(sessionId).catch(() => undefined);
+			const kept = sessionId === undefined ? undefined : await browser.connectSession(sessionId).catch((error: unknown) => {
+				// Ended, by its own words. Anything else may pass, as below.
+				if (/not found|no such|expired|ended|\b(?:404|410)\b/i.test(String(error))) return undefined;
+				throw error;
+			});
 			let opened = kept && (await open(kept));
 			// connectSession answers for a session that ended too: only its socket says so. Any other refusal may pass, and
 			// a new session would lose what the user is logged in to.

@@ -15,6 +15,8 @@ export type CloudShot = (shot: Shot, save: SaveShot, signal: AbortSignal) => Pro
 
 /** Pages of a long one opened at once: Browser Run limits how many browsers an account runs. */
 const AT_ONCE = 2;
+/** The most of one picture held: this object has 128 MB for every chat. */
+const MOST_BYTES = 24 * 1024 * 1024;
 
 export function cloudShot(browser: BrowserRun): CloudShot {
 	const draw = async (engine: Engine, { url, width, height, full, png }: Shot, save: SaveShot, signal: AbortSignal): Promise<void> => {
@@ -34,8 +36,9 @@ export function cloudShot(browser: BrowserRun): CloudShot {
 					cacheTTL: 0,
 				}),
 			);
-			if (!response.ok) throw new Error(`it answered ${response.status}: ${(await response.text()).slice(0, 300)}`);
-			const bytes = new Uint8Array(await until(signal, response.arrayBuffer()));
+			if (!response.ok) throw new Error(`it answered ${response.status}: ${new TextDecoder().decode((await read(signal, response, 2_000)).bytes).slice(0, 300)}`);
+			const { bytes, more } = await read(signal, response, MOST_BYTES);
+			if (more) throw new Error(`its picture is over ${MOST_BYTES / 1024 / 1024} MB${part !== undefined && "fullPage" in part ? ": the page is too long for full_page" : ""}`);
 			if (imageType(bytes) !== `image/${type}`) throw new Error(`it didn't answer with a ${type} picture`);
 			return bytes;
 		};
@@ -63,7 +66,8 @@ export function cloudShot(browser: BrowserRun): CloudShot {
 				await save(job.name, bytes);
 			}
 		};
-		await Promise.all(
+		// Both end before another engine draws or the folder goes: a picture that came late would be written over that.
+		const ends = await Promise.allSettled(
 			Array.from({ length: AT_ONCE }, () =>
 				work().catch((error: unknown) => {
 					jobs.length = 0;
@@ -71,6 +75,7 @@ export function cloudShot(browser: BrowserRun): CloudShot {
 				}),
 			),
 		);
+		for (const end of ends) if (end.status === "rejected") throw end.reason;
 		await save("parts.json", new TextEncoder().encode(JSON.stringify({ parts, height: size.height, cut: size.height > FULL_PAGE_PARTS * FULL_PAGE_PART, pane: false })));
 	};
 	return async (shot, save, signal) => {
@@ -86,6 +91,24 @@ export function cloudShot(browser: BrowserRun): CloudShot {
 		}
 		throw new Error(failures.join(" | "));
 	};
+}
+
+/** The first `most` bytes of an answer, and whether there were more; the rest is not waited for. */
+async function read(signal: AbortSignal, response: Response, most: number): Promise<{ bytes: Uint8Array; more: boolean }> {
+	const reader = response.body?.getReader();
+	const pieces: Uint8Array[] = [];
+	let size = 0;
+	try {
+		while (reader !== undefined && size <= most) {
+			const { done, value } = await until(signal, reader.read());
+			if (done) break;
+			pieces.push(value);
+			size += value.byteLength;
+		}
+	} finally {
+		void reader?.cancel().catch(() => {});
+	}
+	return { bytes: new Uint8Array(await new Blob(pieces as Uint8Array<ArrayBuffer>[]).arrayBuffer()).subarray(0, most), more: size > most };
 }
 
 /** What `work` gives, unless `signal` aborts first: Browser Run's calls take no signal. */

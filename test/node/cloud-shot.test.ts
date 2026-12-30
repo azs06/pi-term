@@ -67,6 +67,29 @@ describe("screenshots by Browser Run", () => {
 		expect((await take(cloudShot(browser as any), { ...PHONE, full: true, png: false })).engine).toBe("chromium");
 	});
 
+	it("lets a slow part end before the other engine draws, so it can't come late over its picture", async () => {
+		const saved: string[] = [];
+		const browser = {
+			quickAction: async (_action: string, { browser, screenshotOptions: { type, clip } }: any) => {
+				if (browser === "kitesurf" && clip && type === "jpeg") throw new Error("broken");
+				if (browser === "kitesurf" && type === "png") await new Promise((resolve) => setTimeout(resolve, 30));
+				return new Response(type === "png" ? new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, browser === "kitesurf" ? 1 : 2]) : jpeg(clip?.height ?? 4000));
+			},
+		};
+		await cloudShot(browser as any)({ ...PHONE, full: true, png: true }, async (name, bytes) => void (name.endsWith(".png") && saved.push(`${name} ${bytes.at(-1)}`)), new AbortController().signal);
+		expect(saved.filter((each) => each.startsWith("shot-1.png")).at(-1)).toBe("shot-1.png 2");
+	});
+
+	it("holds no more of an answer than it can, and stops while an error's words are still coming", async () => {
+		const endless = () => new ReadableStream<Uint8Array>({ pull: (to) => to.enqueue(new Uint8Array(1024 * 1024)) });
+		const huge = cloudShot({ quickAction: async () => new Response(endless()) } as any);
+		await expect(take(huge, { ...PHONE, full: true, png: false })).rejects.toThrow("too long for full_page");
+		const stop = new AbortController();
+		const stalled = take(cloudShot({ quickAction: async () => new Response(new ReadableStream({}), { status: 500 }) } as any), { ...PHONE, full: false, png: false }, stop.signal);
+		setTimeout(() => stop.abort(new Error("stopped")), 10);
+		await expect(stalled).rejects.toThrow("stopped");
+	});
+
 	it("ends when the run is stopped, and opens nothing more", async () => {
 		const stop = new AbortController();
 		let opened = 0;
@@ -97,6 +120,9 @@ describe("the browser's session", () => {
 		expect(launched).toBe(1);
 		// A refusal that may pass keeps it, with what the user is logged in to.
 		await expect(connect(503).connect("kept")).rejects.toThrow("(503)");
+		const failing = (why: string) => browserRunConnector({ connectSession: async () => Promise.reject(new Error(why)), launch: async () => (launched++, connection("new", 101)) } as any);
+		await expect(failing("Network connection lost.").connect("kept")).rejects.toThrow("lost");
 		expect(launched).toBe(1);
+		expect((await failing("Session not found").connect("kept")).sessionId).toBe("new");
 	});
 });
