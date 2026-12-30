@@ -343,17 +343,19 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 			}
 			const dir = `/tmp/pi-term-screenshot-${crypto.randomUUID()}`;
 			let errors = "";
+			let drawnBy = "";
 			try {
 				const inCloud = cloud !== undefined && (await (api.env as { machine?: (context: unknown) => Promise<string | undefined> }).machine?.(context)) === WORKSPACE;
 				if (inCloud) {
 					if (/^file:/i.test(url) || /^https?:\/\/(?:localhost|127\.|\[::1\]|0\.0\.0\.0)/i.test(url)) return out("The cloud workspace's screenshots open web pages only: publish the page with app, then take the screenshot of its preview link.", true);
-					let shots: Record<string, Uint8Array>;
+					let shots: Awaited<ReturnType<CloudShot>>;
 					try {
 						shots = await cloud({ url, width, height, full, png: saveTo !== undefined });
 					} catch (error) {
 						return out(`Could not take the screenshot: ${error instanceof Error ? error.message : String(error)}`, true);
 					}
-					for (const [name, bytes] of Object.entries(shots)) {
+					if (shots.engine === "kitesurf") drawnBy = "\nDrawn by Kitesurf, a light browser: small differences in fonts and spacing are its own, not the page's.";
+					for (const [name, bytes] of Object.entries(shots.files)) {
 						const wrote = await api.env.writeFile(`${dir}/${name}`, bytes, context);
 						if (!wrote.ok) return out(`Could not take the screenshot: ${wrote.error.message}`, true);
 					}
@@ -454,7 +456,7 @@ export function screenshotExtension(embed: (runnerId: string | undefined, path: 
 						: page.pane
 							? `${args.url} at ${width}×${height}: the page itself doesn't scroll, so this is its viewport only. A pane inside it scrolls, and what is below the fold of that pane is not shown:`
 							: `The whole page ${args.url} at ${width} px wide, ${page.height} px tall, top to bottom in ${page.parts} part${page.parts === 1 ? "" : "s"} of up to ${FULL_PAGE_PART} px${page.cut ? " (it is longer: cut after the last part)" : ""}${leftNote}:`;
-				return { output: [{ type: "text" as const, text: `${head}${keptText()}` }, ...images] };
+				return { output: [{ type: "text" as const, text: `${head}${drawnBy}${keptText()}` }, ...images] };
 			} finally {
 				await removeScratch(api.env, dir);
 			}

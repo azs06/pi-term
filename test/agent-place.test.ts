@@ -20,7 +20,7 @@ beforeEach(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
 		models.setProvider(cheap.provider);
-		return { models, model: { provider: "faux", modelId: "chat" }, jobModel: { provider: "cheap", modelId: "small" }, cloudShots: async ({ png }) => ({ "shot.jpg": new Uint8Array([0xff, 0xd8, 0xff, 1]), ...(png && { "shot.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]) }) }) };
+		return { models, model: { provider: "faux", modelId: "chat" }, jobModel: { provider: "cheap", modelId: "small" }, cloudShots: async ({ png }) => ({ engine: "kitesurf", files: { "shot.jpg": new Uint8Array([0xff, 0xd8, 0xff, 1]), ...(png && { "shot.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]) }) } }) };
 	});
 });
 
@@ -72,6 +72,7 @@ describe("an agent set to the cloud", () => {
 		);
 		expect(heard[0]).toContain("Kept at /home/pi/workspace/shots/phone.png");
 		expect(heard[0]).toContain("image/jpeg");
+		expect(heard[0]).toContain("Drawn by Kitesurf");
 		expect(heard[1]).toContain("phone.png");
 		expect(heard[1]).not.toContain("pi-term-screenshot");
 		expect(heard[2]).toContain("publish the page with app");
