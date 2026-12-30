@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { describe, expect, it, vi } from "vitest";
 import { WorkspaceEnv } from "../src/workspace/env.ts";
-import { save } from "../src/workspace/python.ts";
+import { type PythonResult, save } from "../src/workspace/python.ts";
 import { CHUNK_BYTES, FileStore, INLINE_BYTES, VERSION_DAYS, VERSIONS_EACH } from "../src/workspace/store.ts";
 
 const ROOT = "/home/pi/workspace";
@@ -410,7 +410,62 @@ describe("workspace commands that were stopped", () => {
 	}, 30_000);
 });
 
+/** Keeps `change` as a script given `files` would have it kept, after `meanwhile`. Piece 0 is "new". */
+async function saved(stub: ReturnType<typeof open>["stub"], files: string[], change: Partial<PythonResult>, meanwhile: (store: FileStore) => unknown = () => {}): Promise<string[]> {
+	return runInDurableObject(stub, async (instance) => {
+		const { store } = instance as unknown as { store: FileStore };
+		await store.write("/tmp/p/0", bytes("new"), writer, { parents: true });
+		await store.write("/tmp/p/1", bytes("other"), writer, { parents: true });
+		const task = { args: [], stdin: "", cwd: ROOT, env: {}, folders: [], files: files.map((name) => ({ path: `${ROOT}/${name}`, size: 1, mtimeMs: 0, blob: store.open(`${ROOT}/${name}`).blob })), links: [], left: [], cut: false };
+		await meanwhile(store);
+		return save(store, task, { exitCode: 0, stdout: "", stderr: "", gone: [], made: [], files: [], links: [], ...change }, (n) => `/tmp/p/${n}`, (n) => `/tmp/p/w${n}`, writer);
+	});
+}
+
 describe("workspace python, what a review found", () => {
+	it("saves the rest when another command changed folders meanwhile", async () => {
+		const { stub, workspace, write, read } = open();
+		await write("sub/x", "x");
+		await write("foo", "f");
+		await write("d", "d");
+		const other = { path: `${ROOT}/other`, pieces: [1] };
+		expect(await saved(stub, [], { files: [{ path: `${ROOT}/sub/out`, pieces: [0] }, other] }, (store) => store.remove(`${ROOT}/sub`, writer, { recursive: true }))).toEqual([]);
+		expect([await read("sub/out"), await read("other")]).toEqual(["new", "other"]);
+		const turned = await saved(stub, ["foo", "other"], { files: [{ path: `${ROOT}/foo`, pieces: [0] }, other] }, (store) => (store.remove(`${ROOT}/foo`, writer), store.mkdir(`${ROOT}/foo`)));
+		expect(turned).toEqual([expect.stringContaining("foo was not saved")]);
+		const edited = await saved(stub, ["d", "other"], { gone: [`${ROOT}/d`], made: [`${ROOT}/d`], files: [{ path: `${ROOT}/d/in`, pieces: [0] }, other] }, (store) => store.write(`${ROOT}/d`, bytes("edited"), writer));
+		expect(edited).toHaveLength(3);
+		expect(await read("d")).toBe("edited");
+		expect(getOrThrow(await workspace.exists("other", context))).toBe(true);
+	});
+
+	it("uses one isolate for every script, but not one a stopped script is still in", async () => {
+		const { stub, sh, write } = open();
+		const ids = await runInDurableObject(stub, (instance) => {
+			const holder = instance as unknown as { env: { LOADER: WorkerLoader } };
+			const { LOADER } = holder.env;
+			const seen: string[] = [];
+			holder.env = { ...holder.env, LOADER: { get: (id: string, code: never) => (seen.push(id), LOADER.get(id, code)) } as never };
+			return seen;
+		});
+		const python = () => new Set(ids.filter((id) => id.startsWith("workspace-python-"))).size;
+		await write("s.py", "print(1)");
+		for (let i = 0; i < 3; i++) expect((await sh("python3 s.py; python3 s.py")).stdout).toBe("1\n1\n");
+		expect(python()).toBe(1);
+		expect((await sh("python3 -c 'import time\nfor i in range(20): time.sleep(0.1)'", { timeout: 0.4 })).code).toBe("timeout");
+		expect((await sh("python3 s.py")).stdout).toBe("1\n");
+		expect(python()).toBe(2);
+	});
+
+	it("runs in a folder reached by a link, and deletes trees whatever their names", async () => {
+		const { sh, workspace } = open();
+		expect(await sh("mkdir real; ln -s real link; cd link && python3 -c 'open(\"f\",\"w\").write(\"1\")' && cat ../real/f")).toMatchObject({ code: 0, stdout: "1", stderr: "" });
+		getOrThrow(await workspace.writeFile("data", new Uint8Array(13 * 1024 * 1024), context));
+		expect(await sh("python3 -c 'import os, shutil; os.makedirs(\"build/da\" + \"ta\"); shutil.rmtree(\"build\")'")).toMatchObject({ code: 0, stderr: "" });
+		await sh("echo small > small.txt");
+		expect((await sh("python3 -c 'import os; os.rename(\"small.txt\", \"da\" + \"ta\")'; cat small.txt")).stdout).toBe("small\n");
+	});
+
 	it("never deletes or replaces what a script was not given", async () => {
 		const { sh, workspace } = open();
 		getOrThrow(await workspace.writeFile("dir/huge.bin", new Uint8Array(13 * 1024 * 1024).fill(7), context));
@@ -447,15 +502,9 @@ describe("workspace python, what a review found", () => {
 		const versions = await stub.versions(`${ROOT}/big.bin`);
 		expect(versions.ok && versions.value.map(({ size }) => size)).toEqual([3]);
 		expect(getOrThrow(await workspace.listDir("/tmp", context))).toEqual([]);
-		// `made` clashes with what another command put there meanwhile.
 		await write("a", "a");
-		await runInDurableObject(stub, async (instance) => {
-			const store = (instance as unknown as { store: FileStore }).store;
-			await store.write("/tmp/p/0", bytes("changed"), writer, { parents: true });
-			const task = { args: [], stdin: "", cwd: ROOT, env: {}, folders: [], files: [{ path: `${ROOT}/a`, size: 1, mtimeMs: 0, blob: store.open(`${ROOT}/a`).blob }], links: [], left: [], cut: false };
-			const result = { exitCode: 0, stdout: "", stderr: "", gone: [`${ROOT}/a`], made: [`${ROOT}/big.bin`], files: [{ path: `${ROOT}/b`, pieces: [0] }], links: [] };
-			await expect(save(store, task, result, (n) => `/tmp/p/${n}`, (n) => `/tmp/p/w${n}`, writer)).rejects.toThrow("not a folder");
-		});
+		const change = { gone: [`${ROOT}/a`], files: [{ path: `${ROOT}/b`, pieces: [0] }, { path: `${ROOT}/c`, pieces: [7] }] };
+		await expect(saved(stub, ["a"], change)).rejects.toThrow("No such file");
 		expect(await read("a")).toBe("a");
 	});
 

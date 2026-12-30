@@ -134,6 +134,7 @@ class ShellHost extends RpcTarget implements HostFiles {
 		return this.change(() => this.store.setTime(path, mtimeMs));
 	}
 	python(input: PythonInput) {
+		this.wrote();
 		return this.run(input);
 	}
 	stopped(): Promise<Stop> {
@@ -306,11 +307,13 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 		const stopped = { exitCode: 130, stdout: "", stderr: "" };
 		const turn = this.pythonTurn.then(async () => {
 			if (writer.ended?.() === true) return stopped;
-			const run = this.runPython(input, writer);
+			const state = { running: false };
+			const run = this.runPython(input, writer, state);
 			return Promise.race([
 				run,
 				stopping.then(() => {
-					this.pythonLeft++;
+					// Every command settles this as it ends: only a script still in the isolate costs it.
+					if (state.running) this.pythonLeft++;
 					return stopped;
 				}),
 			]);
@@ -319,14 +322,17 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 		return turn;
 	}
 
-	private async runPython(input: PythonInput, writer: Writer): ReturnType<HostFiles["python"]> {
+	private async runPython(input: PythonInput, writer: Writer, state: { running: boolean }): ReturnType<HostFiles["python"]> {
 		const failed = (message: string) => ({ exitCode: 1, stdout: "", stderr: `python3: ${message}\n` });
 		const folder = `${TMP}/.python-${crypto.randomUUID()}`;
 		const piece = (n: number) => `${folder}/${n}`;
 		try {
 			const task = await filesFor(this.store, input);
+			const id = await pythonId();
+			// Stopped meanwhile, the next script may be in the isolate already. Nothing is waited for from here to the run.
+			if (writer.ended?.() === true) return failed("stopped");
 			const left = this.pythonLeft === 0 ? "" : `-${this.pythonLeft}`;
-			const worker = this.env.LOADER!.get(`workspace-python-${await pythonId()}-${this.ctx.id.toString()}${left}`, async () => ({
+			const worker = this.env.LOADER!.get(`workspace-python-${id}-${this.ctx.id.toString()}${left}`, async () => ({
 				compatibilityDate: COMPATIBILITY_DATE,
 				compatibilityFlags: ["python_workers"],
 				mainModule: "main.py",
@@ -336,7 +342,9 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 				limits: { cpuMs: CPU_MS },
 			}));
 			const python = worker.getEntrypoint() as unknown as { run(host: PythonHost, task: string): Promise<string> };
-			const result = JSON.parse(await python.run(new PythonHost(this.store, new Set(task.files.map(({ blob }) => blob)), piece, writer), JSON.stringify(task))) as PythonResult;
+			state.running = true;
+			const answer = await python.run(new PythonHost(this.store, new Set(task.files.map(({ blob }) => blob)), piece, writer), JSON.stringify(task)).finally(() => (state.running = false));
+			const result = JSON.parse(answer) as PythonResult;
 			let { exitCode, stderr } = result;
 			try {
 				const kept = await save(this.store, task, result, piece, (n) => `${folder}/whole-${n}`, writer);

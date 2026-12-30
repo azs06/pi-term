@@ -22,24 +22,36 @@ RUN = {"on": False, "left": set(), "short": set(), "listed": False}
 def inside(path):
     return any(path == place or path.startswith(place + "/") for place in PLACES)
 
+def refuse(path):
+    if path in RUN["left"]:
+        raise OSError(errno.EFBIG, "not given to this script, as its folder holds too much: write the file's whole name in the script (up to 32 MB in all), or use the sandbox", path)
+
 def audit(event, args):
-    if not RUN["on"] or event not in ("open", "os.listdir", "os.scandir", "os.mkdir"):
+    if not RUN["on"] or event not in ("open", "os.listdir", "os.scandir", "os.mkdir", "os.rename"):
         return
-    path = args[0]
-    if path is None:
-        path = "."
-    if isinstance(path, int):
+    raw = "." if args[0] is None else args[0]
+    if isinstance(raw, int):
         return
-    path = os.path.realpath(os.fsdecode(path))
+    raw = os.fsdecode(raw)
+    # Relative to an open folder, a name says nothing of where it is (shutil.rmtree works that way), and os.open
+    # doesn't say that it is: such names pass, and what can't be replaced is still kept in the workspace.
+    if event == "open" and args[1] is None and not os.path.isabs(raw):
+        return
+    if event == "os.mkdir" and args[2] != -1:
+        return
+    path = os.path.realpath(raw)
+    if event == "os.rename":
+        if args[2] == -1 and args[3] == -1:
+            refuse(path)
+            refuse(os.path.realpath(os.fsdecode(args[1])))
+        return
+    writes = event == "os.mkdir"
     if event == "open":
-        if path in RUN["left"]:
-            raise OSError(errno.EFBIG, "not given to this script, as its folder holds too much: write the file's whole name in the script (up to 32 MB in all), or use the sandbox", path)
+        refuse(path)
         mode, flags = args[1], args[2]
-        writes = any(letter in mode for letter in "wax+") if isinstance(mode, str) else bool((flags or 0) & (os.O_WRONLY | os.O_RDWR))
-    else:
-        writes = event == "os.mkdir"
-        if path in RUN["short"]:
-            RUN["listed"] = True
+        writes = any(letter in mode for letter in "wax+") if isinstance(mode, str) else bool((flags or 0) & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC))
+    elif event != "os.mkdir" and path in RUN["short"]:
+        RUN["listed"] = True
     if writes and not inside(path) and not path.startswith("/dev/"):
         raise PermissionError(errno.EACCES, "only the home folder and /tmp can be written", path)
 

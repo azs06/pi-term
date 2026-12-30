@@ -1,4 +1,4 @@
-import { absolute, isInside, ROOT, TMP } from "./paths.ts";
+import { absolute, isInside, parentOf, ROOT, TMP } from "./paths.ts";
 import { type Entry, type FileStore, StoreError, streamOf, type Writer } from "./store.ts";
 
 /**
@@ -50,24 +50,23 @@ function named(text: string): string[] {
 
 /** The files and folders a run starts with. */
 export async function filesFor(store: FileStore, input: PythonInput): Promise<PythonTask> {
-	const folders = new Set<string>([ROOT, TMP, input.cwd]);
+	const folders = new Set<string>([ROOT, TMP]);
 	const files = new Map<string, PythonTask["files"][number]>();
 	const links = new Map<string, string>();
 	const left = new Set<string>();
 	let cut = false;
 	let bytes = 0;
-	const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
 	const add = (entry: Entry, mostBytes: number, mostFiles = Number.POSITIVE_INFINITY): void => {
 		if (files.has(entry.path)) return;
 		if (bytes + entry.size > mostBytes || files.size >= mostFiles) return void left.add(entry.path);
 		left.delete(entry.path);
 		files.set(entry.path, { path: entry.path, size: entry.size, mtimeMs: entry.mtimeMs, blob: store.open(entry.path).blob });
-		folders.add(folderOf(entry.path));
+		folders.add(parentOf(entry.path));
 		bytes += entry.size;
 	};
 	const link = (entry: Entry): void => {
 		links.set(entry.path, entry.target!);
-		folders.add(folderOf(entry.path));
+		folders.add(parentOf(entry.path));
 	};
 	const find = (path: string): Entry | undefined => {
 		try {
@@ -84,7 +83,10 @@ export async function filesFor(store: FileStore, input: PythonInput): Promise<Py
 	if (script?.kind === "file" && script.size < 1024 * 1024) text += `\n${new TextDecoder().decode(await store.readBlob(store.open(script.path).blob, 0, script.size))}`;
 	const wanted = [...(script === undefined ? [] : [script]), ...named(text).flatMap((word) => find(word) ?? [])].slice(0, MOST_NAMED);
 	for (const entry of wanted) if (entry.kind === "file") add(entry, ALL_BYTES);
-	const around = [find(input.cwd)?.path ?? input.cwd, ...(script === undefined ? [] : [folderOf(script.path)]), ...wanted.filter(({ kind }) => kind === "directory").map(({ path }) => path)];
+	// Through a link, the folder itself: the link is made beside it.
+	const cwd = find(input.cwd)?.path ?? input.cwd;
+	folders.add(cwd);
+	const around = [cwd, ...(script === undefined ? [] : [parentOf(script.path)]), ...wanted.filter(({ kind }) => kind === "directory").map(({ path }) => path)];
 	for (const folder of new Set(around)) {
 		// All of the workspace's parents would be everything.
 		if ((!isInside(folder, ROOT) && !isInside(folder, TMP)) || store.at(folder)?.entry.kind !== "directory") continue;
@@ -133,23 +135,33 @@ export async function save(store: FileStore, task: PythonTask, result: PythonRes
 			else if (now.entry.kind === "file" && given.get(path) !== now.blob) kept.push(`${path} was not deleted: it changed meanwhile`);
 			else store.remove(path, writer);
 		}
+		// Another command may have changed the folders meanwhile: what can't be put where it was meant is said, not fatal.
+		const reachable = (path: string): boolean => {
+			const folder = parentOf(path);
+			const now = store.at(folder);
+			if (now !== undefined) return now.entry.kind === "directory";
+			if (!reachable(folder)) return false;
+			store.mkdir(folder);
+			return true;
+		};
 		for (const path of [...result.made].sort()) {
 			const now = store.at(path);
-			if (now === undefined) store.mkdir(path, { recursive: true });
-			else if (now.entry.kind !== "directory") throw new StoreError("invalid", `${path} is not a folder in the workspace`);
+			if (now === undefined && reachable(path)) store.mkdir(path);
+			else if (now?.entry.kind !== "directory") kept.push(`${path} was not made a folder: something else is there`);
 		}
 		for (const { path, from } of sent) {
 			const now = store.at(path);
-			if (now !== undefined && !given.has(path)) {
-				kept.push(`${path} was not replaced: it is there already, and this script was not given it`);
-				continue;
+			if (now !== undefined && !given.has(path)) kept.push(`${path} was not replaced: it is there already, and this script was not given it`);
+			else if (now?.entry.kind === "directory" || !reachable(path)) kept.push(`${path} was not saved: another command put something else there meanwhile`);
+			else {
+				store.rename(from, path, writer);
+				if (now?.entry.kind === "file") store.setMode(path, now.entry.mode);
 			}
-			store.rename(from, path, writer);
-			if (now !== undefined) store.setMode(path, now.entry.mode);
 		}
 		for (const { path, target } of result.links) {
-			if (store.at(path) === undefined) store.symlink(target, path);
-			else if (!linked.has(path)) kept.push(`${path} was not linked: it is there already`);
+			const now = store.at(path);
+			if (now === undefined && reachable(path)) store.symlink(target, path);
+			else if (!linked.has(path) || now === undefined) kept.push(`${path} was not linked: something else is there`);
 		}
 		return kept;
 	});

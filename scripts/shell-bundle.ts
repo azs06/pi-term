@@ -26,7 +26,8 @@ export async function buildShell(): Promise<void> {
 		mainFields: ["module", "main"],
 		// It finds its worker files by its own address; the isolate has none, and starts none of them.
 		define: { "import.meta.url": '"file:///shell.js"' },
-		external: ["cloudflare:*", "node:*", ...builtinModules],
+		// Native add-ons (zstd, xz) can't load in an isolate; whether they are there depends on how npm installed them.
+		external: ["cloudflare:*", "node:*", "*.node", ...builtinModules],
 		banner: { js: 'import { Buffer } from "node:buffer";' },
 		minify: true,
 		// Command names and error classes are read at run time.

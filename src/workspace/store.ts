@@ -509,7 +509,7 @@ export class FileStore {
 	async copy(source: string, destination: string, writer: Writer): Promise<void> {
 		const row = this.needFile(source);
 		await this.write(destination, row.size <= INLINE_BYTES ? await this.readBlob(row.blob!, 0, row.size) : streamOf(this.pieces(row.blob!, row.size)), writer);
-		this.setMode(destination, row.mode);
+		if (writer.ended?.() !== true) this.setMode(destination, row.mode);
 	}
 
 	// ---- Undo
@@ -569,10 +569,20 @@ export class FileStore {
 		});
 		if (this.bucket !== undefined) {
 			const loose = this.sql.exec<{ key: string; upload: string | null }>("SELECT key, upload FROM r2_loose WHERE due <= ? LIMIT 1000", this.now()).toArray();
-			const keys = loose.map(({ key }) => key);
+			const keys: string[] = [];
+			for (const { key, upload } of loose) {
+				try {
+					if (upload !== null) await this.bucket.resumeMultipartUpload(key, upload).abort();
+				} catch (error) {
+					// One that ended, or was given up already, has nothing to abort; anything else is tried again.
+					if (!/10024|NoSuchUpload|does not exist/i.test(String(error))) {
+						this.sql.exec("UPDATE r2_loose SET due = ? WHERE key = ?", this.now() + LOOSE_MS, key);
+						continue;
+					}
+				}
+				keys.push(key);
+			}
 			if (keys.length > 0) {
-				// One that ended, or was given up already, has nothing to abort.
-				for (const { key, upload } of loose) if (upload !== null) await this.bucket.resumeMultipartUpload(key, upload).abort().catch(() => {});
 				await this.bucket.delete(keys);
 				for (const key of keys) this.sql.exec("DELETE FROM r2_loose WHERE key = ?", key);
 			}
