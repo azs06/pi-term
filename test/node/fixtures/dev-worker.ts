@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { buildBundle } from "../../../scripts/build-pt.ts";
+import { buildShell } from "../../../scripts/shell-bundle.ts";
 import { PROTOCOL } from "../../../src/runner/protocol.ts";
 
 const ROOT = join(import.meta.dirname, "../../..");
@@ -22,7 +23,7 @@ function config(dir: string): string {
 	const all = JSON.parse(text);
 	for (const key of ["$schema", "build", "containers", "routes", "observability", "artifacts", "ai", "browser", "send_email", "vars"]) delete all[key];
 	all.durable_objects.bindings = all.durable_objects.bindings.filter((binding: { name: string }) => binding.name !== "BOX");
-	all.migrations = [{ tag: "v1", new_sqlite_classes: ["AgentDO", "StorageProbeDO"] }];
+	all.migrations = [{ tag: "v1", new_sqlite_classes: ["AgentDO", "StorageProbeDO", "WorkspaceDO"] }];
 	all.main = join(import.meta.dirname, "worker.ts");
 	all.assets.directory = join(ROOT, "public");
 	const path = join(dir, "wrangler.json");
@@ -46,6 +47,8 @@ export async function startWorker(dir: string): Promise<DevWorker> {
 	const url = `http://127.0.0.1:${port}`;
 	writeFileSync(join(dir, "none.env"), "");
 	mkdirSync(join(dir, "home"));
+	// The Worker imports it, and the config's own build is left out.
+	await buildShell();
 	let log = "";
 	const wrangler = spawn(
 		join(ROOT, "node_modules/.bin/wrangler"),

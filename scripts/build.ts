@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { SHELL_SCRIPT_HASHES } from "../src/app-shell.ts";
 import { staleReason } from "./runner-image.ts";
+import { buildShell } from "./shell-bundle.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url).href);
 /** The PNG icons are drawn from their SVG sources by hand (scripts/icons.ts) and committed. */
@@ -97,5 +98,5 @@ export function checkImage(stale: string | undefined, deploying: boolean): void 
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	checkImage(await staleReason(), Boolean(process.env.WORKERS_CI));
-	await build();
+	await Promise.all([build(), buildShell()]);
 }

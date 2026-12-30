@@ -1,6 +1,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
+import { buildShell } from "./scripts/shell-bundle.ts";
+
+// The Worker imports the cloud workspace's shell, which is built, not committed.
+await buildShell();
 
 /**
  * The test pool bundles an older wrangler that rejects Durable Object-managed containers, so tests load wrangler.jsonc
