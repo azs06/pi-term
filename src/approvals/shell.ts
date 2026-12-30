@@ -365,15 +365,15 @@ export const OUTWARD_COMMANDS: readonly [RegExp, string][] = [
 ];
 
 /**
- * Makes `destructiveGit`. Claude Code's hook runs the same function on the user's machine from its source text
- * (`destructiveGitScript`), so it uses nothing but its arguments and what is inside it.
+ * Makes `destructiveGit` and `stagesAll`. Claude Code's hook runs the same functions on the user's machine from their
+ * source text (`ownFolderGitScript`), so it uses nothing but its arguments and what is inside it.
  */
 function gitLossFinder(split: (line: string) => string[][], known: { readonly prefixes: readonly string[]; readonly shells: readonly string[]; readonly valued: readonly string[] }) {
 	/** Among git's short options run together: `git branch -rD`, `git checkout -qf`. */
 	const short = (args: readonly string[], letters: string) => args.some((arg) => /^-[A-Za-z]+$/.test(arg) && [...letters].some((letter) => arg.includes(letter)));
 	const long = (args: readonly string[], ...names: string[]) => args.some((arg) => names.some((name) => arg === `--${name}` || arg.startsWith(`--${name}=`)));
-	/** The commands `losesWork` looks at. */
-	const losing = ["clean", "reset", "restore", "checkout", "switch", "stash", "branch", "rm", "worktree", "update-ref", "reflog", "gc", "prune"];
+	/** The commands `losesWork` and `takesAll` look at. */
+	const looked = ["add", "stage", "commit", "clean", "reset", "restore", "checkout", "switch", "stash", "branch", "rm", "worktree", "update-ref", "reflog", "gc", "prune"];
 
 	/** Whether a git command can throw away what no commit holds, or a branch's commits. `branches`: names `git checkout` surely takes for a branch. */
 	function losesWork(sub: string, args: readonly string[], branches: readonly string[]): boolean {
@@ -418,28 +418,52 @@ function gitLossFinder(split: (line: string) => string[][], known: { readonly pr
 		}
 	}
 
-	const reads = (line: string, branches: readonly string[], depth: number): boolean => {
+	/** Whether a command stages, or commits, whatever is changed rather than files it names. */
+	function takesAll(sub: string, args: readonly string[]): boolean {
+		const wide = (path: string) => /^(?:\.{1,2}|:|:\/.*|.*\*.*|.*\/)$/.test(path);
+		if (sub === "add" || sub === "stage") return !short(args, "n") && (short(args, "Au") || long(args, "all", "update", "no-ignore-removal", "pathspec-from-file") || args.some((arg) => !arg.startsWith("-") && wide(arg)));
+		if (sub !== "commit") return false;
+		for (let i = 0; i < args.length; i++) {
+			const arg = args[i]!;
+			if (arg === "--all" || arg === "--include") return true;
+			if (["--message", "--file", "--author", "--date", "--template", "--trailer", "--reuse-message", "--reedit-message", "--fixup", "--squash", "--cleanup"].includes(arg)) i++;
+			else if (/^-[A-Za-z]/.test(arg)) {
+				// An option with a value ends the run: in `-am` the a counts, in `-mall` it is the message.
+				const at = arg.search(/[mFcCtuS]/);
+				if ((at === -1 ? arg : arg.slice(0, at)).includes("a")) return true;
+				if (at === arg.length - 1 && !"uS".includes(arg[at]!)) i++;
+			} else if (!arg.startsWith("-") && wide(arg)) return true;
+		}
+		return false;
+	}
+
+	const reads = (line: string, found: (sub: string, args: readonly string[]) => boolean, depth: number): boolean => {
 		for (const words of split(line)) {
 			const program = words.find((word) => !known.prefixes.includes(word) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word))?.split("/").at(-1);
 			// What a shell is given to run is one word here.
-			if (depth < 3 && program !== undefined && (known.shells.includes(program) || program === "eval" || program === "xargs") && words.some((word) => /\s/.test(word) && reads(word, branches, depth + 1))) return true;
+			if (depth < 3 && program !== undefined && (known.shells.includes(program) || program === "eval" || program === "xargs") && words.some((word) => /\s/.test(word) && reads(word, found, depth + 1))) return true;
 			for (let at = 0; at < words.length; at++) {
 				if (words[at]!.replace(/^`/, "").split("/").at(-1) !== "git") continue;
 				let i = at + 1;
 				for (; i < Math.min(words.length, at + 100) && words[i]!.startsWith("-") && words[i] !== "--"; i++) if (known.valued.includes(words[i]!)) i++;
 				const sub = words[i]?.replace(/`$/, "");
-				if (sub === undefined || !losing.includes(sub)) continue;
+				if (sub === undefined || !looked.includes(sub)) continue;
 				// Bounded, so a line that is all git reads in linear time. The end of a `…` or of find's -exec, and a redirection, are no argument of git's.
 				const args = words.slice(i + 1, i + 100).map((word) => word.replace(/`$/, "")).filter((word) => !/^\d*(?:>|<)/.test(word));
-				if (losesWork(sub, args, branches)) return true;
+				if (found(sub, args)) return true;
 			}
 		}
 		return false;
 	};
-	return (line: string, branches: readonly string[] = []): boolean => reads(line, branches, 0);
+	return {
+		destructiveGit: (line: string, branches: readonly string[] = []): boolean => reads(line, (sub, args) => losesWork(sub, args, branches), 0),
+		stagesAll: (line: string): boolean => reads(line, takesAll, 0),
+	};
 }
 
 const KNOWN_WORDS = { prefixes: [...PREFIXES], shells: [...SHELLS], valued: [...GIT_VALUED] };
+
+const ownFolderGit = gitLossFinder(simpleCommands, KNOWN_WORDS);
 
 /**
  * Whether a line runs git to throw work away: asked about in the user's own folder (docs/folder-access.md), and refused
@@ -447,11 +471,20 @@ const KNOWN_WORDS = { prefixes: [...PREFIXES], shells: [...SHELLS], valued: [...
  * clean`), so a mention asks too: a card too many costs less than the user's file. A script's own commands and git's
  * aliases aren't seen.
  */
-export const destructiveGit: (line: string, branches?: readonly string[]) => boolean = gitLossFinder(simpleCommands, KNOWN_WORDS);
+export const destructiveGit: (line: string, branches?: readonly string[]) => boolean = ownFolderGit.destructiveGit;
 
-/** JavaScript that defines `destructiveGit`, for a script run elsewhere. */
-export function destructiveGitScript(): string {
-	const source = `const destructiveGit = (${gitLossFinder.toString()})(${simpleCommands.toString()}, ${JSON.stringify(KNOWN_WORDS)});`;
+/**
+ * Whether a line stages or commits all that is changed (`git add -A`, `git add .`, `git commit -a`): refused in the
+ * user's own folder, where the user may be editing beside the run. A folder named without its slash isn't told from a file.
+ */
+export const stagesAll: (line: string) => boolean = ownFolderGit.stagesAll;
+
+/** What the agent is told instead, by the approvals and by Claude Code's hook. */
+export const STAGE_BY_NAME = "This is the user's own folder, and that would also take files the user changed. Add your own files by name (git add <file> …), then commit without -a.";
+
+/** JavaScript that defines `destructiveGit` and `stagesAll`, for a script run elsewhere. */
+export function ownFolderGitScript(): string {
+	const source = `const { destructiveGit, stagesAll } = (${gitLossFinder.toString()})(${simpleCommands.toString()}, ${JSON.stringify(KNOWN_WORDS)});`;
 	// The Worker's bundler may wrap inner functions in a helper that keeps their names (`__name(losesWork, "losesWork")`),
 	// which isn't there.
 	const helper = /([\w$]+)\([\w$]+, ?"losesWork"\)/.exec(source)?.[1];

@@ -76,5 +76,5 @@ A runner that does this says `guardsGit: true` in its hello. Without it a sessio
 
 - Hello: `guardsGit?: true`; `access.folders[]` gains `projects?: number` (repos found in it), `use?: "notes" | "copies"`.
 - `Project` gains `copyOn?: string[]` (runner ids that always use a copy). `PATCH /projects/<id>` takes `copyOn` and, as today, `localPaths` (now a choice among found clones).
-- `GET /projects/<id>/folders`: `{runners: [{runnerId, name, online, guardsGit, folder?: string, clones: [{path, branch?, dirty?: boolean}], copy: boolean}]}`; `folder` is what a session would use now, absent for a copy. Asks awake runners only, 3 s at most each, and keeps the last answer for those asleep.
-- `ChatMachine` of a session gains `checkout?: {dir: string, own: boolean, why?: "dirty" | "busy" | "chosen" | "outdated" | "moved"}`; `own`: the user's folder.
+- `GET /projects/<id>/folders`: `{runners: [{runnerId, name, online, guardsGit, why?: "outdated" | "many" | "unguarded", folder?: string, clones: [{path, branch?, dirty?: boolean}], copy: boolean}]}`; `folder` is what a session would use now, absent for a copy. Asks awake runners only, 3 s at most each, and keeps the last answer for those asleep.
+- `ChatMachine` of a session gains `checkout?: {dir: string, own: boolean, why?: "dirty" | "busy" | "chosen" | "outdated" | "many" | "unguarded" | "moved"}`; `own`: the user's folder. `many`: too many repos on the runner to guard; `unguarded`: it can't guard them for another reason; `moved`: the session had to leave the folder.

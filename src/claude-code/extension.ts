@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import { destructiveGitScript, OUTWARD_COMMANDS } from "../approvals/shell.ts";
+import { ownFolderGitScript, OUTWARD_COMMANDS, STAGE_BY_NAME } from "../approvals/shell.ts";
 import type { RunnerHello } from "../runner/protocol.ts";
 
 /**
@@ -93,7 +93,7 @@ const say = (text) => writeSync(2, text + "\\n");
 const clip = (text, n) => { const flat = String(text ?? "").replace(/\\s+/g, " ").trim(); return flat.length > n ? flat.slice(0, n) + "…" : flat; };
 async function stdin() { let text = ""; for await (const chunk of input()) text += chunk; return text; }
 
-${own === undefined ? "" : destructiveGitScript()}
+${own === undefined ? "" : ownFolderGitScript()}
 if (mode === "hook") {
 	let call;
 	try { call = JSON.parse(await stdin()); } catch { say("PiTerm: unreadable tool call, refused"); process.exit(2); }
@@ -109,7 +109,10 @@ if (mode === "hook") {
 ${
 	own === undefined
 		? ""
-		: `		let loses = true;
+		: `		let all = false;
+		try { all = stagesAll(command); } catch {}
+		if (all) { say("Refused by PiTerm: " + clip(command, 300) + ". " + ${JSON.stringify(STAGE_BY_NAME)}); process.exit(2); }
+		let loses = true;
 		try { loses = destructiveGit(command, ${JSON.stringify(own.branches)}); } catch {}
 		if (loses) { say("Refused by PiTerm: this is the user's own folder, and the command could throw their work away: " + clip(command, 300) + ". Don't work around it. Leave it, and end with the command in your final message, so the user can be asked, or the work done in a copy of the repo."); process.exit(2); }`
 }
@@ -191,7 +194,7 @@ export type ClaudeCodeRun = {
 
 /** Added to the prompt in the user's own clone. */
 const ownPrompt = ({ theirs }: OwnClone) =>
-	` This folder is the user's own clone, not a copy: stay on the branch checked out, and leave files and changes you didn't make alone, the ones git ignores too. Git that throws work away (clean, reset --hard, checkout or restore of files, stash drop, branch -D) is refused; undo your own edits by editing.${theirs.length === 0 ? "" : ` The user changed these files, so don't change or commit them: ${theirs.slice(0, 50).join(", ")}${theirs.length > 50 ? ` and ${theirs.length - 50} more (see git status)` : ""}.`}`;
+	` This folder is the user's own clone, not a copy: stay on the branch checked out, and leave files and changes you didn't make alone, the ones git ignores too. Stage files by name, never git add -A, git add . or commit -a. Git that throws work away (clean, reset --hard, checkout or restore of files, stash drop, branch -D) is refused; undo your own edits by editing.${theirs.length === 0 ? "" : ` The user changed these files, so don't change or commit them: ${theirs.slice(0, 50).join(", ")}${theirs.length > 50 ? ` and ${theirs.length - 50} more (see git status)` : ""}.`}`;
 
 /** The whole run as one shell command: write the helper files, check the login, run Claude Code, list what changed. */
 export function claudeCodeCommand(run: ClaudeCodeRun): string {

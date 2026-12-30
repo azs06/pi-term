@@ -62,7 +62,7 @@ it("shows the folder a session uses, and turns on a copy without dropping the ot
 
 it("says why it is a copy when the clone has changes, and turns the copy off again", async () => {
 	await show({ body: { runners: [answer({ clones: [{ path: "~/code/pi-term", dirty: true }] })] } });
-	expect(row().textContent).toContain("A copy (your folder has unsaved changes)");
+	expect(row().textContent).toContain("A copy (your folder has uncommitted changes)");
 	queryClient.clear();
 	const sent = await show({ body: { runners: [answer({ copy: true, clones: [{ path: "~/code/pi-term", dirty: true }] })] } }, { project: { ...PROJECT, id: "p2", copyOn: ["mac"] } });
 	expect(row().querySelector(".project-folder-copy")!.textContent).toBe("A copy");
@@ -93,6 +93,12 @@ it("asks for an update on a runner that doesn't guard git, and shows a refusal a
 	await settle();
 	expect(row(1).querySelector("[role=alert]")!.textContent).toBe("Not now.");
 	expect(row(0).querySelector("[role=alert]")).toBeNull();
+});
+
+it("says why a runner that is up to date can't guard git, without asking for an update", async () => {
+	await show({ body: { runners: [answer({ guardsGit: false, why: "many", clones: [{ path: "~/code/pi-term", dirty: true }] })] } });
+	expect(row().textContent).toBe("MacA copy (too many repos on the runner to protect them)");
+	expect(row().querySelector("input, select")).toBeNull();
 });
 
 it("with a server without the route, shows the folder set on the project, else a copy, and no controls", async () => {

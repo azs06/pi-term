@@ -444,6 +444,8 @@ export function sessionHeader(
 		readonly unfitMachines?: readonly string[];
 		/** The user's own clone, when the session works in one (docs/folder-access.md). */
 		readonly own?: string;
+		/** Its origin has an SSH alias, which agents can't push by. */
+		readonly aliased?: boolean;
 	},
 ): string {
 	const where = [
@@ -472,7 +474,7 @@ export function sessionHeader(
 		...(paths.own === undefined
 			? []
 			: [
-					`${paths.own} is the user's own clone, not a copy: stay on ${record.branch} there, leave changes and files you didn't make alone (the ones git ignores too), and don't tidy up. PiTerm switches it back to the user's branch once this session is finished and pushed. Git can't save settings in it, so push with \`git push origin HEAD\` (no -u); git remote add, git submodule init and git lfs install fail. If the task needs one of them, ask the user to turn on "Always use a copy" on the project's page: this session then moves to a copy at its next message.`,
+					`${paths.own} is the user's own clone, not a copy: stay on ${record.branch} there, leave changes and files you didn't make alone (the ones git ignores too), and don't tidy up. The user may edit there while you work: stage your files by name, never git add -A, git add . or git commit -a. PiTerm switches it back to the user's branch once this session is finished and pushed. Git can't save settings in it, so push with \`${paths.aliased ? `git push https://github.com/${record.repo}.git HEAD` : "git push origin HEAD"}\` (no -u${paths.aliased ? "; its origin is an SSH alias, which doesn't work for you" : ""}); git remote add, git submodule init and git lfs install fail. If the task needs one of them, ask the user to turn on "Always use a copy" on the project's page: this session then moves to a copy at its next message.`,
 				]),
 	];
 	return lines.join(" ");

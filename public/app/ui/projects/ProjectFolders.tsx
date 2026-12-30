@@ -84,12 +84,15 @@ function FolderRow({ name, online, saved, answer, known, asking, busy, failure, 
 	const folder = copy ? undefined : answer ? answer.folder : saved;
 	const clones = answer?.clones ?? [];
 	const paths = [...new Set([...(folder ? [folder] : []), ...clones.map((clone) => clone.path)])];
-	const old = answer !== undefined && !answer.guardsGit && !folder && !copy;
-	const choice = !copy && !old && paths.length > 1;
+	const unguarded = answer !== undefined && !answer.guardsGit && !folder && !copy;
+	// A runner that could guard git but doesn't now says why; an update wouldn't change it.
+	const off = unguarded && answer.why !== undefined && answer.why !== "outdated" ? answer.why : undefined;
+	const old = unguarded && off === undefined;
+	const choice = !copy && !unguarded && paths.length > 1;
 	const picked = folder ?? (saved !== undefined && paths.includes(saved) ? saved : "");
 	const dirty = (path: string) => clones.some((clone) => clone.path === path && clone.dirty);
 	const looked = picked ? [picked] : paths;
-	const words = answer || known ? copyWords(!copy && !old && looked.length > 0 && looked.every(dirty) ? "dirty" : undefined) : online && asking ? "…" : undefined;
+	const words = answer || known ? copyWords(off ? off : !copy && !old && looked.length > 0 && looked.every(dirty) ? "dirty" : undefined) : online && asking ? "…" : undefined;
 	return (
 		<li className="project-folder">
 			<span className="project-folder-main">
@@ -118,7 +121,7 @@ function FolderRow({ name, online, saved, answer, known, asking, busy, failure, 
 					</small>
 				)}
 			</span>
-			{answer && !old && (
+			{answer && !unguarded && (
 				<label className="project-folder-switch">
 					<span aria-hidden="true">Always use a copy</span>
 					<input type="checkbox" className="switch" role="switch" aria-label={`Always use a copy on ${name}`} checked={copy} disabled={busy} onChange={(event) => onCopy(event.currentTarget.checked)} />

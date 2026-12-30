@@ -208,9 +208,10 @@ export type ChatMachine = {
 	/**
 	 * A coding session's folder on `machine`, once it was made there. `own`: the user's own clone; else a copy, with `why`
 	 * it isn't the user's clone (docs/folder-access.md): it had changes (or a merge under way), another session is in it,
-	 * the project always uses copies there, the runner is too old to guard git, or the session had to leave it.
+	 * the project always uses copies there, the runner is too old to guard git, it has
+	 * too many repos to ("many"), it can't for another reason ("unguarded"), or the session had to leave the folder.
 	 */
-	readonly checkout?: { readonly dir: string; readonly own: boolean; readonly why?: "dirty" | "busy" | "chosen" | "outdated" | "moved" };
+	readonly checkout?: { readonly dir: string; readonly own: boolean; readonly why?: "dirty" | "busy" | "chosen" | "outdated" | "many" | "unguarded" | "moved" };
 	/** Its work is on the cloud machine (not so for one put there that hasn't come up since): a move off it first copies that work, which the agent does after the user's card. */
 	readonly handoff?: true;
 	/** For each relayed model the picker offers: the machine that relays it for this chat now, null when none does. */

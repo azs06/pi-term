@@ -6,7 +6,7 @@ import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 import { addressList, ME, onlyOwner } from "../email/recipients.ts";
 import { sharedFileId } from "../files/meta.ts";
 import type { CardLead, PluginCall } from "../plugins/types.ts";
-import { destructiveGit, gitPushes, onlyMentionsPush, OUTWARD_COMMANDS, plainPush, plainPushTarget, pushProbe, splittablePush } from "./shell.ts";
+import { destructiveGit, STAGE_BY_NAME, stagesAll, gitPushes, onlyMentionsPush, OUTWARD_COMMANDS, plainPush, plainPushTarget, pushProbe, splittablePush } from "./shell.ts";
 import { harnessWrote } from "../harness-results.ts";
 
 /**
@@ -552,7 +552,8 @@ export type ApprovalDeps = {
 	readonly proposal?: (call: Pick<ToolCall, "name" | "arguments">, conversationId: string) => Promise<{ readonly what: string; readonly detail: string } | undefined>;
 	/**
 	 * For a conversation working in the user's own folder (docs/folder-access.md), the branches `git checkout` may name
-	 * there: git that throws work away always asks (`destructiveGit`), as it could be the user's and in no commit.
+	 * there: git that throws work away always asks (`destructiveGit`), as it could be the user's and in no commit, and
+	 * staging all that is changed is refused (`stagesAll`).
 	 */
 	readonly ownFolder?: (conversationId: string) => Promise<readonly string[] | undefined>;
 	/** Connector tools their server marks destructive, which their card says. */
@@ -1201,12 +1202,19 @@ export class Approvals {
 		return branches !== undefined && destructiveGit(command, branches) ? { what: "Discard work in your folder", detail: command } : undefined;
 	}
 
+	/** Whether the call would stage or commit the user's own changes with the agent's, in the user's folder. */
+	private async takesTheirs(call: Pick<ToolCall, "name" | "arguments">, conversationId: string): Promise<boolean> {
+		const command = (call.arguments as { command?: unknown } | undefined)?.command;
+		return call.name === "bash" && typeof command === "string" && stagesAll(command) && (await this.deps.ownFolder?.(conversationId)) !== undefined;
+	}
+
 	/** What the `beforeTool` hook decides for a call: undefined lets it run, `block` tells the agent why it didn't. */
 	async check(call: Pick<ToolCall, "name" | "arguments">, api: { readonly conversationId: ConversationId; readonly taskId: unknown }, context: Context): Promise<{ block: string } | undefined> {
 		const conversationId = String(api.conversationId);
 		// Main's grants for Main's chats; an agent's own for it and its helpers (never another's, never Main's).
 		const scope = this.scopeOf(conversationId);
 		const skips = this.deps.skipsApproval;
+		if (await this.takesTheirs(call, conversationId)) return { block: `Nothing in this call ran. ${STAGE_BY_NAME}` };
 		const asked: ReturnType<typeof outwardCall> =
 			(await this.losesFiles(call, conversationId)) ??
 			outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.destructive, this.deps.plugin) ?? (await this.deps.proposal?.(call, conversationId));

@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { branchChanges } from "../../src/git-status.ts";
 import type { RunnerHello } from "../../src/runner/protocol.ts";
-import { chooseFolder, cloneRoots, findScript, noteScript, ownScript, parseFound, readFiles, REFUSED, refusal, removalWidens, returned, returnScript, userChanges, wasBranch } from "../../src/sessions/own-folder.ts";
+import { chooseFolder, cloneRoots, findScript, isAliased, noteScript, ownScript, parseFound, readFiles, REFUSED, refusal, removalWidens, returned, returnScript, userChanges, wasBranch } from "../../src/sessions/own-folder.ts";
 import { prepareScript, readyText } from "../../src/sessions/sessions.ts";
 
 /** The scripts of docs/folder-access.md on real git: what must never happen to the user's files, and what must. */
@@ -52,7 +52,7 @@ const write = (path: string, text: string) => writeFileSync(join(clone, path), t
 const read = (path: string) => readFileSync(join(clone, path), "utf8");
 const first = (mode: Parameters<typeof ownScript>[2] = { fetch: true }, record = session, dir = clone) => sh(ownScript(record, dir, mode));
 const again = (record = session) => sh(ownScript(record, clone, { again: true }));
-const note = async () => readFiles((await sh(noteScript(clone))).out);
+const note = async () => readFiles((await sh(noteScript(clone, session.repo, session.branch))).out);
 const commit = async (path: string, text: string, message = "work") => {
 	write(path, text);
 	await git(clone, "add", "-f", path);
@@ -273,7 +273,7 @@ describe("before each run", () => {
 		write("a.txt", "agent's");
 		write("agent.txt", "x");
 		const files = (await note())!;
-		const state = { dir: clone, branch: "pi/fix", files };
+		const state = { dir: clone, branch: "pi/fix", repo: session.repo, files };
 		expect(userChanges(state, readFiles((await again()).out))).toEqual({ theirs: [] });
 		write("a.txt", "user's");
 		write("user.txt", "x");
@@ -285,7 +285,7 @@ describe("before each run", () => {
 		expect(next.theirs).toEqual(["a.txt", "user.txt"]);
 		expect(next.news).toBeUndefined();
 		// The run's end was never noted (the runner went away): any of them may be the user's.
-		expect(userChanges({ dir: clone, branch: "pi/fix" }, readFiles((await again()).out)).text).toMatch(/may be the user's/);
+		expect(userChanges({ dir: clone, branch: "pi/fix", repo: session.repo }, readFiles((await again()).out)).text).toMatch(/may be the user's/);
 		await git(clone, "add", ".");
 		await git(clone, "commit", "-q", "-m", "user's");
 		expect(userChanges(state, readFiles((await again()).out)).text).toMatch(/not any more: .*read git log/);
@@ -373,7 +373,7 @@ describe("before each run", () => {
 });
 
 describe("when the session is finished", () => {
-	const back = async (was = "dev") => sh(returnScript(clone, "pi/fix", was));
+	const back = async (was = "dev") => sh(returnScript(clone, session.repo, "pi/fix", was));
 	beforeEach(async () => {
 		expect((await first()).code).toBe(0);
 	});
@@ -407,6 +407,24 @@ describe("when the session is finished", () => {
 		write("build/out", "o");
 		expect(returned((await back()).out)).toBe(true);
 		expect(read("build/out")).toBe("o");
+	});
+
+	it("takes an origin with an SSH alias: found, fetched and gone back from once pushed to GitHub's address", async () => {
+		await git(clone, "checkout", "-q", "dev");
+		await git(clone, "remote", "set-url", "origin", "git@github.com-work:me/source.git");
+		await git(clone, "update-ref", "-d", "refs/remotes/origin/pi/remote");
+		expect((await find())?.clones.map((each) => each.path)).toEqual([clone]);
+		const { code: exit, out } = await first();
+		expect(exit).toBe(0);
+		expect(isAliased(out)).toBe(true);
+		expect(await git(clone, "rev-parse", "origin/pi/remote")).not.toBe("");
+		await commit("alias.txt", "x");
+		expect(returned((await back()).out)).toBe(false);
+		await push("https://github.com/Me/Source.git", "HEAD");
+		expect(returned((await back()).out)).toBe(true);
+		await git(bare, "update-ref", "-d", "refs/heads/pi/fix");
+		await git(clone, "remote", "set-url", "origin", "git@github.community:me/source.git");
+		expect((await find())?.clones).toEqual([]);
 	});
 
 	it("has no answer when it couldn't run", () => expect(returned("")).toBeUndefined());

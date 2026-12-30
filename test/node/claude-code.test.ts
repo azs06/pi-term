@@ -67,6 +67,7 @@ describe("the PreToolUse hook in the user's own clone", () => {
 		for (const command of refusedThere) expect(hook("Bash", { command }).code, command).toBe(2);
 		expect(hook("Bash", { command: "git clean -fd" }).said).toContain("so the user can be asked, or the work done in a copy");
 		expect(hook("Bash", { command: "git push" }).code).toBe(2);
+		for (const command of ["git add -A", "git commit -am x"]) expect(hook("Bash", { command }).said, command).toContain("Add your own files by name");
 		for (const command of ["git status", "git add a.ts && git commit -m x", "git checkout pi/fix", "git stash", "npm test"]) expect(hook("Bash", { command }).code, command).toBe(0);
 	};
 

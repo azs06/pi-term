@@ -89,6 +89,8 @@ async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, he
 		scripts: [] as string[],
 		/** Drops the connection when a script of this kind comes. */
 		dropAt: undefined as string | undefined,
+		/** The same, once the script has done its work and only its answer is lost. */
+		dropAfter: undefined as string | undefined,
 		/** Answers a script of this kind only once this many of them came, all at once. */
 		together: {} as Record<string, number>,
 		/** Answers scripts of this kind this late. */
@@ -110,6 +112,7 @@ async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, he
 	const hear = (frame: any) => {
 		const script = String(frame.args[0]);
 		const answer = (output: string, exitCode = 0) => {
+			if (kind !== undefined && machine.dropAfter === kind) return socket.close(1001, "lid closed");
 			socket.send(JSON.stringify({ type: "output", id: frame.id, text: `${output}\n` }));
 			socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { exitCode } }));
 		};
@@ -143,7 +146,7 @@ async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, he
 					if (dirty) return answer(`${before}\nrefused dirty\t${clone.under ?? "it has uncommitted changes"}`, 5);
 					const was = clone.branch;
 					clone.branch = branch;
-					return answer(`${before}\nwas ${was}\n${ready}`);
+					return answer([before, ...(was === branch ? [] : [`was ${was}`]), ready].join("\n"));
 				}
 				return answer(`${before}\n${ready}`);
 			}
@@ -265,11 +268,11 @@ describe("a session on a runner that guards git", () => {
 		const chosen = await start(stub, id, "Four");
 		expect(await checkout(stub, chosen.conversationId)).toMatchObject({ own: false, why: "chosen" });
 		// The one in the user's folder moves at its next message, its commits with it, and the folder goes back.
-		seen = script(["git commit -am x"], ["pwd"]);
+		seen = script(["git commit -m x"], ["pwd"]);
 		await say(stub, own.conversationId);
 		expect(mac.scripts.findLast((each) => each.includes("git clone --quiet"))).toContain(`from='${SHOP}'`);
 		expect(seen.results[0]).toContain("Not run yet");
-		expect(mac.calls.map((each) => each.args[0])).not.toContain("git commit -am x");
+		expect(mac.calls.map((each) => each.args[0])).not.toContain("git commit -m x");
 		expect(mac.calls.at(-1)?.cwd).toBe(copyOf(own));
 		await until(() => mac.clones[SHOP]!.branch === "dev", "the folder is back on dev");
 	});
@@ -282,7 +285,7 @@ describe("a session on a runner that guards git", () => {
 		const session = await start(stub, id);
 		mac.clones[SHOP]!.files["notes.md"] = "7:7";
 		const before = mac.calls.length;
-		const seen = script(["git add .", "git commit -m x"], ["git status"]);
+		const seen = script(["git add a.ts", "git commit -m x"], ["git status"]);
 		await say(stub, session.conversationId);
 		expect(mac.calls.slice(before).map((each) => each.args[0])).toEqual(["git status"]);
 		expect(seen.results[0]).toContain("The user changed these files in the folder, not you: notes.md");
@@ -358,7 +361,7 @@ describe("a session on a runner that guards git", () => {
 		let asked = false;
 		let read = false;
 		faux.setResponses([
-			fauxAssistantMessage([fauxToolCall("bash", { command: "git add ." })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("bash", { command: "git add a.ts" })], { stopReason: "toolUse" }),
 			async () => {
 				asked = true;
 				while (!read) await new Promise((resolve) => setTimeout(resolve, 10));
@@ -440,6 +443,26 @@ describe("a session on a runner that guards git", () => {
 		await until(() => clones[SHOP]!.branch === "dev", "the folder is back on dev");
 	});
 
+	it("gives the folder back to the user's branch though the runner dropped right after the switch", async () => {
+		const stub = agent("own-dropped-after");
+		const clones = { [SHOP]: { branch: "dev", files: {} } as Clone };
+		let mac = await runner(stub, clones);
+		const { id } = await project(stub);
+		mac.dropAfter = "take";
+		script(["pwd"]);
+		const started = await call(stub, `/projects/${id}/sessions`, "POST", { task: "Fix it", machine: "mac" });
+		const session = started.body.session as { conversationId: number; branch: string };
+		await until(() => clones[SHOP]!.branch === session.branch, "the folder was switched");
+		await waitForRunnerGone(stub, MAC.hostname);
+		mac = await runner(stub, clones);
+		await settle(stub);
+		script(["pwd"]);
+		await say(stub, session.conversationId);
+		expect(mac.calls.at(-1)?.cwd).toBe(SHOP);
+		await merged(stub, session.branch);
+		await until(() => clones[SHOP]!.branch === "dev", "the folder is back on dev");
+	});
+
 	it("gives the folder back when the chat is deleted", async () => {
 		const stub = agent("own-deleted");
 		const mac = await runner(stub, { [SHOP]: { branch: "dev", files: {} } });
@@ -469,6 +492,11 @@ describe("a session on a runner that guards git", () => {
 
 		script(["pwd"]);
 		await start(stub, id, "Copy");
+		// The user's changes beside the run's can't be told apart: no card, another way to do it.
+		const staged = script(["git add -A && git commit -m x"]);
+		await say(stub, session.conversationId);
+		expect(staged.results[0]).toContain("Add your own files by name");
+		expect(mac.calls.map((each) => each.args[0])).not.toContain("git add -A && git commit -m x");
 		script(["git clean -fd"]);
 		const copy = (await call(stub, `/projects/${id}/sessions`)).body.sessions.find((each: { branch: string }) => each.branch === "pi/copy");
 		await say(stub, copy.conversationId);
@@ -516,6 +544,28 @@ describe("a runner that doesn't guard git", () => {
 		await start(stub, id, "Two");
 		expect(mac.did.at(-1)).toBe("copy ~/code/shop");
 		expect(mac.calls.at(-1)?.cwd).toBe(SHOP);
+	});
+
+	it("says a runner with too many repos has too many, not that it is old, and keeps a session already in the folder", async () => {
+		const stub = agent("own-many");
+		const many = { ...OLD, gitGuard: { off: "many" } } as unknown as RunnerHello;
+		const clones = { [SHOP]: { branch: "dev", files: {} } as Clone };
+		let mac = await runner(stub, clones);
+		const { id } = await project(stub);
+		const seen = script(["pwd"]);
+		const session = await start(stub, id);
+		expect(seen.system).toContain("Git's config and remotes can't be changed there");
+		mac.socket.close(1001, "restart");
+		await waitForRunnerGone(stub, MAC.hostname);
+		mac = await runner(stub, clones, many);
+		script(["pwd"]);
+		await say(stub, session.conversationId);
+		expect(mac.did.slice(0, 1)).toEqual(["check ~/code/shop"]);
+		expect(mac.calls.map((each) => each.cwd)).toEqual([SHOP]);
+		script(["pwd"]);
+		const next = await start(stub, id, "Next");
+		expect(await checkout(stub, next.conversationId)).toMatchObject({ own: false, why: "many" });
+		expect((await call(stub, `/projects/${id}/folders`)).body.runners[0]).toMatchObject({ guardsGit: false, why: "many" });
 	});
 
 	it("takes a session out of the user's folder when the runner goes back to such a version", async () => {

@@ -116,6 +116,8 @@ What it does and why is in [folder-access.md](folder-access.md); this is how. Th
 
 - **Which runners.** Those whose hello says `guardsGit`. On an older one a session works in a copy, or in the folder set
   by hand, as before.
+- **A runner that can't guard git now** (its hello's `gitGuard.off`, too many repos say) gives new sessions a copy. One
+  already in the user's folder stays, and is looked at before each run as before.
 - **Decided once.** The session's first tool call on the runner looks for the project's clones with one read-only script,
   picks a folder, claims it (one live session per folder) and puts the session's branch in it. The answer is kept in
   `session-checkout:<session>:<runner>`. If the runner goes away meanwhile nothing is kept, and the next call decides again.
@@ -130,6 +132,10 @@ What it does and why is in [folder-access.md](folder-access.md); this is how. Th
   Uncommitted work stays in the folder, and the agent is told so.
 - **Finished.** On a merge, a close, a delete, the end of a run or the runner's connection, folders of finished sessions
   are switched back. A folder left as it is isn't tried again.
+- **Staging by name.** The user may edit while a run goes, and such files can't be told from the run's own (its commands
+  write files too). So `git add -A`, `git add .`, `git commit -a` and their like are refused there, with that reason.
+- **SSH aliases.** An origin like `git@github.com-work:owner/repo.git` is the repo's too. The runner's git forwarder
+  doesn't know the alias, so PiTerm fetches from GitHub's address and the agent pushes to it, which asks on a card.
 - **Git that throws work away** (`destructiveGit` in `src/approvals/shell.ts`) always asks there. It reads the command
   line only: a script's own git commands and git aliases are not seen.
 - **Claude Code** (`claude_code`) from such a session starts in the session's checkout, after the same look at the folder.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { destructiveGit, gitPushes, onlyMentionsPush, plainPush, pushProbe, simpleCommands, splittablePush } from "../src/approvals/shell.ts";
+import { destructiveGit, stagesAll, gitPushes, onlyMentionsPush, plainPush, pushProbe, simpleCommands, splittablePush } from "../src/approvals/shell.ts";
 
 describe("reading a command line for git pushes", () => {
 	it("splits commands and words the way a shell would, quotes and all", () => {
@@ -310,5 +310,16 @@ describe("destructiveGit", () => {
 		const started = Date.now();
 		for (const line of ["git -C ".repeat(50_000), "git ".repeat(100_000), "git checkout -b ".repeat(30_000)]) destructiveGit(line);
 		expect(Date.now() - started).toBeLessThan(3_000);
+	});
+});
+
+describe("stagesAll", () => {
+	it("finds what stages or commits whatever is changed", () => {
+		for (const line of ["git add -A", "git add --all", "git add .", "git add -u", "git add ./", "git add src/", "git add '*.ts'", "git add :/", "git add -fA", "git stage .", "cd x && git add . && git commit -m y", "git commit -a", "git commit -am 'x'", "git commit --all -m x", "git commit -m x .", "git commit -m x -a", "bash -c 'git add -A'"])
+			expect(stagesAll(line), line).toBe(true);
+	});
+	it("lets files named through", () => {
+		for (const line of ["git add a.ts src/b.ts", "git add -- a.ts", "git add -p a.ts", "git commit -m 'add all .'", "git commit -m '-a'", "git commit -mall", "git commit --amend --no-edit", "git commit -F msg.txt", "git commit a.ts -m x", "git add -n .", "git status -uall", "git log --all", "echo 'git add -A'"])
+			expect(stagesAll(line), line).toBe(false);
 	});
 });

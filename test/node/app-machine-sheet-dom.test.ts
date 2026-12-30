@@ -145,7 +145,7 @@ it("says where a coding session works: the user's folder, or a copy and why", ()
 	show({ ...session, checkout: { dir: "~/code/app", own: true } }, [MAC]);
 	expect(line()).toBe("~/code/app");
 	act(() => machineFrame({ ...session, checkout: { dir: "~/pi-term-sessions/me/app/x", own: false, why: "dirty" } }));
-	expect(line()).toBe("A copy (your folder has unsaved changes)");
+	expect(line()).toBe("A copy (your folder has uncommitted changes)");
 	act(() => machineFrame(session));
 	expect(line()).toBeUndefined();
 });

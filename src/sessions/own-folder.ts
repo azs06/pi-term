@@ -12,10 +12,22 @@ import { cloneLines, effectiveFolderAccess, expandHelloPath, matchingWritableRoo
  */
 
 /** What a runner's hello gains with folder access. Read defensively: a runner may be older than the fields. */
-type FolderHello = RunnerHello & { readonly guardsGit?: unknown };
+type FolderHello = RunnerHello & { readonly guardsGit?: unknown; readonly gitGuard?: { readonly off?: unknown } };
 
 /** The runner keeps git's hooks and config in opened folders read-only, so a session may work in the user's clone. */
 export const guardsGit = (hello: RunnerHello | undefined): boolean => (hello as FolderHello | undefined)?.guardsGit === true;
+
+/** A runner that can guard git but doesn't now: "many" repos in its folders, or something else ("unguarded"). An old one says neither. */
+export function guardOff(hello: RunnerHello | undefined): "many" | "unguarded" | undefined {
+	const off = (hello as FolderHello | undefined)?.gitGuard?.off;
+	return typeof off !== "string" || off === "" || guardsGit(hello) ? undefined : off === "many" ? "many" : "unguarded";
+}
+
+/** What a hello says of git's guard, as kept (sanitizeHello). */
+export const guardFields = (hello: RunnerHello): object => ({
+	...(guardsGit(hello) && { guardsGit: true }),
+	...(guardOff(hello) !== undefined && { gitGuard: { off: guardOff(hello) } }),
+});
 
 /** The hello's folder fields the app shows, as sent (sanitizeHello): how many repos are in it, and what it is for. */
 export function folderExtras(folder: unknown): { projects?: number; use?: "notes" | "copies" } {
@@ -27,7 +39,7 @@ export function folderExtras(folder: unknown): { projects?: number; use?: "notes
 }
 
 /** Why a session works in a copy, not in the user's clone; the app words it (ChatMachine.checkout). */
-export type CopyWhy = "dirty" | "busy" | "chosen" | "outdated" | "moved";
+export type CopyWhy = "dirty" | "busy" | "chosen" | "outdated" | "many" | "unguarded" | "moved";
 
 /** How deep a clone may lie in an opened folder. */
 const DEPTH = 3;
@@ -48,8 +60,9 @@ function usable(path: string, hello: RunnerHello): boolean {
 
 /** Shell shared by the scripts here. `g` is git with nothing of the user's run by it (hooks, a file monitor), and no upkeep. */
 const LIB = String.raw`g() { git --no-optional-locks -c core.fsmonitor=false -c core.quotePath=false -c core.hooksPath=/dev/null -c submodule.recurse=false -c gc.auto=0 -c maintenance.auto=false "$@"; }
-norm_origin() { g config --local --get remote.origin.url 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed -E 's#^ssh://git@github\.com/#https://github.com/#; s#^git@github\.com:#https://github.com/#; s#^https://[^/@]+@github\.com/#https://github.com/#; s#/$##; s#\.git$##'; }
+norm_origin() { g config --local --get remote.origin.url 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed -E 's#^ssh://git@github\.com(-[^/:]+)?/#https://github.com/#; s#^git@github\.com(-[^/:]+)?:#https://github.com/#; s#^https://[^/@]+@github\.com/#https://github.com/#; s#/$##; s#\.git$##'; }
 changes() { st=$(g status --porcelain --no-renames --untracked-files="$1" --ignore-submodules=none 2>/dev/null) || return 1; printf '%s\n' "$st" | grep -vE '^$|^\?\? .*\.DS_Store"?$'; return 0; }
+aliased() { g config --local --get remote.origin.url 2>/dev/null | grep -qE '^(ssh://)?git@github\.com-'; }
 under_way() { gd=$(git rev-parse --absolute-git-dir 2>/dev/null) || return 0; for p in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG sequencer; do [ -e "$gd/$p" ] && return 0; done; return 1; }
 not_free() {
   g rev-parse -q --verify HEAD >/dev/null 2>&1 || { echo "it has no commits yet"; return; }
@@ -185,6 +198,7 @@ set -- $counts; echo "ready $branch $(g rev-parse --short HEAD) ${"$"}{2:--} ${"
  */
 export function ownScript(record: Pick<SessionRecord, "repo" | "branch" | "base">, dir: string, mode: { readonly again?: boolean; readonly make?: "new" | "empty"; readonly fetch?: boolean }): string {
 	const repo = record.repo.toLowerCase();
+	const url = `https://github.com/${record.repo}.git`;
 	const again = mode.again === true;
 	const base = `refs/remotes/origin/${record.base}`;
 	return [
@@ -196,7 +210,7 @@ export function ownScript(record: Pick<SessionRecord, "repo" | "branch" | "base"
 			? [`[ -e "$dir/.git" ] || refuse gone "it is gone"`]
 			: [
 					...(mode.make === "new" ? [`if [ -e "$dir" ] || [ -L "$dir" ]; then refuse other "there is something else"; fi`] : [`if [ ! -e "$dir/.git" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then refuse other "there is no clone of $(printf %s ${quote(record.repo)})"; fi`]),
-					...cloneLines(`https://github.com/${record.repo}.git`),
+					...cloneLines(url),
 				]),
 		`cd "$dir" 2>/dev/null || refuse gone "it can't be opened"`,
 		`[ "$(norm_origin)" = ${quote(`https://github.com/${repo}`)} ] || refuse other ${quote(`there is no clone of ${record.repo}`)}`,
@@ -216,9 +230,10 @@ export function ownScript(record: Pick<SessionRecord, "repo" | "branch" | "base"
 		...(mode.fetch === true
 			? [
 					// To origin's own branches alone, whatever the clone's settings say to fetch into or prune.
-					`[ -n "$fresh" ] || { echo "${STAGE}fetch"; g fetch --quiet --no-prune --no-tags --no-recurse-submodules --refmap= origin '+refs/heads/*:refs/remotes/origin/*' 2>&1 | tail -1; }`,
+					`[ -n "$fresh" ] || { echo "${STAGE}fetch"; g fetch --quiet --no-prune --no-tags --no-recurse-submodules --refmap= ${quote(url)} '+refs/heads/*:refs/remotes/origin/*' 2>&1 | tail -1; }`,
 				]
 			: []),
+		"! aliased || echo aliased",
 		`echo "${STAGE}branch"`,
 		`if [ -z "$on" ]; then`,
 		// Asked again: a fetch takes a while, and the user may have begun something.
@@ -239,16 +254,19 @@ export function ownScript(record: Pick<SessionRecord, "repo" | "branch" | "base"
 	].join("\n");
 }
 
+/** Pushes from a clone whose origin has an SSH alias go to GitHub's address, so git doesn't note them on origin's branch. */
+const heardPush = (repo: string, branch: string) => `! aliased || g fetch --quiet --no-tags --no-recurse-submodules --refmap= ${quote(`https://github.com/${repo}.git`)} ${quote(`+refs/heads/${branch}:refs/remotes/origin/${branch}`)} >/dev/null 2>&1`;
+
 /** The folder's changed files as a run leaves them (`readFiles`). */
-export function noteScript(dir: string): string {
-	return [LIB, `cd ${quote(dir)} || exit 3`, "files", "echo noted"].join("\n");
+export function noteScript(dir: string, repo: string, branch: string): string {
+	return [LIB, `cd ${quote(dir)} || exit 3`, "files", heardPush(repo, branch), "echo noted"].join("\n");
 }
 
 /**
  * Switch the folder back to the branch it was on, once its session is finished: only from the session's branch, with
  * nothing uncommitted, every commit pushed, and no file in the way. Its last line is `returned`, or `left` with why.
  */
-export function returnScript(dir: string, branch: string, was: string): string {
+export function returnScript(dir: string, repo: string, branch: string, was: string): string {
 	return [
 		LIB,
 		`left() { printf 'left\\t%s\\n' "$1"; exit 0; }`,
@@ -256,6 +274,7 @@ export function returnScript(dir: string, branch: string, was: string): string {
 		`cd ${quote(dir)} 2>/dev/null || left gone`,
 		`[ "$(git symbolic-ref -q HEAD)" = "refs/heads/$branch" ] || left "on another branch"`,
 		`w=$(not_free first); [ -z "$w" ] || left "$w"`,
+		heardPush(repo, branch),
 		`n=$(g rev-list -n 1 HEAD --not --remotes=origin 2>/dev/null) || left "git can't read it"`,
 		`[ -z "$n" ] || left "it has commits not pushed"`,
 		`g show-ref --verify --quiet "refs/heads/$was" || left "$was is gone"`,
@@ -275,6 +294,9 @@ export function refusal(out: string): { readonly why: string; readonly text: str
 	const tab = line.indexOf("\t");
 	return { why: line.slice("refused ".length, tab), text: line.slice(tab + 1) };
 }
+
+/** The clone's origin names GitHub by an SSH alias (`git@github.com-work:…`), which the runner's git forwarder doesn't know. */
+export const isAliased = (out: string): boolean => /^aliased$/m.test(out);
 
 /** The branch the folder was on before the script switched it, if it did. */
 export const wasBranch = (out: string): string | undefined => /^was (.+)$/m.exec(out)?.[1];
@@ -297,6 +319,7 @@ export function readFiles(out: string): Files | undefined {
 export type OwnFolder = {
 	readonly dir: string;
 	readonly branch: string;
+	readonly repo: string;
 	/** The branch the folder was on, to switch back to. */
 	readonly was?: string;
 	/** The run that is, or was last, working there; `files` is noted at its end. */
