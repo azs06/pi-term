@@ -244,7 +244,7 @@ describe("commands in an opened folder", () => {
 		expect((await run("echo $HUSKY $(git config --get push.default)")).out).toBe("0 current\n");
 	}, 60_000);
 
-	describe("can't put a repo where the user's git would ask it", () => {
+	describe("can't put a repo unnoticed where the user's git would ask it", () => {
 		const bad = (dir: string) => `git -C ${dir} config core.fsmonitor "touch ${at("ran")}; false"`;
 		const commit = (dir: string) => `git -C ${dir} commit -q --allow-empty -m x`;
 		/** Makes a repo of `sub` for the one the command runs in. */
@@ -279,11 +279,17 @@ describe("commands in an opened folder", () => {
 				start();
 				const { out } = await run(`${make}; ${link("tools/x")}`);
 				expect(git(app, "ls-files", "-s"), name).toContain("160000");
-				expect(ask(app), name).toBe(false);
-				if (name === "made" && mac) expect(out).toContain("not permitted");
-				else {
-					expect(out, name).toContain("PiTerm turned off the git repo in ~/code/app/tools/x");
-					expect(pathKind(join(app, "tools/x/.git")), name).toBe("missing");
+				if (name === "made" && mac) {
+					expect(out).toContain("not permitted");
+					expect(ask(app), name).toBe(false);
+				} else {
+					expect(out, name).toContain("PiTerm: the git repo in ~/code/app/tools/x has settings or hooks");
+					expect(access.gitGuard, name).toEqual({ guardsGit: true, gitGuard: { off: "planted", repos: ["~/code/app"] } });
+					// The user may have made it.
+					expect(pathKind(join(app, "tools/x/.git")), name).not.toBe("missing");
+					rmSync(join(app, "tools"), { recursive: true });
+					await run("true");
+					expect(access.gitGuard, name).toEqual({ guardsGit: true });
 				}
 			}
 		}, 60_000);
@@ -293,12 +299,18 @@ describe("commands in an opened folder", () => {
 			start();
 			// Not in the index: nothing asks it yet.
 			await run(`git init -q ${temp}/x && ${commit(`${temp}/x`)} && ${bad(`${temp}/x`)} && mkdir -p a/b/c/d && mv ${temp}/x a/b/c/d/x`);
-			expect((await run(link("a/b/c/d/x"))).out).toContain("turned off");
-			expect(ask(app)).toBe(false);
+			expect((await run(link("a/b/c/d/x"))).out).toContain("has settings or hooks");
+			// Cleaned up by the user.
+			git(join(app, "a/b/c/d/x"), "config", "--unset", "core.fsmonitor");
+			await run("true");
+			expect(access.gitGuard).toEqual({ guardsGit: true });
 			const long = run(`git init -q ${temp}/y && ${commit(`${temp}/y`)} && ${bad(`${temp}/y`)} && mv ${temp}/y y && ${link("y")}; sleep 6`);
-			await vi.waitFor(() => expect(pathKind(join(app, "y/.git-disabled"))).toBe("dir"), 5_000);
-			expect((await long).out).toContain("turned off");
-			expect(ask(app)).toBe(false);
+			await vi.waitFor(() => expect(access.gitGuard.gitGuard).toEqual({ off: "planted", repos: ["~/code/app"] }), 5_000);
+			expect((await long).out).toContain("has settings or hooks");
+			// Not forgotten between commands.
+			await run("true");
+			await run("true");
+			expect(access.gitGuard.gitGuard?.off).toBe("planted");
 		}, 60_000);
 
 		sandboxed("around one", async () => {

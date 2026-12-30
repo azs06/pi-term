@@ -2,9 +2,9 @@
  * Repos that appear inside or around the user's own while a command runs. `git status` in a repo also asks the ones in
  * its index (submodules), and in a folder that is no repo the one around it, so a command could make one that runs
  * something in the user's editor. No sandbox can forbid it: a folder made elsewhere is moved in whole. So these are looked
- * at as commands run and end, and one whose settings or hooks run something is no repo any more: its `.git` is renamed.
+ * at as commands run and end, and the user is told of one whose settings or hooks run something. It is never touched:
+ * the user may have made it meanwhile.
  */
-import { spawnSync } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { canonical, within } from "./access.ts";
@@ -136,16 +136,16 @@ export class Planted {
 	/** Those that were there before the commands that run now. */
 	private known: ReadonlySet<string> | undefined;
 	private readonly spans: Span[] = [];
-	/** Could not be turned off. */
+	/** The folders of those that would run something. */
 	readonly left = new Set<string>();
 	/** The repos inside the user's own that their indexes name, at any depth. */
 	links: ReadonlySet<string> = new Set();
 
 	/** While no command runs: what is there now is the user's to keep. */
 	settle(guards: GitGuards): string[] {
-		const off = this.known === undefined ? [] : this.check(guards);
-		this.known = this.entries(guards);
-		return off;
+		const found = this.known === undefined ? [] : this.check(guards);
+		this.known = new Set([...this.entries(guards)].filter((entry) => !this.left.has(dirname(entry))));
+		return found;
 	}
 
 	/** The first command starts. */
@@ -161,21 +161,18 @@ export class Planted {
 		if (last !== undefined) last.to = Date.now();
 	}
 
-	/** Turns off what commands made there that would run something. Returns their folders. */
+	/** Looks for what commands made there that would run something. Returns the folders of the new ones. */
 	check(guards: GitGuards): string[] {
-		const off: string[] = [];
+		const found: string[] = [];
 		for (const entry of this.entries(guards)) {
-			if (this.known?.has(entry) || this.harmless(entry, guards)) continue;
 			const at = dirname(entry);
-			// In the folder itself, so that one swapped meanwhile can't make it rename another's.
-			const { status } = spawnSync("/bin/sh", ["-c", '[ "$(pwd -P)" = "$0" ] || exit 1; to=.git-disabled; while [ -e "$to" ] || [ -L "$to" ]; do to=$to-; done; mv .git "$to"', at], { cwd: at, env: { PATH: "/usr/bin:/bin" }, stdio: "ignore" });
-			if (status === 0) {
-				this.left.delete(at);
-				off.push(at);
-			} else this.left.add(at);
+			if (this.known?.has(entry) || this.left.has(at) || this.harmless(entry, guards)) continue;
+			this.left.add(at);
+			found.push(at);
 		}
-		for (const at of this.left) if (!there(join(at, ".git"))) this.left.delete(at);
-		return off;
+		// Removed or cleaned since.
+		for (const at of this.left) if (!there(join(at, ".git")) || this.harmless(join(at, ".git"), guards)) this.left.delete(at);
+		return found;
 	}
 
 	private harmless(entry: string, guards: GitGuards): boolean {

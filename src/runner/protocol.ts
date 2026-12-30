@@ -109,7 +109,7 @@ export type RunnerHello = {
 	/**
 	 * What isn't guarded, and why. With `repos` (as `~/code/app`) only those, and `guardsGit` is there; without, nothing is.
 	 * `many`: more than the sandbox takes. `windows`: on a Windows drive. `sandbox`: there is none that works. `planted`: a
-	 * command put a repo in it that runs something, and it couldn't be turned off. Several reasons: the first of planted,
+	 * repo that runs something appeared in it while a command ran. Several reasons: the first of planted,
 	 * windows, many.
 	 */
 	readonly gitGuard?: { readonly off: "many" | "windows" | "sandbox" | "planted"; readonly repos?: readonly string[] };

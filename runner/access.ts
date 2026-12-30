@@ -1974,8 +1974,8 @@ export class AccessControl {
 	private movable: readonly string[] = [];
 	private readonly planted = new Planted();
 	private watch: ReturnType<typeof setInterval> | undefined;
-	/** Repos turned off since the last command ended (`turnedOff`). */
-	private off: string[] = [];
+	/** Repos found since the last command ended (`plantedFound`). */
+	private found: string[] = [];
 	private readonly running = new Set<{ readonly reach: Reach; readonly bound: ReadonlySet<string> }>();
 	/** When repos were last looked for, and how long that holds. */
 	private looked = { at: 0, lasts: 0, whole: 0 };
@@ -2042,7 +2042,7 @@ export class AccessControl {
 			this.writeSandbox(looked);
 		}
 		this.current = looked;
-		this.turnOff();
+		this.lookForPlanted();
 		if (JSON.stringify(looked.summary) !== JSON.stringify(policy.summary) || JSON.stringify([...(looked.git?.unguarded ?? [])]) !== JSON.stringify([...(policy.git?.unguarded ?? [])])) this.onChange(looked.summary);
 		return this.current;
 	}
@@ -2062,25 +2062,22 @@ export class AccessControl {
 		return left.size > MOST_NAMED ? { gitGuard: { off } } : { guardsGit: true, gitGuard: { off, repos: [...left.keys()].map((path) => tilded(path)) } };
 	}
 
-	/** Turns off what commands put in the user's repos to run something (runner/git-planted.ts). */
-	private turnOff(): void {
+	/** Notes the repos commands put in the user's own that would run something (runner/git-planted.ts). */
+	private lookForPlanted(): void {
 		const git = this.current?.git;
 		if (git === undefined) return;
 		const left = this.planted.left.size;
-		const off = this.running.size > 0 ? this.planted.check(git) : this.planted.settle(git);
-		for (const at of off) {
-			this.off.push(tilded(at));
-			console.log(`${new Date().toISOString()} turned off the git repo a command put in ${at}: its settings or hooks run something. Its .git is now .git-disabled`);
+		const found = this.running.size > 0 ? this.planted.check(git) : this.planted.settle(git);
+		for (const at of found) {
+			this.found.push(tilded(at));
+			console.log(`${new Date().toISOString()} warning: a git repo appeared in ${at} while a command ran, and its settings or hooks run something. Look at it before you use git there`);
 		}
-		if (left !== this.planted.left.size) {
-			for (const at of this.planted.left) console.log(`${new Date().toISOString()} warning: a command put a git repo in ${at} whose settings or hooks run something, and it can't be turned off. Look at it before you use git there`);
-			this.onChange(this.current.summary);
-		}
+		if (found.length > 0 || left !== this.planted.left.size) this.onChange(this.current.summary);
 	}
 
-	/** The folders whose repos were turned off since this was last asked. */
-	turnedOff(): string[] {
-		return this.off.splice(0);
+	/** The folders of such repos found since this was last asked. */
+	plantedFound(): string[] {
+		return this.found.splice(0);
 	}
 
 	/** Whether `path` is in a folder the user opened, PiTerm's own left out. */
@@ -2112,16 +2109,16 @@ export class AccessControl {
 	commandStarted(): () => void {
 		const command = { reach: reachOf(this.current), bound: new Set(this.bound) };
 		if (this.running.size === 0) {
-			this.turnOff();
+			this.lookForPlanted();
 			this.planted.started();
 		}
 		this.running.add(command);
-		this.watch ??= setInterval(() => this.turnOff(), PLANTED_MS).unref();
+		this.watch ??= setInterval(() => this.lookForPlanted(), PLANTED_MS).unref();
 		const { git } = this.current;
 		if (process.platform === "linux") holdCommondirs(git);
 		return () => {
 			try {
-				this.turnOff();
+				this.lookForPlanted();
 			} finally {
 				this.running.delete(command);
 				if (this.running.size === 0) {
