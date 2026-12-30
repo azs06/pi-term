@@ -20,7 +20,8 @@ export type GitWorld = {
 	readonly rename: (from: string, to: string) => Promise<void>;
 	readonly exists: (path: string) => Promise<boolean>;
 };
-export type GitResult = { stdout: string; stderr: string; exitCode: number };
+/** `stdoutKind` "bytes": a character for each byte, as just-bash has it. */
+export type GitResult = { stdout: string; stderr: string; exitCode: number; stdoutKind?: "bytes" };
 
 class GitError extends Error {
 	constructor(
@@ -84,8 +85,9 @@ export async function runGit(argv: readonly string[], world: GitWorld): Promise<
 	const out = (line: string) => void (stdout += `${line}\n`);
 	const note = (line: string) => void (stderr += `${line}\n`);
 	try {
-		const exitCode = await run([...argv], world, out, note);
-		return { stdout, stderr, exitCode };
+		let bytes: Uint8Array | undefined;
+		const exitCode = await run([...argv], world, out, note, (file) => void (bytes = file));
+		return bytes === undefined ? { stdout, stderr, exitCode } : { stdout: Buffer.from(bytes).toString("latin1"), stderr, exitCode, stdoutKind: "bytes" };
 	} catch (error) {
 		const code = (error as { code?: unknown }).code;
 		const message = error instanceof Error ? error.message : String(error);
@@ -101,7 +103,7 @@ export async function runGit(argv: readonly string[], world: GitWorld): Promise<
 	}
 }
 
-async function run(argv: string[], world: GitWorld, out: (line: string) => void, note: (line: string) => void): Promise<number> {
+async function run(argv: string[], world: GitWorld, out: (line: string) => void, note: (line: string) => void, raw: (file: Uint8Array) => void): Promise<number> {
 	const { fs, http, env } = world;
 	let cwd = world.cwd;
 	const set = new Map<string, string>();
@@ -137,7 +139,7 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 	if (command === "clone") {
 		const o = parse(command, argv, ["-q", "--quiet", "--single-branch"], ["--depth", "-b", "--branch"]);
 		const [from, to] = o.rest;
-		if (from === undefined) throw new GitError("you must say which repository to clone", 129);
+		if (from === undefined || o.rest.length > 2) throw new GitError("say which repository to clone, and at most the folder", 129);
 		const url = remoteUrl(from);
 		const dir = at(to ?? url.replace(/\/+$/, "").replace(/\.git$/, "").split("/").at(-1)!);
 		const there = await world.exists(dir);
@@ -152,7 +154,8 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 			await world.remove(there ? `${dir}/.git` : dir);
 			throw error;
 		}
-		if ((await git.listBranches({ fs, dir })).length === 0) {
+		// A tag's clone has no branch of its own, but a commit.
+		if ((await git.resolveRef({ fs, dir, ref: "HEAD" }).catch(() => undefined)) === undefined) {
 			await fs.promises.writeFile(`${dir}/.git/HEAD`, `ref: refs/heads/${ref ?? "main"}\n`);
 			note("warning: You appear to have cloned an empty repository.");
 		}
@@ -270,6 +273,44 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 		const files = await dirty();
 		if (files.length > 0) throw new GitError(`these files have changes that are not committed, and ${doing} would overwrite them:\n\t${files.slice(0, 20).join("\n\t")}\nCommit them first.`, 1);
 	};
+	const statOf = (path: string): Promise<{ isDirectory(): boolean; isSymbolicLink(): boolean } | undefined> => fs.promises.lstat(`${dir}/${path}`).catch(() => undefined);
+	/**
+	 * Puts a commit's files in the folder and the index, over tracked files with no changes (refuseDirty comes first).
+	 * Refused, before anything is written, where it would replace a file git doesn't track. HEAD and the branch are the
+	 * caller's to move after: stopped before that, the difference shows as staged changes and nothing is lost.
+	 */
+	const land = async (oid: string, doing: string) => {
+		const tracked = new Set(await git.listFiles({ fs, dir }));
+		const seen = new Map<string, Awaited<ReturnType<typeof statOf>>>();
+		const look = async (path: string) => {
+			if (!seen.has(path)) seen.set(path, await statOf(path));
+			return seen.get(path);
+		};
+		const inTheWay = new Set<string>();
+		const untrackedIn = async (folder: string): Promise<void> => {
+			for (const name of (await fs.promises.readdir(`${dir}/${folder}`)) as string[]) {
+				const path = `${folder}/${name}`;
+				if ((await look(path))?.isDirectory()) await untrackedIn(path);
+				else if (!tracked.has(path)) inTheWay.add(path);
+			}
+		};
+		for (const path of await git.listFiles({ fs, dir, ref: oid })) {
+			if (tracked.has(path)) continue;
+			const parts = path.split("/");
+			for (let i = 1; i <= parts.length; i++) {
+				const each = parts.slice(0, i).join("/");
+				const found = await look(each);
+				if (found === undefined) break;
+				if (!found.isDirectory()) {
+					if (!tracked.has(each)) inTheWay.add(each);
+					break;
+				}
+				if (i === parts.length) await untrackedIn(each);
+			}
+		}
+		if (inTheWay.size > 0) throw new GitError(`these files are not tracked by git, and ${doing} would overwrite them:\n\t${[...inTheWay].slice(0, 20).join("\n\t")}\nMove or remove them first.`, 1);
+		await git.checkout({ fs, dir, ref: oid, force: true, noUpdateHead: true });
+	};
 	const stage = async (rows: readonly Row[], tracked: boolean) => {
 		for (const [path, , work, staged] of rows) {
 			if (work === 0 && staged !== 0) await git.remove({ fs, dir, filepath: path });
@@ -329,17 +370,19 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 			const o = parse(command, argv, ["-r", "-f", "--force", "--cached", "-q", "--quiet"]);
 			const asked = [...o.rest, ...(o.paths ?? [])];
 			const rows = await matrix(asked.map(inside));
+			const going = new Map<string, Row>();
 			for (const each of asked) {
 				const files = rows.filter(([path, , , s]) => s !== 0 && under(path, inside(each)));
 				if (files.length === 0) throw new GitError(`pathspec '${each}' did not match any files`);
 				if (!o.has("-r") && !files.some(([path]) => path === inside(each))) throw new GitError(`not removing '${each}' recursively without -r`);
 				const changed = files.filter(([, h, w, s]) => !(h === 1 && s === 1 && w <= 1));
 				if (changed.length > 0 && !o.has("-f", "--force", "--cached")) throw new GitError(`'${changed[0]![0]}' has changes that are not committed (use --cached to keep the file, or -f to force removal)`, 1);
-				for (const [path, , w] of files) {
-					await git.remove({ fs, dir, filepath: path });
-					if (!o.has("--cached") && w !== 0) await fs.promises.unlink(`${dir}/${path}`);
-					if (!o.has("-q", "--quiet")) out(`rm '${path}'`);
-				}
+				for (const row of files) going.set(row[0], row);
+			}
+			for (const [path, , w] of going.values()) {
+				await git.remove({ fs, dir, filepath: path });
+				if (!o.has("--cached") && w !== 0) await fs.promises.unlink(`${dir}/${path}`);
+				if (!o.has("-q", "--quiet")) out(`rm '${path}'`);
 			}
 			return 0;
 		}
@@ -353,10 +396,11 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 			if (await world.exists(target)) throw new GitError(`destination exists, source=${from}, destination=${to}`);
 			const files = (await matrix([source])).filter(([, , , s]) => s !== 0);
 			if (files.length === 0) throw new GitError(`not under version control, source=${from}, destination=${to}`);
+			const named = inside(target);
 			await world.rename(at(from!), target);
 			for (const [path] of files) {
 				await git.remove({ fs, dir, filepath: path });
-				await git.add({ fs, dir, filepath: inside(target) + path.slice(source.length) });
+				await git.add({ fs, dir, filepath: named + path.slice(source.length) });
 			}
 			return 0;
 		}
@@ -392,6 +436,7 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 			const ref = from === "HEAD" ? here : from.replace(/^refs\/heads\//, "");
 			const remoteRef = to === "HEAD" ? here : to!.replace(/^refs\/heads\//, "");
 			if (ref === undefined || remoteRef === undefined) throw new GitError("you are not on a branch: name the one to push");
+			if ([ref, remoteRef].some((each) => each.startsWith("refs/"))) throw new GitError("only branches are pushed here, not tags or other refs", 129);
 			if (!(await git.listBranches({ fs, dir })).includes(ref)) throw new GitError(`src refspec ${ref} does not match any`, 1);
 			const result = await git.push({ fs, http, dir, remote, url, ref, remoteRef: `refs/heads/${remoteRef}` });
 			const refused = Object.entries(result.refs ?? {}).find(([, { ok }]) => !ok);
@@ -417,21 +462,22 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 				throw new GitError(`couldn't find remote ref ${theirs}`, 1);
 			});
 			const mine = await head();
-			if (mine === undefined) await git.writeRef({ fs, dir, ref: `refs/heads/${here}`, value: incoming });
-			else {
+			let next = incoming;
+			if (mine !== undefined) {
 				const author = await who();
 				const merged = await git
-					.merge({ fs, dir, ours: here, theirs: `refs/remotes/${remote}/${theirs}`, fastForwardOnly: o.has("--ff-only"), author, committer: author, message: `Merge branch '${theirs}' of ${url}` })
+					.merge({ fs, dir, ours: here, theirs: `refs/remotes/${remote}/${theirs}`, fastForwardOnly: o.has("--ff-only"), noUpdateBranch: true, author, committer: author, message: `Merge branch '${theirs}' of ${url}` })
 					.catch((error: { code?: string; data?: { filepaths?: string[] } }) => {
 						if (error.code === "MergeConflictError") throw new GitError(`both sides changed the same lines, so nothing was merged:\n\t${(error.data?.filepaths ?? []).join("\n\t")}\nTo merge them, ${ELSEWHERE}.`, 1);
 						if (error.code === "FastForwardError") throw new GitError("Not possible to fast-forward, aborting.");
 						throw error;
 					});
 				if (merged.alreadyMerged) return out("Already up to date."), 0;
+				next = merged.oid!;
 			}
-			await git.checkout({ fs, dir, ref: here, force: true });
-			const now = await commitOf("HEAD");
-			if (!o.has("-q", "--quiet")) out(`${mine === undefined ? "Now at" : `Updating ${mine.slice(0, 7)}..`}${now.slice(0, 7)}`);
+			await land(next, "a pull");
+			await git.writeRef({ fs, dir, ref: `refs/heads/${here}`, value: next, force: true });
+			if (!o.has("-q", "--quiet")) out(`${mine === undefined ? "Now at " : `Updating ${mine.slice(0, 7)}..`}${next.slice(0, 7)}`);
 			return 0;
 		}
 		case "log": {
@@ -453,12 +499,13 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 		case "show": {
 			const o = parse(command, argv, DIFF);
 			const [ref = "HEAD"] = o.rest;
+			if (o.rest.length > 1 || o.paths !== undefined) throw new GitError("git show takes one commit, or one <commit>:<file>, here", 129);
 			const file = /^(.*?):(.+)$/s.exec(ref);
 			if (file !== null) {
 				const { blob } = await git.readBlob({ fs, dir, oid: await commitOf(file[1] || "HEAD"), filepath: file[2]!.replace(/^\.\//, "") }).catch(() => {
 					throw new GitError(`path '${file[2]}' does not exist in '${file[1] || "HEAD"}'`);
 				});
-				out(new TextDecoder().decode(blob).replace(/\n$/, ""));
+				raw(blob);
 				return 0;
 			}
 			const oid = await commitOf(ref);
@@ -492,6 +539,7 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 		case "branch": {
 			const o = parse(command, argv, ["--show-current", "-a", "--all", "-r", "--remotes", "-v", "--list"], ["-d", "-D", "--delete", "-m", "-M"]);
 			const here = await branch();
+			if (o.rest.length > (o.has("--list") || o.all("-d", "-D", "--delete").length > 0 ? 0 : 2) || o.all("-d", "-D", "--delete").length > 1) throw new GitError("name one branch at a time, with no pattern, here", 129);
 			if (o.has("--show-current")) return here !== undefined && out(here), 0;
 			const gone = o.all("-d", "-D", "--delete")[0];
 			if (gone !== undefined) {
@@ -525,40 +573,55 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 			const o = parse(command, argv, ["-q", "--quiet"], command === "switch" ? ["-c", "--create"] : ["-b"]);
 			const created = o.all("-b", "-c", "--create")[0];
 			const [ref] = o.rest;
+			if (o.rest.length > 1 && (command === "switch" || created !== undefined || o.paths !== undefined)) throw new GitError(`git ${command} takes one branch or commit`, 129);
 			if (created !== undefined) {
 				const from = ref === undefined ? await head() : await commitOf(ref);
 				if ((await git.listBranches({ fs, dir })).includes(created)) throw new GitError(`a branch named '${created}' already exists`);
-				if (ref !== undefined && from !== (await head())) await refuseDirty("a switch");
+				if (from !== undefined && from !== (await head())) {
+					await refuseDirty("a switch");
+					await land(from, "a switch");
+				}
 				if (from === undefined) await fs.promises.writeFile(`${dir}/.git/HEAD`, `ref: refs/heads/${created}\n`);
 				else {
 					await git.branch({ fs, dir, ref: created, object: from });
 					// From here, the files stay as they are, changed ones too.
-					await git.checkout({ fs, dir, ref: created, ...(from === (await head()) ? { noCheckout: true } : { force: true }) });
+					await git.checkout({ fs, dir, ref: created, noCheckout: true });
 				}
 				note(`Switched to a new branch '${created}'`);
 				return 0;
 			}
-			if (command === "checkout" && o.paths !== undefined) return restore(o.paths, ref);
+			if (command === "checkout" && o.paths !== undefined) return restore(o.paths, ref, true);
 			if (ref === undefined) throw new GitError("name a branch", 129);
+			// `checkout <commit> <file>…`: those files as that commit has them. With no commit first, all are files.
+			if (o.rest.length > 1) return (await commitOf(ref).catch(() => undefined)) === undefined ? restore(o.rest, undefined, true) : restore(o.rest.slice(1), ref, true);
+			if (ref === "HEAD" || ref === "@") return await commitOf(ref), 0;
 			const [local, remote] = [(await git.listBranches({ fs, dir })).includes(ref), await git.resolveRef({ fs, dir, ref: `refs/remotes/origin/${ref}` }).catch(() => undefined)];
-			if (!local && remote === undefined && command === "checkout" && (o.rest.length > 1 || (await world.exists(at(ref))))) return restore(o.rest, undefined);
+			if (!local && remote === undefined && command === "checkout" && (await commitOf(ref).catch(() => undefined)) === undefined && (await world.exists(at(ref)))) return restore(o.rest, undefined, true);
 			if (ref === (await branch())) return note(`Already on '${ref}'`), 0;
-			const to = local || remote !== undefined ? ref : await commitOf(ref);
+			const known = local || remote !== undefined;
+			if (!known && command === "switch") throw new GitError(`invalid reference: ${ref}`);
+			const to = known ? ref : await commitOf(ref);
 			await refuseDirty("a switch");
-			await git.checkout({ fs, dir, ref: to, force: true });
-			note(local || remote !== undefined ? `Switched to branch '${ref}'` : `HEAD is now at ${to.slice(0, 7)}`);
+			await land(local ? await commitOf(`refs/heads/${ref}`) : (remote ?? to), "a switch");
+			// The files are there: HEAD moves, to a new branch that follows the remote's where there is none here.
+			await git.checkout({ fs, dir, ref: to, noCheckout: true });
+			note(known ? `Switched to branch '${ref}'` : `HEAD is now at ${to.slice(0, 7)}`);
 			return 0;
 		}
 		case "restore": {
 			const o = parse(command, argv, ["--staged", "-S", "--worktree", "-W", "-q"], ["-s", "--source"]);
 			const asked = [...o.rest, ...(o.paths ?? [])];
 			if (asked.length === 0) throw new GitError("you must specify path(s) to restore", 129);
+			const source = o.all("-s", "--source")[0];
+			if (o.has("--staged", "-S") && source !== undefined) throw new GitError("--source with --staged isn't available here: git checkout <commit> -- <file> does both", 129);
 			if (o.has("--staged", "-S")) await unstage(asked);
-			return o.has("--staged", "-S") && !o.has("--worktree", "-W") ? 0 : restore(asked, o.all("-s", "--source")[0]);
+			return o.has("--staged", "-S") && !o.has("--worktree", "-W") ? 0 : restore(asked, source, false);
 		}
 		case "reset": {
 			const o = parse(command, argv, ["-q", "--quiet", "--mixed"]);
-			const asked = [...o.rest, ...(o.paths ?? [])].filter((each, i) => !(i === 0 && each === "HEAD"));
+			const named = o.rest[0] === "HEAD" ? o.rest.slice(1) : o.rest;
+			if (named[0] !== undefined && (await commitOf(named[0]).catch(() => undefined)) !== undefined) throw new GitError(`git reset ${named[0]} isn't available in the cloud workspace's git, which only unstages; ${ELSEWHERE}`, 129);
+			const asked = [...named, ...(o.paths ?? [])];
 			await unstage(asked.length === 0 ? [dir] : asked);
 			return 0;
 		}
@@ -611,35 +674,54 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 		const files = await git.listFiles({ fs, dir, ref: oid });
 		return Promise.all(files.map(async (path) => ({ path, before: undefined, after: (await git.readBlob({ fs, dir, oid, filepath: path })).blob })));
 	}
-	/** Files as the index has them, or as a commit does (then staged too, as git's). */
-	async function restore(asked: readonly string[], ref: string | undefined): Promise<number> {
+	/** Files as the index has them, or as a commit does (`staged` too, as checkout's). */
+	async function restore(asked: readonly string[], ref: string | undefined, staged: boolean): Promise<number> {
 		const source = ref === undefined ? undefined : await commitOf(ref);
-		const known = await git.listFiles({ fs, dir, ...(source !== undefined && { ref: source }) });
+		const known = new Map<string, { readonly oid: string; readonly mode: number }>();
+		await git.walk({
+			fs,
+			dir,
+			trees: [source === undefined ? STAGE() : TREE({ ref: source })],
+			map: async (path, [entry]) => {
+				if (entry && (await entry.type()) === "blob") known.set(path, { oid: (await entry.oid())!, mode: await entry.mode() });
+			},
+		});
+		const files = new Set<string>();
 		for (const each of asked) {
-			const files = known.filter((path) => under(path, inside(each)));
-			if (files.length === 0) throw new GitError(`pathspec '${each}' did not match any file(s) known to git`, 1);
-			const staged = new Map<string, string>();
-			if (source === undefined)
-				await git.walk({
-					fs,
-					dir,
-					trees: [STAGE()],
-					map: async (path, [entry]) => {
-						if (entry && (await entry.type()) === "blob") staged.set(path, (await entry.oid())!);
-					},
-				});
-			for (const path of files) {
-				const { blob } = await git.readBlob({ fs, dir, ...(source === undefined ? { oid: staged.get(path)! } : { oid: source, filepath: path }) });
-				await fs.promises.mkdir(`${dir}/${path}`.replace(/\/[^/]*$/, ""), { recursive: true });
-				await fs.promises.writeFile(`${dir}/${path}`, blob);
-				if (source !== undefined) await git.add({ fs, dir, filepath: path });
+			const found = [...known.keys()].filter((path) => under(path, inside(each)));
+			if (found.length === 0) throw new GitError(`pathspec '${each}' did not match any file(s) known to git`, 1);
+			for (const path of found) files.add(path);
+		}
+		// Nothing is written through a link, nor over a folder.
+		for (const path of files) {
+			const parts = path.split("/");
+			for (let i = 1; i <= parts.length; i++) {
+				const found = await statOf(parts.slice(0, i).join("/"));
+				if (found === undefined) break;
+				if (found.isDirectory() === (i === parts.length)) throw new GitError(`${path}: ${parts.slice(0, i).join("/")} is ${i === parts.length ? "a folder" : "not a folder"} here. Move it first.`, 1);
 			}
+		}
+		for (const path of files) {
+			const { oid, mode } = known.get(path)!;
+			const full = `${dir}/${path}`;
+			const { blob } = await git.readBlob({ fs, dir, oid });
+			await fs.promises.mkdir(full.replace(/\/[^/]*$/, ""), { recursive: true });
+			const link = mode === 0o120000;
+			if (link || (await statOf(path))?.isSymbolicLink()) await fs.promises.unlink(full).catch(() => {});
+			if (link) await fs.promises.symlink(new TextDecoder().decode(blob), full);
+			else {
+				await fs.promises.writeFile(full, blob);
+				await fs.promises.chmod(full, mode === 0o100755 ? 0o755 : 0o644);
+			}
+			if (source !== undefined && staged) await git.add({ fs, dir, filepath: path });
 		}
 		return 0;
 	}
 	async function unstage(asked: readonly string[]): Promise<void> {
+		const rows = (await matrix()).filter(([, h, , s]) => h !== 0 || s !== 0);
+		for (const each of asked) if (inside(each) !== "" && !rows.some(([path]) => under(path, inside(each)))) throw new GitError(`pathspec '${each}' did not match any file(s) known to git`, 1);
 		const matches = matching(asked.map(inside));
-		for (const [path, , , s] of await matrix()) if (s !== 1 && matches(path)) await git.resetIndex({ fs, dir, filepath: path });
+		for (const [path, , , s] of rows) if (s !== 1 && matches(path)) await git.resetIndex({ fs, dir, filepath: path });
 	}
 }
 

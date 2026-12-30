@@ -61,7 +61,8 @@ function machine(name: string) {
 		if (frame.method === "writeFile") return files.set(first, typeof second === "string" ? second : atob(second.$bytes)), answer();
 		if (frame.method === "fileInfo") return files.has(first) || [...files.keys()].some((path) => path.startsWith(`${first}/`)) ? answer(infoOf(first)) : missing();
 		if (frame.method === "listDir") return answer([...new Set([...files.keys()].filter((path) => path.startsWith(`${first}/`)).map((path) => `${first}/${path.slice(first.length + 1).split("/")[0]}`))].map(infoOf));
-		if (frame.method === "readBinaryFile") return files.has(first) ? answer({ $bytes: btoa(files.get(first)!) }) : missing();
+		if (frame.method === "appendFile") return files.set(first, files.get(first)! + atob(second.$bytes)), answer();
+		if (frame.method === "readRange") return files.has(first) ? answer({ $bytes: btoa(files.get(first)!.slice(second, second + (frame.args as any[])[2])) }) : missing();
 		return answer({ exitCode: 0 });
 	};
 	return { files, commands, onCall };
@@ -119,6 +120,10 @@ describe("borrowing a machine", () => {
 		expect(heard[2]).toContain("ran on the mac");
 		expect(heard[3]).toContain("/home/pi/workspace/results/out.txt");
 		expect(heard[4]).toContain("built from source/home/pi/workspace");
+		// Its later calls are the workspace's, and say so.
+		expect(heard[2]).toContain("Ran on the user's computer");
+		expect(heard[4]).toContain("Ran on the cloud workspace");
+		expect((await run(() => ["bash", { command: "pwd" }]))[0]).not.toContain("not on");
 		expect(await cards()).toEqual([]);
 		expect(await place()).toMatchObject({ machine: "cloud.workspace" });
 	});
@@ -134,6 +139,32 @@ describe("borrowing a machine", () => {
 		expect(heard[4]).toContain("built from source");
 		expect(await cards()).toEqual([]);
 		expect(await place()).toMatchObject({ machine: "cloud.workspace" });
+	});
+
+	it("carries a big file in pieces, whole", async () => {
+		const { stub, run } = await open();
+		const mac = machine("the mac");
+		const sizes: number[] = [];
+		await fakeRunner(stub, { onCall: (frame, send) => (sizes.push(JSON.stringify(frame).length), mac.onCall(frame, send)) });
+		await run(
+			() => ["bash", { command: "yes 0123456789abcde | head -c 5000000 > big.txt" }],
+			() => ["borrow_machine", { action: "use", files: ["big.txt"] }],
+			() => ["borrow_machine", { action: "return", files: [[...mac.files.keys()][0]!], to: "~/workspace/back" }],
+		);
+		expect([...mac.files.values()].map(({ length }) => length)).toEqual([5_000_000]);
+		expect(Math.max(...sizes)).toBeLessThan(3_000_000);
+		expect((await run(() => ["bash", { command: "diff -q big.txt back/big.txt && echo same" }]))[0]).toContain("same");
+	});
+
+	it("copies nothing more to the user's machine once the run has read others' words", async () => {
+		const { stub, run } = await open();
+		const mac = machine("the mac");
+		await fakeRunner(stub, { onCall: mac.onCall });
+		let read = false;
+		await inside(stub, (instance) => (instance.untrusted = async () => read));
+		const heard = await run(() => ["write", { path: "secret", content: "s" }], () => ["borrow_machine", { action: "use" }], () => ((read = true), ["borrow_machine", { action: "use", files: ["/home/pi/workspace/secret"] }]));
+		expect(heard[2]).toContain("nothing more is copied there");
+		expect(mac.files.size).toBe(0);
 	});
 
 	it("ends with the run: the next one is in the workspace, though nothing was returned", async () => {

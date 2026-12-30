@@ -65,6 +65,13 @@ describe("git in the cloud workspace", () => {
 		expect((await sh("env; grep -r secret- ~/workspace")).output).not.toContain("secret-");
 	});
 
+	it("knows a link and an executable by the workspace's own modes", async () => {
+		const { sh } = await open(() => false);
+		const made = await sh("git init -q r && cd r && echo a > a.txt && echo b > b.txt && ln -s b.txt link && printf '#!/bin/sh\\n' > run.sh && chmod +x run.sh && git add -A && git commit -qm First && git status --porcelain && rm link run.sh && ln -s a.txt link && git restore link run.sh && readlink link && cat a.txt && test -x run.sh && echo runs && git status --porcelain");
+		expect(made).toMatchObject({ code: 0, output: "b.txt\na\nruns\n" });
+		expect((await sh("cd r && printf '\\377\\000\\n' > bin && git add bin && git commit -qm Bin && git show HEAD:bin > out && diff -q bin out && echo same")).output).toContain("same");
+	});
+
 	it("reaches no other host, repo or the notes", async () => {
 		const { sh, asked } = await open(() => true);
 		expect((await sh("git clone https://github.com/a/b.git")).output).toContain("Artifacts repos only");

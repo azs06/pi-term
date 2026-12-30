@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, promises, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, promises, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -247,6 +247,113 @@ describe("the workspace's git", () => {
 		await ok(work, "commit", "--amend", "-m", "Moved it");
 		expect(real(work, "log", "--format=%s")).toBe("Moved it\nFirst\n");
 		expect((await git(work, "commit", "-m", "Nothing")).exitCode).toBe(1);
+	});
+
+	it("never overwrites a file git doesn't track, and leaves the branch where it was", async () => {
+		const { bare, seed } = remote("untracked");
+		await ok(folder, "clone", "-q", URL_OF("untracked"), "work");
+		const work = at("work");
+		const theirs = (files: Record<string, string>) => {
+			for (const [path, text] of Object.entries(files)) {
+				mkdirSync(join(seed, path, ".."), { recursive: true });
+				writeFileSync(join(seed, path), text);
+			}
+			real(seed, "add", "-A");
+			real(seed, "commit", "-qm", "Theirs");
+			real(seed, "push", "-q", "origin", "HEAD:main");
+		};
+		theirs({ "new.txt": "THEIRS", "u/x": "x", "issues.md": "# Theirs\n" });
+		const before = real(work, "rev-parse", "HEAD");
+		writeFileSync(join(work, "new.txt"), "MY WORK");
+		writeFileSync(join(work, "u"), "a file");
+		const pulled = await git(work, "pull");
+		expect(pulled).toMatchObject({ exitCode: 1 });
+		expect(pulled.stderr).toMatch(/not tracked[^]*new\.txt[^]*u\n/);
+		expect(readFileSync(join(work, "new.txt"), "utf8") + readFileSync(join(work, "u"), "utf8") + readFileSync(join(work, "issues.md"), "utf8")).toBe("MY WORKa file# Issues\n");
+		expect(real(work, "rev-parse", "HEAD")).toBe(before);
+		expect(real(work, "status", "--porcelain")).toBe("?? new.txt\n?? u\n");
+		// The same for a switch, made with -b or not.
+		for (const args of [["switch", "-c", "next", "origin/main"], ["checkout", "origin/main"]]) expect((await git(work, ...args)).stderr, args.join(" ")).toContain("not tracked");
+		expect(real(work, "branch", "--list")).toBe("* main\n");
+		// A folder of untracked files where the commit has a file.
+		rmSync(join(work, "new.txt"));
+		rmSync(join(work, "u"));
+		mkdirSync(join(work, "new.txt"));
+		writeFileSync(join(work, "new.txt", "kept"), "k");
+		expect((await git(work, "pull")).stderr).toContain("new.txt/kept");
+		rmSync(join(work, "new.txt"), { recursive: true });
+		await ok(work, "pull");
+		expect(real(work, "status", "--porcelain")).toBe("");
+		expect(real(work, "rev-parse", "HEAD")).toBe(real(bare, "rev-parse", "main"));
+	});
+
+	it("keeps links and executables what they are", async () => {
+		const { seed } = remote("links", { "a.txt": "a\n", "b.txt": "b\n", "run.sh": "#!/bin/sh\n" });
+		symlinkSync("b.txt", join(seed, "link"));
+		chmodSync(join(seed, "run.sh"), 0o755);
+		real(seed, "add", "-A");
+		real(seed, "commit", "-qm", "Links");
+		real(seed, "push", "-q", "origin", "HEAD:main");
+		await ok(folder, "clone", "-q", URL_OF("links"), "work");
+		const work = at("work");
+		rmSync(join(work, "link"));
+		symlinkSync("a.txt", join(work, "link"));
+		writeFileSync(join(work, "a.txt"), "not committed\n");
+		await ok(work, "restore", "link");
+		expect([readlinkSync(join(work, "link")), readFileSync(join(work, "a.txt"), "utf8")]).toEqual(["b.txt", "not committed\n"]);
+		rmSync(join(work, "link"));
+		rmSync(join(work, "run.sh"));
+		await ok(work, "checkout", "--", "link", "run.sh");
+		expect(lstatSync(join(work, "link")).isSymbolicLink() && (statSync(join(work, "run.sh")).mode & 0o100) !== 0).toBe(true);
+		// A file where the commit has one, but a link here: replaced, not written through.
+		rmSync(join(work, "a.txt"));
+		symlinkSync("b.txt", join(work, "a.txt"));
+		await ok(work, "restore", "a.txt");
+		expect([lstatSync(join(work, "a.txt")).isFile(), readFileSync(join(work, "b.txt"), "utf8")]).toEqual([true, "b\n"]);
+		expect(real(work, "status", "--porcelain")).toBe("");
+	});
+
+	it("takes one file from another commit, and never mistakes that for a switch", async () => {
+		remote("files");
+		await ok(folder, "clone", "-q", URL_OF("files"), "work");
+		const work = at("work");
+		await ok(work, "checkout", "-b", "topic");
+		writeFileSync(join(work, "issues.md"), "topic\n");
+		await ok(work, "commit", "-qam", "Topic");
+		await ok(work, "switch", "main");
+		await ok(work, "checkout", "topic", "issues.md");
+		expect(real(work, "status", "-sb", "--porcelain")).toBe("## main...origin/main\nM  issues.md\n");
+		await ok(work, "checkout", "HEAD", "issues.md");
+		await ok(work, "checkout", "HEAD");
+		expect(real(work, "status", "-sb", "--porcelain")).toBe("## main...origin/main\n");
+		expect((await git(work, "switch", "topic", "issues.md")).exitCode).not.toBe(0);
+		expect((await git(work, "switch", "origin/main")).exitCode).not.toBe(0);
+	});
+
+	it("says so when a reset, restore or removal did nothing", async () => {
+		const { bare } = remote("nothing");
+		await ok(folder, "clone", "-q", URL_OF("nothing"), "work");
+		const work = at("work");
+		for (const args of [["reset", "HEAD~0"], ["reset", "main"], ["reset", "nonsense"], ["restore", "--staged", "nonsense"], ["restore", "--staged", "--source", "HEAD", "issues.md"], ["rm", "issues.md", "nonsense"], ["mv", "issues.md", "../../out.md"], ["push", "origin", "main:refs/tags/v1"], ["branch", "-D", "a", "b"]]) expect((await git(work, ...args)).exitCode, args.join(" ")).not.toBe(0);
+		expect(real(work, "status", "--porcelain")).toBe("");
+		expect(real(bare, "for-each-ref", "--format=%(refname)")).toBe("refs/heads/main\n");
+	});
+
+	it("clones a tag, and shows a file byte for byte", async () => {
+		const { seed } = remote("tagged");
+		const bytes = Buffer.from([0, 255, 254, 10, 200]);
+		writeFileSync(join(seed, "b.bin"), bytes);
+		real(seed, "add", "-A");
+		real(seed, "commit", "-qm", "Bytes");
+		real(seed, "tag", "v1");
+		real(seed, "push", "-q", "origin", "HEAD:main", "v1");
+		const cloned = await git(folder, "clone", "-b", "v1", URL_OF("tagged"), "work");
+		expect(cloned).toMatchObject({ exitCode: 0 });
+		expect(cloned.stderr).not.toContain("empty");
+		expect(real(at("work"), "status", "--porcelain")).toBe("");
+		const shown = await git(at("work"), "show", "HEAD:b.bin");
+		expect(shown.stdoutKind).toBe("bytes");
+		expect(Buffer.from(shown.stdout, "latin1")).toEqual(bytes);
 	});
 
 	it("refuses what it doesn't do, by name, changing nothing", async () => {

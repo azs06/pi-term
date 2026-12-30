@@ -2,17 +2,20 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { isInside } from "../workspace/paths.ts";
 import { join } from "./posix-path.ts";
+import type { RemoteExecutionEnv } from "./remote-env.ts";
 
 /**
  * Copies files the agent names from one place its tools run to another: the cloud workspace and a machine it borrows
- * (src/agent-do.ts borrowMachine). All of them are read before any is written, so a copy that can't be whole changes nothing.
+ * (src/agent-do.ts borrowMachine). They go in pieces: a machine's file comes in one message
+ * of its socket, and this object has 128 MB for every chat. The names and sizes are all checked before any is written.
  */
 
 export const CARRY_FILES = 500;
 export const CARRY_BYTES = 40 * 1024 * 1024;
-const AT_ONCE = 6;
+export const CARRY_PIECE = 2 * 1024 * 1024;
+const AT_ONCE = 3;
 
-type Files = Pick<ExecutionEnv, "absolutePath" | "fileInfo" | "listDir" | "readBinaryFile" | "writeFile">;
+type Files = Pick<ExecutionEnv, "absolutePath" | "fileInfo" | "listDir" | "writeFile" | "appendFile"> & Pick<RemoteExecutionEnv, "readRange">;
 type Found = { readonly from: string; readonly to: string; readonly size: number };
 
 /** Each path (a file or folder) lands in `folder` under its own name. Returns where they went, or why nothing did. */
@@ -50,30 +53,31 @@ export async function carry(source: Files, target: Files, paths: readonly string
 		if (placed.includes(to)) return { error: `two of the files are called ${name}: copy them one at a time` };
 		const failed = await add(at.value, to);
 		if (failed !== undefined) return { error: failed };
-		placed.push(to);
+		if (!skipped.includes(at.value)) placed.push(to);
 	}
-	const read: { readonly to: string; readonly content: Uint8Array }[] = [];
-	const each = async <T>(items: readonly T[], work: (item: T) => Promise<string | undefined>): Promise<string | undefined> => {
-		const rest = [...items];
-		let failed: string | undefined;
-		await Promise.all(
-			Array.from({ length: AT_ONCE }, async () => {
-				for (let item = rest.shift(); item !== undefined && failed === undefined; item = rest.shift()) failed ??= await work(item);
-			}),
-		);
-		return failed;
-	};
-	const unread = await each(found, async ({ from, to }) => {
-		const content = await source.readBinaryFile(from, context);
-		if (!content.ok) return `${from}: ${content.error.message}`;
-		read.push({ to, content: content.value });
-		return undefined;
-	});
-	if (unread !== undefined) return { error: unread };
-	const unwritten = await each(read, async ({ to, content }) => {
+	const rest = [...found];
+	let failed: string | undefined;
+	const copy = async ({ from, to, size }: Found): Promise<string | undefined> => {
 		if (!isInside(to, folder)) return `${to} is outside ${folder}`;
-		const wrote = await target.writeFile(to, content, context);
-		return wrote.ok ? undefined : `${to}: ${wrote.error.message}`;
-	});
-	return unwritten === undefined ? { placed, skipped } : { error: unwritten };
+		for (let at = 0; at === 0 || at < size; ) {
+			if (context.abortSignal?.aborted) return "stopped";
+			const piece = await source.readRange(from, at, Math.min(CARRY_PIECE, size - at), context);
+			if (!piece.ok) return `${from}: ${piece.error.message}`;
+			if (piece.value.byteLength === 0 && size > 0) return `${from} changed while it was copied`;
+			const wrote = at === 0 ? await target.writeFile(to, piece.value, context) : await target.appendFile(to, piece.value, context);
+			if (!wrote.ok) return `${to}: ${wrote.error.message}`;
+			at += piece.value.byteLength;
+			if (size === 0) break;
+		}
+		return undefined;
+	};
+	await Promise.all(
+		Array.from({ length: AT_ONCE }, async () => {
+			for (let file = rest.shift(); file !== undefined && failed === undefined; file = rest.shift()) {
+				const said = await copy(file);
+				failed ??= said;
+			}
+		}),
+	);
+	return failed === undefined ? { placed, skipped } : { error: failed };
 }

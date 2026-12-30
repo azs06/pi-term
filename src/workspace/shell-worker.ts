@@ -239,11 +239,12 @@ const python = (host: HostFiles, fs: HostFs, name: string) =>
 			.finally(() => fs.forget());
 	});
 
-const gitFs = (fs: HostFs): GitFs => {
+/** The workspace's files as isomorphic-git asks for them. It tells a link from a file by the mode's type bits. */
+export const gitFs = (fs: HostFs): GitFs => {
 	const stat = async (found: Promise<FsStat>) => {
 		const { isFile, isDirectory, isSymbolicLink, mode, size, mtime } = await found;
 		const ms = mtime.getTime();
-		return { type: isDirectory ? "dir" : isSymbolicLink ? "symlink" : "file", mode, size, ino: 0, uid: 0, gid: 0, dev: 0, mtimeMs: ms, ctimeMs: ms, isFile: () => isFile, isDirectory: () => isDirectory, isSymbolicLink: () => isSymbolicLink };
+		return { type: isDirectory ? "dir" : isSymbolicLink ? "symlink" : "file", mode: (isDirectory ? 0o040000 : isSymbolicLink ? 0o120000 : 0o100000) | (mode & 0o777), size, ino: 0, uid: 0, gid: 0, dev: 0, mtimeMs: ms, ctimeMs: ms, isFile: () => isFile, isDirectory: () => isDirectory, isSymbolicLink: () => isSymbolicLink };
 	};
 	return {
 		promises: {
