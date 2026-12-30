@@ -476,7 +476,7 @@ await gitProxy.start();
 access.forwardHostPorts([gitProxy.localPort]);
 setShellEnv(gitConfigEnv(gitProxy.base), (run) => gitConfigEnv(gitProxy.base, run));
 // Edits apply on the next tool call anyway; this notices them while idle, so the agent's prompt stays current.
-setInterval(() => access.guard(true), 25_000).unref();
+setInterval(() => access.keepLooking(), 5_000).unref();
 // Edits from the user's editor, or a notes pull, reach the agent within this long.
 setInterval(() => {
 	instructions.check(sendCurrent);

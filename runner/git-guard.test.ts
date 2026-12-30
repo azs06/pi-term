@@ -313,6 +313,39 @@ describe("commands in an opened folder", () => {
 			expect(access.gitGuard.gitGuard?.off).toBe("planted");
 		}, 60_000);
 
+		sandboxed("in no index, moved in by a short command, and the commands that ran then are told", async () => {
+			const app = repo("code/app");
+			const other = repo("code/other");
+			for (const dir of ["tools", "src/a/b"]) mkdirSync(join(app, dir), { recursive: true });
+			start();
+			await run("true");
+			const plant = (name: string, to: string) => `git init -q ${temp}/${name} && ${commit(`${temp}/${name}`)} && ${bad(`${temp}/${name}`)} && mv ${temp}/${name} ${to}`;
+			const began = Date.now();
+			expect((await run(plant("x", "tools/x"))).out).toContain("the git repo in ~/code/app/tools/x has settings or hooks");
+			expect(Date.now() - began).toBeLessThan(2_000);
+			expect(access.gitGuard.gitGuard?.planted).toEqual(["~/code/app/tools/x"]);
+			// Told once.
+			expect((await run("true")).out).toBe("");
+
+			// Started in another repo, in the top folder of this one.
+			expect((await run(plant("y", join(app, "y")), other)).out).toContain("~/code/app/y has");
+
+			const outs = async (command: string, cwd: string) => {
+				const id = nextId++;
+				await server!.handle({ type: "call", id, method: "exec", cwd, args: encode([command, { streamOutput: true }]) as unknown[] });
+				return frames.flatMap((frame) => (frame.type === "output" && frame.id === id ? [frame.text] : [])).join("");
+			};
+			// One that began after it appeared and ends first, and one that ran before: as PiTerm's own scripts do.
+			const long = outs(`sleep 0.5; ${plant("z", "src/a/z")}; touch ${at("workspace/moved")}; sleep 2.5`, app);
+			const during = outs("sleep 1", other);
+			await vi.waitFor(() => expect(existsSync(at("workspace/moved"))).toBe(true), { timeout: 5_000, interval: 10 });
+			await new Promise((done) => setTimeout(done, 50));
+			const after = outs("true", app);
+			expect(await after).toBe("");
+			expect(await during).toContain("src/a/z has");
+			expect(await long).toContain("~/code/app/src/a/z has");
+		}, 60_000);
+
 		sandboxed("around one", async () => {
 			repo("code/group/app");
 			mkdirSync(at("code/plain"), { recursive: true });

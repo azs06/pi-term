@@ -374,7 +374,7 @@ export class RunnerServer {
 			if (refused !== undefined) return execError(frame.id, "spawn_error", `Cannot run commands here: ${refused}`);
 			const unsettled = this.access.unsettled();
 			if (unsettled !== undefined) return execError(frame.id, "spawn_error", `Cannot run commands now: ${unsettled}`);
-			return this.exec(frame.id, env, args, context, this.access.inOpened(where));
+			return this.exec(frame.id, env, args, context, where);
 		}
 		if (PURE.has(method)) {
 			const call = env[method as "absolutePath" | "joinPath"] as (...params: unknown[]) => Promise<Result<unknown, unknown>>;
@@ -433,7 +433,7 @@ export class RunnerServer {
 		return { type: "result", id: frame.id, ok: true, value: null };
 	}
 
-	private async exec(id: number, env: NodeExecutionEnv, args: unknown[], context: Context, opened: boolean): Promise<ResultFrame> {
+	private async exec(id: number, env: NodeExecutionEnv, args: unknown[], context: Context, where: string): Promise<ResultFrame> {
 		const [given, rawOptions] = args as [unknown, (Record<string, unknown> & { streamOutput?: boolean; env?: Record<string, string> }) | undefined];
 		const command = shellCommandOf(given);
 		if (command === undefined) return execError(id, "spawn_error", "A command is a string, or a program and its arguments as a list of strings.");
@@ -441,7 +441,7 @@ export class RunnerServer {
 		// The run's git key becomes git's settings for this command, over the shared ones; never a variable of its own.
 		const { [GIT_RUN_ENV]: run, ...own } = options.env ?? {};
 		const git = typeof run === "string" ? runExtras?.(run) : undefined;
-		if (opened) options.env = { ...own, ...openedFolderEnv(git ?? shellExtras) };
+		if (this.access.inOpened(where)) options.env = { ...own, ...openedFolderEnv(git ?? shellExtras) };
 		else if (run !== undefined) options.env = { ...own, ...git };
 		let buffer = "";
 		let stream: ShellOutputInfo["stream"] = "stdout";
@@ -469,12 +469,11 @@ export class RunnerServer {
 					timer ??= setTimeout(flush, OUTPUT_FLUSH_MS);
 				}
 			: undefined;
-		const ended = this.access.commandStarted();
+		const ended = this.access.commandStarted(where);
 		try {
 			return toResultFrame(id, await env.exec(command, { ...options, onOutput }, context));
 		} finally {
-			ended();
-			for (const path of this.access.plantedFound()) onOutput?.(`\nPiTerm: the git repo in ${path} has settings or hooks that would run something from the user's own git. If this command made it, remove them or the repo.\n`, context, { stream: "stderr" } as ShellOutputInfo);
+			for (const path of ended()) onOutput?.(`\nPiTerm: the git repo in ${path} has settings or hooks that would run something from the user's own git. If this command made it, remove them or the repo.\n`, context, { stream: "stderr" } as ShellOutputInfo);
 			flush(); // output always precedes the result
 		}
 	}

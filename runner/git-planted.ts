@@ -131,8 +131,16 @@ function gitDirOf(entry: string): string | undefined {
 /** Times commands ran, by which their repos are told from the user's. */
 type Span = { readonly from: number; to: number };
 
+/** How deep in a repo others are looked for as a command ends, in how many folders, and how long in repos it wasn't started in. */
+const NEAR = { depth: 3, folders: 5_000, ms: 5 };
+
+/** Where a command was started, and since when, for what to look through as it ends. */
+export type Ran = { readonly cwd: string; readonly since: number };
+
 export class Planted {
 	private readonly indexes = new Map<string, { readonly stamp: string; readonly links: readonly string[] }>();
+	/** What is in a folder, for as long as it doesn't change. */
+	private readonly listed = new Map<string, { readonly stamp: string; readonly dirs: readonly string[]; readonly git: boolean }>();
 	/** Those that were there before the commands that run now. */
 	private known: ReadonlySet<string> | undefined;
 	private readonly spans: Span[] = [];
@@ -142,7 +150,7 @@ export class Planted {
 	links: ReadonlySet<string> = new Set();
 
 	/** While no command runs: what is there now is the user's to keep. */
-	settle(guards: GitGuards): string[] {
+	settle(guards: GitGuards): ReturnType<Planted["check"]> {
 		const found = this.known === undefined ? [] : this.check(guards);
 		this.known = new Set([...this.entries(guards)].filter((entry) => !this.left.has(dirname(entry))));
 		return found;
@@ -161,14 +169,17 @@ export class Planted {
 		if (last !== undefined) last.to = Date.now();
 	}
 
-	/** Looks for what commands made there that would run something. Returns the folders of the new ones. */
-	check(guards: GitGuards): string[] {
-		const found: string[] = [];
-		for (const entry of this.entries(guards)) {
+	/**
+	 * Looks for what commands made there that would run something, also in the repos where `ran` were started or changed
+	 * the top folder. Returns the folders of the new ones, and when they came there.
+	 */
+	check(guards: GitGuards, ran: readonly Ran[] = []): { readonly at: string; readonly since: number }[] {
+		const found: { at: string; since: number }[] = [];
+		for (const entry of new Set([...this.entries(guards), ...this.near(guards, ran)])) {
 			const at = dirname(entry);
 			if (this.known?.has(entry) || this.left.has(at) || this.harmless(entry, guards)) continue;
 			this.left.add(at);
-			found.push(at);
+			found.push({ at, since: Math.max(...[at, entry].map((path) => lstatSync(path, { throwIfNoEntry: false })?.ctimeMs ?? 0)) });
 		}
 		// Removed or cleaned since.
 		for (const at of this.left) if (!there(join(at, ".git")) || this.harmless(join(at, ".git"), guards)) this.left.delete(at);
@@ -188,6 +199,61 @@ export class Planted {
 			});
 		} catch (error) {
 			return gone(error);
+		}
+	}
+
+	/** Those in the repos commands worked in, in no index and not looked for yet (`findGuards`). */
+	private near(guards: GitGuards, ran: readonly Ran[]): string[] {
+		if (ran.length === 0) return [];
+		const began = performance.now();
+		const entries: string[] = [];
+		const from = Math.min(...ran.map(({ since }) => since));
+		const isIn = ({ at }: { readonly at: string }) => ran.some(({ cwd }) => within(cwd, at));
+		for (const { at } of guards.trees.filter(isIn)) entries.push(...this.nested(at, guards));
+		for (const { at } of guards.trees) {
+			if (performance.now() - began > NEAR.ms) break;
+			if (isIn({ at })) continue;
+			try {
+				if (lstatSync(at).ctimeMs >= from) entries.push(...this.nested(at, guards));
+			} catch {
+				// Gone, or closed.
+			}
+		}
+		return entries;
+	}
+
+	private nested(top: string, guards: GitGuards): string[] {
+		const entries: string[] = [];
+		if (this.listed.size > 50_000) this.listed.clear();
+		let level = [top];
+		for (let depth = 0, count = 0; depth <= NEAR.depth && level.length > 0; depth++) {
+			const next: string[] = [];
+			for (const dir of level) {
+				if (++count > NEAR.folders) return entries;
+				const { dirs, git } = this.list(dir);
+				if (git && dir !== top) entries.push(join(dir, ".git"));
+				else if (depth < NEAR.depth) for (const name of dirs) if (guards.opened(`${dir}/${name}`)) next.push(`${dir}/${name}`);
+			}
+			level = next;
+		}
+		return entries;
+	}
+
+	private list(dir: string): { readonly dirs: readonly string[]; readonly git: boolean } {
+		try {
+			const { ino, ctimeMs } = lstatSync(dir);
+			// Not the time of modification, which a command can set.
+			const stamp = `${ino}:${ctimeMs}`;
+			const had = this.listed.get(dir);
+			if (had?.stamp === stamp) return had;
+			const all = readdirSync(dir, { withFileTypes: true });
+			const isGit = (name: string) => name === ".git" || (process.platform === "darwin" && name.toLowerCase() === ".git");
+			const now = { stamp, dirs: all.filter((each) => each.isDirectory() && each.name !== "node_modules" && !isGit(each.name)).map(({ name }) => name), git: all.some(({ name }) => isGit(name)) };
+			// Another change could still get the same time.
+			if (Date.now() - ctimeMs > 50) this.listed.set(dir, now);
+			return now;
+		} catch {
+			return { dirs: [], git: false };
 		}
 	}
 
