@@ -277,6 +277,20 @@ describe("borrowing a machine", () => {
 		expect(await inside(stub, (instance) => instance.checked)).toBe(true);
 	});
 
+	it("stops a copy from the user's machine midway once the run reads others' words, and keeps the workspace's file", async () => {
+		const { stub, run } = await open();
+		const mac = machine("the mac");
+		let read = false;
+		let pieces = 0;
+		await fakeRunner(stub, { onCall: (frame, send) => (frame.method === "readRange" && ++pieces === 1 && (read = true), mac.onCall(frame, send)) });
+		await inside(stub, (instance) => (instance.untrusted = async () => read));
+		mac.files.set("/tmp/big.txt", "x".repeat(5_000_000));
+		const heard = await run(() => ["bash", { command: "echo mine > big.txt" }], () => ["borrow_machine", { action: "use" }], () => ["borrow_machine", { action: "return", files: ["/tmp/big.txt"] }], () => ["bash", { command: "cat big.txt" }]);
+		expect(heard[2]).toContain("read what other people wrote");
+		expect(heard[3]).toMatch(/^mine/);
+		expect(pieces).toBe(1);
+	});
+
 	it("ends a loan when its machine is Restricted or another is paired under its name", async () => {
 		for (const change of ["caps", "stamp"] as const) {
 			const { stub, run } = await open();

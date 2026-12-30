@@ -2509,19 +2509,17 @@ export class AgentDO extends DurableObject<Env> {
 							// (gateAgentCall); each call records where it went, for its result (afterTool).
 							const pinNow = ctx.storage.kv.get<Pin>(pinKey(conversationId));
 							const loan = pinNow?.borrowed === true && pinNow.runnerId === runnerId ? pinNow : undefined;
+							// A tool keeps this environment for all its calls: each asks whether the loan still holds (`refused`).
 							const gate =
 								runnerId === CLOUD_RUNNER
 									? (call: () => Promise<Settled>) => this.gateAgentCall(conversationId, call)
-									: async (call: () => Promise<Settled>): Promise<Settled> => {
-											// A tool keeps this environment for all its calls: each asks whether the loan still holds.
-											const over = loan === undefined ? undefined : await this.loanOver(conversationId, loan);
-											if (over !== undefined) return { ok: false, error: { kind: "exec", code: "shell_unavailable", message: `${this.machineName(runnerId)}, which you borrowed, ${over}: nothing was done there.` } };
+									: (call: () => Promise<Settled>) => {
 											this.dispatched.set(conversationId, runnerId);
 											return call();
 										};
 							// Each command carries its run's git key, so git traffic from a process the run leaves behind is nobody's.
 							// A machine that is offline: why, and what the agent can do about it (the Mac's says so only when no machine is left).
-							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), isSession ? undefined : reconnect, gate, () => this.gitRunEnv(conversationId, runnerId), offline);
+							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), isSession ? undefined : reconnect, gate, () => this.gitRunEnv(conversationId, runnerId), offline, loan && this.unlessLent(runnerId, () => this.loanOver(conversationId, loan)));
 						}, async (resolved) => {
 							// The run's machine changed (it left a cloud machine marked unavailable, or went back once a wake started
 							// it), or the Mac went away or stay_on_cloud asked for the cloud machine, and the run chooses again.
@@ -7915,7 +7913,7 @@ export class AgentDO extends DurableObject<Env> {
 			const made = await workspace.createDir(folder, { recursive: true }, ctx);
 			const real = made.ok ? await workspace.canonicalPath(folder, ctx) : made;
 			if (!real.ok || real.value !== folder) return no(`${folder} can't take them: ${real.ok ? "it is, or is in, a link" : real.error.message}.`);
-			const copied = files.length === 0 ? { placed: [], skipped: [] } : await carry(this.borrowedEnv(conversationId, borrowed, now?.stamp), workspace, files, folder, ctx, TMP);
+			const copied = files.length === 0 ? { placed: [], skipped: [] } : await carry(this.borrowedEnv(conversationId, now!, true), workspace, files, folder, ctx, TMP);
 			if ("error" in copied) return { text: `Not everything could be copied back, so you still have ${this.machineName(borrowed)}: ${copied.error}`, isError: true };
 			const text = `${copied.placed.length > 0 ? ` Copied here: ${copied.placed.join(", ")} (not executable: chmod +x a script).` : " Nothing was copied back."}${leftOut(copied.skipped)}`;
 			if (!(await same())) return { text: `Where your tools run changed meanwhile, and stays as it is.${text}`, isError: true };
@@ -7957,11 +7955,11 @@ export class AgentDO extends DurableObject<Env> {
 			// Stopped, or the chat was moved, while it started.
 			if (!(await same()) || (borrowed === undefined && !(await this.runsInWorkspace(conversationId)))) return no("The chat changed while the machine was got ready.");
 			const loan = { runnerId: target, run, ...(target === CLOUD_RUNNER ? { up: true } : { stamp }), borrowed: true } satisfies Pin;
-			const env = this.borrowedEnv(conversationId, target, stamp);
+			const env = this.borrowedEnv(conversationId, loan, false);
 			const folder = `/tmp/pi-borrow-${crypto.randomUUID().slice(0, 8)}`;
 			const made = await env.createDir(folder, { recursive: true }, ctx);
 			if (!made.ok) return no(`No folder could be made on ${this.machineName(target)}: ${made.error.message}.${target === CLOUD_RUNNER ? "" : ' machine "cloud" takes the cloud machine instead.'}`);
-			const source = borrowed === undefined || borrowed === target ? workspace : this.borrowedEnv(conversationId, borrowed, now?.stamp);
+			const source = borrowed === undefined || borrowed === target ? workspace : this.borrowedEnv(conversationId, now!, true);
 			const copied = files.length === 0 ? { placed: [], skipped: [] } : await carry(source, env, files, folder, ctx);
 			if ("error" in copied) return no(`The files could not be copied to ${this.machineName(target)}: ${copied.error}.`);
 			const ends = await this.loanEnds(conversationId, loan);
@@ -8042,11 +8040,24 @@ export class AgentDO extends DurableObject<Env> {
 		return { no: own ? "None of the user's machines is awake, and there is no cloud machine here." : "There is no cloud machine here, and this run can't borrow one of the user's own." };
 	}
 
-	private borrowedEnv(conversationId: ConversationId, runnerId: string, stamp: number | undefined): RemoteExecutionEnv {
-		// The pairing it was lent under: once it is another, or Restricted, no more of a copy goes to it or comes from it.
-		const link = () => (runnerId === CLOUD_RUNNER || (this.tokens.stamp(runnerId) === stamp && isPersonal(this.tokens.caps(runnerId))) ? this.link(runnerId) : undefined);
-		return new RemoteExecutionEnv(runnerId, "/tmp", link, undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId));
+	/** Refuses a call to a machine once `why` says its loan is over. */
+	private unlessLent(runnerId: string, why: () => Promise<string | undefined>): () => Promise<Settled | undefined> {
+		return async () => {
+			const over = await why();
+			return over === undefined ? undefined : { ok: false, error: { kind: "exec", code: "shell_unavailable", message: `${this.machineName(runnerId)}, which you borrowed, ${over}: nothing more was done there.` } };
+		};
 	}
+
+	/** A loan's machine, for the files that go there and back. `held`: the run has it now, and isn't being moved off it. */
+	private borrowedEnv(conversationId: ConversationId, loan: Pin, held: boolean): RemoteExecutionEnv {
+		const { runnerId } = loan;
+		const over = async () => {
+			if (!held) return this.loanEnds(conversationId, loan);
+			return this.ctx.storage.kv.get<Pin>(pinKey(conversationId))?.rechoose === true ? "is being left for another machine" : this.loanOver(conversationId, loan);
+		};
+		return new RemoteExecutionEnv(runnerId, "/tmp", () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId), undefined, this.unlessLent(runnerId, over));
+	}
+
 
 	/**
 	 * The agent's own move of a chat asks the user first, on a card (the owner's rule, 2026-12-03: the agent never moves a

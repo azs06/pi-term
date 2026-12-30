@@ -311,6 +311,8 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		private readonly execEnv?: () => Promise<Record<string, string> | undefined>,
 		/** The offline error as the agent is told it, given the standard one: why a start failed, and what it can do. */
 		private readonly offlineText?: (standard: string) => string,
+		/** Asked right before anything is sent, an open reader's reads too: a refusal, when the machine may not be used any more (a loan that ended). */
+		private readonly refused?: () => Promise<Settled | undefined>,
 	) {
 		this.id = `runner:${runnerId}`;
 	}
@@ -339,7 +341,7 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 			if (this.liveLink() === undefined) await this.reconnect?.(context.abortSignal);
 			const link = this.liveLink();
 			if (link === undefined) return this.offline();
-			return refuse?.(link.hello) ?? link.call(method, this.cwd, args, context, onOutput);
+			return refuse?.(link.hello) ?? (await this.refused?.()) ?? link.call(method, this.cwd, args, context, onOutput);
 		};
 		return this.gate === undefined ? run() : this.gate(run);
 	}
@@ -431,11 +433,13 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 	): Promise<Result<T, FileError>> {
 		const path = args[0] as string;
 		// The open goes through the gate, as any call does (it records where the call went); the reader's own calls follow it.
-		const open = () => origin.call(method, this.cwd, args, context);
+		const open = async () => (await this.refused?.()) ?? origin.call(method, this.cwd, args, context);
 		const settled = await (this.gate === undefined ? open() : this.gate(open));
 		return toFileResult(settled, (value) => {
 			const handle = value as ReaderHandle;
-			return build((readerMethod, readerArgs, callContext) => {
+			return build(async (readerMethod, readerArgs, callContext) => {
+				const no = readerMethod === "reader.close" ? undefined : await this.refused?.();
+				if (no !== undefined) return no;
 				if (origin.alive && this.link() === origin) return origin.call(readerMethod, this.cwd, [handle, ...readerArgs], callContext);
 				if (this.liveLink() === undefined) return this.offline();
 				return Promise.resolve({
