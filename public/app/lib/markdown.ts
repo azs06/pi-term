@@ -802,9 +802,7 @@ export function enhance(html: string, { controls = true }: { controls?: boolean 
 		try {
 			path = decodeURI(src);
 		} catch {}
-		// A chat in the cloud workspace shows its own files first: a machine can have a file at the same path.
-		const first = app.getState().conv.machine?.machine === "workspace" ? "&first=workspace" : "";
-		img.setAttribute("src", `/file?path=${encodeURIComponent(path)}${first}`);
+		img.setAttribute("src", `/file?path=${encodeURIComponent(path)}`);
 		img.setAttribute("loading", "lazy");
 		(img as HTMLElement).dataset.machinePath = path;
 	}
@@ -950,7 +948,7 @@ export function installContentHandlers(): void {
 			const what = media instanceof HTMLVideoElement ? "Video" : media instanceof HTMLAudioElement ? "Audio" : "Image";
 			const machine = media.dataset.machine;
 			const who = machine === undefined ? "the machine" : machine === "cloud" ? "the cloud machine" : machineLabel(app.getState().conv.runners, machine);
-			note.textContent = `${what} not available: ${media.dataset.machinePath} (${who} may be asleep)`;
+			note.textContent = `${what} not available: ${media.dataset.machinePath} (${machine === "workspace" ? "it is not in the cloud workspace" : `${who} may be asleep`})`;
 			media.replaceWith(note);
 		},
 		true,

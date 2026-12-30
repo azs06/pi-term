@@ -62,6 +62,8 @@ describe("the machine chip and sheet", () => {
 		const moved = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, pref: "pin", place: "cloud" });
 		expect(moved[0]).toMatchObject({ id: "auto", current: false });
 		expect(canMove(moved, "auto")).toBe(true);
+		// Shown with one machine, or only the cloud machine, but not with nowhere else to go.
+		expect([showsMachineChip([MAC], there), showsMachineChip([], { ...there, cloud: true }), showsMachineChip([], { ...there, cloud: undefined }), showsMachineChip([MAC], VIEW)]).toEqual([true, true, false, false]);
 	});
 
 	it("offers Automatic, each machine and the cloud machine, marks the chat's, and refuses a Restricted one to a coding session", () => {

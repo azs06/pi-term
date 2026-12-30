@@ -163,6 +163,10 @@ export class WorkspaceEnv implements ExecutionEnv {
 		});
 	}
 
+	/** Beyond ExecutionEnv: a file as it arrives, never held whole. */
+	writeStream(path: string, content: ReadableStream<Uint8Array>, context: Context): Promise<Result<void, FileError>> {
+		return this.file(path, context, (at) => this.workspace.write(at, content, this.writer(), { parents: true }));
+	}
 	writeFile(path: string, content: string | Uint8Array, context: Context): Promise<Result<void, FileError>> {
 		const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
 		return this.file(path, context, (at) => this.workspace.write(at, bytes.byteLength <= PIECE ? bytes : new Blob([bytes as Uint8Array<ArrayBuffer>]).stream(), this.writer(), { parents: true }));
@@ -254,6 +258,8 @@ export class WorkspaceEnv implements ExecutionEnv {
 		const info = await opened.value.info(context);
 		if (!info.ok) return info;
 		const { size } = info.value;
+		// In this object's memory, several files at once, unlike on a machine: small parts, though R2 takes none under 5 MB.
+		partSize = Math.min(partSize, 5 * 1024 * 1024);
 		const parts = Math.max(1, Math.ceil(size / partSize));
 		for (let part = 1; part <= parts; part++) {
 			const bytes = await opened.value.read((part - 1) * partSize, partSize, context);

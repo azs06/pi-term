@@ -102,7 +102,8 @@ describe("an agent set to the cloud", () => {
 		});
 		const link = `https://agent/file?path=${encodeURIComponent("/home/pi/workspace/chart.svg")}`;
 		expect((await stub.fetch(link)).headers.get("etag")).toBe(`"${theirs.length}-1"`);
-		expect(await (await stub.fetch(`${link}&first=workspace`)).text()).toBe("<svg/>");
+		expect(await (await stub.fetch(`${link}&runner=workspace`)).text()).toBe("<svg/>");
+		expect((await stub.fetch(`https://agent/file?path=${encodeURIComponent("/home/pi/workspace/none.svg")}&runner=workspace`)).status).toBe(404);
 	});
 
 	it("stays there while a machine is awake, and moves to one and back only when asked", async () => {
@@ -112,9 +113,11 @@ describe("an agent set to the cloud", () => {
 		expect(mac.calls).toEqual([]);
 		expect((await move("mac")).status).toBe(200);
 		expect(await machine()).toMatchObject({ machine: "mac", home: "mac", pref: "pin", place: "cloud" });
-		await run(["write", { path: "/Users/mac/a", content: "mac" }]);
+		const told = await run(["bash", { command: "ls" }]);
 		expect(mac.calls.length).toBeGreaterThan(0);
 		const before = mac.calls.length;
+		// Told once, on its first call there, that nothing came along.
+		expect(told[0]).toContain("The two share no files");
 		expect((await move("auto", false)).body.ask.what).toBe("Move this chat to the cloud workspace?");
 		expect((await move("auto")).status).toBe(200);
 		expect(await machine()).toMatchObject({ machine: "workspace" });
@@ -122,6 +125,34 @@ describe("an agent set to the cloud", () => {
 		expect(heard).toContain("cloud");
 		expect(heard).toContain("now run in the cloud workspace");
 		expect(mac.calls.length).toBe(before);
+	});
+
+	it("saves a file the user attached, with no download", async () => {
+		const { stub, run } = await open();
+		const id = "a".repeat(22);
+		await env.FILES!.put(`attachments/${id}/report.csv`, "x,y\n1,2\n");
+		const heard = await run(["attachment", { id, save_to: "~/workspace/in/report.csv" }], ["bash", { command: "cat in/report.csv" }]);
+		expect(heard[0]).toContain("Saved report.csv (8 bytes) to /home/pi/workspace/in/report.csv");
+		expect(heard[1]).toContain("1,2");
+		expect((await stub.fetch("https://agent/runners")).status).toBe(200);
+	});
+
+	it("puts a helper where its chat's run is, though the chat moves next", async () => {
+		const { stub, conversationId, move } = await open();
+		await fakeRunner(stub);
+		const where = (parent: string) => inside(stub, (instance) => instance.decide(conversationId, false, parent).machine as string);
+		expect([await where("mac"), await where("workspace")]).toEqual(["mac", "workspace"]);
+		await move("mac");
+		expect([await where("mac"), await where("workspace")]).toEqual(["mac", "workspace"]);
+	});
+
+	it("starts no cloud machine for a run whose machine slept after its agent was set to the cloud", async () => {
+		const { stub, id, conversationId } = await open({});
+		await call(stub, `/agents/${id}`, "PATCH", { place: "cloud" });
+		expect(await inside(stub, (instance) => {
+			instance.cloud = {};
+			return instance.lostToCloud(conversationId);
+		})).toBe(false);
 	});
 
 	it("sends a file from there to the bucket whole, in parts", async () => {

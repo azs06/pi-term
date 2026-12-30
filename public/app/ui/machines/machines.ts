@@ -77,10 +77,11 @@ export function usageMachineNamer(runners: readonly Runner[]): ((runnerId: strin
 
 /**
  * Whether a chat gets a machine chip: only while several machines of the user's are paired, as names appear only then,
- * and never for an agent that runs nothing on a machine.
+ * and never for an agent that runs nothing on a machine. An agent set to the cloud has one as soon as its chat could
+ * be moved anywhere else.
  */
 export function showsMachineChip(runners: readonly Runner[], machine: ChatMachine | null | undefined): boolean {
-	return machine !== null && machine !== undefined && machine.locked !== "tools" && severalMachines([...runners]);
+	return machine !== null && machine !== undefined && machine.locked !== "tools" && (severalMachines([...runners]) || (machine.place === "cloud" && (machine.cloud === true || ownMachines([...runners]).length > 0)));
 }
 
 /**
