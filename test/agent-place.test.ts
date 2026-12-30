@@ -13,14 +13,18 @@ import { fakeRunner } from "./helpers.ts";
 const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
 const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }] });
 
+/** As production's deps say it (createAgentDeps); the other tests' leave it out. */
+let newPlace: "cloud" | undefined;
+
 beforeEach(() => {
+	newPlace = undefined;
 	faux.setResponses([]);
 	cheap.setResponses(Array.from({ length: 12 }, () => fauxAssistantMessage("A title")));
 	setAgentDepsFactory(() => {
 		const models = createModels();
 		models.setProvider(faux.provider);
 		models.setProvider(cheap.provider);
-		return { models, model: { provider: "faux", modelId: "chat" }, jobModel: { provider: "cheap", modelId: "small" }, cloudShots: async ({ png }, save) => {
+		return { models, model: { provider: "faux", modelId: "chat" }, jobModel: { provider: "cheap", modelId: "small" }, newPlace, cloudShots: async ({ png }, save) => {
 				await save("shot.jpg", new Uint8Array([0xff, 0xd8, 0xff, 1]));
 				if (png) await save("shot.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
 				return { engine: "kitesurf" as const };
@@ -597,5 +601,72 @@ describe("Main, and a machine by name", () => {
 		await inside(stub, (instance) => { const list = instance.machines.bind(instance); instance.machines = () => list().filter((t: any) => t.runnerId !== "pi"); });
 		expect((await machine()).machine).toBe("mac");
 		expect((await call(stub, `/agents/${id}`, "PATCH", { place: "pi", purpose: "Else" })).status).toBe(200);
+	});
+});
+
+describe("a new install", () => {
+	const root = ROOT_CONVERSATION_ID as unknown as number;
+	const started = () => env.AGENT.get(env.AGENT.idFromName(`new-${crypto.randomUUID()}`));
+
+	it("starts with Main in the cloud workspace, and pairing a machine doesn't move it", async () => {
+		newPlace = "cloud";
+		const stub = started();
+		expect((await call(stub, `/conversations/${root}/machine`)).body.machine).toMatchObject({ machine: "cloud.workspace", place: "cloud" });
+		await fakeRunner(stub);
+		expect((await call(stub, `/conversations/${root}/machine`)).body.machine).toMatchObject({ machine: "cloud.workspace" });
+	});
+
+	it("follows the primary machine once the user says so, also after a restart", async () => {
+		newPlace = "cloud";
+		const stub = started();
+		await call(stub, "/main", "PATCH", { place: null });
+		await inside(stub, async (instance) => {
+			await instance.startInCloudIfNew();
+			expect(instance.conversations.mainPlace()).toBeUndefined();
+		});
+	});
+
+	it("leaves an install in use as it is: one with a machine, a chat, or only a thread", async () => {
+		const paired = started();
+		await fakeRunner(paired);
+		const chatted = started();
+		faux.setResponses([fauxAssistantMessage("Hi.")]);
+		const sent = await call(chatted, "/submit", "POST", { text: "hello" });
+		await call(chatted, `/wait?submission=${sent.body.submissionId}`);
+		const threaded = started();
+		await inside(threaded, (instance) => instance.conversations.create("thread"));
+		for (const stub of [paired, chatted, threaded])
+			await inside(stub, async (instance, state) => {
+				state.storage.kv.put("main-place-decided", "new");
+				instance.newPlace = "cloud";
+				await instance.startInCloudIfNew();
+				expect(instance.conversations.mainPlace()).toBeUndefined();
+			});
+		// One whose chats are all gone: it ran before this setting existed.
+		await inside(started(), async (instance, state) => {
+			state.storage.kv.delete("main-place-decided");
+			instance.newPlace = "cloud";
+			await instance.startInCloudIfNew();
+			expect(instance.conversations.mainPlace()).toBeUndefined();
+		});
+	});
+
+	it("makes a new agent in the cloud, unless a machine or the primary is asked for", async () => {
+		newPlace = "cloud";
+		const stub = started();
+		const made = async (extra: object) => (await call(stub, "/agents", "POST", { ...WORKER, ...extra })).body.place;
+		expect(await made({ name: "One" })).toBe("cloud");
+		expect(await made({ name: "Two", place: null })).toBeUndefined();
+		// One Main proposes says so on its card, which fills the form.
+		await inside(stub, (instance) => {
+			instance.proposeAgent({ ...WORKER, name: "Three" }, "", "ask-1");
+			const card = (name: string) => instance.pendingWithProposals().find((each: any) => each.kind === "agent" && each.agent.name === name).agent;
+			expect(card("Three").place).toBe("cloud");
+			instance.proposeAgent({ ...WORKER, name: "Four", place: null }, "", "ask-2");
+			expect(card("Four").place).toBeUndefined();
+			// Kept from before agents had a default place: made in the cloud, so its card says so.
+			instance.drafts.add({ kind: "create", input: { ...WORKER, name: "Five" }, brief: "" }, "ask-3");
+			expect(card("Five").place).toBe("cloud");
+		});
 	});
 });

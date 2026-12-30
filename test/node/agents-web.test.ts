@@ -203,7 +203,7 @@ describe("the New agent form", () => {
 				skillMode: "shared",
 				whenMacSleeps: "fallback",
 				sandboxSize: null,
-				place: null,
+				place: "cloud",
 				dailyUsd: 1.25,
 				runsPerDay: 24,
 				schedule: null,

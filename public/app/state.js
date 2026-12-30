@@ -3629,6 +3629,7 @@ export function agentProposalRows(agent, choices = []) {
 		{ label: "Runs", text: scheduleWords(agent.schedule ?? null, agent.gate ?? null) },
 		chips.length === 0 ? { label: "Tools", text: "None" } : { label: "Tools", chips },
 		{ label: "Limits", text: agent.whenMacSleeps === "wait" ? `${limits} · waits for the Mac` : limits },
+		...((agent.extensions ?? []).some((each) => SHELL_EXTENSIONS.includes(each)) ? [{ label: "Works on", text: agent.place === "cloud" ? "Cloud workspace" : "Primary machine" }] : []),
 		...(agent.sandboxSize ? [{ label: "Sandbox size", text: sandboxSizeLabel(agent.sandboxSize) }] : []),
 		{ label: "Preferences", text: settingText("shareUserMd", agent.shareUserMd, choices) },
 	];
@@ -4001,7 +4002,8 @@ export function agentFormFields(record) {
 		...(record === undefined ? { briefFromMain: false } : {}),
 		whenMacSleeps: record?.whenMacSleeps === "wait" ? "wait" : "fallback",
 		sandboxSize: record?.sandboxSize ?? "",
-		place: record?.place ?? "",
+		// A new agent works in the cloud unless the user picks a machine.
+		place: record === undefined ? "cloud" : (record.place ?? ""),
 		// A stored limit as it is ($0.125 stays so: rounded, a save would raise it); to the cent when it has no more.
 		dailyUsd: record?.dailyUsd === null || record?.dailyUsd === undefined ? (record ? "" : AGENT_LIMITS.dailyUsd.toFixed(2)) : usdField(record.dailyUsd),
 		noDailyLimit: record !== undefined && record?.dailyUsd === null,

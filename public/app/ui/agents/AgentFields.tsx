@@ -966,13 +966,13 @@ function ModelSection({ sheet }: { sheet: Sheet }) {
 	);
 }
 
-/** Where an agent with files and shell, or Main, runs them. */
+/** Where an agent with files and shell, or Main, runs them; and one with Claude Code, whose machine it says. */
 function PlaceSection({ sheet }: { sheet: Sheet }) {
 	const { fields, errors } = sheet;
 	const runners = useConv((c) => c.runners);
 	const cloud = useConv((c) => c.machine?.cloud === true);
 	// Main always has them.
-	if (sheet.id !== MAIN_ID && !fields.extensions.includes("coding-tools")) return null;
+	if (sheet.id !== MAIN_ID && !fields.extensions.some((each) => each === "coding-tools" || each === "claude-code")) return null;
 	return (
 		<Section id="agent-sec-place" title="Where it works">
 			<Field label="Files and shell" error={errors.place} hint={fields.place === "cloud" ? "Files and Python, always on. No git, npm or network in its shell." : cloud && runners.some((r) => r.runnerId !== "cloud") ? "While it sleeps, the cloud machine is used." : undefined}>
