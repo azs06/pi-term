@@ -729,7 +729,9 @@ describe("a runner that isn't the service's", () => {
 		publish("0.3.0");
 		await start("hand");
 		expect(await pt()).toMatchObject({ code: 0, out: expect.stringContaining("The runner started by hand is stopped. To start it again: pt runtime run") });
-		expect([await runner(), log()]).toEqual([undefined, ["0.2.0 started", "0.2.0 drained"]]);
+		// One that is just leaving still takes a connection, and says nothing.
+		await vi.waitFor(async () => expect(await runner()).toBeUndefined(), 5_000);
+		expect(log()).toEqual(["0.2.0 started", "0.2.0 drained"]);
 	});
 
 	it("is the service's when that runs it, though its file was changed", async () => {
