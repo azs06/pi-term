@@ -30,13 +30,15 @@ A copy goes in `~/pi-term-sessions/<owner>/<repo>/…`, cloned from GitHub as to
 
 ## Git's own files
 
-What git, or an editor asking git, would run from inside `.git` is read-only to commands and file methods in opened folders: `hooks`, `config` and `config.worktree` of each repo, and of each of its `modules/**`. Not in `~/workspace` and `~/pi-term-sessions`, which are PiTerm's.
+What git, or an editor asking git, would run from inside `.git` is read-only to commands and file methods in opened folders: `hooks`, `config`, `config.worktree` and `commondir` (git follows one in any git folder to another config) of each repo, and of each of its `modules/**`. Not in `~/workspace` and `~/pi-term-sessions`, which are PiTerm's.
 
-- The runner finds the repos as it builds a command's policy (3 folders deep, at most 500, no symlinks followed, the result kept a few seconds) and adds these to `readOnly`, which both sandboxes enforce with the folders above them pinned.
+- The runner finds the repos as it builds a command's policy (3 folders deep, no symlinks followed, the result kept a few seconds; inside a repo it knows, every half minute) and keeps these read-only, which both sandboxes enforce with the folders above them pinned.
 - A `.git` that is a file is read-only itself; its `gitdir:` and `commondir` are followed and guarded where they lie in an opened folder.
 - On Linux a guard path that is missing gets a placeholder only while its `.git` is there, and never a folder for `config`.
 - The file helper's profile is fixed as it starts, so its own check must refuse these paths too, found afresh.
-- Command start time is measured with 1, 50 and 500 repos; if 500 costs over 100 ms, the limit comes down.
+- The limit is about 200 repos on macOS: each command then starts in 72 ms instead of 14 (18 with 50 repos); 500 cost over 300 ms. On Linux it is about 65, reckoned and not measured. Past it `guardsGit` is not said.
+- A folder that can't be read is read-only whole: a command could close it to hide its repo from the next look.
+- On Linux a repo or worktree found while an older command runs is guarded once that has ended, and a missing `commondir` gets a placeholder only while commands run.
 
 It is no wall: a program the user runs from the repo (`npm run dev`, tracked `.husky/` hooks, a Makefile) is code the agent may have changed, as with any coding agent, and a repo the agent makes is guarded from the next command on. The docs say so.
 
@@ -49,7 +51,7 @@ A runner that does this says `guardsGit: true` in its hello. Without it a sessio
 - `pt grant <path>…  [--read]` takes several; all are checked before any is saved. It prints each, with how many projects are in it.
 - `pt grant` lists path, what for (`notes`, `task copies`, `read-write, 12 projects`, `read`).
 - `pt onboard` asks `Where is your code? One folder or several. [~/code ~/work, Enter: skip]`. It makes and opens `~/pi-term-sessions` without asking, and says so.
-- `pt update`, and the runner of a checkout as it starts: the same once, if no opened folder can hold copies. Once: a marker in the state folder, written first, so a user who removes the folder is not given it again. Skipped when `access.jsonc` is invalid or can't be patched with its comments kept.
+- `pt update`, and every runner as it starts (the `pt` that updates may be one from before this): the same once, if no opened folder can hold copies. Once: a marker in the state folder, written first, so a user who removes the folder is not given it again. Skipped when `access.jsonc` is invalid or can't be patched with its comments kept.
 
 ## Server and app
 
