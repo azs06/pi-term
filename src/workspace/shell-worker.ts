@@ -1,11 +1,11 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Bash, type Command, defineCommand, type FsStat, type IFileSystem } from "just-bash";
 import type { Entry } from "./store.ts";
-import type { Failure, HostFiles, Reply, ShellInput, ShellOutcome } from "./protocol.ts";
-import { absolute, HOME } from "./paths.ts";
+import { type Failure, type HostFiles, type Reply, type ShellInput, type ShellOutcome, type Stop, stoppedText } from "./protocol.ts";
+import { absolute, HOME, isInside } from "./paths.ts";
 
 /**
- * The cloud workspace's shell, in an isolate of its own (a Dynamic Worker: shell.ts): bash and the usual text commands
+ * The cloud workspace's shell, in an isolate of its own (a Dynamic Worker: do.ts): bash and the usual text commands
  * written in TypeScript (just-bash), over the workspace's files. It has no network and no bindings; the files it is
  * handed are all it reaches. scripts/shell-bundle.ts builds this file with its packages into one module.
  */
@@ -47,6 +47,11 @@ class HostFs implements IFileSystem {
 		throw Object.assign(new Error(known === undefined ? answer.error.message : `${errno}: ${known}, ${doing} '${path}'`), { code: errno });
 	}
 
+	/** Files changed by another way than this object. */
+	forget(): void {
+		this.listed.clear();
+	}
+
 	/** Anything written may change what a listing said. */
 	private change<T>(reply: Promise<Reply<T>>, doing: string, path: string): Promise<T> {
 		this.listed.clear();
@@ -85,7 +90,7 @@ class HostFs implements IFileSystem {
 	async appendFile(path: string, content: string | Uint8Array, options?: Parameters<IFileSystem["writeFile"]>[2]): Promise<void> {
 		if (path === "/dev/null") return;
 		const bytes = this.bytes(content, options);
-		for (let at = 0; at === 0 || at < bytes.byteLength; at += PIECE) await this.change(this.host.append(path, bytes.slice(at, at + PIECE)), "open", path);
+		await this.change(this.host.append(path, bytes.byteLength <= PIECE ? bytes : new Blob([bytes as Uint8Array<ArrayBuffer>]).stream()), "open", path);
 	}
 
 	async createExclusive(path: string, options: { mode: number; directory?: boolean }): Promise<void> {
@@ -143,11 +148,20 @@ class HostFs implements IFileSystem {
 		const stat = await this.stat(source);
 		if (!stat.isDirectory) return this.change(this.host.copy(source, destination), "cp", source);
 		if (options?.recursive !== true) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, cp '${source}'`), { code: "EISDIR" });
-		if (destination === source || destination.startsWith(`${source}/`)) throw new Error(`cannot copy '${source}' into itself`);
+		// By where the links lead: a copy into itself would never end.
+		const [from, at] = [await this.realpath(source), destination.lastIndexOf("/")];
+		const to = (await this.exists(destination)) ? await this.realpath(destination) : `${await this.realpath(destination.slice(0, at) || "/")}${destination.slice(at)}`;
+		if (isInside(to, from)) throw new Error(`cannot copy '${source}' into itself`);
+		await this.copyFolder(source, destination);
+	}
+
+	private async copyFolder(source: string, destination: string): Promise<void> {
 		if (!(await this.exists(destination))) await this.mkdir(destination, { recursive: true });
 		for (const { name, kind } of await this.entries(source)) {
-			if (kind === "symlink") await this.symlink(await this.readlink(`${source}/${name}`), `${destination}/${name}`);
-			else await this.cp(`${source}/${name}`, `${destination}/${name}`, options);
+			const [from, to] = [`${source}/${name}`, `${destination}/${name}`];
+			if (kind === "symlink") await this.symlink(await this.readlink(from), to);
+			else if (kind === "directory") await this.copyFolder(from, to);
+			else await this.change(this.host.copy(from, to), "cp", from);
 		}
 	}
 
@@ -201,14 +215,27 @@ const elsewhere = ELSEWHERE.map((name) =>
 );
 
 /** `python3` runs in an isolate of its own (python.ts); options that change nothing here are dropped. */
-const python = (host: HostFiles, name: string) =>
+const python = (host: HostFiles, fs: HostFs, name: string) =>
 	defineCommand(name, async (args, ctx) => {
 		const rest = [...args];
-		while (/^-[uBsSEI]+$/.test(rest[0] ?? "")) rest.shift();
+		for (;;) {
+			const flags = /^-([uBsSEIObqP]*)([WXcm]?)(.*)$/s.exec(rest[0] ?? "");
+			if (flags === null || rest[0] === "-" || (flags[2] === "" && flags[3] !== "")) break;
+			rest.shift();
+			const [, , last, value] = flags;
+			if (last === "c" || last === "m") {
+				rest.unshift(`-${last}`, ...(value === "" ? [] : [value!]));
+				break;
+			}
+			// -W and -X take a value, here or as the next word.
+			if (last !== "" && value === "") rest.shift();
+		}
 		if (rest[0] === "--version" || rest[0] === "-V") rest.splice(0, rest.length, "-c", "import sys; print('Python', sys.version.split()[0])");
 		if ((rest[0] === "-m" && ["pip", "venv", "ensurepip"].includes(rest[1] ?? "")) || (["-c", "-m"].includes(rest[0] ?? "") && rest[1] === undefined))
 			return { stdout: "", stderr: rest[1] === undefined ? `${name}: ${rest[0]} needs an argument\n` : `${name}: ${rest[1]} is not available here: only the standard library is; packages need the sandbox or a machine\n`, exitCode: 2 };
-		return host.python({ args: rest.length === 0 ? ["-"] : rest, stdin: textOf(String(ctx.stdin), "bytes"), cwd: ctx.cwd, env: Object.fromEntries(ctx.env) });
+		return host
+			.python({ args: rest.length === 0 ? ["-"] : rest, stdin: textOf(String(ctx.stdin), "bytes"), cwd: ctx.cwd, env: Object.fromEntries(ctx.env) })
+			.finally(() => fs.forget());
 	});
 
 /** What a program wrote, as text: just-bash says when it holds bytes, one a character. */
@@ -228,19 +255,18 @@ function spellings(bash: Bash): void {
 export default class extends WorkerEntrypoint {
 	async run(host: HostFiles, input: ShellInput): Promise<ShellOutcome> {
 		const stop = new AbortController();
-		let why: "aborted" | "timeout" | undefined;
-		const end = (reason: "aborted" | "timeout") => {
-			why ??= reason;
-			stop.abort();
-		};
-		const timer = setTimeout(() => end("timeout"), input.timeoutMs);
+		let why: Stop | undefined;
 		void host.stopped().then(
-			() => end("aborted"),
+			(reason) => {
+				why = reason;
+				stop.abort();
+			},
 			() => {},
 		);
 		try {
+			const fs = new HostFs(host);
 			const bash = new Bash({
-				fs: new HostFs(host),
+				fs,
 				cwd: input.cwd,
 				env: { HOME, USER: "pi", LOGNAME: "pi", SHELL: "/bin/bash", LANG: "C.UTF-8", TERM: "dumb", ...input.env },
 				customCommands: elsewhere,
@@ -249,18 +275,16 @@ export default class extends WorkerEntrypoint {
 				defenseInDepth: false,
 				executionLimits: { maxCommandCount: 1_000_000, maxLoopIterations: 1_000_000, maxAwkIterations: 5_000_000, maxSedIterations: 1_000_000, maxJqIterations: 1_000_000, maxWorkUnits: 20_000_000, maxOutputSize: MAX_OUTPUT, maxLiveBytes: 80 * 1024 * 1024 },
 			});
-			for (const name of ["python3", "python"]) bash.registerCommand(python(host, name));
+			for (const name of ["python3", "python"]) bash.registerCommand(python(host, fs, name));
 			spellings(bash);
 			const result = await bash.exec(input.script, { signal: stop.signal, rawScript: true });
 			const output = { stdout: textOf(result.stdout, result.stdoutKind), stderr: result.stderr };
-			if (why !== undefined) return { ok: false, code: why, message: why === "timeout" ? `The command took longer than ${input.timeoutMs / 1000} s` : "The command was stopped", ...output };
+			if (why !== undefined) return { ok: false, code: why, message: stoppedText(why, input), ...output };
 			return { ok: true, exitCode: result.exitCode, ...output };
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			if (why !== undefined) return { ok: false, code: why, message: why === "timeout" ? `The command took longer than ${input.timeoutMs / 1000} s` : "The command was stopped", stdout: "", stderr: "" };
+			if (why !== undefined) return { ok: false, code: why, message: stoppedText(why, input), stdout: "", stderr: "" };
 			return { ok: false, code: "unknown", message, stdout: "", stderr: "" };
-		} finally {
-			clearTimeout(timer);
 		}
 	}
 }

@@ -1,9 +1,11 @@
 import { DurableObject, RpcTarget } from "cloudflare:workers";
 import { LineScanner } from "@earendil-works/pi-durable/env";
-import type { Failure, HostFiles, LineScan, Opened, Reply, ShellInput, ShellOutcome } from "./protocol.ts";
-import { filesFor, type PythonInput } from "./python.ts";
+import { stoppedText } from "./protocol.ts";
+import type { Failure, HostFiles, LineScan, Opened, Reply, ShellInput, ShellOutcome, Stop } from "./protocol.ts";
+import { filesFor, type PythonInput, type PythonResult, save } from "./python.ts";
 import { PYTHON_RUNNER } from "./python-runner.ts";
 import shellCode, { SHELL_ID } from "./shell-bundle.js";
+import { TMP } from "./paths.ts";
 import { type Content, type Entry, FileStore, StoreError, type Version, type Writer } from "./store.ts";
 
 /**
@@ -45,20 +47,49 @@ const pythonId = () =>
 		[...new Uint8Array(digest).slice(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
 	));
 
-/** The files as one command reaches them. */
+/** What a script's isolate reaches: the bytes it was handed the numbers of, and a scratch folder for what it sends back. */
+class PythonHost extends RpcTarget {
+	constructor(
+		private readonly store: FileStore,
+		private readonly blobs: ReadonlySet<number>,
+		private readonly place: (n: number) => string,
+		private readonly writer: Writer,
+	) {
+		super();
+	}
+	private given(blob: number): number {
+		if (!this.blobs.has(blob)) throw new StoreError("permission_denied", "Not one of this script's files");
+		return blob;
+	}
+	read(blob: number, offset: number, length: number) {
+		return reply(() => this.store.readBlob(this.given(blob), offset, length));
+	}
+	/** Whole files, each known to be small. */
+	readMany(blobs: readonly number[]) {
+		return reply(() => Promise.all(blobs.map((blob) => this.store.readBlob(this.given(blob), 0, Number.MAX_SAFE_INTEGER))));
+	}
+	put(n: number, bytes: Uint8Array) {
+		return reply(() => this.store.write(this.place(Number(n)), bytes, this.writer, { parents: true }));
+	}
+}
+
+/** The files as one command reaches them, until it ends: whatever its isolate still does then changes nothing. */
 class ShellHost extends RpcTarget implements HostFiles {
 	constructor(
 		private readonly store: FileStore,
 		private readonly writer: Writer,
-		private readonly stopping: Promise<void>,
+		private readonly stopping: Promise<Stop>,
 		private readonly wrote: () => void,
-		private readonly run: (input: PythonInput, host: ShellHost) => ReturnType<HostFiles["python"]>,
+		private readonly run: (input: PythonInput) => ReturnType<HostFiles["python"]>,
 	) {
 		super();
 	}
 	private change<T>(work: () => T | Promise<T>): Promise<Reply<T>> {
 		this.wrote();
-		return reply(work);
+		return reply(() => {
+			if (this.writer.ended?.() === true) throw new StoreError("aborted", "The command was stopped");
+			return work();
+		});
 	}
 	stat(path: string, follow: boolean) {
 		return reply(() => this.store.stat(path, follow));
@@ -75,8 +106,8 @@ class ShellHost extends RpcTarget implements HostFiles {
 	write(path: string, content: Content, exclusive: boolean) {
 		return this.change(() => this.store.write(path, content, this.writer, { exclusive }));
 	}
-	append(path: string, bytes: Uint8Array) {
-		return this.change(() => this.store.append(path, bytes, this.writer));
+	append(path: string, content: Content) {
+		return this.change(() => this.store.append(path, content, this.writer));
 	}
 	mkdir(path: string, recursive: boolean) {
 		return this.change(() => this.store.mkdir(path, { recursive }));
@@ -102,14 +133,10 @@ class ShellHost extends RpcTarget implements HostFiles {
 	setTime(path: string, mtimeMs: number) {
 		return this.change(() => this.store.setTime(path, mtimeMs));
 	}
-	/** Whole files, each known to be small. */
-	readMany(blobs: readonly number[]) {
-		return reply(() => Promise.all(blobs.map((blob) => this.store.readBlob(blob, 0, Number.MAX_SAFE_INTEGER))));
-	}
 	python(input: PythonInput) {
-		return this.run(input, this);
+		return this.run(input);
 	}
-	stopped(): Promise<void> {
+	stopped(): Promise<Stop> {
 		return this.stopping;
 	}
 }
@@ -178,8 +205,8 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 	write(path: string, content: Content, writer: Writer, options?: { parents?: boolean; exclusive?: boolean }): Promise<Reply<void>> {
 		return this.change(() => this.store.write(path, content, writer, options));
 	}
-	append(path: string, bytes: Uint8Array, writer: Writer): Promise<Reply<void>> {
-		return this.change(() => this.store.append(path, bytes, writer, { parents: true }));
+	append(path: string, content: Content, writer: Writer): Promise<Reply<void>> {
+		return this.change(() => this.store.append(path, content, writer, { parents: true }));
 	}
 	truncate(path: string, size: number, writer: Writer): Promise<Reply<void>> {
 		return this.change(() => this.store.truncate(path, size, writer));
@@ -221,9 +248,17 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 	async exec(id: string, input: ShellInput, by: string): Promise<ShellOutcome> {
 		const loader = this.env.LOADER;
 		if (loader === undefined) return { ok: false, code: "shell_unavailable", message: "The built-in shell needs Dynamic Workers, which are not set up here.", stdout: "", stderr: "" };
-		let stop = () => {};
-		const stopping = new Promise<void>((resolve) => (stop = resolve));
-		this.running.set(id, stop);
+		let ended = false;
+		let stop = (_why: Stop) => {};
+		const stopping = new Promise<Stop>((resolve) => {
+			stop = (why) => {
+				ended = true;
+				resolve(why);
+			};
+		});
+		this.running.set(id, () => stop("aborted"));
+		const writer: Writer = { by, batch: id, ended: () => ended };
+		let grace: ReturnType<typeof setTimeout> | undefined;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			// One isolate for each workspace, whatever the command: it is billed by the day, and must not be another's.
@@ -236,13 +271,17 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 				limits: { cpuMs: CPU_MS },
 			}));
 			const shell = worker.getEntrypoint() as unknown as { run(host: HostFiles, input: ShellInput): Promise<ShellOutcome> };
-			const host = new ShellHost(this.store, { by, batch: id }, stopping, () => this.wrote(), (python, files) => this.python(python, files));
+			const host = new ShellHost(this.store, writer, stopping, () => this.wrote(), (python) => this.python(python, writer, stopping));
 			const late = new Promise<ShellOutcome>((resolve) => {
-				const answer = (code: "timeout" | "aborted", message: string) => resolve({ ok: false, code, message, stdout: "", stderr: "" });
-				timer = setTimeout(() => answer("timeout", `The command took longer than ${input.timeoutMs / 1000} s`), input.timeoutMs + GRACE_MS);
-				void stopping.then(() => setTimeout(() => answer("aborted", "The command was stopped"), GRACE_MS));
+				timer = setTimeout(() => stop("timeout"), input.timeoutMs);
+				void stopping.then((code) => {
+					grace = setTimeout(() => resolve({ ok: false, code, message: stoppedText(code, input), stdout: "", stderr: "" }), GRACE_MS);
+				});
 			});
-			return await Promise.race([shell.run(host, input), late]);
+			const outcome = shell.run(host, input);
+			// After a late answer nobody waits for it.
+			outcome.catch(() => {});
+			return await Promise.race([outcome, late]);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			if (/cpu/i.test(message)) return { ok: false, code: "timeout", message: `The command computed for more than ${CPU_MS / 1000} s: use the sandbox or a machine for it`, stdout: "", stderr: "" };
@@ -250,26 +289,44 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 			return { ok: false, code: "unknown", message, stdout: "", stderr: "" };
 		} finally {
 			clearTimeout(timer);
-			// Ends the isolate's wait for it.
-			stop();
+			// Ends the isolate's wait for it, and what it may still change.
+			stop("aborted");
+			await stopping;
+			clearTimeout(grace);
 			this.running.delete(id);
 		}
 	}
 
 	/** One script at a time: they share the isolate's files and state. */
 	private pythonTurn: Promise<unknown> = Promise.resolve();
+	/** Counts the isolates left behind with a script that was stopped and may never end. */
+	private pythonLeft = 0;
 
-	private python(input: PythonInput, host: ShellHost): ReturnType<HostFiles["python"]> {
-		const turn = this.pythonTurn.then(() => this.runPython(input, host));
+	private python(input: PythonInput, writer: Writer, stopping: Promise<Stop>): ReturnType<HostFiles["python"]> {
+		const stopped = { exitCode: 130, stdout: "", stderr: "" };
+		const turn = this.pythonTurn.then(async () => {
+			if (writer.ended?.() === true) return stopped;
+			const run = this.runPython(input, writer);
+			return Promise.race([
+				run,
+				stopping.then(() => {
+					this.pythonLeft++;
+					return stopped;
+				}),
+			]);
+		});
 		this.pythonTurn = turn;
 		return turn;
 	}
 
-	private async runPython(input: PythonInput, host: ShellHost): ReturnType<HostFiles["python"]> {
+	private async runPython(input: PythonInput, writer: Writer): ReturnType<HostFiles["python"]> {
 		const failed = (message: string) => ({ exitCode: 1, stdout: "", stderr: `python3: ${message}\n` });
+		const folder = `${TMP}/.python-${crypto.randomUUID()}`;
+		const piece = (n: number) => `${folder}/${n}`;
 		try {
-			const { task, left } = await filesFor(this.store, input);
-			const worker = this.env.LOADER!.get(`workspace-python-${await pythonId()}-${this.ctx.id.toString()}`, async () => ({
+			const task = await filesFor(this.store, input);
+			const left = this.pythonLeft === 0 ? "" : `-${this.pythonLeft}`;
+			const worker = this.env.LOADER!.get(`workspace-python-${await pythonId()}-${this.ctx.id.toString()}${left}`, async () => ({
 				compatibilityDate: COMPATIBILITY_DATE,
 				compatibilityFlags: ["python_workers"],
 				mainModule: "main.py",
@@ -278,16 +335,25 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 				globalOutbound: null,
 				limits: { cpuMs: CPU_MS },
 			}));
-			const python = worker.getEntrypoint() as unknown as { run(host: HostFiles, task: string): Promise<string> };
-			const result = JSON.parse(await python.run(host, JSON.stringify(task))) as { exitCode: number; stdout: string; stderr: string };
-			// Said only when it failed: what it went without is then the likely cause.
-			if (result.exitCode !== 0 && left.length > 0) result.stderr += `python3: ${left.length} larger file${left.length === 1 ? " was" : "s were"} left out of this run (${left.slice(0, 3).join(", ")}${left.length > 3 ? ", …" : ""}): name a file in the script to include it, or use the sandbox\n`;
-			return result;
+			const python = worker.getEntrypoint() as unknown as { run(host: PythonHost, task: string): Promise<string> };
+			const result = JSON.parse(await python.run(new PythonHost(this.store, new Set(task.files.map(({ blob }) => blob)), piece, writer), JSON.stringify(task))) as PythonResult;
+			let { exitCode, stderr } = result;
+			try {
+				const kept = await save(this.store, task, result, piece, (n) => `${folder}/whole-${n}`, writer);
+				for (const each of kept) stderr += `python3: ${each}\n`;
+				if (kept.length > 0) exitCode ||= 1;
+			} catch (error) {
+				stderr += `python3: none of the files this script changed were saved: ${error instanceof Error ? error.message : String(error)}\n`;
+				exitCode ||= 1;
+			}
+			return { exitCode, stdout: result.stdout, stderr };
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			if (/cpu/i.test(message)) return failed(`stopped after computing for ${CPU_MS / 1000} s: use the sandbox or a machine for it`);
 			if (/memory/i.test(message)) return failed("needed more memory than there is here (128 MB): use the sandbox or a machine for it");
 			return failed(message);
+		} finally {
+			this.store.remove(folder, writer, { recursive: true, force: true });
 		}
 	}
 

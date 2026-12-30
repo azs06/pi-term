@@ -1,9 +1,9 @@
 import type { FileErrorCode, FileKind } from "@earendil-works/pi-durable/env";
-import { HOME, isInside, nameOf, parentOf, ROOT, TMP } from "./paths.ts";
+import { absolute, HOME, isInside, nameOf, parentOf, ROOT, TMP } from "./paths.ts";
 
 /**
  * The cloud workspace's files, in the SQLite of the Durable Object that holds them (do.ts). A file's bytes are a blob
- * that is replaced, never changed (but for appends to a new one), so what was there before stays as a version until it
+ * that is replaced, never changed (but for appends by the command that made it), so what was there before stays as a version until it
  * is pruned: that is the undo. Bytes above INLINE_BYTES go to R2, streamed; the tables keep only their key.
  *
  * Every blob belongs to one node or one version. An R2 object is written down in `r2_loose` before it exists and until a
@@ -20,8 +20,6 @@ export const MAX_INLINE_TOTAL = 2 * 1024 * 1024 * 1024;
 export const VERSIONS_EACH = 30;
 export const VERSION_DAYS = 30;
 const DAY_MS = 86_400_000;
-/** Appends to one file by the same writer within this are one change, not a version each. */
-const APPEND_MS = 60_000;
 /** An upload that has not been taken into a file by then failed. */
 const LOOSE_MS = 3_600_000;
 const MAX_LINKS = 40;
@@ -64,10 +62,12 @@ export interface Version {
 export interface Writer {
 	readonly by: string;
 	readonly batch: string;
+	/** Whether the command this is for was stopped: what it is still sending is then not kept. */
+	readonly ended?: () => boolean;
 }
 
 type Row = { path: string; kind: FileKind; size: number; mtime: number; mode: number; blob: number | null; target: string | null };
-export type Bucket = Pick<R2Bucket, "get" | "put" | "delete" | "createMultipartUpload">;
+export type Bucket = Pick<R2Bucket, "get" | "put" | "delete" | "createMultipartUpload" | "resumeMultipartUpload">;
 export type Content = Uint8Array | ReadableStream<Uint8Array>;
 
 /** Children of a folder sort between `folder/` and `folder0`: "0" follows "/". */
@@ -96,16 +96,16 @@ export class FileStore {
 		this.sql = storage.sql;
 		storage.transactionSync(() => {
 			this.sql.exec(`
-				CREATE TABLE IF NOT EXISTS nodes (path TEXT PRIMARY KEY, parent TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, mode INTEGER NOT NULL, blob INTEGER, target TEXT) WITHOUT ROWID;
+				CREATE TABLE IF NOT EXISTS nodes (path TEXT PRIMARY KEY, parent TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, mode INTEGER NOT NULL, blob INTEGER, target TEXT, placed INTEGER NOT NULL) WITHOUT ROWID;
 				CREATE INDEX IF NOT EXISTS nodes_parent ON nodes (parent, path);
-				CREATE TABLE IF NOT EXISTS blobs (id INTEGER PRIMARY KEY AUTOINCREMENT, size INTEGER NOT NULL, created INTEGER NOT NULL, by TEXT NOT NULL, r2 TEXT);
+				CREATE TABLE IF NOT EXISTS blobs (id INTEGER PRIMARY KEY AUTOINCREMENT, size INTEGER NOT NULL, batch TEXT NOT NULL, r2 TEXT);
 				CREATE TABLE IF NOT EXISTS chunks (blob INTEGER NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (blob, n)) WITHOUT ROWID;
 				CREATE TABLE IF NOT EXISTS versions (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, blob INTEGER NOT NULL, size INTEGER NOT NULL, mode INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, how TEXT NOT NULL, batch TEXT NOT NULL);
 				CREATE INDEX IF NOT EXISTS versions_path ON versions (path, id);
 				CREATE INDEX IF NOT EXISTS versions_batch ON versions (batch);
-				CREATE TABLE IF NOT EXISTS r2_loose (key TEXT PRIMARY KEY, due INTEGER NOT NULL) WITHOUT ROWID;
+				CREATE TABLE IF NOT EXISTS r2_loose (key TEXT PRIMARY KEY, due INTEGER NOT NULL, upload TEXT) WITHOUT ROWID;
 			`);
-			for (const folder of ["/", "/home", HOME, ROOT, TMP]) this.sql.exec("INSERT OR IGNORE INTO nodes VALUES (?, ?, 'directory', 0, ?, 493, NULL, NULL)", folder, folder === "/" ? "" : parentOf(folder), this.now());
+			for (const folder of ["/", "/home", HOME, ROOT, TMP]) this.sql.exec("INSERT OR IGNORE INTO nodes VALUES (?, ?, 'directory', 0, ?, 493, NULL, NULL, ?)", folder, folder === "/" ? "" : parentOf(folder), this.now(), this.now());
 		});
 	}
 
@@ -116,8 +116,8 @@ export class FileStore {
 	}
 
 	/** Where `path` leads once the links in it are followed; with `last` false, a link at its end is itself. */
-	resolve(path: string, last = true): string {
-		if (this.sql.exec("SELECT 1 FROM nodes WHERE kind = 'symlink' LIMIT 1").toArray().length === 0) return path;
+	resolve(path: string, last = true, passed?: (link: Entry) => void): string {
+		if (this.sql.exec("SELECT 1 FROM nodes WHERE kind = 'symlink' LIMIT 1").toArray().length === 0) return absolute(path, "/");
 		let rest = path.split("/").filter(Boolean);
 		let at = "";
 		for (let links = 0; rest.length > 0; ) {
@@ -134,6 +134,7 @@ export class FileStore {
 				at = here;
 				continue;
 			}
+			passed?.(entryOf(node));
 			if (++links > MAX_LINKS) throw new StoreError("invalid", `${path}: too many symbolic links`, path);
 			if (node.target!.startsWith("/")) at = "";
 			rest = [...node.target!.split("/").filter(Boolean), ...rest];
@@ -160,7 +161,24 @@ export class FileStore {
 	}
 
 	exists(path: string): boolean {
-		return this.row(this.resolve(path)) !== undefined;
+		try {
+			return this.row(this.resolve(path)) !== undefined;
+		} catch (error) {
+			// Links that lead round in a circle lead to nothing.
+			if (error instanceof StoreError) return false;
+			throw error;
+		}
+	}
+
+	/** What is at exactly this path, links not followed. */
+	at(path: string): { entry: Entry; blob: number | null } | undefined {
+		const row = this.row(path);
+		return row && { entry: entryOf(row), blob: row.blob };
+	}
+
+	/** Changes made together or, if `work` throws, not at all. */
+	together<T>(work: () => T): T {
+		return this.storage.transactionSync(work);
 	}
 
 	list(path: string): Entry[] {
@@ -207,7 +225,7 @@ export class FileStore {
 
 	/** A blob's bytes in order, a piece at a time. */
 	async *pieces(blob: number, size: number): AsyncGenerator<Uint8Array> {
-		for (let at = 0; at < size; at += INLINE_BYTES) yield await this.readBlob(blob, at, INLINE_BYTES);
+		for (let at = 0; at < size; at += INLINE_BYTES) yield await this.readBlob(blob, at, Math.min(INLINE_BYTES, size - at));
 	}
 
 	stream(blob: number, size: number): ReadableStream<Uint8Array> {
@@ -218,6 +236,7 @@ export class FileStore {
 
 	/** The folder `path` goes in, made if `parents`. */
 	private makeRoom(path: string, parents: boolean): void {
+		if (!isInside(path, HOME) && !isInside(path, TMP)) throw new StoreError("permission_denied", `${path} is outside the home folder and /tmp`, path);
 		const folder = parentOf(path);
 		const row = this.row(folder);
 		if (row?.kind === "directory") return;
@@ -228,11 +247,11 @@ export class FileStore {
 	}
 
 	private insert(row: Row): void {
-		this.sql.exec("INSERT OR REPLACE INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?, ?)", row.path, parentOf(row.path), row.kind, row.size, row.mtime, row.mode, row.blob, row.target);
+		this.sql.exec("INSERT OR REPLACE INTO nodes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", row.path, parentOf(row.path), row.kind, row.size, row.mtime, row.mode, row.blob, row.target, this.now());
 	}
 
-	private newBlob(size: number, by: string, r2: string | null): number {
-		return this.sql.exec<{ id: number }>("INSERT INTO blobs (size, created, by, r2) VALUES (?, ?, ?, ?) RETURNING id", size, this.now(), by, r2).one().id;
+	private newBlob(size: number, batch: string, r2: string | null): number {
+		return this.sql.exec<{ id: number }>("INSERT INTO blobs (size, batch, r2) VALUES (?, ?, ?) RETURNING id", size, batch, r2).one().id;
 	}
 
 	private putChunks(blob: number, bytes: Uint8Array): void {
@@ -250,6 +269,7 @@ export class FileStore {
 	async write(path: string, content: Content, writer: Writer, options: { parents?: boolean; exclusive?: boolean } = {}): Promise<void> {
 		const parents = options.parents === true;
 		const check = () => {
+			if (writer.ended?.() === true) throw new StoreError("aborted", "The command was stopped", path);
 			if (options.exclusive === true && this.row(this.resolve(path, false)) !== undefined) throw new StoreError("invalid", `${path} already exists`, path, "EEXIST");
 			return this.target(path, parents);
 		};
@@ -258,7 +278,7 @@ export class FileStore {
 		if (held instanceof Uint8Array && held.byteLength <= INLINE_BYTES) {
 			this.storage.transactionSync(() => {
 				this.roomFor(held.byteLength);
-				const blob = this.newBlob(held.byteLength, writer.by, null);
+				const blob = this.newBlob(held.byteLength, writer.batch, null);
 				this.putChunks(blob, held);
 				this.place(check(), blob, held.byteLength, writer, parents);
 			});
@@ -266,8 +286,9 @@ export class FileStore {
 		}
 		const stored = held instanceof Uint8Array ? await this.upload(async (key) => ((await this.bucket!.put(key, held)), held.byteLength)) : held;
 		this.storage.transactionSync(() => {
-			const blob = this.newBlob(stored.size, writer.by, stored.key);
-			this.sql.exec("DELETE FROM r2_loose WHERE key = ?", stored.key);
+			const blob = this.newBlob(stored.size, writer.batch, stored.key);
+			// From its due time on it is `sweep`'s, which may be deleting it.
+			if (this.sql.exec("DELETE FROM r2_loose WHERE key = ? AND due > ? RETURNING key", stored.key, this.now()).toArray().length === 0) throw new StoreError("unknown", `${path} took too long to arrive`, path);
 			this.place(check(), blob, stored.size, writer, parents);
 		});
 	}
@@ -290,6 +311,8 @@ export class FileStore {
 		// R2 takes a stream of known length only, so a longer one goes up in parts of a size that fits in memory.
 		return this.upload(async (key) => {
 			const upload = await this.bucket!.createMultipartUpload(key);
+			// Deleting the key wouldn't delete the parts of an upload that never ended.
+			this.sql.exec("UPDATE r2_loose SET upload = ? WHERE key = ?", upload.uploadId, key);
 			try {
 				const parts: R2UploadedPart[] = [];
 				let held = first;
@@ -327,7 +350,7 @@ export class FileStore {
 	private async upload(send: (key: string) => Promise<number>): Promise<{ key: string; size: number }> {
 		if (this.bucket === undefined) throw new StoreError("not_supported", "Files this large need file storage (R2), which is not set up here.");
 		const key = `${this.prefix}${crypto.randomUUID()}`;
-		this.sql.exec("INSERT INTO r2_loose VALUES (?, ?)", key, this.now() + LOOSE_MS);
+		this.sql.exec("INSERT INTO r2_loose VALUES (?, ?, NULL)", key, this.now() + LOOSE_MS);
 		return { key, size: await send(key) };
 	}
 
@@ -359,16 +382,19 @@ export class FileStore {
 	private dropBlob(blob: number): void {
 		const [held] = this.sql.exec<{ r2: string | null }>("DELETE FROM blobs WHERE id = ? RETURNING r2", blob).toArray();
 		this.sql.exec("DELETE FROM chunks WHERE blob = ?", blob);
-		if (held !== undefined && held.r2 !== null) this.sql.exec("INSERT OR REPLACE INTO r2_loose VALUES (?, ?)", held.r2, this.now());
+		if (held !== undefined && held.r2 !== null) this.sql.exec("INSERT OR REPLACE INTO r2_loose VALUES (?, ?, NULL)", held.r2, this.now());
 	}
 
-	async append(path: string, bytes: Uint8Array, writer: Writer, options: { parents?: boolean } = {}): Promise<void> {
+	async append(path: string, content: Content, writer: Writer, options: { parents?: boolean } = {}): Promise<void> {
 		const row = this.row(this.resolve(path));
-		if (row === undefined) return this.write(path, bytes, writer, options);
+		if (row === undefined) return this.write(path, content, writer, options);
 		if (row.kind === "directory") throw new StoreError("is_directory", `${path} is a folder`, path);
+		if (!(content instanceof Uint8Array)) return this.write(row.path, streamOf(this.pieces(row.blob!, row.size), content), writer);
+		const bytes = content;
 		const size = row.size + bytes.byteLength;
-		const [held] = this.sql.exec<{ created: number; by: string; r2: string | null }>("SELECT created, by, r2 FROM blobs WHERE id = ?", row.blob).toArray();
-		if (held?.r2 === null && held.by === writer.by && this.now() - held.created < APPEND_MS && size <= INLINE_BYTES) {
+		const [held] = this.sql.exec<{ batch: string; r2: string | null }>("SELECT batch, r2 FROM blobs WHERE id = ?", row.blob).toArray();
+		// The same command made this content, so what was there before it is a version already.
+		if (held?.r2 === null && held.batch === writer.batch && size <= INLINE_BYTES) {
 			this.storage.transactionSync(() => {
 				this.roomFor(bytes.byteLength);
 				let n = Math.floor(row.size / CHUNK_BYTES);
@@ -387,13 +413,16 @@ export class FileStore {
 			return;
 		}
 		if (size <= INLINE_BYTES) return this.write(row.path, joined([await this.readBlob(row.blob!, 0, row.size), bytes], size), writer);
-		return this.write(row.path, streamOf(this.pieces(row.blob!, row.size), bytes), writer);
+		return this.write(row.path, streamOf(this.pieces(row.blob!, row.size), new Blob([bytes as Uint8Array<ArrayBuffer>]).stream()), writer);
 	}
 
 	async truncate(path: string, size: number, writer: Writer): Promise<void> {
 		if (!Number.isInteger(size) || size < 0) throw new StoreError("invalid", `Not a file size: ${size}`, path);
-		if (size > INLINE_BYTES) throw new StoreError("not_supported", "Truncating to more than 8 MB is not available in the cloud workspace.", path);
 		const row = this.needFile(path);
+		if (size > INLINE_BYTES) {
+			if (size > row.size) throw new StoreError("not_supported", "Growing a file past 8 MB this way is not available in the cloud workspace.", path);
+			return this.write(row.path, streamOf(this.pieces(row.blob!, size)), writer);
+		}
 		const bytes = new Uint8Array(size);
 		bytes.set(await this.readBlob(row.blob!, 0, size));
 		await this.write(row.path, bytes, writer);
@@ -411,6 +440,7 @@ export class FileStore {
 	}
 
 	symlink(target: string, path: string): void {
+		if (target === "") throw new StoreError("not_found", "A link needs a target", path);
 		const real = `${this.resolve(parentOf(path)).replace(/\/$/, "")}/${nameOf(path)}`;
 		if (this.row(real) !== undefined) throw new StoreError("invalid", `${path} already exists`, path, "EEXIST");
 		this.storage.transactionSync(() => {
@@ -432,6 +462,7 @@ export class FileStore {
 		const to = this.resolve(destination, false);
 		if (to === row.path) return;
 		this.keep(row.path);
+		this.keep(to);
 		if (isInside(to, row.path)) throw new StoreError("invalid", `Can't move ${source} into itself`, source);
 		this.storage.transactionSync(() => {
 			const there = this.row(to);
@@ -444,8 +475,9 @@ export class FileStore {
 				this.sql.exec("DELETE FROM nodes WHERE path = ?", to);
 			} else this.makeRoom(to, false);
 			const [from, until] = below(row.path);
-			this.sql.exec("UPDATE nodes SET path = ? || substr(path, ?), parent = ? || substr(parent, ?) WHERE path > ? AND path < ?", to, row.path.length + 1, to, row.path.length + 1, from, until);
-			this.sql.exec("UPDATE nodes SET path = ?, parent = ? WHERE path = ?", to, parentOf(to), row.path);
+			// SQLite counts characters, where JavaScript counts an emoji as two.
+			this.sql.exec("UPDATE nodes SET path = ? || substr(path, length(?) + 1), parent = ? || substr(parent, length(?) + 1), placed = ? WHERE path > ? AND path < ?", to, row.path, to, row.path, this.now(), from, until);
+			this.sql.exec("UPDATE nodes SET path = ?, parent = ?, placed = ? WHERE path = ?", to, parentOf(to), this.now(), row.path);
 		});
 	}
 
@@ -496,10 +528,14 @@ export class FileStore {
 			if (version === undefined) throw new StoreError("not_found", "That version is no longer kept.");
 			const now = this.row(version.path);
 			if (now?.kind === "directory") throw new StoreError("is_directory", `${version.path} is a folder now`, version.path);
+			// A link has no versions, so putting the file in its place could not be undone.
+			if (now?.kind === "symlink") throw new StoreError("invalid", `${version.path} is a symbolic link now: remove it first`, version.path);
 			// Its blob goes back to a node before anything prunes the versions.
 			this.sql.exec("DELETE FROM versions WHERE id = ?", id);
 			if (now === undefined) this.makeRoom(version.path, true);
 			else this.retire(now, writer, "replaced");
+			// No command's own any more: the next append keeps it as a version.
+			this.sql.exec("UPDATE blobs SET batch = '' WHERE id = ?", version.blob);
 			this.insert({ path: version.path, kind: "file", size: version.size, mtime: this.now(), mode: version.mode, blob: version.blob, target: null });
 			return version.path;
 		});
@@ -508,7 +544,14 @@ export class FileStore {
 	/** Everything one command deleted, put back where nothing has taken its place since. */
 	restoreBatch(batch: string, writer: Writer): string[] {
 		const rows = this.sql.exec<{ id: number; path: string }>("SELECT max(id) AS id, path FROM versions WHERE batch = ? AND how = 'deleted' GROUP BY path ORDER BY path", batch).toArray();
-		return rows.filter(({ path }) => this.row(path) === undefined).map(({ id }) => this.restore(id, writer));
+		const free = (path: string): boolean => {
+			for (let up = parentOf(path); up !== "/"; up = parentOf(up)) {
+				const row = this.row(up);
+				if (row !== undefined) return row.kind === "directory";
+			}
+			return true;
+		};
+		return this.together(() => rows.filter(({ path }) => this.row(path) === undefined && free(path)).map(({ id }) => this.restore(id, writer)));
 	}
 
 	// ---- Upkeep
@@ -518,15 +561,18 @@ export class FileStore {
 		this.storage.transactionSync(() => {
 			for (const version of this.sql.exec<{ id: number; blob: number }>("SELECT id, blob FROM versions WHERE at < ?", this.now() - VERSION_DAYS * DAY_MS).toArray()) this.dropVersion(version);
 			const [from, until] = below(TMP);
-			for (const { path, blob } of this.sql.exec<{ path: string; blob: number | null }>("SELECT path, blob FROM nodes WHERE path > ? AND path < ? AND kind <> 'directory' AND mtime < ?", from, until, this.now() - DAY_MS).toArray()) {
+			for (const { path, blob } of this.sql.exec<{ path: string; blob: number | null }>("SELECT path, blob FROM nodes WHERE path > ? AND path < ? AND kind <> 'directory' AND placed < ?", from, until, this.now() - DAY_MS).toArray()) {
 				if (blob !== null) this.dropBlob(blob);
 				this.sql.exec("DELETE FROM nodes WHERE path = ?", path);
 			}
-			this.sql.exec("DELETE FROM nodes AS folder WHERE path > ? AND path < ? AND kind = 'directory' AND mtime < ? AND NOT EXISTS (SELECT 1 FROM nodes WHERE parent = folder.path)", from, until, this.now() - DAY_MS);
+			this.sql.exec("DELETE FROM nodes AS folder WHERE path > ? AND path < ? AND kind = 'directory' AND placed < ? AND NOT EXISTS (SELECT 1 FROM nodes WHERE parent = folder.path)", from, until, this.now() - DAY_MS);
 		});
 		if (this.bucket !== undefined) {
-			const keys = this.sql.exec<{ key: string }>("SELECT key FROM r2_loose WHERE due <= ? LIMIT 1000", this.now()).toArray().map(({ key }) => key);
+			const loose = this.sql.exec<{ key: string; upload: string | null }>("SELECT key, upload FROM r2_loose WHERE due <= ? LIMIT 1000", this.now()).toArray();
+			const keys = loose.map(({ key }) => key);
 			if (keys.length > 0) {
+				// One that ended, or was given up already, has nothing to abort.
+				for (const { key, upload } of loose) if (upload !== null) await this.bucket.resumeMultipartUpload(key, upload).abort().catch(() => {});
 				await this.bucket.delete(keys);
 				for (const key of keys) this.sql.exec("DELETE FROM r2_loose WHERE key = ?", key);
 			}
@@ -551,10 +597,10 @@ export function joined(parts: readonly Uint8Array[], size: number): Uint8Array {
 	return bytes;
 }
 
-function streamOf(pieces: AsyncIterable<Uint8Array>, last?: Uint8Array): ReadableStream<Uint8Array> {
+export function streamOf(pieces: AsyncIterable<Uint8Array>, last?: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
 	const all = (async function* () {
 		yield* pieces;
-		if (last !== undefined) yield last;
+		if (last !== undefined) yield* last;
 	})();
 	return new ReadableStream({
 		pull: async (controller) => {
@@ -562,5 +608,6 @@ function streamOf(pieces: AsyncIterable<Uint8Array>, last?: Uint8Array): Readabl
 			if (next.done === true) controller.close();
 			else controller.enqueue(next.value);
 		},
+		cancel: async () => void (await all.return()),
 	});
 }

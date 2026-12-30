@@ -10,8 +10,11 @@ import type { Entry } from "./store.ts";
 export type Failure = { readonly code: FileErrorCode; readonly message: string; readonly path?: string; readonly errno?: string };
 export type Reply<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Failure };
 
+export type Stop = "aborted" | "timeout";
 export type Opened = { readonly entry: Entry; readonly blob: number };
 export type { LineScan };
+
+export const stoppedText = (why: Stop, input: ShellInput): string => (why === "timeout" ? `The command took longer than ${input.timeoutMs / 1000} s` : "The command was stopped");
 
 export interface ShellInput {
 	readonly script: string;
@@ -31,7 +34,7 @@ export interface HostFiles {
 	open(path: string): Promise<Reply<Opened>>;
 	read(blob: number, offset: number, length: number): Promise<Reply<Uint8Array>>;
 	write(path: string, content: Uint8Array | ReadableStream<Uint8Array>, exclusive: boolean): Promise<Reply<void>>;
-	append(path: string, bytes: Uint8Array): Promise<Reply<void>>;
+	append(path: string, content: Uint8Array | ReadableStream<Uint8Array>): Promise<Reply<void>>;
 	mkdir(path: string, recursive: boolean): Promise<Reply<void>>;
 	remove(path: string, recursive: boolean, force: boolean): Promise<Reply<void>>;
 	rename(from: string, to: string): Promise<Reply<void>>;
@@ -40,8 +43,7 @@ export interface HostFiles {
 	realpath(path: string): Promise<Reply<string>>;
 	setMode(path: string, mode: number): Promise<Reply<void>>;
 	setTime(path: string, mtimeMs: number): Promise<Reply<void>>;
-	readMany(blobs: readonly number[]): Promise<Reply<Uint8Array[]>>;
 	python(input: PythonInput): Promise<{ exitCode: number; stdout: string; stderr: string }>;
-	/** Settles when the command is to stop. */
-	stopped(): Promise<void>;
+	/** Settles when the command is to stop, with why. */
+	stopped(): Promise<Stop>;
 }

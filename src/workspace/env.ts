@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
 	type BinaryReader,
 	type DirReader,
@@ -16,6 +16,7 @@ import {
 	type TextLineReader,
 	type WatchTarget,
 } from "@earendil-works/pi-durable/env";
+import { join } from "../runner/posix-path.ts";
 import type { WorkspaceDO } from "./do.ts";
 import { absolute, ROOT, TMP } from "./paths.ts";
 import type { Reply, ShellOutcome } from "./protocol.ts";
@@ -50,7 +51,15 @@ export class WorkspaceEnv implements ExecutionEnv {
 	}
 
 	private at(path: string): string {
-		return absolute(path.startsWith("file://") ? decodeURIComponent(new URL(path).pathname) : path, this.cwd);
+		let plain = path;
+		if (path.startsWith("file://")) {
+			try {
+				plain = decodeURIComponent(new URL(path).pathname);
+			} catch {
+				// Not a URL after all: a name like any other, which isn't there.
+			}
+		}
+		return absolute(plain, this.cwd);
 	}
 
 	private writer(): Writer {
@@ -73,10 +82,7 @@ export class WorkspaceEnv implements ExecutionEnv {
 		return ok(this.at(path));
 	}
 	async joinPath(parts: string[], _context: Context): Promise<Result<string, FileError>> {
-		const joined = parts.filter((part) => part !== "").join("/");
-		if (joined === "") return ok(".");
-		const folded = absolute(`/${joined}`, "/");
-		return ok(joined.startsWith("/") ? folded : folded.slice(1) || ".");
+		return ok(join(...parts));
 	}
 
 	async readBinaryFile(path: string, context: Context): Promise<Result<Uint8Array, FileError>> {
@@ -158,14 +164,9 @@ export class WorkspaceEnv implements ExecutionEnv {
 		const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
 		return this.file(path, context, (at) => this.workspace.write(at, bytes.byteLength <= PIECE ? bytes : new Blob([bytes as Uint8Array<ArrayBuffer>]).stream(), this.writer(), { parents: true }));
 	}
-	async appendFile(path: string, content: string | Uint8Array, context: Context): Promise<Result<void, FileError>> {
+	appendFile(path: string, content: string | Uint8Array, context: Context): Promise<Result<void, FileError>> {
 		const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
-		const writer = this.writer();
-		for (let from = 0; from === 0 || from < bytes.byteLength; from += PIECE) {
-			const added = await this.file(path, context, (at) => this.workspace.append(at, bytes.slice(from, from + PIECE), writer));
-			if (!added.ok) return added;
-		}
-		return ok(undefined);
+		return this.file(path, context, (at) => this.workspace.append(at, bytes.byteLength <= PIECE ? bytes : new Blob([bytes as Uint8Array<ArrayBuffer>]).stream(), this.writer()));
 	}
 	truncateFile(path: string, size: number, context: Context): Promise<Result<void, FileError>> {
 		return this.file(path, context, (at) => this.workspace.truncate(at, size, this.writer()));
@@ -249,7 +250,7 @@ export class WorkspaceEnv implements ExecutionEnv {
 		const stopped = () => signal?.aborted === true;
 		if (stopped()) return aborted();
 		const id = crypto.randomUUID();
-		const timeoutMs = Math.min(MAX_TIMEOUT_MS, options?.timeout === undefined ? DEFAULT_TIMEOUT_MS : options.timeout * 1000);
+		const timeoutMs = Math.min(MAX_TIMEOUT_MS, options?.timeout !== undefined && options.timeout > 0 ? options.timeout * 1000 : DEFAULT_TIMEOUT_MS);
 		const stop = () => void this.workspace.stop(id).catch(() => {});
 		signal?.addEventListener("abort", stop, { once: true });
 		let outcome: ShellOutcome;
@@ -263,21 +264,21 @@ export class WorkspaceEnv implements ExecutionEnv {
 			signal?.removeEventListener("abort", stop);
 		}
 		// A list runs its program itself: one that isn't there never started.
-		if (typeof command !== "string" && outcome.ok && outcome.exitCode === 127 && outcome.stdout === "") return err(new ExecutionError("spawn_error", outcome.stderr.trim() || `${command[0]}: not found`));
+		if (typeof command !== "string" && outcome.ok && outcome.exitCode === 127 && /command not found|not available in the built-in/.test(outcome.stderr)) return err(new ExecutionError("spawn_error", outcome.stderr.trim() || `${command[0]}: not found`));
 		if (outcome.stdout !== "") options?.onOutput?.(outcome.stdout, context, { stream: "stdout" });
 		if (outcome.stderr !== "") options?.onOutput?.(outcome.stderr, context, { stream: "stderr" });
-		const spillPath = await this.spill(outcome.stdout + outcome.stderr, options?.spill, context);
+		const spillPath = await this.spill(outcome.stdout + outcome.stderr, options?.spill);
 		if (outcome.ok) return ok({ exitCode: outcome.exitCode, ...(spillPath !== undefined && { spillPath }) });
 		const failed = new ExecutionError(outcome.code, outcome.message);
 		if (spillPath !== undefined) failed.spillPath = spillPath;
 		return err(failed);
 	}
 
-	/** The whole output in a file, when it is more than the caller keeps. */
-	private async spill(output: string, limits: ShellExecOptions["spill"], context: Context): Promise<string | undefined> {
+	/** The whole output in a file, when it is more than the caller keeps: a stopped command's too. */
+	private async spill(output: string, limits: ShellExecOptions["spill"]): Promise<string | undefined> {
 		if (limits === undefined || (Buffer.byteLength(output) <= limits.afterBytes && output.split("\n").length <= limits.afterLines)) return undefined;
 		const path = `${TMP}/output-${crypto.randomUUID().slice(0, 12)}.log`;
-		return (await this.writeFile(path, output, context)).ok ? path : undefined;
+		return (await this.writeFile(path, output, BACKGROUND_CONTEXT)).ok ? path : undefined;
 	}
 
 	async cleanup(_context: Context): Promise<void> {}

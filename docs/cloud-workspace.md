@@ -23,7 +23,11 @@ Paths are a machine's: the home folder is `/home/pi`, the workspace `~/workspace
 - **No network and no secrets.** The shell and Python isolates are handed the files and nothing else.
 - **No real programs:** git, node, npm, ffmpeg and packages from pip need the sandbox or a machine. The shell says so when one is asked for.
 - **Limits:** 30 s of computing a command, 8 MB of output, 48 MB of one file in the shell. Output comes when the command ends, not as it runs.
-- **Python opens copies.** A script gets its folder's files (up to 12 MB) and any it names (up to 32 MB in all); what it changed is saved when it ends. If two things write one file at once, the last wins, and the other is a version.
+- **Python opens copies.** A script gets its folder's files (1,000 of them, 12 MB in all) and any it names (up to 32 MB in all). Opening one it was not given is an error, and listing a folder that is short says so.
+- **What a script changed is saved when it ends,** all together or not at all (`save` in `python.ts`). A file it was never given is not replaced or deleted. If another command changed a file meanwhile, the script's write wins and the other is a version.
+- **A stopped or timed-out command changes nothing more** from that moment, though its isolate may still be running. A stopped Python isolate is left behind and the next script gets a new one.
+- **Undo is for files.** Links and empty folders that were deleted have no versions, nor does anything in `/tmp`, including what was moved there.
+- **Only the home folder and `/tmp` can be written.**
 
 ## Cost
 

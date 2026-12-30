@@ -2,8 +2,9 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/chord/context";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { WorkspaceEnv } from "../src/workspace/env.ts";
+import { save } from "../src/workspace/python.ts";
 import { CHUNK_BYTES, FileStore, INLINE_BYTES, VERSION_DAYS, VERSIONS_EACH } from "../src/workspace/store.ts";
 
 const ROOT = "/home/pi/workspace";
@@ -98,7 +99,7 @@ describe("workspace undo", () => {
 
 describe("workspace files", () => {
 	it("reads any range across chunks, and appends in place", async () => {
-		await withStore(async (store, clock, storage) => {
+		await withStore(async (store, _clock, storage) => {
 			const whole = new Uint8Array(CHUNK_BYTES * 2 + 100).map((_, i) => i % 251);
 			await store.write(`${ROOT}/big`, whole, writer);
 			await store.append(`${ROOT}/big`, whole.slice(0, CHUNK_BYTES), writer);
@@ -108,10 +109,9 @@ describe("workspace files", () => {
 			for (const [at, length] of [[0, 10], [CHUNK_BYTES - 5, 10], [CHUNK_BYTES * 2 + 95, 20], [entry.size - 3, 50], [100, CHUNK_BYTES * 2 + 500]] as const) {
 				expect(await store.readBlob(blob, at, length)).toEqual(expected.slice(at, at + length));
 			}
-			// One writer adding to its new file is one change; another's, or a later one, keeps what was there.
+			// One command adding to its new file is one change; another command's keeps what was there.
 			expect(rows(storage, "versions")).toBe(0);
-			clock.now += 120_000;
-			await store.append(`${ROOT}/big`, bytes("end"), writer);
+			await store.append(`${ROOT}/big`, bytes("end"), { ...writer, batch: "next" });
 			expect(rows(storage, "versions")).toBe(1);
 		});
 	});
@@ -293,6 +293,195 @@ describe("workspace python", () => {
 		const { sh, workspace } = open();
 		getOrThrow(await workspace.writeFile("large.bin", new Uint8Array(13 * 1024 * 1024).fill(7), context));
 		expect((await sh("python3 -c 'import os; print(os.path.getsize(\"large.bin\"))'")).stdout).toBe(`${13 * 1024 * 1024}\n`);
-		expect((await sh("python3 -c 'print(open(\"large\" + \".bin\"))'")).stderr).toContain("1 larger file was left out of this run (/home/pi/workspace/large.bin)");
+		expect((await sh("python3 -c 'print(open(\"large\" + \".bin\"))'")).stderr).toContain("not given to this script");
+	});
+});
+
+describe("workspace files, what a review found", () => {
+	it("moves a folder named with an emoji, whatever is in it", async () => {
+		await withStore(async (store) => {
+			await store.write(`${ROOT}/📊/deep/data.csv`, bytes("1"), writer, { parents: true });
+			store.rename(`${ROOT}/📊`, `${ROOT}/charts 📈`, writer);
+			expect(store.tree(ROOT, 10).map(({ path }) => path)).toEqual([`${ROOT}/charts 📈`, `${ROOT}/charts 📈/deep`, `${ROOT}/charts 📈/deep/data.csv`]);
+			expect(store.list(`${ROOT}/charts 📈/deep`)).toHaveLength(1);
+		});
+	});
+
+	it("keeps what was there before each command that appends, and what an open file held", async () => {
+		await withStore(async (store) => {
+			const path = `${ROOT}/a`;
+			await store.write(path, bytes("important"), { by: "chat", batch: "1" });
+			const { entry, blob } = store.open(path);
+			await store.append(path, bytes("+"), { by: "chat", batch: "1" });
+			const seen: number[] = [];
+			for await (const piece of store.pieces(blob, entry.size)) seen.push(piece.byteLength);
+			expect(seen).toEqual([9]);
+			await store.append(path, bytes("garbage"), { by: "chat", batch: "2" });
+			const [version] = store.versions(path);
+			expect(version).toMatchObject({ size: 10, how: "replaced" });
+			// Put back, it is no command's own: the one that made it adds to a copy.
+			store.restore(version!.id, { by: "me", batch: "3" });
+			await store.append(path, bytes("!"), { by: "chat", batch: "1" });
+			expect(store.versions(path).map(({ size }) => size)).toEqual([10, 17]);
+		});
+	});
+
+	it("undoes a delete as far as it can, all at once", async () => {
+		await withStore(async (store) => {
+			const gone = { by: "x", batch: "gone" };
+			for (const name of ["a", "dir/sub", "z"]) await store.write(`${ROOT}/${name}`, bytes(name), writer, { parents: true });
+			for (const name of ["a", "dir", "z"]) store.remove(`${ROOT}/${name}`, gone, { recursive: true });
+			await store.write(`${ROOT}/dir`, bytes("a file now"), writer);
+			expect(store.restoreBatch("gone", writer)).toEqual([`${ROOT}/a`, `${ROOT}/z`]);
+			expect(await text(store, `${ROOT}/dir`)).toBe("a file now");
+		});
+	});
+
+	it("keeps an old file moved or unpacked into /tmp for its day, and every write in the home folder or /tmp", async () => {
+		await withStore(async (store, clock) => {
+			await store.write(`${ROOT}/old/f`, bytes("x"), writer, { parents: true });
+			clock.now += 86_400_000 * 5;
+			store.rename(`${ROOT}/old`, "/tmp/old", writer);
+			await store.write("/tmp/unpacked", bytes("x"), writer);
+			store.setTime("/tmp/unpacked", 1);
+			await store.sweep();
+			expect([store.exists("/tmp/old/f"), store.exists("/tmp/unpacked")]).toEqual([true, true]);
+			clock.now += 86_400_000 + 1;
+			await store.sweep();
+			expect([store.exists("/tmp/old"), store.exists("/tmp/unpacked")]).toEqual([false, false]);
+			await expect(store.write("/etc/x", bytes("x"), writer, { parents: true })).rejects.toThrow("outside the home folder");
+			expect(() => store.rename("/tmp", ROOT, writer)).toThrow("can't be moved");
+			store.symlink("loop", `${ROOT}/loop`);
+			expect(store.exists(`${ROOT}/loop`)).toBe(false);
+		});
+	});
+
+	it("gives up an upload a restart cut off, parts and all, and one that outlived its time", async () => {
+		await withStore(async (store, clock, storage) => {
+			const aborted: string[] = [];
+			const upload = (uploadId: string) => ({ uploadId, abort: async () => void aborted.push(uploadId), uploadPart: async () => ({}), complete: async () => ({}) });
+			const bucket = { createMultipartUpload: async () => upload("u1"), resumeMultipartUpload: (_key: string, id: string) => upload(id), delete: async () => {}, get: async () => null, put: async () => null };
+			const cut = new FileStore(storage, bucket as never, "cut/", () => clock.now);
+			let sent = 0;
+			const never = new ReadableStream<Uint8Array>({ pull: (c) => (sent++ < 2 ? c.enqueue(new Uint8Array(INLINE_BYTES)) : new Promise(() => {})) });
+			void cut.write(`${ROOT}/x`, never, writer);
+			await vi.waitFor(() => expect(storage.sql.exec("SELECT upload FROM r2_loose").toArray()).toEqual([{ upload: "u1" }]));
+			clock.now += 3_600_001;
+			await cut.sweep();
+			expect(aborted).toEqual(["u1"]);
+			expect(rows(storage, "r2_loose")).toBe(0);
+			let last = 0;
+			const slow = new ReadableStream<Uint8Array>({
+				pull: (c) => {
+					// Read ahead of the upload: the clock moves once that has begun.
+					if (last++ < 4) return c.enqueue(new Uint8Array(INLINE_BYTES));
+					clock.now += 3_600_001;
+					c.close();
+				},
+			});
+			await expect(cut.write(`${ROOT}/x`, slow, writer)).rejects.toThrow("too long");
+			expect(store.exists(`${ROOT}/x`)).toBe(false);
+		});
+	});
+
+	it("joins paths and refuses odd ones as a machine does", async () => {
+		const { workspace, sh, write } = open();
+		expect(getOrThrow(await workspace.joinPath(["a", "..", "..", "b"], context))).toBe("../b");
+		expect(await workspace.readTextFile("file:///%E0%A4%A", context)).toMatchObject({ ok: false, error: { code: "not_found" } });
+		expect(await workspace.exec(["bash", "-c", "exit 127"], undefined, context)).toMatchObject({ ok: true, value: { exitCode: 127 } });
+		await write("dir/f", "x");
+		expect((await sh("ln -s dir link; cp -r link dir/sub; find dir | wc -l")).stdout.trim()).toBe("2");
+		expect((await sh("touch a; ls >/dev/null; python3 -c 'import os; os.remove(\"a\")'; test -e a && echo STALE")).stdout).toBe("");
+	});
+});
+
+describe("workspace commands that were stopped", () => {
+	it("change nothing more once they are answered for, and hold up no other", async () => {
+		const { sh, workspace, write, read } = open();
+		await write("kept.txt", "kept");
+		const late = await sh("python3 -c 'import time\nfor i in range(60): time.sleep(0.1)\nopen(\"ghost.txt\",\"w\").write(\"late\"); open(\"kept.txt\",\"w\").write(\"late\")'; echo more > ghost2.txt", { timeout: 0.5 });
+		expect(late.code).toBe("timeout");
+		const before = Date.now();
+		expect((await sh("python3 -c 'print(2)'")).stdout).toBe("2\n");
+		expect(Date.now() - before).toBeLessThan(5_000);
+		await new Promise((resolve) => setTimeout(resolve, 7_000));
+		expect(await read("kept.txt")).toBe("kept");
+		for (const name of ["ghost.txt", "ghost2.txt"]) expect(getOrThrow(await workspace.exists(name, context))).toBe(false);
+	}, 30_000);
+});
+
+describe("workspace python, what a review found", () => {
+	it("never deletes or replaces what a script was not given", async () => {
+		const { sh, workspace } = open();
+		getOrThrow(await workspace.writeFile("dir/huge.bin", new Uint8Array(13 * 1024 * 1024).fill(7), context));
+		const size = async () => getOrThrow(await workspace.fileInfo("dir/huge.bin", context)).size;
+		const removed = await sh("python3 -c 'import os; os.rmdir(\"dir\")'");
+		expect(removed).toMatchObject({ code: 1 });
+		expect(removed.stderr).toContain("dir was not deleted: it holds files this script was not given");
+		const added = await sh("python3 -c 'n = \"dir/huge\" + \".bin\"; open(n, \"a\").write(\"tail\")'");
+		expect(added.stderr).toContain("not given to this script");
+		expect(await size()).toBe(13 * 1024 * 1024);
+		// A listing that is short says so, though nothing failed.
+		const listed = await sh("python3 -c 'import os; print(os.listdir(\"di\" + \"r\"))'");
+		expect(listed).toMatchObject({ code: 0, stdout: "[]\n" });
+		expect(listed.stderr).toContain("1 file was not given to this script");
+		expect((await sh("python3 -c 'print(1)'")).stderr).toBe("");
+	});
+
+	it("turns a file into a folder and back, and keeps an edit of the same size and time", async () => {
+		const { sh, read, write } = open();
+		await write("x", "file");
+		expect(await sh("python3 -c 'import os; os.remove(\"x\"); os.mkdir(\"x\"); open(\"x/y\",\"w\").write(\"ok\")'")).toMatchObject({ code: 0, stderr: "" });
+		expect(await read("x/y")).toBe("ok");
+		expect(await sh("python3 -c 'import shutil; shutil.rmtree(\"x\"); open(\"x\",\"w\").write(\"back\")'")).toMatchObject({ code: 0, stderr: "" });
+		expect(await read("x")).toBe("back");
+		await sh("python3 -c 'import os; s=os.stat(\"x\"); open(\"x\",\"w\").write(\"BACK\"); os.utime(\"x\", ns=(s.st_atime_ns, s.st_mtime_ns))'");
+		expect(await read("x")).toBe("BACK");
+	});
+
+	it("saves a large file as one change, and nothing at all when one can't be", async () => {
+		const { sh, stub, workspace, write, read } = open();
+		await write("big.bin", "old");
+		expect((await sh("python3 -c 'open(\"big.bin\",\"wb\").write(b\"ab\" * 9 * 1024 * 1024)'")).code).toBe(0);
+		expect(getOrThrow(await workspace.fileInfo("big.bin", context)).size).toBe(18 * 1024 * 1024);
+		const versions = await stub.versions(`${ROOT}/big.bin`);
+		expect(versions.ok && versions.value.map(({ size }) => size)).toEqual([3]);
+		expect(getOrThrow(await workspace.listDir("/tmp", context))).toEqual([]);
+		// `made` clashes with what another command put there meanwhile.
+		await write("a", "a");
+		await runInDurableObject(stub, async (instance) => {
+			const store = (instance as unknown as { store: FileStore }).store;
+			await store.write("/tmp/p/0", bytes("changed"), writer, { parents: true });
+			const task = { args: [], stdin: "", cwd: ROOT, env: {}, folders: [], files: [{ path: `${ROOT}/a`, size: 1, mtimeMs: 0, blob: store.open(`${ROOT}/a`).blob }], links: [], left: [], cut: false };
+			const result = { exitCode: 0, stdout: "", stderr: "", gone: [`${ROOT}/a`], made: [`${ROOT}/big.bin`], files: [{ path: `${ROOT}/b`, pieces: [0] }], links: [] };
+			await expect(save(store, task, result, (n) => `/tmp/p/${n}`, (n) => `/tmp/p/w${n}`, writer)).rejects.toThrow("not a folder");
+		});
+		expect(await read("a")).toBe("a");
+	});
+
+	it("follows links, shows them and makes them", async () => {
+		const { sh, workspace, write, read } = open();
+		await write("data/2026.csv", "rows");
+		await sh("ln -s data/2026.csv current.csv; ln -s data d");
+		expect(await sh("python3 -c 'import os; print(open(\"current.csv\").read(), open(\"d/2026.csv\").read(), sorted(os.listdir(\".\")))'")).toMatchObject({ stdout: "rows rows ['current.csv', 'd', 'data']\n", stderr: "" });
+		await sh("python3 -c 'import os; open(\"current.csv\",\"w\").write(\"new\"); os.symlink(\"data\", \"e\"); os.remove(\"d\")'");
+		expect(await read("data/2026.csv")).toBe("new");
+		expect((await sh("readlink e current.csv; ls")).stdout).toBe("data\ndata/2026.csv\ncurrent.csv\ndata\ne\n");
+		expect(getOrThrow(await workspace.fileInfo("current.csv", context)).kind).toBe("symlink");
+	});
+
+	it("starts each run anew, takes a process's options, and can't reach past its files", async () => {
+		const { sh } = open();
+		const log = "python3 -c 'import logging; logging.basicConfig(level=logging.INFO); logging.info(\"hi\")'";
+		expect((await sh(log)).stderr).toBe("INFO:root:hi\n");
+		expect((await sh(log)).stderr).toBe("INFO:root:hi\n");
+		await sh("mkdir pkg; echo 'v = 1' > pkg/m.py; python3 -c 'import pkg.m, builtins; builtins.leak = 1'; rm -r pkg; mkdir pkg; echo 'v = 2' > pkg/m.py");
+		expect((await sh("python3 -c 'import pkg.m; print(pkg.m.v); print(leak)'"))).toMatchObject({ code: 1, stdout: "2\n" });
+		expect((await sh("python3 -c 'open(\"/leak\",\"w\")'")).stderr).toContain("only the home folder and /tmp can be written");
+		expect((await sh("python3 -W ignore -X utf8 -Ouc 'import sys; print(sys.argv)' a")).stdout).toBe("['-c', 'a']\n");
+		expect((await sh("python3 -c 'import atexit; atexit.register(print, \"bye\")'")).stdout).toBe("bye\n");
+		const reach = await sh("python3 -c 'import sys\nf = sys._getframe()\nwhile f and \"host\" not in f.f_locals: f = f.f_back\nprint(f is not None)\nh = f.f_locals[\"host\"]\nprint(h.python({}))'");
+		expect(reach.stdout + reach.stderr).not.toContain("exitCode");
+		expect((await sh("python3 -c 'print(3)'")).stdout).toBe("3\n");
 	});
 });
