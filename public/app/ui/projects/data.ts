@@ -55,10 +55,10 @@ export const chatsQuery = (id: string) =>
 		queryFn: async (): Promise<ProjectChat[]> => (await api<{ chats?: ProjectChat[] }>(`/projects/${id}/chats`)).chats ?? [],
 	});
 
-/** Where a project's sessions work on one runner. `folder`: what one would use now, absent for a copy; `copy`: always a copy. */
 /** Why git isn't protected in a clone, or on the whole runner. */
 type GuardOff = "many" | "planted" | "unguarded";
-export type RunnerFolderUse = { runnerId: string; name: string; online: boolean; guardsGit?: boolean; why?: "outdated" | GuardOff; folder?: string; clones?: { path: string; branch?: string; dirty?: boolean; why?: GuardOff }[]; copy: boolean };
+/** Where a project's sessions work on one runner. `folder`: what one would use now, absent for a copy; `copy`: always a copy; a clone's `why`: it isn't used now. */
+export type RunnerFolderUse = { runnerId: string; name: string; online: boolean; guardsGit?: boolean; why?: "outdated" | GuardOff; folder?: string; clones?: { path: string; branch?: string; dirty?: boolean; why?: "dirty" | "busy" | GuardOff }[]; copy: boolean };
 
 /** GET /projects/:id/folders; null from a server without it, while any other failure throws. The awake runners are asked, so it can take a few seconds. */
 export const projectFoldersQuery = (id: string) =>

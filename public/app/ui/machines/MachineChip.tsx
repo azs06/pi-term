@@ -1,5 +1,5 @@
 import { useConv, useShallow, useTab } from "../../store/hooks.ts";
-import { checkoutWords } from "./folders.ts";
+import { checkoutWords, whyWords } from "./folders.ts";
 import { chipText, showsMachineChip } from "./machines.ts";
 import { openMachineSheet } from "./sheet.ts";
 
@@ -10,6 +10,8 @@ export function MachineChip() {
 	const { name, note, state } = chipText(runners, machine!);
 	const checkout = checkoutWords(machine);
 	const words = [name, note, checkout].filter(Boolean).join(", ");
+	// In fewer words than the sheet, so it fits a phone.
+	const why = !note && checkout && machine?.checkout?.own === false && machine.checkout.why ? (machine.checkout.why === "dirty" ? "your folder has changes" : whyWords(machine.checkout.why)) : undefined;
 	return (
 		<button
 			type="button"
@@ -25,6 +27,7 @@ export function MachineChip() {
 			<span className="machine-chip-name">{name}</span>
 			{note && <span className="machine-chip-note">{note}</span>}
 			{!note && checkout && <span className="machine-chip-note machine-chip-checkout">{checkoutWords(machine, true)}</span>}
+			{why && <span className="machine-chip-why">{why}</span>}
 		</button>
 	);
 }

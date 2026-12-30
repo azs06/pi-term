@@ -43,7 +43,7 @@ async function show(folders: Reply, { project = PROJECT, runners = [MAC], patch 
 	}));
 	receive({ type: "runners", runners, choices: [] } as never, { sync: true });
 	flush();
-	act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(ProjectFolders, { project }))));
+	act(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(ProjectFolders, { project, unfolded: true, onFold: () => {} }))));
 	await settle();
 	return sent;
 }
@@ -122,4 +122,12 @@ it("with a server without the route, shows the folder set on the project, else a
 it("claims nothing when the server fails", async () => {
 	await show({ status: 500, body: { error: "boom" } });
 	expect(row().textContent).toBe("Mac");
+});
+
+it("says a task is in the folder, which can still be picked, unlike one whose git isn't protected", async () => {
+	const clones = [{ path: "~/code/a", why: "busy" }, { path: "~/code/b", dirty: true, why: "dirty" }, { path: "~/code/c", why: "planted" }];
+	await show({ body: { runners: [answer({ clones })] } }, { project: { ...PROJECT, localPaths: { mac: "~/code/a" } } });
+	expect(row().querySelector(".project-folder-copy")!.textContent).toBe("A copy (another task is in your folder)");
+	expect([...host.querySelectorAll("option")].map((o) => o.disabled)).toEqual([false, false, true]);
+	expect(host.querySelector(".project-fold-summary")!.textContent).toBe("a copy");
 });

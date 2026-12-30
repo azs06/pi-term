@@ -10,9 +10,10 @@ import type { Project } from "../../store/projects.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { copyWords, whyWords } from "../machines/folders.ts";
 import { projectFoldersQuery, refetchProjects, type RunnerFolderUse } from "./data.ts";
-import { CardHead } from "./parts.tsx";
+import { CardHead, FoldToggle } from "./parts.tsx";
 
-export function ProjectFolders({ project }: { project: Project }) {
+/** `unfolded`: on a phone it is one of the page's folds; wider, it is always open. */
+export function ProjectFolders({ project, unfolded, onFold }: { project: Project; unfolded: boolean; onFold: () => void }) {
 	const runners = useConv((c) => c.runners);
 	const { data, isPending } = useQuery(projectFoldersQuery(project.id));
 	const [busy, setBusy] = useState(false);
@@ -36,10 +37,12 @@ export function ProjectFolders({ project }: { project: Project }) {
 			setBusy(false);
 		}
 	};
+	const only = rows.length === 1 ? answers.get(rows[0]!.runnerId) : undefined;
 	return (
 		<>
+			<FoldToggle open={unfolded} title="Folders" summary={only ? ((!only.copy && only.folder) || "a copy") : ""} controls="project-folders-body" onToggle={onFold} />
 			<CardHead title="Folders" />
-			<ul className="project-folders">
+			<ul id="project-folders-body" className="project-card-body project-folders">
 				{rows.map(({ runnerId, online }) => (
 					<FolderRow
 						key={runnerId}
@@ -95,9 +98,9 @@ function FolderRow({ name, online, saved, answer, known, asking, busy, failure, 
 		return clone?.why ?? (clone?.dirty ? "dirty" : undefined);
 	};
 	const looked = picked ? [picked] : paths;
-	// The reason all of them share.
-	const reasons = new Set(looked.map(reason));
-	const words = answer || known ? copyWords(off ? off : !copy && !old && reasons.size === 1 ? [...reasons][0] : undefined) : online && asking ? "…" : undefined;
+	// The first is the one a session would have used; with a free one among them there is no reason to give.
+	const why = looked.every(reason) && looked[0] !== undefined ? reason(looked[0]) : undefined;
+	const words = answer || known ? copyWords(off ? off : !copy && !old ? why : undefined) : online && asking ? "…" : undefined;
 	return (
 		<li className="project-folder">
 			<span className="project-folder-main">
@@ -114,9 +117,11 @@ function FolderRow({ name, online, saved, answer, known, asking, busy, failure, 
 						)}
 						{paths.map((path) => {
 							const why = clones.find((clone) => clone.path === path)?.why;
+							// Changes and another task pass; one whose git isn't protected can't be picked.
+							const never = why !== "dirty" && why !== "busy" ? why : undefined;
 							return (
-								<option key={path} value={path} disabled={why !== undefined}>
-									{why ? `${path} (${whyWords(why) ?? "a copy"})` : path}
+								<option key={path} value={path} disabled={never !== undefined}>
+									{never ? `${path} (${whyWords(never) ?? "a copy"})` : path}
 								</option>
 							);
 						})}

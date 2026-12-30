@@ -808,6 +808,26 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* Why it is a copy: on a phone only until the chat has other chips to show (changes, a pull request) */
+.machine-chip-why {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: var(--type-small);
+	color: var(--color-text-muted);
+}
+.machine-chip:has(> .machine-chip-why) {
+	max-width: 100%;
+}
+.machine-chip:has(> .machine-chip-why) > .machine-chip-checkout {
+	flex: none;
+}
+@media (max-width: 719px) {
+	.machine-chip:has(~ .changes-chip:not(.from-chat-chip)) > .machine-chip-why {
+		display: none;
+	}
+}
 .machine-sheet p {
 	margin: 0 0 var(--space-2);
 }

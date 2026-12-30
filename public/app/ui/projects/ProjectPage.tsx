@@ -39,7 +39,7 @@ import { viewProjectFile, projectFileType, viewerKind } from "./viewing.ts";
 import { InlineFileViewer } from "./InlineFileViewer.tsx";
 import { FilesTree } from "./trees.tsx";
 
-type Fold = "instructions" | "files" | "notes";
+type Fold = "instructions" | "folders" | "files" | "notes";
 
 export function ProjectPage() {
 	const tab = useTab();
@@ -319,8 +319,8 @@ function ProjectGrid({ project, hidden }: { project: Project | undefined; hidden
 					{project && <Instructions project={project} unfolded={folds.has("instructions")} onFold={() => fold("instructions")} />}
 				</section>
 				{project && github && (
-					<section id="project-folders" className="project-card" aria-label="Folders">
-						<ProjectFolders project={project} />
+					<section id="project-folders" className="project-card project-fold" aria-label="Folders" data-open={folds.has("folders")}>
+						<ProjectFolders project={project} unfolded={folds.has("folders")} onFold={() => fold("folders")} />
 					</section>
 				)}
 				{!github && files}
