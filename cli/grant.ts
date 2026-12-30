@@ -124,6 +124,9 @@ export async function grant(command: GrantCommand, io: GrantIo): Promise<void> {
 			const what = use === "notes" ? `notes${only}` : use === "copies" ? `task copies${only}` : `${access}${access === "read" ? "" : projects(path)}`;
 			say(`${path.padEnd(width)}  ${what}${note === undefined ? "" : `  ${note}`}`);
 		}
+		// Those of a folder that is opened: tasks don't change them, and why should not be a riddle.
+		const left = [...(findGuards(policy!, { notes: io.notes })?.unguarded.keys() ?? [])];
+		if (left.length > 0) say(`Tasks work in copies of ${left.length} project${left.length === 1 ? "" : "s"}, as git's settings can't be protected there: ${left.slice(0, 3).map((path) => tildePath(path, home)).join(", ")}${left.length > 3 ? ", ..." : ""}`);
 		return;
 	}
 	const { path } = named(command.path, home);
