@@ -16,18 +16,31 @@ Decided once, when its checkout is first made there, and kept (the sticky checko
 2. The folder set for the project on this runner (`localPaths`), else the clone found in an opened read-write folder outside `~/workspace` and `~/pi-term-sessions`. Found means its `origin` is the project's GitHub repo, up to 3 folders deep, no symlinks followed, hidden folders and `node_modules` skipped. Several: the one last used by this project, else the shortest path; the project page shows which, and lets the user pick another.
    - Free (no uncommitted change, untracked files included; no merge or rebase under way; no other live session in it) and the runner guards git (below): the session works there, on its branch.
    - Else a copy, and the session's first tool result and its chat say why in one line.
-3. No clone found, and a folder of projects is opened (read-write, not itself a repo, holding at least one git repo, the one with the most): cloned to `<folder>/<repo name>` if nothing is there, and used as in 2.
+3. No clone found, and a folder of projects is opened (read-write, not itself a repo, holding at least one git repo, the first such one in the access file): cloned to `<folder>/<repo name>` if nothing is there, and used as in 2.
 4. Else a copy.
 
-A copy goes in `~/pi-term-sessions/<owner>/<repo>/…` as today. With a clone on the machine it is made from that: `git clone --no-hardlinks --no-tags`, hooks off, then `origin` set to GitHub and fetched. If that fails, from GitHub, without a word.
+A copy goes in `~/pi-term-sessions/<owner>/<repo>/…`, cloned from GitHub as today.
 
-A finished session (merged, deleted, archived) in the user's folder: switched back to the branch it was on, only if the session's branch is checked out, nothing is uncommitted, and no commit is left unpushed. Else left as it is.
+### In the user's folder
+
+- Before each run's first call there: HEAD must be the session's branch. If the user switched away and the tree is clean, it is switched back to it. If it isn't clean, the session moves to a copy: cloned from GitHub, then its branch fetched from the user's clone (`git fetch <folder> refs/heads/<branch>:refs/heads/<branch>`), so commits not pushed come along. The chat says so in one line.
+- At each run's end the changed files are noted. If they differ when the next run starts, the user worked there: the agent is told which files, and not to commit, change or remove them without asking.
+- `git clean`, `git reset --hard`, `git checkout`/`git restore` of paths, `git stash drop`/`clear` and `git branch -D` ask on a card there, whatever the chat's usual rule: they can destroy work no commit holds, ignored files among it.
+- When the session is finished (merged, archived, deleted): switched back to the branch the folder was on, only if HEAD is the session's branch, nothing is uncommitted, every commit is pushed, and git does it without overwriting any file (ignored ones included). Else left as it is. A runner offline then does it when it is next connected.
 
 ## Git's own files
 
-`.git/hooks` and `.git/config` of every repo in an opened folder are read-only to commands and file methods: both can name programs that git, or an editor asking git, runs outside the sandbox. Not in `~/workspace` and `~/pi-term-sessions`, which are PiTerm's. The runner finds them as it builds a command's policy (3 folders deep, at most 500, the result kept a few seconds) and adds them to `readOnly`, which both sandboxes already enforce, the folders above them pinned included. A `.git` that is a file (a worktree, a submodule) leads to the real one: that is covered if it is in an opened folder.
+What git, or an editor asking git, would run from inside `.git` is read-only to commands and file methods in opened folders: `hooks`, `config` and `config.worktree` of each repo, and of each of its `modules/**`. Not in `~/workspace` and `~/pi-term-sessions`, which are PiTerm's.
 
-What follows: git can't save an upstream there. PiTerm's own scripts use `--no-track` and name `origin/<branch>`; the session's text tells the agent to push with `git push origin HEAD`. A repo the agent makes itself is guarded from the next command on.
+- The runner finds the repos as it builds a command's policy (3 folders deep, at most 500, no symlinks followed, the result kept a few seconds) and adds these to `readOnly`, which both sandboxes enforce with the folders above them pinned.
+- A `.git` that is a file is read-only itself; its `gitdir:` and `commondir` are followed and guarded where they lie in an opened folder.
+- On Linux a guard path that is missing gets a placeholder only while its `.git` is there, and never a folder for `config`.
+- The file helper's profile is fixed as it starts, so its own check must refuse these paths too, found afresh.
+- Command start time is measured with 1, 50 and 500 repos; if 500 costs over 100 ms, the limit comes down.
+
+It is no wall: a program the user runs from the repo (`npm run dev`, tracked `.husky/` hooks, a Makefile) is code the agent may have changed, as with any coding agent, and a repo the agent makes is guarded from the next command on. The docs say so.
+
+What follows for commands there: git can't save settings. Through the `GIT_CONFIG_*` variables commands already get (`runner/git-proxy.ts`): `branch.autoSetupMerge=false`, `push.default=current`; and `HUSKY=0`. `git push -u`, `git remote add`, `git submodule init` and `git lfs install` fail to write; the session's text says to push with `git push origin HEAD`, and that a task needing the others asks to move to a copy.
 
 A runner that does this says `guardsGit: true` in its hello. Without it a session never uses the user's folder by itself (a folder set by hand works as today).
 
@@ -36,7 +49,7 @@ A runner that does this says `guardsGit: true` in its hello. Without it a sessio
 - `pt grant <path>…  [--read]` takes several; all are checked before any is saved. It prints each, with how many projects are in it.
 - `pt grant` lists path, what for (`notes`, `task copies`, `read-write, 12 projects`, `read`).
 - `pt onboard` asks `Where is your code? One folder or several. [~/code ~/work, Enter: skip]`. It makes and opens `~/pi-term-sessions` without asking, and says so.
-- `pt update`, and the runner of a checkout as it starts: the same once, if no opened folder can hold copies. Once: a user who removes it is not given it again.
+- `pt update`, and the runner of a checkout as it starts: the same once, if no opened folder can hold copies. Once: a marker in the state folder, written first, so a user who removes the folder is not given it again. Skipped when `access.jsonc` is invalid or can't be patched with its comments kept.
 
 ## Server and app
 
@@ -47,11 +60,19 @@ A runner that does this says `guardsGit: true` in its hello. Without it a sessio
 
 ## Old runners and rollback
 
-`access.jsonc` keeps its form. A new server with an old runner behaves as today, but for the copy made from the user's clone. An old server ignores `guardsGit` and the project counts.
+`access.jsonc` keeps its form. A new server with an old runner behaves as today. An old server ignores `guardsGit` and the project counts.
 
 ## Done when
 
 - With only `~/workspace` opened before, a project task on an updated runner starts with no question.
 - With `~/code` opened and the repo in it, the task works in that folder; with changes in it, in a copy, and the changes are untouched.
-- An agent's command can't change `.git/hooks` or `.git/config` in `~/code`, on macOS and Linux, by any of: writing, renaming over, moving `.git` or a folder above it away, a symlink; and `git commit`, `git fetch`, `git push origin HEAD` work there.
+- An agent's command can't change `.git/hooks` or `.git/config` of a repo that was in `~/code` when it began, on macOS and Linux, by any of: writing, renaming over, moving `.git` or a folder above it away, a symlink, rewriting a `.git` file; and `git commit`, `git fetch`, `git push origin HEAD` work there.
+- The user switching branch or editing in the folder between two runs loses nothing, and none of their edits is committed.
 - Neither the web nor the agent can open a folder.
+
+## Shapes the parts share
+
+- Hello: `guardsGit?: true`; `access.folders[]` gains `projects?: number` (repos found in it), `use?: "notes" | "copies"`.
+- `Project` gains `copyOn?: string[]` (runner ids that always use a copy). `PATCH /projects/<id>` takes `copyOn` and, as today, `localPaths` (now a choice among found clones).
+- `GET /projects/<id>/folders`: `{runners: [{runnerId, name, online, guardsGit, folder?: string, clones: [{path, branch?, dirty?: boolean}], copy: boolean}]}`; `folder` is what a session would use now, absent for a copy. Asks awake runners only, 3 s at most each, and keeps the last answer for those asleep.
+- `ChatMachine` of a session gains `checkout?: {dir: string, own: boolean, why?: "dirty" | "busy" | "chosen" | "outdated" | "moved"}`; `own`: the user's folder.
