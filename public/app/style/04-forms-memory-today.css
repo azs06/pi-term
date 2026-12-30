@@ -1295,6 +1295,32 @@
 .today-sub-wide {
 	display: none;
 }
+.today-last.failed {
+	grid-area: 2 / 2 / auto / -1;
+	display: flex;
+	align-items: center;
+	font: var(--type-small);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-danger);
+}
+.today-clear {
+	flex: none;
+	width: var(--size-24);
+	height: var(--size-24);
+	min-width: 0;
+	min-height: 0;
+	padding: 0;
+}
+.today-clear .icon {
+	width: var(--icon-size-sm);
+	height: var(--icon-size-sm);
+}
+/* The line keeps its height: the finger's target reaches past it */
+@media (pointer: coarse) {
+	.today-clear {
+		margin-block: calc(-1 * var(--space-2));
+	}
+}
 @container today-list (min-width: 820px) {
 	.today-row {
 		grid-template-columns: var(--size-72) minmax(0, 1fr) minmax(0, var(--size-200)) minmax(var(--size-200), auto);
@@ -1307,7 +1333,15 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.today-last.failed {
+		display: flex;
+		grid-area: auto;
 		color: var(--color-danger);
+	}
+	.today-attention .today-text {
+		grid-column: 2 / 4;
+	}
+	.today-attention .today-last {
+		display: none;
 	}
 	.today-sub-wide {
 		display: block;
@@ -1587,6 +1621,14 @@
 		justify-content: center;
 		border-color: transparent;
 		background: transparent;
+	}
+	/* Three actions beside it would squeeze the title */
+	.today-attention .today-actions {
+		grid-area: 2 / 2 / auto / -1;
+		margin-left: calc(-1 * var(--space-3));
+	}
+	.today-attention .today-link {
+		margin-left: var(--space-3);
 	}
 	.today-actions .today-action .icon {
 		display: block;

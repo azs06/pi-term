@@ -53,7 +53,8 @@ export type Job = {
 	/** An integration's watch: where that run left it, so the next look reads only what is newer. */
 	readonly gateCursor?: string;
 	readonly lastCheckAt?: number;
-	readonly last?: { readonly at: number; readonly outcome: Outcome; readonly cost: number; readonly text?: string };
+	/** `cleared`: the user cleared its failure from Today; the next run's outcome replaces it whole. */
+	readonly last?: { readonly at: number; readonly outcome: Outcome; readonly cost: number; readonly text?: string; readonly cleared?: true };
 	/** A job for one machine that came due while it was asleep: it runs when the machine connects, or is skipped after macWaitMs. */
 	readonly waitingSince?: number;
 	/** The dedicated agent whose scheduled checks this is (one job an agent); its title is the agent's name, its prompt empty. */
@@ -475,6 +476,14 @@ export class Jobs {
 		const resumed = this.put({ ...job, status: "active", pausedReason: undefined, failures: 0, nextAt });
 		await this.deps.alarmBy(nextAt);
 		return resumed;
+	}
+
+	/** The user cleared how its last run went from Today: the job stays as it is, and its next failure shows again. */
+	clear(id: string): boolean {
+		const job = this.get(id);
+		if (job?.last === undefined || job.agentId !== undefined) return false;
+		this.put({ ...job, last: { ...job.last, cleared: true } });
+		return true;
 	}
 
 	/** Run an active job now, outside its schedule (still gated and capped). Throws for a paused one. */

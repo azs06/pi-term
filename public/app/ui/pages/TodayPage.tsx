@@ -19,13 +19,14 @@ import {
 	PLUS_ICON,
 	REPEAT_ICON,
 	RUN_NOW_ICON,
+	TRASH_ICON,
 } from "../common/icons.ts";
 import { outcomeTone, recentDays, type RecentRow } from "./recent.ts";
 import { askToConfirm } from "../common/confirm.ts";
 import { closeMenu, MenuRow, openMenu, type Rect } from "../common/Menu.tsx";
 import { askMain } from "./ask.ts";
 import { PageHead } from "./PageHead.tsx";
-import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobColumns, jobDetail, type Reminder, runningLine, splitRunning, when } from "./when.ts";
+import { type AgendaItem, agenda, byDay, clock, dayHeading, fromNow, type JobLine, jobColumns, jobDetail, type Reminder, reminderLine, runningLine, splitRunning, when } from "./when.ts";
 import { KeepWords } from "../common/KeepWords.tsx";
 import { Quoted } from "../common/Quoted.tsx";
 import { plainWords } from "../../lib/plain.ts";
@@ -46,18 +47,19 @@ const todayQuery = {
 	},
 };
 
-const reloadToday = () => queryClient.invalidateQueries({ queryKey: qk.today });
+/** What needs attention with it: a job resumed or deleted leaves that too. */
+const reloadToday = () => Promise.all([qk.today, qk.activity].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
 
 /**
  * A row's action: its icon and word (the word alone names it on a phone's 44px button, as its label), off while it runs
- * and the lists load again; a failure is a notice.
+ * and the lists load again; a failure is a notice. `quiet`: the icon alone, beside a line of text.
  */
-function Action({ label, name, icon, run }: { label: string; name: string; icon: string; run: () => Promise<unknown> }) {
+function Action({ label, name, icon, quiet = false, run }: { label: string; name: string; icon: string; quiet?: boolean; run: () => Promise<unknown> }) {
 	const [busy, setBusy] = useState(false);
 	return (
 		<button
 			type="button"
-			className="ghost today-action"
+			className={quiet ? "icon-button today-clear" : "ghost today-action"}
 			aria-label={`${label} ${name}`}
 			title={label}
 			disabled={busy}
@@ -73,7 +75,29 @@ function Action({ label, name, icon, run }: { label: string; name: string; icon:
 			}}
 		>
 			<Icon path={icon} />
-			<span className="today-action-label">{label}</span>
+			{!quiet && <span className="today-action-label">{label}</span>}
+		</button>
+	);
+}
+
+/** `id` as Needs attention has it: gone from there, and from the job's row, until it goes wrong again. */
+const clearFailure = (id: string) => api(`/activity?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+
+function DeleteJob({ id, title }: { id: string; title: string }) {
+	const ask = () =>
+		askToConfirm({
+			title: `Delete ${title}?`,
+			body: "This can't be undone.",
+			action: "Delete",
+			run: async () => {
+				await api(`/jobs/${id}`, { method: "DELETE" });
+				await reloadToday();
+			},
+		});
+	return (
+		<button type="button" className="ghost today-action" aria-label={`Delete ${title}`} title="Delete" onClick={ask}>
+			<Icon path={TRASH_ICON} />
+			<span className="today-action-label">Delete</span>
 		</button>
 	);
 }
@@ -98,6 +122,7 @@ function JobActions({ job }: { job: JobLine }) {
 		<>
 			{!paused && !job.running && <Action label="Run now" name={job.title} icon={RUN_NOW_ICON} run={() => api(`/jobs/${job.id}/run`, { method: "POST" })} />}
 			<Action key={paused ? "resume" : "pause"} label={paused ? "Resume" : "Pause"} name={job.title} icon={paused ? RUN_ICON : PAUSE_ICON} run={() => api(`/jobs/${job.id}/${paused ? "resume" : "pause"}`, { method: "POST" })} />
+			{paused && <DeleteJob id={job.id} title={job.title} />}
 		</>
 	);
 }
@@ -112,7 +137,7 @@ function ReminderActions({ reminder, zone }: { reminder: Reminder; zone: string 
 }
 
 function itemDetail(item: AgendaItem, zone: string | undefined, now: number): string {
-	return item.kind === "reminder" ? "Reminder" : jobDetail(item.job, zone, now);
+	return item.kind === "reminder" ? reminderLine(item.reminder, zone, now).detail : jobDetail(item.job, zone, now);
 }
 
 function itemWhen(item: AgendaItem, zone: string | undefined, now: number): string {
@@ -145,7 +170,7 @@ function Running({ job, zone, now }: { job: JobLine; zone: string | undefined; n
 }
 
 function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefined; now: number }) {
-	const text = item.kind === "reminder" ? item.reminder.text : item.job.title;
+	const text = item.kind === "reminder" ? reminderLine(item.reminder, zone, now).text : item.job.title;
 	const words = itemWhen(item, zone, now);
 	// The time itself in the row, unless the job waits for the Mac (no time to give); the words don't say it again.
 	const time = clock(item.at, zone);
@@ -168,11 +193,13 @@ function NextUp({ item, zone, now }: { item: AgendaItem; zone: string | undefine
  * A row of the list after Next up: its time (or its state, `quiet`), what it is, its actions. A job's row also has its
  * line in two parts (`columns`): where the list is wide, how its last run went is a column of its own, before the
  * actions, and the line under the title keeps the rest; narrower, the one line says it all (CSS shows one or the other).
+ * A failed run is said apart at every width, under the title where it has no column, with the button that clears it.
  */
 function Row({ time, quiet = false, paused = false, main, sub, columns, job, zone, now, children }: { time: string; quiet?: boolean; paused?: boolean; main: string; sub?: string; columns?: { detail: string; last: string; failed: boolean }; job?: JobLine; zone?: string; now?: number; children?: ReactNode }) {
 	const [open, setOpen] = useState(false);
 	const detailsId = useId();
 	const details = job && hasDetails(job);
+	const failed = job && columns?.failed && columns.last;
 	return (
 		<li className={open ? "today-row open" : "today-row"}>
 			<span className={quiet ? "today-time quiet" : "today-time"}>
@@ -187,10 +214,17 @@ function Row({ time, quiet = false, paused = false, main, sub, columns, job, zon
 						<KeepWords text={main} />
 					</span>
 				)}
-				{sub ? <small className={columns ? "today-sub today-sub-narrow" : "today-sub"}>{sub}</small> : null}
-				{columns?.detail ? <small className="today-sub today-sub-wide">{columns.detail}</small> : null}
+				{sub && !failed ? <small className={columns ? "today-sub today-sub-narrow" : "today-sub"}>{sub}</small> : null}
+				{columns?.detail ? <small className={failed ? "today-sub" : "today-sub today-sub-wide"}>{columns.detail}</small> : null}
 			</div>
-			<span className={columns?.failed ? "today-last failed" : "today-last"}>{columns?.last}</span>
+			{failed ? (
+				<span className="today-last failed">
+					{columns.last}
+					<Action quiet label="Clear" name={`${job.title}: ${columns.last}`} icon={CANCEL_ICON} run={() => clearFailure(`job:${job.id}`)} />
+				</span>
+			) : (
+				<span className="today-last">{columns?.last}</span>
+			)}
 			{children ? <div className="today-actions">{children}</div> : null}
 			{details && open && <JobDetails id={detailsId} job={job} zone={zone} now={now ?? Date.now()} />}
 		</li>
@@ -251,7 +285,7 @@ const columnsOf = (item: AgendaItem, zone: string | undefined, now: number) => (
 function ItemRow({ item, zone, now }: { item: AgendaItem; zone: string | undefined; now: number }) {
 	if (item.kind === "reminder")
 		return (
-			<Row time={clock(item.at, zone)} main={item.reminder.text} sub="Reminder">
+			<Row time={clock(item.at, zone)} main={reminderLine(item.reminder, zone, now).text} sub={itemDetail(item, zone, now)}>
 				<ReminderActions reminder={item.reminder} zone={zone} />
 			</Row>
 		);
@@ -282,7 +316,8 @@ function Opens({ session, url, label }: { session?: number; url?: string; label:
 
 /**
  * Needs attention, at the top of Today while anything does (src/agent-do.ts attention): an open PR of the agent's with
- * checks failing or changes asked for, a job that paused itself. Each clears when it is fixed, not when it is read.
+ * checks failing or changes asked for, a job that paused itself. Each goes when it is fixed or cleared, not when it is
+ * read; a job cleared is still under Paused.
  */
 function NeedsAttention({ items }: { items: readonly AttentionItem[] }) {
 	if (items.length === 0) return null;
@@ -310,6 +345,8 @@ function NeedsAttention({ items }: { items: readonly AttentionItem[] }) {
 							) : (
 								<Opens session={item.session} url={item.url} label={item.title} />
 							)}
+							<Action label="Clear" name={item.title} icon={CANCEL_ICON} run={() => clearFailure(item.id)} />
+							{item.kind === "job" && item.jobId && <DeleteJob id={item.jobId} title={item.title} />}
 						</div>
 					</li>
 				))}
