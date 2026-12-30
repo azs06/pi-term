@@ -32,7 +32,7 @@ const MACHINE = new Set(["read", "write", "edit", "bash", "powershell", "screens
 /** Each call is its own piece of work (a command, a script), so only the very same one is a repeat. */
 const EXACT = new Set(["bash", "powershell", "codemode"]);
 /** They change where, or whether, the chat's tools run. */
-const MOVES = new Set(["use_machine", "stay_on_cloud", "cloud_machine"]);
+const MOVES = new Set(["borrow_machine", "use_machine", "stay_on_cloud", "cloud_machine"]);
 /** Work after which a command is worth running again. */
 const CHANGES = new Set(["edit", "write", "claude_code"]);
 /** What a call says or how much it asks for, not what it is aimed at: changing only these is still the same attempt. */

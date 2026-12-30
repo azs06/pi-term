@@ -4,3 +4,5 @@
 export const NOTES_REPO = "notes";
 /** Repo names the binding accepts (its INVALID_REPO_NAME rule), checked here so the model gets a clear sentence. */
 export const REPO_NAME = /^[A-Za-z0-9._-]{1,64}$/;
+/** The repos' git address as the agent's machines and its cloud workspace know it; forwarders add the credential. */
+export const ARTIFACTS_GIT_BASE = "https://artifacts.pi-term/";

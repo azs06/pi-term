@@ -1,7 +1,9 @@
 import { DurableObject, RpcTarget } from "cloudflare:workers";
 import { LineScanner } from "@earendil-works/pi-durable/env";
+import { artifactsGitRoute, gitScope, lendArtifactsRemote, proxyArtifactsGit } from "../artifacts/git-proxy.ts";
+import { ARTIFACTS_GIT_BASE } from "../artifacts/names.ts";
 import { stoppedText } from "./protocol.ts";
-import type { Failure, HostFiles, LineScan, Opened, Reply, ShellInput, ShellOutcome, Stop } from "./protocol.ts";
+import type { Failure, GitAnswer, GitRequest, HostFiles, LineScan, Opened, Reply, ShellInput, ShellOutcome, Stop } from "./protocol.ts";
 import { filesFor, type PythonInput, type PythonResult, save } from "./python.ts";
 import { PYTHON_RUNNER } from "./python-runner.ts";
 import shellCode, { SHELL_ID } from "./shell-bundle.js";
@@ -18,6 +20,8 @@ export interface WorkspaceBindings {
 	/** Dynamic Workers, where the shell runs; without it only files work. */
 	LOADER?: WorkerLoader;
 	FILES?: R2Bucket;
+	/** The agent's git repos, which the shell's `git` reaches. */
+	ARTIFACTS?: Parameters<typeof lendArtifactsRemote>[0];
 }
 
 /** CPU, not waiting: a command that computes this long belongs on the sandbox. */
@@ -81,6 +85,7 @@ class ShellHost extends RpcTarget implements HostFiles {
 		private readonly stopping: Promise<Stop>,
 		private readonly wrote: () => void,
 		private readonly run: (input: PythonInput) => ReturnType<HostFiles["python"]>,
+		private readonly remote: (request: GitRequest) => Promise<GitAnswer>,
 	) {
 		super();
 	}
@@ -136,6 +141,12 @@ class ShellHost extends RpcTarget implements HostFiles {
 	python(input: PythonInput) {
 		this.wrote();
 		return this.run(input);
+	}
+	git(request: GitRequest) {
+		return reply(() => {
+			if (this.writer.ended?.() === true) throw new StoreError("aborted", "The command was stopped");
+			return this.remote(request);
+		});
 	}
 	stopped(): Promise<Stop> {
 		return this.stopping;
@@ -255,8 +266,8 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 
 	// ---- Shell
 
-	/** Runs a command; `id` names it for `stop`, and what it deletes for undo. */
-	async exec(id: string, input: ShellInput, by: string): Promise<ShellOutcome> {
+	/** Runs a command; `id` names it for `stop`, and what it deletes for undo. `mayPush`: whether the user approved a push, asked at each write of its git. */
+	async exec(id: string, input: ShellInput, by: string, mayPush?: () => Promise<boolean>): Promise<ShellOutcome> {
 		const loader = this.env.LOADER;
 		if (loader === undefined) return { ok: false, code: "shell_unavailable", message: "The built-in shell needs Dynamic Workers, which are not set up here.", stdout: "", stderr: "" };
 		let ended = false;
@@ -282,7 +293,7 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 				limits: { cpuMs: CPU_MS },
 			}));
 			const shell = worker.getEntrypoint() as unknown as { run(host: HostFiles, input: ShellInput): Promise<ShellOutcome> };
-			const host = new ShellHost(this.store, writer, stopping, () => this.wrote(), (python) => this.python(python, writer, stopping));
+			const host = new ShellHost(this.store, writer, stopping, () => this.wrote(), (python) => this.python(python, writer, stopping), (request) => this.gitRequest(request, mayPush, () => ended));
 			const late = new Promise<ShellOutcome>((resolve) => {
 				timer = setTimeout(() => stop("timeout"), input.timeoutMs);
 				void stopping.then((code) => {
@@ -306,6 +317,25 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 			clearTimeout(grace);
 			this.running.delete(id);
 		}
+	}
+
+	/** Tests answer for the repos' server. */
+	private fetcher: typeof fetch = (...args) => fetch(...args);
+
+	/** The shell's `git` to one of the agent's Artifacts repos, and nowhere else, with a credential the isolate never sees. */
+	private async gitRequest({ url, method, headers, body }: GitRequest, mayPush: (() => Promise<boolean>) | undefined, ended: () => boolean): Promise<GitAnswer> {
+		const refuse = (status: number, text: string): GitAnswer => ({ status, headers: {}, body: new Blob([text]).stream() });
+		const at = new URL(url);
+		const route = url.startsWith(ARTIFACTS_GIT_BASE) ? artifactsGitRoute(at.pathname.slice(1)) : undefined;
+		if (route === undefined) return refuse(403, "the cloud workspace's git reaches the agent's Artifacts repos only");
+		if (this.env.ARTIFACTS === undefined) return refuse(503, "Artifacts is not set up (the ARTIFACTS binding)");
+		const scope = gitScope(route, at.searchParams);
+		if (scope === "write" && (await mayPush?.()) !== true) return refuse(403, "a push to an artifact repo needs the user's approval: run git push as its own command, so the app asks them");
+		const lent = await lendArtifactsRemote(this.env.ARTIFACTS, route.repo, scope);
+		if ("error" in lent) return refuse(lent.status, lent.error);
+		if (ended()) return refuse(499, "the command was stopped");
+		const response = await proxyArtifactsGit(new Request(url, { method, headers: { ...headers }, ...(method === "POST" && { body: body as BodyInit }) }), route, lent, this.fetcher);
+		return { status: response.status, headers: Object.fromEntries(response.headers), body: response.body ?? new Blob([]).stream() };
 	}
 
 	/** One script at a time: they share the isolate's files and state. */

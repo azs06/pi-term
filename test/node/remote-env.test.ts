@@ -100,6 +100,21 @@ function answeringLink(hello: RunnerHello, answer: (frame: CallFrame, link: Runn
 const FILE = new TextEncoder().encode("one\ntwo\nthree");
 const INFO = { name: "notes.txt", path: "/Users/test/notes.txt", kind: "file", size: FILE.byteLength, mtimeMs: 1 };
 
+it("asks before each call, an open reader's reads too, whether the machine may still be used", async () => {
+	const { link, calls } = answeringLink({ ...HELLO, readers: true }, (frame) => (frame.method === "openBinaryReader" ? { $reader: 3 } : frame.method === "reader.read" ? { $bytes: "" } : null));
+	let over = false;
+	const env = new RemoteExecutionEnv("mac", "/Users/test", () => link, undefined, undefined, undefined, undefined, async () => (over ? { ok: false, error: { kind: "exec", code: "shell_unavailable", message: "not yours" } } : undefined));
+	const opened = await env.openBinaryReader("notes.txt", undefined, BACKGROUND_CONTEXT);
+	if (!opened.ok) throw opened.error;
+	expect((await opened.value.read(0, 1, BACKGROUND_CONTEXT)).ok).toBe(true);
+	over = true;
+	expect(await opened.value.read(0, 1, BACKGROUND_CONTEXT)).toMatchObject({ ok: false });
+	expect(await env.readRange("notes.txt", 0, 1, BACKGROUND_CONTEXT)).toMatchObject({ ok: false });
+	expect(await env.exec("ls", undefined, BACKGROUND_CONTEXT)).toMatchObject({ ok: false });
+	await opened.value.close(BACKGROUND_CONTEXT);
+	expect(calls.map(({ method }) => method)).toEqual(["openBinaryReader", "reader.read", "reader.close"]);
+});
+
 it("reads a file through a binary reader the runner keeps, its open going through the gate", async () => {
 	const { link, calls } = answeringLink({ ...HELLO, readers: true }, (frame) => {
 		if (frame.method === "openBinaryReader") return { $reader: 3 };

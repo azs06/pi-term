@@ -2,6 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { Bash, type Command, defineCommand, type FsStat, type IFileSystem } from "just-bash";
 import type { Entry } from "./store.ts";
 import { type Failure, type HostFiles, type Reply, type ShellInput, type ShellOutcome, type Stop, stoppedText } from "./protocol.ts";
+import { type GitFs, runGit } from "./git.ts";
 import { absolute, HOME, isInside } from "./paths.ts";
 
 /**
@@ -18,7 +19,7 @@ const MAX_OUTPUT = 8 * 1024 * 1024;
 const LISTED_MS = 250;
 
 /** Programs people reach for that only the sandbox or a machine has: say so, rather than "command not found". */
-const ELSEWHERE = ["git", "node", "npm", "npx", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "ffmpeg", "convert", "magick", "pandoc", "docker", "make", "gcc", "go", "cargo", "php", "ruby", "sqlite3", "yq", "apt", "apt-get", "ssh", "curl", "wget", "gh"];
+const ELSEWHERE = ["node", "npm", "npx", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "ffmpeg", "convert", "magick", "pandoc", "docker", "make", "gcc", "go", "cargo", "php", "ruby", "sqlite3", "yq", "apt", "apt-get", "ssh", "curl", "wget", "gh"];
 
 const ERRNO: Partial<Record<Failure["code"], string>> = { not_found: "ENOENT", is_directory: "EISDIR", not_directory: "ENOTDIR", permission_denied: "EACCES", invalid: "EINVAL" };
 const TEXT: Record<string, string> = { ENOENT: "no such file or directory", EISDIR: "illegal operation on a directory", ENOTDIR: "not a directory", EACCES: "permission denied", EEXIST: "file already exists", ENOTEMPTY: "directory not empty" };
@@ -209,7 +210,7 @@ class HostFs implements IFileSystem {
 const elsewhere = ELSEWHERE.map((name) =>
 	defineCommand(name, async () => ({
 		stdout: "",
-		stderr: `${name}: not available in the built-in cloud shell; it needs the sandbox or a machine\n`,
+		stderr: `${name}: not available in the built-in cloud shell; it needs a machine (borrow_machine)\n`,
 		exitCode: 127,
 	})),
 );
@@ -237,6 +238,63 @@ const python = (host: HostFiles, fs: HostFs, name: string) =>
 			.python({ args: rest.length === 0 ? ["-"] : rest, stdin: textOf(String(ctx.stdin), "bytes"), cwd: ctx.cwd, env: Object.fromEntries(ctx.env) })
 			.finally(() => fs.forget());
 	});
+
+/** The workspace's files as isomorphic-git asks for them. It tells a link from a file by the mode's type bits. */
+export const gitFs = (fs: HostFs): GitFs => {
+	const stat = async (found: Promise<FsStat>) => {
+		const { isFile, isDirectory, isSymbolicLink, mode, size, mtime } = await found;
+		const ms = mtime.getTime();
+		return { type: isDirectory ? "dir" : isSymbolicLink ? "symlink" : "file", mode: (isDirectory ? 0o040000 : isSymbolicLink ? 0o120000 : 0o100000) | (mode & 0o777), size, ino: 0, uid: 0, gid: 0, dev: 0, mtimeMs: ms, ctimeMs: ms, isFile: () => isFile, isDirectory: () => isDirectory, isSymbolicLink: () => isSymbolicLink };
+	};
+	return {
+		promises: {
+			readFile: async (path: string, options?: string | { encoding?: string }) => {
+				const bytes = await fs.readFileBuffer(path);
+				const encoding = typeof options === "string" ? options : options?.encoding;
+				return encoding === undefined ? bytes : new TextDecoder().decode(bytes);
+			},
+			writeFile: async (path: string, content: string | Uint8Array, options?: { mode?: number }) => {
+				await fs.writeFile(path, content);
+				if (typeof options?.mode === "number") await fs.chmod(path, options.mode);
+			},
+			unlink: (path: string) => fs.rm(path),
+			readdir: (path: string) => fs.readdir(path),
+			mkdir: (path: string, options?: { recursive?: boolean }) => fs.mkdir(path, options),
+			rmdir: async (path: string) => {
+				if ((await fs.readdir(path)).length > 0) throw Object.assign(new Error(`ENOTEMPTY: directory not empty, rmdir '${path}'`), { code: "ENOTEMPTY" });
+				await fs.rm(path, { recursive: true });
+			},
+			stat: (path: string) => stat(fs.stat(path)),
+			lstat: (path: string) => stat(fs.lstat(path)),
+			readlink: (path: string) => fs.readlink(path),
+			symlink: (target: string, path: string) => fs.symlink(target, path),
+			chmod: (path: string, mode: number) => fs.chmod(path, mode),
+		},
+	};
+};
+
+const git = (host: HostFiles, fs: HostFs) =>
+	defineCommand("git", (args, ctx) =>
+		runGit(args, {
+			fs: gitFs(fs),
+			http: {
+				async request({ url, method = "GET", headers = {}, body }) {
+					const pieces: Uint8Array[] = [];
+					if (body !== undefined) for await (const piece of body) pieces.push(piece);
+					const blob = new Blob(pieces as Uint8Array<ArrayBuffer>[]);
+					const answer = await host.git({ url, method, headers, ...(body !== undefined && { body: blob.size <= PIECE ? new Uint8Array(await blob.arrayBuffer()) : blob.stream() }) });
+					if (!answer.ok) throw new Error(answer.error.message);
+					const { status, headers: said, body: from } = answer.value;
+					return { url, method, statusCode: status, statusMessage: "", headers: said, body: from as unknown as AsyncIterableIterator<Uint8Array> };
+				},
+			},
+			cwd: ctx.cwd,
+			env: ctx.env,
+			remove: (path) => fs.rm(path, { recursive: true, force: true }),
+			rename: (from, to) => fs.mv(from, to),
+			exists: (path) => fs.exists(path),
+		}),
+	);
 
 /** What a program wrote, as text: just-bash says when it holds bytes, one a character. */
 const textOf = (output: string, kind?: string): string => (kind === "bytes" ? Buffer.from(output, "latin1").toString("utf8") : output);
@@ -276,6 +334,7 @@ export default class extends WorkerEntrypoint {
 				executionLimits: { maxCommandCount: 1_000_000, maxLoopIterations: 1_000_000, maxAwkIterations: 5_000_000, maxSedIterations: 1_000_000, maxJqIterations: 1_000_000, maxWorkUnits: 20_000_000, maxOutputSize: MAX_OUTPUT, maxLiveBytes: 80 * 1024 * 1024 },
 			});
 			for (const name of ["python3", "python"]) bash.registerCommand(python(host, fs, name));
+			bash.registerCommand(git(host, fs));
 			spellings(bash);
 			const result = await bash.exec(input.script, { signal: stop.signal, rawScript: true });
 			const output = { stdout: textOf(result.stdout, result.stdoutKind), stderr: result.stderr };

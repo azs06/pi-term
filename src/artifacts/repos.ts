@@ -1,9 +1,9 @@
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { WORKSPACE_FOLDER } from "../runner/protocol.ts";
-import { NOTES_REPO, REPO_NAME } from "./names.ts";
+import { ARTIFACTS_GIT_BASE, NOTES_REPO, REPO_NAME } from "./names.ts";
 
-export { NOTES_REPO, REPO_NAME };
+export { ARTIFACTS_GIT_BASE, NOTES_REPO, REPO_NAME };
 
 /**
  * Versioned repos on Cloudflare Artifacts (src/index.ts `ARTIFACTS`), beyond the `notes` repo every machine syncs
@@ -19,8 +19,6 @@ export { NOTES_REPO, REPO_NAME };
 
 /** The default branch a repo the agent creates gets, matching the notes repo. */
 export const DEFAULT_BRANCH = "main";
-/** Where the agent's git finds a repo; the runner forwards this host to the Worker (runner/git-proxy.ts). */
-export const ARTIFACTS_GIT_BASE = "https://artifacts.pi-term/";
 /** Reading a file at a ref caps out here; a larger blob is reported, not truncated silently. */
 const MAX_READ_BYTES = 256 * 1024;
 

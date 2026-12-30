@@ -23,6 +23,10 @@ export interface ShellInput {
 	readonly timeoutMs: number;
 }
 
+/** One request of the shell's `git`, to an Artifacts repo; the workspace's object adds the credential. */
+export type GitRequest = { readonly url: string; readonly method: string; readonly headers: Readonly<Record<string, string>>; readonly body?: Uint8Array | ReadableStream<Uint8Array> };
+export type GitAnswer = { readonly status: number; readonly headers: Record<string, string>; readonly body: ReadableStream<Uint8Array> };
+
 export type ShellOutcome =
 	| { readonly ok: true; readonly exitCode: number; readonly stdout: string; readonly stderr: string }
 	| { readonly ok: false; readonly code: ExecutionErrorCode; readonly message: string; readonly stdout: string; readonly stderr: string };
@@ -44,6 +48,7 @@ export interface HostFiles {
 	setMode(path: string, mode: number): Promise<Reply<void>>;
 	setTime(path: string, mtimeMs: number): Promise<Reply<void>>;
 	python(input: PythonInput): Promise<{ exitCode: number; stdout: string; stderr: string }>;
+	git(request: GitRequest): Promise<Reply<GitAnswer>>;
 	/** Settles when the command is to stop, with why. */
 	stopped(): Promise<Stop>;
 }

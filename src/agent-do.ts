@@ -78,7 +78,7 @@ import { opencodeGoClientProvider } from "./opencode-go-models.ts";
 import { type ChatMachine, CLIENT_TAG, ClientHub, loginEndedSocket, type ModelChoice, type Opened, type OpenTarget, type RunnerStatus, type SandboxResult, type TaggedMessage } from "./clients.ts";
 import type { CloudUsage } from "./cloud/awake.ts";
 import { WorkspaceEnv } from "./workspace/env.ts";
-import { isInside, HOME as WORKSPACE_HOME, ROOT as WORKSPACE_ROOT, WORKSPACE } from "./workspace/paths.ts";
+import { isInside, HOME as WORKSPACE_HOME, ROOT as WORKSPACE_ROOT, TMP, WORKSPACE } from "./workspace/paths.ts";
 import { CLOUD_RUNNER, CLOUD_TOOLS, type CloudFlush, type KeptNotes, type TakenSnapshot } from "./cloud/box.ts";
 import { type Handoff, HANDOFF_FOLDER, HANDOFF_TIMEOUT_S, handoffFailures, handoffName, handoffScript, handoffSummary, parseHandoff, toCarry } from "./cloud/handoff.ts";
 import { type InstanceSize, instanceOf, isSizeId, largerSize, lifetimeText, machineLabel, type ProviderId, type ProviderInfo, PROVIDERS, sizeAt, type SizeId, sizeText } from "./cloud/providers.ts";
@@ -114,6 +114,7 @@ import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV,
 import { olderThan, supported, versions } from "./runner/versions.ts";
 import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
 import { type CodeMachine, claudeCodeOrder, type RelayMachine, relayOrder } from "./runner/relay-route.ts";
+import { carry } from "./runner/carry.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink, type Settled } from "./runner/remote-env.ts";
 import { CAPS_PRESETS, type CapsPreset, cleanRunnerName, isPersonal, mintableRunnerId, RESERVED_RUNNER_IDS, type RunnerCaps, type RunnerTokenInfo, RunnerTokens, validRunnerId } from "./runner/tokens.ts";
 import { claimFacts, crossSiteRefusal, formatCode, machineRefusal, PAIR_BODY_LIMIT, type PairApproval, PAIR_POLL_MS, PAIR_TTL_MS, Pairings, readCapped, runnerIdFor } from "./runner/pairing.ts";
@@ -238,6 +239,8 @@ const scoutToldKey = (conversationId: number) => `scout-told:${conversationId}`;
  * the run ends. Gone at the run's end, or with its chat at the purge.
  */
 const untrustedRunKey = (conversationId: number) => `untrusted-run:${conversationId}`;
+/** The same for a dedicated agent's run, which read a connector or an integration. */
+const agentReadKey = (conversationId: number) => `agent-read-run:${conversationId}`;
 /** Failures that aren't one to retry: the user stopped the run or started a new context, or there was nothing to answer. */
 const NOT_RETRIED: ReadonlySet<string> = new Set(["aborted", "reset", "nothing_to_answer"]);
 /** `retry`: the requestId of the retry going on from the marked run, kept before it is submitted (`retryRun`). */
@@ -673,11 +676,14 @@ function machineExtension(
 	ran: (conversationId: ConversationId, runnerId: string) => void,
 	stayOnCloud: (conversationId: ConversationId, stay: boolean, force: boolean, taskId: string, context: Context) => Promise<{ text: string; isError?: boolean }>,
 	useMachine: (conversationId: ConversationId, machine: string, force: boolean, taskId: string, context: Context) => Promise<{ text: string; isError?: boolean }>,
+	borrowMachine: (conversationId: ConversationId, args: BorrowArgs, taskId: string, context: Context) => Promise<{ text: string; isError?: boolean }>,
 	changedOnCloud: () => void,
 	/** The cloud machine's mark after a failed wake, for the prompt. */
 	unavailable: () => { at: number; reason: string } | undefined,
 	/** The conversation's tools run in the cloud workspace, in its run now. */
 	inWorkspace: (conversationId: ConversationId) => Promise<boolean>,
+	/** The machine this run of it has borrowed, if any (borrow_machine). */
+	borrowedNow: (conversationId: ConversationId) => Promise<string | undefined>,
 	/** The machine a conversation uses unless moved, when its agent is set to another than the primary. */
 	setMachine: (conversationId: ConversationId) => string | undefined,
 	/** The agent's cloud_machine; undefined without a cloud machine, which leaves the tool out. */
@@ -711,6 +717,22 @@ function machineExtension(
 			return { output: [{ type: "text", text }], ...(isError ? { isError } : {}) };
 		},
 	});
+	const borrow = defineTool({
+		name: "borrow_machine",
+		description:
+			"For a chat in the cloud workspace: do part of a task on a real machine, when it needs programs the workspace lacks (node, npm, git beyond Artifacts, ffmpeg, a build) or a network. use: from your next tool call, bash, read, write and edit run there, for this run only; the chat stays in the cloud and its next run is in the workspace again. It takes one of the user's machines that is awake, else the cloud machine (a sandbox, a minute or more to start), without asking the user. return: back to the workspace, with the files you name. Name every file you need: nothing else is copied either way. Don't borrow one for what the workspace can do.",
+		parameters: Type.Object({
+			action: Type.Union([Type.Literal("use"), Type.Literal("return")]),
+			files: Type.Optional(Type.Array(Type.String(), { maxItems: 50, description: "files and folders to copy along: use, from the workspace into a new folder there; return, from the machine into the workspace" })),
+			to: Type.Optional(Type.String({ description: "return: the workspace folder they go in (default ~/workspace); a file of the same name is replaced" })),
+			machine: Type.Optional(Type.String({ description: 'use: a certain one, only when the user or the task asks for it: "cloud", or one of the user\'s machines by name or id' })),
+		}),
+		replay: "safe",
+		async execute(args, api, context) {
+			const { text, isError } = await borrowMachine(api.conversationId, args, String(api.taskId), context);
+			return { output: [{ type: "text", text }], ...(isError ? { isError } : {}) };
+		},
+	});
 	const machineTool =
 		cloudMachine === undefined
 			? undefined
@@ -731,8 +753,13 @@ function machineExtension(
 				});
 	return defineExtension({
 		name: "machine",
-		tools: machineTool === undefined ? [stay, use] : [stay, use, machineTool],
-		sections: [section("machine", async ({ conversationId }) => (await inWorkspace(conversationId)) ? workspaceText(cloudMachine !== undefined) : [machineText(machines(), hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER), cloudHost(), cloudHome(), keepsCloud(), cloudMachine !== undefined, unavailable()), setText(setMachine(conversationId))].filter(Boolean).join("\n"))],
+		tools: machineTool === undefined ? [stay, use, borrow] : [stay, use, borrow, machineTool],
+		sections: [section("machine", async ({ conversationId }) => {
+			if (await inWorkspace(conversationId)) return workspaceText();
+			const borrowed = await borrowedNow(conversationId);
+			if (borrowed !== undefined) return borrowedText(machineName(borrowed));
+			return [machineText(machines(), hello(DEFAULT_RUNNER), hello(CLOUD_RUNNER), cloudHost(), cloudHome(), keepsCloud(), cloudMachine !== undefined, unavailable()), setText(setMachine(conversationId))].filter(Boolean).join("\n");
+		})],
 		hooks: [
 			hook(ToolTask, {
 				afterTool(call, result, api) {
@@ -795,16 +822,31 @@ function machineText(machines: readonly ListedMachine[], macHello: RunnerHello |
 /** For a chat whose agent is set to a machine that isn't the primary. */
 const setText = (machine: string | undefined) => (machine === undefined ? "" : `The user set this agent to work on ${machine}: that is this chat's own machine, not the primary, and use_machine "auto" follows it.`);
 
+/** What a copy between places left out. */
+const leftOut = (skipped: readonly string[]) => (skipped.length === 0 ? "" : ` Links and empty folders are not copied: ${skipped.slice(0, 5).join(", ")}${skipped.length > 5 ? ` and ${skipped.length - 5} more` : ""}.`);
+
+/** What borrow_machine is asked. */
+type BorrowArgs = { readonly action: "use" | "return"; readonly files?: readonly string[]; readonly to?: string; readonly machine?: string };
+
 /** For a chat whose tools run in the cloud workspace (src/workspace/). */
-function workspaceText(hasCloud: boolean): string {
-	const more = hasCloud ? `ask to move the chat with use_machine: "cloud" for the cloud machine (a Linux sandbox, about a minute or more to start), or one of the user's machines. The user approves it, it applies from your next run, and no files go along: say so` : `they need one of the user's machines (use_machine, which asks them)`;
+function workspaceText(): string {
 	return [
 		`Your tools (read, write, edit, bash) run in the cloud workspace: files kept in the cloud, always available, with no computer of the user's involved. Home is ${WORKSPACE_HOME}; work in ~/${WORKSPACE_FOLDER}, which is kept. /tmp is cleared after a day. Nothing else can be written.`,
-		`Its shell is a small bash with the usual text commands (grep, rg, sed, awk, find, sort, jq, tar, diff) and python3 with the standard library only. It has no network, no git, no node or npm, no pip, no background processes, and stops a command after 30 s of computing. For the web use your web tools. Work that needs real programs belongs on a machine: ${more}.`,
+		`Its shell is a small bash with the usual text commands (grep, rg, sed, awk, find, sort, jq, tar, diff) and python3 with the standard library only. Its git has the everyday commands and reaches Artifacts repos only (push is a command of its own, which asks the user). It has no other network, no node or npm, no pip, no background processes, and stops a command after 30 s of computing. For the web use your web tools. When a step needs a real program, a build or a network, borrow_machine takes a machine for the rest of the run (one of the user's that is awake, else a cloud sandbox) and brings the results back: do it without asking, and only for what the workspace can't do. use_machine moves the whole chat for good, only when the user wants that.`,
 		`A python3 script is given its folder's files (up to 12 MB) and any it names; what it changed is saved when it ends.`,
 		...toolUseText(),
 		`To show the user an image, video, or audio file, embed it in your reply with Markdown image syntax and its absolute path, written so: ![chart](/file?runner=${WORKSPACE}&path=${WORKSPACE_ROOT}/chart.png), with spaces and symbols in the path percent-encoded. A path alone is not shown.`,
 		`To look at a page you made, publish it with app and take a screenshot of its preview link. Drawing an SVG for view_image needs a machine.`,
+	].join("\n");
+}
+
+/** For a run of a cloud chat that has borrowed a machine (borrow_machine), in workspaceText's place. */
+function borrowedText(machine: string): string {
+	return [
+		`Your chat works in the cloud workspace, and this run has borrowed ${machine} for a step: bash, read, write and edit run there now, with that machine's own programs, files and network. Work in the /tmp/pi-borrow-… folder borrow_machine named, with cd in each command.`,
+		`The workspace's files (${WORKSPACE_ROOT}) are not there, and what you make there is not in the workspace, until borrow_machine "return" copies the files you name. Return it as soon as the step is done; this run's end returns it too, copying nothing. If it goes offline, your tools are in the workspace again.`,
+		...toolUseText(),
+		`To show the user a file you made there, return it first, then embed it as ![name](/file?runner=${WORKSPACE}&path=${WORKSPACE_ROOT}/name.png), the path percent-encoded.`,
 	].join("\n");
 }
 
@@ -887,6 +929,12 @@ type Pin = {
 	readonly tried?: number;
 	readonly rechoose?: true;
 	readonly lost?: true;
+	/** Borrowed for this run by a chat of the cloud workspace, whose next run is there again (borrowMachine). */
+	readonly borrowed?: true;
+	/** With `borrowed`: the pairing it was lent under. Another machine paired under its id is not the one lent. */
+	readonly stamp?: number;
+	/** What the borrow_machine "return" that ended the loan said, by its task: a rerun after a restart answers the same. */
+	readonly returned?: { readonly task: string; readonly text: string };
 };
 
 /** How a start of the cloud machine ended; a failed one says why (`reason` is what the agent is told, no secrets), and the credential stamp it was made with (none if it never got one). */
@@ -1458,6 +1506,8 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly earlyStarts = new Set<ConversationId>();
 	/** The coding sessions whose checkout is being prepared now, on any machine: the app says so. */
 	private readonly preparing = new Set<ConversationId>();
+	/** Each conversation's last borrow or return under way (borrowMachine). */
+	private readonly lending = new Map<ConversationId, Promise<void>>();
 	/** The coding sessions whose checkout is being prepared on the cloud machine right now (cloudBusy). */
 	private readonly preparingCloud = new Set<ConversationId>();
 	/** A storage clean + forced save of ~/cloud is in progress (keeps Box from stopping it mid-clean). */
@@ -1768,9 +1818,11 @@ export class AgentDO extends DurableObject<Env> {
 				// A move the agent makes shows on the chip at once, not when the run ends.
 				(conversationId, stay, force, taskId, context) => this.stayOnCloud(conversationId, stay, force, taskId, context).finally(() => this.clients.broadcastMachines()),
 				(conversationId, machine, force, taskId, context) => this.useMachine(conversationId, machine, force, taskId, context).finally(() => this.clients.broadcastMachines()),
+				(conversationId, args, taskId, context) => this.borrowMachine(conversationId, args, taskId, context).finally(() => this.clients.broadcastMachines()),
 				() => void this.saveCloud("delta").catch((error: unknown) => console.warn(`~/cloud delta not saved: ${String(error)}`)),
 				() => this.cloudUnavailable(),
 				(conversationId) => this.runsInWorkspace(conversationId),
+				(conversationId) => this.borrowedNow(conversationId),
 				(conversationId) => {
 					const set = this.primaryFor(conversationId);
 					return set === undefined || set === this.primaryRunner() ? undefined : this.machineName(set);
@@ -2434,6 +2486,22 @@ export class AgentDO extends DurableObject<Env> {
 						return new DeferredExecutionEnv(guess, async (signal) => {
 							const waiting = new StageClock("wait", { chat: conversationId as unknown as number });
 							const runnerId = await this.machineFor(conversationId, signal);
+							const pinNow = ctx.storage.kv.get<Pin>(pinKey(conversationId));
+							const loan = pinNow?.borrowed === true && pinNow.runnerId === runnerId ? pinNow : undefined;
+							// A tool beside this one returned the machine, or the chat was moved, as this was found: nothing goes there, nor
+							// elsewhere by itself (a command may be approved for this one only). The next call finds the run's machine anew.
+							const refusal =
+								pinNow !== undefined && pinNow.runnerId !== runnerId
+									? async (): Promise<Settled> => ({ ok: false, error: { kind: "exec", code: "shell_unavailable", message: "Where this chat's tools run changed just as this call began, so nothing was done. Call it again." } })
+									: loan && this.unlessLent(runnerId, () => this.loanOver(conversationId, loan));
+							const refused =
+								refusal &&
+								(async () => {
+									const no = await refusal();
+									// It went nowhere: results name the run's machine, not this one.
+									if (no !== undefined) this.dispatched.delete(conversationId);
+									return no;
+								});
 							// Always there: nothing to start, wait for or lose.
 							if (runnerId === WORKSPACE) return this.workspaceEnv(conversationId, cwd !== undefined && isInside(cwd, WORKSPACE_HOME) ? cwd : undefined);
 							const chosen = helloOf(runnerId);
@@ -2468,6 +2536,7 @@ export class AgentDO extends DurableObject<Env> {
 							const start = (checkout?.ok ? checkout.dir : undefined) ?? cwd ?? chosen?.defaultCwd ?? chosen?.home ?? guess;
 							// The agent's calls on the cloud machine and saves of ~/cloud take turns, and wait out a move off it
 							// (gateAgentCall); each call records where it went, for its result (afterTool).
+							// A tool keeps this environment for all its calls: each asks whether the loan still holds (`refused`).
 							const gate =
 								runnerId === CLOUD_RUNNER
 									? (call: () => Promise<Settled>) => this.gateAgentCall(conversationId, call)
@@ -2477,7 +2546,7 @@ export class AgentDO extends DurableObject<Env> {
 										};
 							// Each command carries its run's git key, so git traffic from a process the run leaves behind is nobody's.
 							// A machine that is offline: why, and what the agent can do about it (the Mac's says so only when no machine is left).
-							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), isSession ? undefined : reconnect, gate, () => this.gitRunEnv(conversationId, runnerId), offline);
+							return new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId), isSession ? undefined : reconnect, gate, () => this.gitRunEnv(conversationId, runnerId), offline, refused);
 						}, async (resolved) => {
 							// The run's machine changed (it left a cloud machine marked unavailable, or went back once a wake started
 							// it), or the Mac went away or stay_on_cloud asked for the cloud machine, and the run chooses again.
@@ -2588,6 +2657,7 @@ export class AgentDO extends DurableObject<Env> {
 					if (isPluginGate(job.gate)) return;
 					this.ctx.storage.kv.delete(scoutToldKey(conversationId as unknown as number));
 					this.ctx.storage.kv.delete(untrustedRunKey(conversationId as unknown as number));
+					this.ctx.storage.kv.delete(agentReadKey(conversationId as unknown as number));
 				},
 				online: (runnerId) => this.link(runnerId)?.alive ?? false,
 				needsUpdate: (runnerId) => this.needsUpdate(runnerId),
@@ -4042,9 +4112,9 @@ export class AgentDO extends DurableObject<Env> {
 	private async readIn(conversationId: string, hosts: readonly string[]): Promise<void> {
 		noteMark(hosts);
 		const id = Number(conversationId) as unknown as ConversationId;
-		if (this.agentCaps?.agentFor(id) !== undefined) return;
 		const kv = this.ctx.storage.kv;
-		const key = untrustedRunKey(id as unknown as number);
+		// A dedicated agent's is kept apart, and only keeps the user's own machines from it (mayBorrowOwn).
+		const key = (this.agentCaps?.agentFor(id) === undefined ? untrustedRunKey : agentReadKey)(id as unknown as number);
 		const before = kv.get<UntrustedRun>(key);
 		// A chat of the user's is marked for the run going, by its inputs: one marked for good would ask for every push
 		// there from then on. A helper's or job's conversation is one task, marked whole (below).
@@ -4055,13 +4125,13 @@ export class AgentDO extends DurableObject<Env> {
 			kv.put(key, { ...(same && before.retry !== undefined && { retry: before.retry }), inputs: [...new Set([...(same ? (before.inputs ?? []) : []), ...inputs])], hosts: [...new Set([...(same ? before.hosts : []), ...hosts])] } satisfies UntrustedRun);
 			return;
 		}
-		kv.put(scoutToldKey(id as unknown as number), true);
+		if (this.agentCaps?.agentFor(id) === undefined) kv.put(scoutToldKey(id as unknown as number), true);
 		kv.put(key, { hosts: [...new Set([...(before?.hosts ?? []), ...hosts])] } satisfies UntrustedRun);
 	}
 
 	/** The mark `readIn` left on the run going in a conversation, if it is still that run's. */
-	private async untrustedRun(id: ConversationId): Promise<UntrustedRun | undefined> {
-		const mark = this.ctx.storage.kv.get<UntrustedRun>(untrustedRunKey(id as unknown as number));
+	private async untrustedRun(id: ConversationId, key = untrustedRunKey(id as unknown as number)): Promise<UntrustedRun | undefined> {
+		const mark = this.ctx.storage.kv.get<UntrustedRun>(key);
 		if (mark?.inputs === undefined) return mark;
 		const inputs = ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String);
 		return sameRun(mark, inputs) || (await this.isRetryOf(mark, inputs)) ? mark : undefined;
@@ -4110,7 +4180,9 @@ export class AgentDO extends DurableObject<Env> {
 			if (requestId !== undefined) asked.push(requestId);
 		}
 		const kv = this.ctx.storage.kv;
-		const key = untrustedRunKey(id as unknown as number);
+		// A dedicated agent's mark (`readIn`) goes with its retry too, but makes nothing else ask.
+		const ofAgent = this.agentCaps?.agentFor(id) !== undefined;
+		const key = (ofAgent ? agentReadKey : untrustedRunKey)(id as unknown as number);
 		const mark = kv.get<UntrustedRun>(key);
 		const untrusted = mark?.inputs !== undefined && (sameRun(mark, failure.inputs.map(String)) || (mark.retry !== undefined && asked.includes(mark.retry)));
 		// Marked by its requestId before it can start, then by its input like the run it goes on from (its hosts too).
@@ -4126,7 +4198,7 @@ export class AgentDO extends DurableObject<Env> {
 				const head = id === ROOT_CONVERSATION_ID ? await tx.latestHeadMarker(id) : undefined;
 				if (head !== undefined && head.kind !== "pi.compaction" && head.head > failure.first!) throw new Error("This reply can't be picked up again. Send a message to continue.");
 				if (untrusted) {
-					kv.put(scoutToldInputKey(requestId), id as unknown as number);
+					if (!ofAgent) kv.put(scoutToldInputKey(requestId), id as unknown as number);
 					kv.put(key, { ...mark, retry: requestId } satisfies UntrustedRun);
 				}
 				if (telegram.length > 0) kv.put(`${TELEGRAM_REPLY_PREFIX}${requestId}`, Date.now());
@@ -6797,6 +6869,12 @@ export class AgentDO extends DurableObject<Env> {
 		return new WorkspaceEnv(workspaces!.get(workspaces!.idFromName(this.ctx.id.name ?? "root")), () => by, cwd, (request) => {
 			const token = new URL(request.url).pathname.split("/").at(-1)!;
 			return this.shares === undefined ? Promise.resolve(new Response("no file storage", { status: 503 })) : this.shares.receive(request, token);
+		}, conversationId === undefined ? undefined : async () => {
+			const author = this.gitIdentity();
+			// Asked again at each write, as a machine's is: the approval can end, or the run, while the command goes on.
+			const run = await this.currentRun(conversationId);
+			const push = async () => this.approvalsOn && run !== undefined && (await this.currentRun(conversationId)) === run && (await this.approvals.pushRecentlyApproved(this.approvals.scopeOf(String(conversationId)), WORKSPACE));
+			return { push, ...(author && { author }) };
 		});
 	}
 
@@ -7326,7 +7404,8 @@ export class AgentDO extends DurableObject<Env> {
 		const run = await this.currentRun(owner);
 		if (run === undefined) return undefined;
 		const pin = this.ctx.storage.kv.get<Pin>(pinKey(owner));
-		if (pin?.run === run) return pin.rechoose === true ? undefined : pin.runnerId;
+		// One it borrowed is lent to it alone: its helpers are where the chat is, in the workspace.
+		if (pin?.run === run) return pin.rechoose === true ? undefined : pin.borrowed === true ? WORKSPACE : pin.runnerId;
 		return choosing ? this.machineFor(owner, undefined).catch(() => undefined) : this.machineOf(owner);
 	}
 
@@ -7425,8 +7504,23 @@ export class AgentDO extends DurableObject<Env> {
 		// A pin of an earlier run is chosen afresh anyway, and this run did nothing on the machine.
 		const current = run ?? (await this.currentRun(conversationId));
 		if (pin === undefined || pin.runnerId === CLOUD_RUNNER || pin.runnerId === WORKSPACE || pin.run !== current) return false;
-		// A call the user approved on the machine is under way: the run stays (its calls fail offline) until it ends.
-		if (this.holdsMachine(conversationId, current)) return false;
+		// Moved already (stay_on_cloud, use_machine): its next call chooses, and goes there.
+		if (pin.borrowed === true && pin.rechoose === true) return false;
+		const ends = pin.borrowed === true ? await this.loanEnds(conversationId, pin) : undefined;
+		// A call the user approved on the machine is under way: the run stays (its calls fail offline) until it ends. Not on
+		// a borrowed one it may no longer have: a call already there goes on, and no other gets there.
+		if (ends === undefined && this.holdsMachine(conversationId, current)) return false;
+		// Borrowed: the run goes back to the workspace, where the rest of its work is, once it may not have the machine or it is gone.
+		if (pin.borrowed === true) {
+			const why = ends ?? ((await this.link(pin.runnerId)?.check(runnerTiming.quietMs)) === true ? undefined : "went offline");
+			const still = this.ctx.storage.kv.get<Pin>(key);
+			if (why === undefined || JSON.stringify(still) !== JSON.stringify(pin) || (ends === undefined && this.holdsMachine(conversationId, current))) return false;
+			this.ctx.storage.kv.put(key, { runnerId: WORKSPACE, run: current } satisfies Pin);
+			this.dispatched.delete(conversationId);
+			this.ranOn(conversationId, WORKSPACE);
+			this.noticeFor(conversationId, `${this.machineName(pin.runnerId)}, which you borrowed, ${why}, so your tools are in the cloud workspace again. What you did there and didn't bring back is not here. borrow_machine with "use" may take another.`);
+			return true;
+		}
 		if ((await this.link(pin.runnerId)?.check(runnerTiming.quietMs)) === true || !this.lostToCloud(conversationId)) return false;
 		// Calls side by side may all get here: one moves the run, and says so once.
 		if (this.ctx.storage.kv.get<Pin>(key)?.runnerId !== pin.runnerId) return true;
@@ -7536,6 +7630,8 @@ export class AgentDO extends DurableObject<Env> {
 	private async pushDestination(conversationId: ConversationId, command: string): Promise<string | undefined> {
 		const probe = pushProbe(command);
 		if (probe === undefined) return undefined;
+		// Not on a borrowed machine the run may no longer have.
+		await this.leaveMac(conversationId);
 		const runnerId = await this.machineOf(conversationId);
 		const link = this.link(runnerId);
 		const hello = link?.alive ? link.hello : undefined;
@@ -7809,6 +7905,204 @@ export class AgentDO extends DurableObject<Env> {
 		kv.put(machineMoveKey(conversationId), { to: target, why: byUser ? "the user moved it there in the app" : "the user approved moving it there" } satisfies MachineMove);
 		return { text: `Moved: ${from.toLowerCase()}, this chat's tools use ${this.machineName(target)}, until moved again.${stays}${restricted ? ` It is Restricted: only file and shell tools work there.` : ""}${asleep}` };
 	}
+
+	/**
+	 * borrow_machine: a chat of the cloud workspace does part of a run on a machine, with the files it names, and the chat
+	 * itself isn't moved (no preference is written, so its next run is in the workspace again). It takes the user's awake
+	 * machine, else the cloud machine, with no card (the owner's choice, 2026-12-30; a move of the chat still asks). A run
+	 * nobody is there for, or one that read other people's words, gets the cloud machine only, never the user's own.
+	 */
+	private async borrowMachine(conversationId: ConversationId, args: BorrowArgs, taskId: string, ctx: Context): Promise<{ text: string; isError?: boolean }> {
+		// Calls of one reply run side by side: a loan changes one call at a time.
+		const before = this.lending.get(conversationId) ?? Promise.resolve();
+		const turn = before.then(() => this.borrowOrReturn(conversationId, args, taskId, ctx));
+		const settled = turn.then(() => {}, () => {});
+		this.lending.set(conversationId, settled);
+		void settled.then(() => this.lending.get(conversationId) === settled && this.lending.delete(conversationId));
+		return turn;
+	}
+
+	private async borrowOrReturn(conversationId: ConversationId, { action, files = [], to, machine }: BorrowArgs, taskId: string, ctx: Context): Promise<{ text: string; isError?: boolean }> {
+		const no = (text: string) => ({ text: `${text} Nothing changed.`, isError: true });
+		const key = pinKey(conversationId);
+		const kv = this.ctx.storage.kv;
+		if (this.machineOwner(conversationId) !== conversationId) return no("Only the chat itself borrows a machine, not a helper or a scheduled job: say in your answer what needs one.");
+		const run = await this.currentRun(conversationId);
+		if (run === undefined) return no("This run has ended.");
+		// A loan it may no longer have ends first: nothing is read from that machine or copied to it.
+		const ended = await this.leaveMac(conversationId, run);
+		if (this.holdsMachine(conversationId, run)) return no("A command the user approved is still running where your tools are now: wait for it, then call this again.");
+		const done = kv.get<Pin>(key);
+		if (action === "return" && done?.run === run && done.returned?.task === taskId) return { text: done.returned.text };
+		const pin = kv.get<Pin>(key);
+		const now = pin !== undefined && pin.run === run ? pin : undefined;
+		// One the chat is being moved off (stay_on_cloud) is no loan any more, and the move stands.
+		if (now?.borrowed === true && now.rechoose === true) return no("This chat is being moved to another machine, from your next bash, read, write or edit.");
+		const borrowed = now?.borrowed === true ? now.runnerId : undefined;
+		// No machine chosen yet is the workspace too: a command beside this call chooses it.
+		const where = () => {
+			const at = kv.get<Pin>(key);
+			const pref = this.prefKeyOf(conversationId);
+			const moves = JSON.stringify([kv.get(machineMoveKey(conversationId)) ?? null, (pref !== undefined && kv.get(pref)) || null]);
+			return `${at?.run === run && at.rechoose !== true ? `${at.runnerId} ${at.borrowed === true} ${at.stamp}` : `${WORKSPACE} false undefined`} ${moves}`;
+		};
+		const began = where();
+		/** Whether the run is still going and its tools are where they were as this began: asked right before they change. */
+		const same = async () => {
+			const going = await this.currentRun(conversationId);
+			return ctx.abortSignal?.aborted !== true && going === run && where() === began && !this.holdsMachine(conversationId, run);
+		};
+		const workspace = this.workspaceEnv(conversationId);
+		if (action === "return") {
+			if (borrowed === undefined) return no(ended ? "The machine you borrowed isn't yours any more (the notice says why), so nothing could be copied from it, and your tools are in the cloud workspace." : (await this.runsInWorkspace(conversationId)) ? "Your tools are in the cloud workspace already." : "This chat works on a machine of its own, not a borrowed one.");
+			const at = await workspace.absolutePath(to ?? WORKSPACE_ROOT, ctx);
+			const folder = at.ok ? at.value : WORKSPACE_ROOT;
+			if (!isInside(folder, WORKSPACE_HOME)) return no(`to must be a folder under ${WORKSPACE_HOME}.`);
+			const made = await workspace.createDir(folder, { recursive: true }, ctx);
+			const real = made.ok ? await workspace.canonicalPath(folder, ctx) : made;
+			if (!real.ok || real.value !== folder) return no(`${folder} can't take them: ${real.ok ? "it is, or is in, a link" : real.error.message}.`);
+			const copied = files.length === 0 ? { placed: [], skipped: [] } : await carry(this.borrowedEnv(conversationId, now!, true), workspace, files, folder, ctx, TMP);
+			if ("error" in copied) return { text: `Not everything could be copied back, so you still have ${this.machineName(borrowed)}: ${copied.error}`, isError: true };
+			const text = `${copied.placed.length > 0 ? ` Copied here: ${copied.placed.join(", ")} (not executable: chmod +x a script).` : " Nothing was copied back."}${leftOut(copied.skipped)}`;
+			if (!(await same())) return { text: `Where your tools run changed meanwhile, and stays as it is.${text}`, isError: true };
+			const said = `Your tools are in the cloud workspace again, from your next call.${text}`;
+			kv.put(key, { runnerId: WORKSPACE, run, returned: { task: taskId, text: said } } satisfies Pin);
+			this.dispatched.delete(conversationId);
+			this.ranOn(conversationId, WORKSPACE);
+			return { text: said };
+		}
+		if (borrowed === undefined && !(await this.runsInWorkspace(conversationId))) return no("This chat already works on a machine: just run it.");
+		let target = borrowed;
+		if (target === undefined || machine !== undefined) {
+			const chosen = await this.lendable(machine, await this.mayBorrowOwn(conversationId));
+			if ("no" in chosen) return no(chosen.no);
+			target = chosen.runnerId;
+		}
+		const stamp = target === CLOUD_RUNNER ? undefined : target === borrowed ? now?.stamp : this.tokens.stamp(target);
+		const preparing = target === CLOUD_RUNNER && !this.preparingCloud.has(conversationId);
+		try {
+			if (target === CLOUD_RUNNER) {
+				if (this.link(CLOUD_RUNNER)?.alive !== true) {
+					// One that failed starts again only as the user says, on the card cloud_machine's start asks with.
+					if (this.cloudUnavailable() !== undefined) {
+						const answer = await this.wakeCloudAt(conversationId, taskId, ctx);
+						if (this.link(CLOUD_RUNNER)?.alive !== true) return { ...answer, isError: true };
+					} else {
+						const started = await this.startCloud(ctx.abortSignal, (await this.pickedSize(conversationId))?.size);
+						if (!started.up || this.link(CLOUD_RUNNER)?.alive !== true) {
+							this.startFailed(started, ctx.abortSignal);
+							return no(`The cloud machine did not start${started.up ? "" : `: ${started.reason}`}.`);
+						}
+					}
+				}
+				// Not stopped as idle while its files are copied: no run is pinned to it yet (cloudBusy).
+				if (preparing) this.preparingCloud.add(conversationId);
+				void this.cloud?.touch().catch(() => {});
+			}
+			if (this.link(target)?.alive !== true) return no(`${this.machineName(target)} went offline.`);
+			// Stopped, or the chat was moved, while it started.
+			if (!(await same()) || (borrowed === undefined && !(await this.runsInWorkspace(conversationId)))) return no("The chat changed while the machine was got ready.");
+			const loan = { runnerId: target, run, ...(target === CLOUD_RUNNER ? { up: true } : { stamp }), borrowed: true } satisfies Pin;
+			const env = this.borrowedEnv(conversationId, target === borrowed ? now! : loan, target === borrowed);
+			const folder = `/tmp/pi-borrow-${crypto.randomUUID().slice(0, 8)}`;
+			const made = await env.createDir(folder, { recursive: true }, ctx);
+			if (!made.ok) return no(`No folder could be made on ${this.machineName(target)}: ${made.error.message}.${target === CLOUD_RUNNER ? "" : ' machine "cloud" takes the cloud machine instead.'}`);
+			const source = borrowed === undefined || borrowed === target ? workspace : this.borrowedEnv(conversationId, now!, true);
+			const copied = files.length === 0 ? { placed: [], skipped: [] } : await carry(source, env, files, folder, ctx);
+			if ("error" in copied) return no(`The files could not be copied to ${this.machineName(target)}: ${copied.error}.`);
+			const ends = await this.loanEnds(conversationId, loan);
+			if (ends !== undefined) return no(`${this.machineName(target)} ${ends}.`);
+			if (!(await same())) return no("Where your tools run changed while the files were copied.");
+			kv.put(key, loan);
+			this.dispatched.delete(conversationId);
+			this.ranOn(conversationId, target);
+			return {
+				text: [
+					`From your next call, bash, read, write and edit run on ${this.machineName(target)}, until you return it or this run ends. Work in ${folder}, a new folder of yours (cd there in each command).`,
+					copied.placed.length > 0 ? `Copied there: ${copied.placed.join(", ")}.${leftOut(copied.skipped)} Copies are not executable: chmod +x a script first, or pack a repository with tar to keep it exact.` : `No files were copied.${leftOut(copied.skipped)}`,
+					...(target === CLOUD_RUNNER ? [] : [`It is the user's own computer: leave everything outside that folder as it is, unless they asked for it.`]),
+					`When done, borrow_machine "return" with the files to keep: what you don't bring back is not in the workspace.`,
+				].join(" "),
+			};
+		} finally {
+			if (preparing) this.preparingCloud.delete(conversationId);
+		}
+	}
+
+	/**
+	 * Whether this run may borrow one of the user's own machines: the user started it, themselves (not a schedule, a
+	 * watch, another agent's message or a background helper's report), and it read nothing other people wrote.
+	 */
+	private async mayBorrowOwn(conversationId: ConversationId): Promise<boolean> {
+		if (!(await this.attended(conversationId)) || (await this.untrusted(String(conversationId)))) return false;
+		if ((await this.untrustedRun(conversationId, agentReadKey(conversationId as unknown as number))) !== undefined) return false;
+		const inputs = (await this.harness.snapshot(LiveDoc, conversationId, context))?.run?.inputs ?? [];
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (isUsersRequest(requestId)) return true;
+		}
+		return false;
+	}
+
+	/** Why nothing more may go to a machine under this loan, if so: the run gave it back or lost it, or it may not go on. */
+	private async loanOver(conversationId: ConversationId, loan: Pin): Promise<string | undefined> {
+		const held = () => {
+			const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
+			return pin?.borrowed === true && pin.runnerId === loan.runnerId && pin.rechoose !== true && pin.run === loan.run && pin.stamp === loan.stamp;
+		};
+		const ends = held() ? await this.loanEnds(conversationId, loan) : undefined;
+		return ends ?? (held() ? undefined : "isn't yours any more");
+	}
+
+	/** Why a loan can't go on, if it can't: asked before each call on the machine. The cloud machine's always can. */
+	private async loanEnds(conversationId: ConversationId, { runnerId, stamp }: Pin): Promise<string | undefined> {
+		if (runnerId === CLOUD_RUNNER) return undefined;
+		if (this.tokens.stamp(runnerId) !== stamp) return "was unpaired";
+		if (!isPersonal(this.tokens.caps(runnerId))) return "is Restricted now";
+		if (this.needsUpdate(runnerId)) return "needs an update";
+		return (await this.mayBorrowOwn(conversationId)) ? undefined : "is not for a run that read what other people wrote";
+	}
+
+	/** The machine this conversation's run has borrowed. */
+	private async borrowedNow(conversationId: ConversationId): Promise<string | undefined> {
+		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
+		return pin?.borrowed === true && pin.rechoose !== true && pin.run === (await this.currentRun(conversationId)) ? pin.runnerId : undefined;
+	}
+
+	/** The machine borrow_machine takes: the one named, else the user's first awake one (`own`: it may be theirs), else the cloud machine. */
+	private async lendable(asked: string | undefined, own: boolean): Promise<{ readonly runnerId: string } | { readonly no: string }> {
+		const personal = this.machines().filter((t) => isPersonal(t.caps) && !this.needsUpdate(t.runnerId)).map((t) => t.runnerId);
+		if (asked !== undefined && asked !== "auto") {
+			const named = this.machineNamed(asked);
+			if (named === undefined) return { no: `There is no machine "${asked.slice(0, 80)}" to borrow.` };
+			if (named === CLOUD_RUNNER) return { runnerId: CLOUD_RUNNER };
+			if (!own) return { no: "This run can borrow only the cloud machine, not one of the user's own: it started by itself, or read what other people wrote." };
+			if (!personal.includes(named)) return { no: `${this.machineName(named)} can't be borrowed: it is Restricted, or needs an update.` };
+			return (await this.link(named)?.check()) === true ? { runnerId: named } : { no: `${this.machineName(named)} is asleep or offline.` };
+		}
+		if (own) {
+			const primary = this.primaryRunner();
+			for (const runnerId of [...personal].sort((a, b) => Number(b === primary) - Number(a === primary))) if ((await this.link(runnerId)?.check()) === true) return { runnerId };
+		}
+		if (this.cloud !== undefined) return { runnerId: CLOUD_RUNNER };
+		return { no: own ? "None of the user's machines is awake, and there is no cloud machine here." : "There is no cloud machine here, and this run can't borrow one of the user's own." };
+	}
+
+	/** Refuses a call to a machine once `why` says its loan is over. */
+	private unlessLent(runnerId: string, why: () => Promise<string | undefined>): () => Promise<Settled | undefined> {
+		return async () => {
+			const over = await why();
+			return over === undefined ? undefined : { ok: false, error: { kind: "exec", code: "shell_unavailable", message: `${this.machineName(runnerId)}, which you borrowed, ${over}: nothing more was done there.` } };
+		};
+	}
+
+	/** A loan's machine, for the files that go there and back. `held`: the run has it now, and isn't being moved off it. */
+	private borrowedEnv(conversationId: ConversationId, loan: Pin, held: boolean): RemoteExecutionEnv {
+		const { runnerId } = loan;
+		const over = () => (held ? this.loanOver(conversationId, loan) : this.loanEnds(conversationId, loan));
+		return new RemoteExecutionEnv(runnerId, "/tmp", () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId), undefined, this.unlessLent(runnerId, over));
+	}
+
 
 	/**
 	 * The agent's own move of a chat asks the user first, on a card (the owner's rule, 2026-12-03: the agent never moves a
@@ -8619,6 +8913,7 @@ export class AgentDO extends DurableObject<Env> {
 					watchWokenKey(id),
 					scoutToldKey(id),
 					untrustedRunKey(id),
+					agentReadKey(id),
 					agentScoutKey(id),
 					askMainDeadlineKey(id),
 					...this.everyRunner().map((runnerId) => gitRunKey(id, runnerId)),
@@ -8958,8 +9253,8 @@ export class AgentDO extends DurableObject<Env> {
 			// other machine for one call, and the same path there holds other files), and its approval is spent. The agent
 			// says so, and asks again where the chat is, or for the move.
 			this.approvals.dropResume(approval.conversationId, approval.id);
-			const how = approval.runnerId === WORKSPACE ? 'use_machine with machine "auto"' : there === CLOUD_RUNNER ? (this.single() ? "stay_on_cloud with stay=false" : `use_machine with machine "${approval.runnerId}"`) : `use_machine with machine "${approval.runnerId === this.primaryRunner() ? "primary" : approval.runnerId}"`;
-			const content = `(The user approved "${approval.what}" in the app, after you had stopped waiting:\n${approval.detail}\nIt was not run: it was asked on ${this.machineName(approval.runnerId)}, and this chat's tools now run on ${this.machineName(there)}, where its work is (the same path there holds other files). Tell the user. If they still want it, call it again here, which asks them again; or, if they want it ${approval.runnerId === WORKSPACE ? "in" : "on"} ${this.single() && approval.runnerId !== WORKSPACE && approval.runnerId !== CLOUD_RUNNER ? "their computer" : this.machineLabel(approval.runnerId)}, ${how} ${there === CLOUD_RUNNER ? "asks them to move this chat there first" : "moves this chat there first (from the next run)"}.)`;
+			const how = approval.runnerId === WORKSPACE ? 'use_machine with machine "auto"' : there === WORKSPACE ? 'borrow_machine with action "use"' : there === CLOUD_RUNNER ? (this.single() ? "stay_on_cloud with stay=false" : `use_machine with machine "${approval.runnerId}"`) : `use_machine with machine "${approval.runnerId === this.primaryRunner() ? "primary" : approval.runnerId}"`;
+			const content = `(The user approved "${approval.what}" in the app, after you had stopped waiting:\n${approval.detail}\nIt was not run: it was asked on ${this.machineName(approval.runnerId)}, and this chat's tools now run on ${this.machineName(there)}, where its work is (the same path there holds other files). Tell the user. If they still want it, call it again here, which asks them again; or, if they want it ${approval.runnerId === WORKSPACE ? "in" : "on"} ${this.single() && approval.runnerId !== WORKSPACE && approval.runnerId !== CLOUD_RUNNER ? "their computer" : this.machineLabel(approval.runnerId)}, ${how} ${there === WORKSPACE ? "takes a machine for the rest of that run (it may be another one)" : there === CLOUD_RUNNER ? "asks them to move this chat there first" : "moves this chat there first (from the next run)"}.)`;
 			const asked = await this.harness.conversation(asker, context);
 			if (asked === undefined) throw new Error("the chat that asked for it is gone");
 			await asked.submit({ type: "input", content, requestId: `approval:${approval.id}` }, context);

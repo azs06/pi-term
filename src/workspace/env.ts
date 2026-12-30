@@ -49,6 +49,8 @@ export class WorkspaceEnv implements ExecutionEnv {
 		public cwd: string = ROOT,
 		/** Takes a part of a file sent to a one-time upload URL (`uploadFile`): the agent's own, so no request is made. */
 		private readonly put?: (request: Request) => Promise<Response>,
+		/** For its git, asked as a command starts: who commits, and whether a push is approved, asked again at each write. */
+		private readonly git?: () => Promise<{ readonly push: () => Promise<boolean>; readonly author?: { readonly name: string; readonly email: string } }>,
 	) {
 		this.id = `workspace:${workspace.id.toString()}`;
 	}
@@ -290,7 +292,9 @@ export class WorkspaceEnv implements ExecutionEnv {
 		let outcome: ShellOutcome;
 		try {
 			const script = typeof command === "string" ? command : command.map(quote).join(" ");
-			outcome = await this.workspace.exec(id, { script, cwd: options?.cwd === undefined ? this.cwd : this.at(options.cwd), env: options?.env ?? {}, timeoutMs }, this.by());
+			const git = /\bgit\b/.test(script) ? await this.git?.() : undefined;
+			if (stopped()) return aborted();
+			outcome = await this.workspace.exec(id, { script, cwd: options?.cwd === undefined ? this.cwd : this.at(options.cwd), env: { ...(git?.author && { GIT_AUTHOR_NAME: git.author.name, GIT_AUTHOR_EMAIL: git.author.email }), ...options?.env }, timeoutMs }, this.by(), git?.push);
 		} catch (error) {
 			if (stopped()) return aborted();
 			return err(new ExecutionError("unknown", `The cloud workspace did not answer: ${error instanceof Error ? error.message : String(error)}`));
