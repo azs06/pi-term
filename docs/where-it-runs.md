@@ -1,6 +1,6 @@
 # Where a chat or task runs: Auto, Runners, Sandbox
 
-Status: plan, not built.
+Status: being built. Reviewed by Fable on 31 Dec 2026; the live timings were checked too.
 
 ## Words
 
@@ -19,29 +19,37 @@ Internal ids, stored keys, routes and tool names (`cloud`, `cloud.workspace`, `u
 
 One component wherever a place is chosen, in this order: Auto; Runners (awake first); Sandbox.
 
-- Auto: "Cloud first. Uses a runner or the sandbox when needed."
+- Auto is the agent's own setting. Set to the cloud: "Cloud first. Uses a runner or the sandbox when needed." Set to a runner (or the default one): "Mac while it's awake, else the sandbox." The server's `ChatMachine.place` and `own` say which.
 - A runner: online / asleep / needs update. The version and "Make primary" move to Settings → Runners.
-- Sandbox: ready / asleep, starts in about a minute / starting / last start failed. Always pickable.
-- A place that can't take a coding session stays listed, disabled, with the reason and a link to fix it.
+- Sandbox: ready / asleep / starting / restoring / last start failed. Pickable in every one of them. Not listed when the install has no sandbox, or one that keeps nothing.
+- A place that can't take a coding session stays listed, disabled, with the reason and a link to Settings → Runners.
+- An agent's "Where it works" has Auto (stored `"cloud"`), Default runner (stored none) and each runner. No Sandbox there: the server has no such setting, and nobody asked for one.
 
-## Contract (fixed before the agents start)
+## Contract
 
-`where`: `"auto"`, `"sandbox"` or `"runner:<id>"`. Left out, it means what happens today.
+`src/runner/where.ts` has `parseWhere` and `SandboxView`. `where` is `"auto"`, `"sandbox"` or `"runner:<id>"`.
 
-- `POST /projects/:id/sessions`, `POST /projects/:id/chats` and the socket's `open {new:"thread"}` take `where`, checked before anything is made. It is part of the retry key, as the model is.
-- For a coding session Auto is the default runner if it is awake and can hold a checkout, else the sandbox (the cloud's git can't reach GitHub).
-- `POST /conversations/:id/machine` takes the same words besides today's ids.
-- Sandbox state in the app: `{state: "ready"|"asleep"|"starting"|"failed", at?, reason?}`, sent when it changes.
+- `POST /projects/:id/sessions` and the socket's `open {new:"thread"}` take `where`, checked before anything is made. Left out: as today. It is part of the retry key, as the model is. Project chats run nothing on any machine, so they don't take it.
+- `sandbox` and `runner:<id>` write a pin when the chat is made, always (today naming the only runner writes none). `auto` writes nothing.
+- A coding session on Auto goes as today: the default runner if it is awake and can hold a checkout, else the sandbox.
+- Refusals are `{error}` in the user's words. 400: `where` is malformed. 404: no such runner. 409: Restricted, no folder for sessions, asleep (sessions only), no sandbox. On the socket: the error frame a refused open already uses.
+- `POST /conversations/:id/machine {machine}` also takes the three `where` words. Answers: 200 `{moved, machine}`; 202 `{moved, machine, starting: true}` when the sandbox is being started; 202 `{handoff: true, machine}` and 200 `{ask, machine}` as today.
+- `ChatMachine` gets `sandbox?: SandboxView`, sent to the app whenever it changes. "starting" is known in memory only: after a restart it reads asleep or failed.
 
-## Sandbox error
+## Sandbox
 
-`useMachine` refuses `cloud` while `cloud-unavailable` is set, and hands the user a message written for the agent. The mark is lifted only by a wake, which only the agent (a card) or Settings can ask for.
+What happened on 28 Dec: `GET /cloud-usage` shows that start as `container 0.5 s, connect 179.5 s`, exactly 180 s in all. The sandbox's runner never connected and the start timed out. "It stopped while ~/cloud was restored" was the wrong reason. Good starts take 130 to 200 s, so "about a minute" is wrong too: say "2 to 3 minutes".
 
-- The user picking Sandbox is the approval: move the chat, start the sandbox, show "Starting the sandbox…", then ready.
-- A failed start says why in one line, with Try again and Use Auto. The message the user sent is kept.
-- When Auto needs a sandbox whose last start failed, it tries once more by itself, at most three times a day across all chats; after that it asks on the wake card, as today. A sandbox nothing uses still stops after 5 minutes. (The user's decision, 31 Dec 2026: cost is the concern.)
-- No text written for the agent (tool names, "call …") may reach the app from `moveChat`.
-- Find why the restore stopped (28 Dec 02:37, "it stopped while ~/cloud was restored"), and test a stop midway. The saved copy must never be overwritten by a sandbox whose restore didn't finish.
+`useMachine` then refuses `cloud` while `cloud-unavailable` is set, in words written for the agent, and `moveChat` passes them on.
+
+1. The user picking Sandbox is the approval: one function lifts the refusal, pins the chat, starts the sandbox apart from the request (joining a start under way, and settling an open wake card) and answers 202. The app shows "Starting the sandbox… 2 to 3 minutes", then ready.
+2. A failed start says why in one line, with Try again and Use Auto. A chat pinned to a sandbox that never came up since the pin leaves it plainly, with no hand-off.
+3. The true reason of a failed start is recorded: a runner that never connected says so.
+4. `cloudBusy` counts a start and a restore under way, so the 5-minute idle stop can't cut one off.
+5. One automatic retry per failure, kept on the mark, never in the run that failed; at most three a day for the whole install, in a key of its own that a success doesn't clear. Counted when the start is really asked for, so callers that join one count once. Then the wake card, as today.
+   Covers: a chat's or session's own run, `borrow_machine`, `cloud_machine` start. Not: jobs, scheduled checks, watch-woken runs, helpers of those, a restart after a crash. Not for a reason a retry can't fix (too old, provider account). Routing must see the same answer.
+6. The saved copy: a sandbox whose restore didn't finish is never saved or snapshotted over it. Test a stop midway, and a full copy that fails twice.
+7. Nothing `moveChat` answers is text written for the agent.
 
 ## Work
 
@@ -49,11 +57,11 @@ One branch `pi/where-it-runs`, one PR to `main`. Each agent has its own worktree
 
 | Step | Agent | Work | Owns |
 |---|---|---|---|
-| 1 | A | Sandbox: wake on pick, states, the restore failure | `moveChat`, `useMachine`, wake and start code in `src/agent-do.ts`; `src/cloud/` |
-| 1 | B | `where` on new sessions and chats | `startSession`, project and chat routes in `src/agent-do.ts`; `src/clients.ts`, `src/sessions/`, `src/projects/` |
-| 1 | C | The picker and the chat's sheet, against the contract with fixtures | `public/app/ui/machines/`, its styles |
-| 2 | D | Picker in the project's task box, new chats, agents' "Where it works" | `public/app/ui/projects/`, `composer/`, `agents/AgentFields.tsx`, `store/` |
-| 2 | E | Words everywhere else: Settings, sidebar, toasts, what the agents are told, `pt`, docs | the rest of `public/app/`, prompt text in `src/`, `cli/`, `docs/` |
+| 1 | A | "Sandbox" above, and the `machine` frame and route | `src/cloud/`; in `src/agent-do.ts` everything on machines (about 6640-10990, 12870-13000), the `/machine` route; `ChatMachine` in `src/clients.ts` |
+| 1 | B | `where` on new sessions and new threads | in `src/agent-do.ts` `startSession`/`takeSession` and making a thread; `OpenTarget` in `src/clients.ts`; `src/sessions/`, `src/conversations/`. Pins through `movePref`, which it doesn't change |
+| 1 | C | The picker and the chat's sheet, against this contract with fixtures | `public/app/ui/machines/`, `public/app/store/types.ts`, its styles |
+| 2 | D | Picker in the project's task box and new chats; agents' "Where it works" | `public/app/ui/projects/`, `composer/`, `agents/AgentFields.tsx`, `store/` |
+| 2 | E | Words the user reads everywhere else: Settings, sidebar, toasts, cards, `pt`, docs. What the agents are told keeps its words, plus one line saying what the app calls them | the rest of `public/app/`, card texts in `src/`, `cli/`, `docs/` |
 | 3 | F | Independent review of the whole diff; no fixes | nothing |
 
 Between steps the lead merges, runs every suite and tries the app locally. After step 3 the lead fixes what F found and tests both themes, on desktop and phone.
