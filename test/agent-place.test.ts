@@ -448,14 +448,30 @@ describe("Main, and a machine by name", () => {
 		expect(result).toMatchObject({ isError: true });
 	});
 
+	it("asks nothing when the machine was replaced while the card was being made", async () => {
+		const { stub, conversationId } = await open({});
+		await fakeRunner(stub);
+		await fakeRunner(stub, { runnerId: "pi" });
+		const [result, cards] = await inside(stub, async (instance) => {
+			const stamp = instance.tokens.stamp.bind(instance.tokens);
+			const untrusted = instance.untrusted;
+			instance.untrusted = async () => {
+				instance.tokens.stamp = (id: string) => (id === "pi" ? (stamp(id) ?? 0) + 1 : stamp(id));
+				return false;
+			};
+			try { return [await instance.moveCard(conversationId, "pi", "t11", BACKGROUND_CONTEXT), instance.approvals.pending().length]; } finally { instance.tokens.stamp = stamp; instance.untrusted = untrusted; }
+		});
+		expect(result).toMatchObject({ isError: true });
+		expect(cards).toBe(0);
+	});
+
 	it("leaves a thread of Main's that is starting the cloud machine to the new setting too", async () => {
 		const { stub } = await fresh();
-		const thread = await inside(stub, (instance, state) => {
+		const thread = await inside(stub, (instance) => {
 			const id = 77;
 			const user = instance.conversations.userConversation.bind(instance.conversations);
 			instance.conversations.userConversation = (each: number) => (each === id ? { kind: "thread" } : user(each));
-			instance.startingCloud = { since: 1, done: new Promise(() => {}), requested: false, spends: [] };
-			state.storage.kv.put(`pinned-runner:${id}`, { runnerId: "cloud", up: false });
+			instance.pinning.set(id, new Promise(() => {}));
 			return id;
 		});
 		await call(stub, "/main", "PATCH", { place: "cloud" });
@@ -474,9 +490,8 @@ describe("Main, and a machine by name", () => {
 
 	it("leaves the run that is starting the cloud machine there, and the next one to the new setting", async () => {
 		const { stub } = await fresh();
-		await inside(stub, (instance, state) => {
-			instance.startingCloud = { since: 1, done: new Promise(() => {}), requested: false, spends: [] };
-			state.storage.kv.put("pinned-runner", { runnerId: "cloud", up: false });
+		await inside(stub, (instance) => {
+			instance.pinning.set(root, new Promise(() => {}));
 		});
 		await call(stub, "/main", "PATCH", { place: "cloud" });
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`machine-move:${root}`))).toMatchObject({ to: "cloud.workspace" });

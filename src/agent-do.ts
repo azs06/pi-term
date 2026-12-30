@@ -6147,10 +6147,9 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.broadcastMachines();
 	}
 
-	/** A run still starting the cloud machine keeps it for itself, and leaves the chat's next run to the new setting (choose). */
+	/** A run still choosing its machine (a cloud start or resize takes minutes) keeps its choice for itself, and leaves the chat's next run to the new setting (choose). */
 	private startsElsewhereNext(conversationId: ConversationId): void {
-		const pin = this.ctx.storage.kv.get<Pin>(pinKey(conversationId));
-		if (this.startingCloud !== undefined && pin?.runnerId === CLOUD_RUNNER && pin.up === false) {
+		if (this.pinning.has(conversationId)) {
 			const to = this.setToWorkspace(conversationId) ? WORKSPACE : (this.primaryFor(conversationId) ?? DEFAULT_RUNNER);
 			this.ctx.storage.kv.put(machineMoveKey(conversationId), { to, why: "the user changed where this agent works" } satisfies MachineMove);
 		}
@@ -6166,8 +6165,7 @@ export class AgentDO extends DurableObject<Env> {
 			const kind = this.conversations.userConversation(id)?.kind;
 			if ((kind === "thread" || kind === "temp") && pref.kind !== "pin" && pref.pinned !== true && (pref.kind === "pending" || pref.machine !== CLOUD_RUNNER)) this.movePref(key, undefined);
 		}
-		for (const [key] of [...this.ctx.storage.kv.list<Pin>({ prefix: `${PIN_PREFIX}:` })]) {
-			const id = Number(key.slice(PIN_PREFIX.length + 1)) as ConversationId;
+		for (const id of this.pinning.keys()) {
 			const kind = this.conversations.userConversation(id)?.kind;
 			if ((kind === "thread" || kind === "temp") && this.ctx.storage.kv.get(this.prefKeyOf(id)!) === undefined) this.startsElsewhereNext(id);
 		}
@@ -7786,6 +7784,10 @@ export class AgentDO extends DurableObject<Env> {
 	private async moveCard(conversationId: ConversationId, target: string, taskId: string, ctx: Context, auto = false): Promise<{ text: string; isError: true } | undefined> {
 		const toCloud = target === CLOUD_RUNNER || target === WORKSPACE;
 		const restricted = !toCloud && !isPersonal(this.tokens.caps(target));
+		// The pairing, read with the name the card shows: a machine removed and another paired under its id is not the one approved.
+		const stamp = toCloud ? undefined : this.tokens.stamp(target);
+		const same = () => toCloud || (restricted === !isPersonal(this.tokens.caps(target)) && stamp === this.tokens.stamp(target));
+		const changed = { text: "The machine this chat would move to changed while the request waited, so the chat was not moved. Nothing changed; ask again if the user still wants it.", isError: true } as const;
 		const label = toCloud ? this.machineName(target) : this.single() ? "your computer" : this.cardLabel(target);
 		const was = this.machineCalled(this.workMachine(conversationId));
 		const named = auto ? "auto" : target;
@@ -7802,14 +7804,12 @@ export class AgentDO extends DurableObject<Env> {
 		// Asked in an untrusted run, a late approval's rerun is held so too (resumeApproved).
 		const untrusted = await this.untrusted(String(conversationId));
 		const what = auto ? `Have this chat follow ${followed}?` : `Move this chat to ${label}?`;
-		// The pairing too: a machine removed and another paired under its id is not the one approved.
-		const stamp = toCloud ? undefined : this.tokens.stamp(target);
 		const digest = await callDigest({ name: "use_machine", arguments: { machine: named, ...(auto && { to: target }), ...(restricted && { restricted: true }), ...(stamp !== undefined && { stamp }) } });
+		if (!same()) return changed;
 		const answer = await this.approvals.ask(id, String(conversationId), what, detail, ctx, { digest, ...(untrusted && { untrusted: true as const }) });
 		if (answer === "approved") {
 			// The call run again after a restart finds its card by its id: what the user approved may name another machine by now.
-			if (this.approvals.find(id)?.digest === digest && (toCloud || (restricted === !isPersonal(this.tokens.caps(target)) && stamp === this.tokens.stamp(target)))) return undefined;
-			return { text: "The machine this chat would move to changed while the request waited, so the chat was not moved. Nothing changed; ask again if the user still wants it.", isError: true };
+			return this.approvals.find(id)?.digest === digest && same() ? undefined : changed;
 		}
 		if (answer === "denied") return { text: `The user said no: this chat stays where it is. Don't ask again unless the user asks.`, isError: true };
 		const minutes = Math.round(approvalTiming.waitMs / 60_000);
@@ -8067,6 +8067,12 @@ export class AgentDO extends DurableObject<Env> {
 		const toPrimary = target === (this.primaryFor(conversationId) ?? DEFAULT_RUNNER);
 		// The card's words: "your Mac" with one machine of the user's, as always; its name with several.
 		const yours = this.single() ? "your Mac" : this.cardLabel(target);
+		// The machine as the card names it, read with its name (listing the cloud machine's work takes minutes): still there,
+		// the same pairing, with the same powers.
+		const restricted = !isPersonal(this.tokens.caps(target));
+		const stamp = this.tokens.stamp(target);
+		const same = () => stamp === this.tokens.stamp(target) && (this.machines().some((t) => t.runnerId === target) || this.link(target) !== undefined) && restricted === !isPersonal(this.tokens.caps(target));
+		const changed = { text: "The machine this chat would move to changed while the request waited, so nothing moved: this chat stays on the cloud machine. Ask again if the user still wants it.", isError: true };
 		const again = (force: boolean) => `call ${via === "use_machine" ? `use_machine with machine "${follow ? "auto" : target}"` : "stay_on_cloud with stay=false"}${force ? " and force=true" : ""}`;
 		const Again = (force: boolean) => `C${again(force).slice(1)}`;
 		// The same call run again after a restart, once its move was made: the move's own result.
@@ -8121,18 +8127,15 @@ export class AgentDO extends DurableObject<Env> {
 		// use_machine's hand-off card is its own: a late approval of a plain move to the same machine (asked before the chat
 		// went to the cloud machine) doesn't approve it, nor does one asked before the machine became Restricted.
 		const failure = { at: failed?.at ?? 0, failures: [...(failed?.failures ?? [])] };
-		const restricted = !isPersonal(this.tokens.caps(target));
-		const stamp = this.tokens.stamp(target);
 		const handoff = { machine: target, handoff: true, ...(follow && { auto: true }), ...(restricted && { restricted: true }), ...(stamp !== undefined && { stamp }) };
 		const back = { stay: false, to: target, ...(restricted && { restricted: true }), ...(stamp !== undefined && { stamp }) };
-		// The machine as the card showed it: still there, the same pairing, with the same powers.
-		const same = () => stamp === this.tokens.stamp(target) && (this.machines().some((t) => t.runnerId === target) || this.link(target) !== undefined) && restricted === !isPersonal(this.tokens.caps(target));
 		const digest = await callDigest(
 			via === "use_machine"
 				? { name: "use_machine", arguments: force ? { ...handoff, force: true, failed: failure } : handoff }
 				: { name: "stay_on_cloud", arguments: force ? { ...back, force: true, failed: failure } : back },
 		);
 		const untrusted = await this.untrusted(String(conversationId));
+		if (!same()) return changed;
 		const answer = await this.approvals.ask(id, String(conversationId), force ? `Move this chat to ${yours}, leaving work behind?` : `Move this chat to ${yours}?`, detail, ctx, { digest, ...(untrusted && { untrusted: true as const }) });
 		if (answer === "denied") return { text: "The user said no: this chat stays on the cloud machine. Carry on there; don't ask again unless the user asks.", isError: true };
 		if (answer === "timed-out") {
@@ -8147,7 +8150,6 @@ export class AgentDO extends DurableObject<Env> {
 			return { text: `The user approved moving without other work than what now stays behind (${failed!.failures.join("; ")}), so nothing moved: this chat stays on the cloud machine. ${Again(true)} again to ask them about this.`, isError: true };
 		}
 		// Or the machine it moves to: another, removed, or made Restricted.
-		const changed = { text: "The machine this chat would move to changed while the request waited, so nothing moved: this chat stays on the cloud machine. Ask again if the user still wants it.", isError: true };
 		if (approved !== digest || !same()) return changed;
 		// Nothing writes to the machine while its work is copied, and no call of this chat lands there once it moved.
 		const done = await this.holdingCloud(HANDOFF_DRAIN_MS, async (): Promise<{ text: string; isError?: boolean }> => {

@@ -488,9 +488,17 @@ async function submitMain(sheet: Sheet): Promise<void> {
 	change(key, { errors, busy: true });
 	/** What PATCH /main stored, should the model after it fail: the page starts from that now, so an edit made since stays one. */
 	let stored: Partial<Fields> = {};
+	/** The same as its row will say it, which may come later than the failure. */
+	let row: Partial<Agent> = {};
 	try {
 		if (Object.keys(body).length > 0) await api("/main", { method: "PATCH", body: JSON.stringify(body) });
 		stored = Object.fromEntries(Object.keys(body).map((field) => [field, sheet.fields[field as keyof Fields]]));
+		row = {
+			...("name" in body ? { name: (body.name as string | null) ?? "Main" } : {}),
+			...("face" in body ? { face: (body.face as string | null) ?? undefined } : {}),
+			...("avatar" in body ? { avatar: (body.avatar as string | null) ?? undefined } : {}),
+			...("place" in body ? { place: (body.place as string | null) ?? undefined } : {}),
+		} as Partial<Agent>;
 		if (model || thinkingLevel !== undefined) {
 			await api("/configure", {
 				method: "POST",
@@ -500,10 +508,7 @@ async function submitMain(sheet: Sheet): Promise<void> {
 		if (!isOpen(key)) return;
 		const record = {
 			...mainRecord(),
-			...("name" in body ? { name: (body.name as string | null) ?? "Main" } : {}),
-			...("face" in body ? { face: (body.face as string | null) ?? undefined } : {}),
-			...("avatar" in body ? { avatar: (body.avatar as string | null) ?? undefined } : {}),
-			...("place" in body ? { place: (body.place as string | null) ?? undefined } : {}),
+			...row,
 			...(model ? { model } : {}),
 			...(thinkingLevel !== undefined ? { thinkingLevel: thinkingLevel ?? undefined } : {}),
 		} as Agent;
@@ -512,9 +517,7 @@ async function submitMain(sheet: Sheet): Promise<void> {
 	} catch (error) {
 		const message = (error as Error)?.message ?? String(error);
 		const field = agentErrorField(message);
-		change(key, (now) => ({ busy: false, ...(now.pristine && { pristine: { ...now.pristine, ...stored } }), errors: { [field === "name" || field === "face" || field === "place" || field === "model" || field === "thinkingLevel" ? field : "form"]: agentErrorText(message) } }));
-		// The row that came meanwhile (part of it may be saved).
-		if (shown()?.key === key) followMainRow();
+		change(key, (now) => ({ ...takeRecord({ ...now, pristine: { ...(now.pristine ?? now.fields), ...stored } }, { ...mainRecord(), ...row } as Agent), busy: false, errors: { [field === "name" || field === "face" || field === "place" || field === "model" || field === "thinkingLevel" ? field : "form"]: agentErrorText(message) } }));
 	}
 }
 

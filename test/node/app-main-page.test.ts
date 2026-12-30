@@ -127,6 +127,16 @@ describe("Main's page", () => {
 		expect(sheetStore.getState().sheet).toMatchObject({ busy: false, fields: { place: "" }, pristine: { place: "cloud" } });
 	});
 
+	it("shows what was saved when only its model failed, before its row comes back", async () => {
+		await openAgentSheet({ mode: "settings", agentId: MAIN_ID });
+		const sheet = sheetStore.getState().sheet!;
+		change(sheet.key, (s) => ({ fields: { ...s.fields, place: "cloud", model: "openai/gpt-x" } }));
+		vi.stubGlobal("fetch", async (path: string) => (path === "/configure" ? new Response(JSON.stringify({ error: "no such model" }), { status: 400 }) : new Response("{}", { status: 200 })));
+		await submitSheet();
+		expect(sheetStore.getState().sheet).toMatchObject({ busy: false, fields: { place: "cloud", model: "openai/gpt-x" }, pristine: { place: "cloud" } });
+		expect(sheetUnsaved()).toBe("its model");
+	});
+
 	it("offers no Delete and no Pause: Main is never deleted or paused", async () => {
 		await openAgentSheet({ mode: "settings", agentId: MAIN_ID });
 		const sheet = sheetStore.getState().sheet!;
