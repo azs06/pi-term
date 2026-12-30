@@ -27,11 +27,11 @@ function stateWith(runners: object[], machine: object | null = VIEW) {
 	return machine === null ? state : reduce(state, { type: "machine", conversationId: 1, machine });
 }
 
-describe("the Machines list", () => {
+describe("the runners list", () => {
 	it("reads as it did with one Mac and the cloud machine", () => {
 		expect(deriveMachines([MAC, CLOUD], true, NOW)).toEqual([
 			{ id: "mac", name: "Mac", hostname: "MacBook-Pro", state: "online", label: "online" },
-			{ id: "cloud", name: "Cloud", hostname: "cloud", state: "online", label: "online" },
+			{ id: "cloud", name: "Sandbox", hostname: "cloud", state: "online", label: "online" },
 		]);
 	});
 
@@ -41,7 +41,7 @@ describe("the Machines list", () => {
 			{ id: "mac", name: "Mac", hostname: "MacBook-Pro", state: "online", label: "online", primary: true, platform: "macOS" },
 			{ id: "box", name: "Linux box", hostname: "box.lan", state: "offline", label: "disconnected", platform: "Linux", seen: "last seen 3h ago" },
 			{ id: "office", name: "Office PC", hostname: "OFFICE-PC", state: "online", label: "online", restricted: true, platform: "Windows (WSL)" },
-			{ id: "cloud", name: "Cloud", hostname: "cloud", state: "online", label: "online" },
+			{ id: "cloud", name: "Sandbox", hostname: "cloud", state: "online", label: "online" },
 		]);
 		expect(machineLabel([MAC, LINUX], "box")).toBe("Linux box");
 		expect(machineLabel([{ ...MAC, name: "Studio" }], "mac")).toBe("Studio");
@@ -185,11 +185,11 @@ describe("the relay path", () => {
 	it("names the relaying machine in the picker's words once several are paired, never the Mac for another", () => {
 		stateWith([MAC, LINUX, CLOUD]);
 		expect(viaWords("box", [MAC, LINUX])).toBe("via Linux box");
-		expect(viaWords(null, [MAC, LINUX])).toBe("via your machines");
-		expect(loginTitle(undefined, [MAC, LINUX], "Claude Sonnet 5.5")).toBe("your ChatGPT login on your machines; while none can, Claude Sonnet 5.5 answers");
+		expect(viaWords(null, [MAC, LINUX])).toBe("via your runners");
+		expect(loginTitle(undefined, [MAC, LINUX], "Claude Sonnet 5.5")).toBe("your ChatGPT login on your runners; while none can, Claude Sonnet 5.5 answers");
 		const broken = stateWith([MAC, LINUX, CLOUD], { ...VIEW, relay: { "openai/gpt-6.1-sol": null } });
 		broken.choices = [{ ...CHOICES[0], signIn: { state: "signed-out" } }, CHOICES[1]];
-		expect(answerPath(broken)).toMatchObject({ why: "you're signed out of ChatGPT in pi on your machines", until: "until you sign in to ChatGPT again on one of your machines (run `pi` and log in)" });
+		expect(answerPath(broken)).toMatchObject({ why: "you're signed out of ChatGPT in pi on your runners", until: "until you sign in to ChatGPT again on one of your runners (run `pi` and log in)" });
 		stateWith([MAC, CLOUD]);
 	});
 
@@ -222,16 +222,16 @@ describe("Usage by machine", () => {
 		const lead = document.createElement("div");
 		const rail = document.createElement("div");
 		renderUsage(lead, rail, report, { days: 30, metric: "cost", day: "2026-12-01" }, undefined, usageMachineNamer([MAC, LINUX]));
-		const section = [...rail.querySelectorAll("section")].find((s) => s.textContent?.includes("By machine"));
+		const section = [...rail.querySelectorAll("section")].find((s) => s.textContent?.includes("By runner"));
 		expect([...(section?.querySelectorAll("tbody tr") ?? [])].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent))).toEqual([
 			["Linux box", "2", "3.3k", "", "≈ $0.20", ""],
 			["Mac", "1", "3.3k", "", "≈ $0.10", ""],
 		]);
-		expect(lead.querySelector(".usage-note")?.textContent).toContain("your machines' own logins");
+		expect(lead.querySelector(".usage-note")?.textContent).toContain("your runners' own logins");
 		const alone = document.createElement("div");
 		const aloneRail = document.createElement("div");
 		renderUsage(alone, aloneRail, report, { days: 30, metric: "cost", day: "2026-12-01" }, undefined, usageMachineNamer([MAC, CLOUD]));
-		expect(aloneRail.textContent).not.toContain("By machine");
+		expect(aloneRail.textContent).not.toContain("By runner");
 		expect(alone.querySelector(".usage-note")?.textContent).toContain("your Mac's own login");
 	});
 });
@@ -249,12 +249,12 @@ describe("pt machines", () => {
 
 	it("lists each machine with its state and marks, a * on the chat's", () => {
 		expect(machineLines(rows, { ...VIEW, work: "box" }, NOW)).toEqual([
-			"  Mac (mac)  online  primary, macOS",
+			"  Mac (mac)  online  default, macOS",
 			"* Linux box (box)  asleep  Linux, last seen 3h ago",
 			"  Office PC (office)  online  restricted, Windows (WSL)",
-			"  Cloud (cloud)  online",
+			"  Sandbox (cloud)  online",
 		]);
-		expect(chatMachineLine(rows, { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep" })).toBe("this chat's tools run on the cloud machine (Linux box is asleep)");
+		expect(chatMachineLine(rows, { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep" })).toBe("this chat's tools run in the sandbox (Linux box is asleep)");
 	});
 
 	it("finds a machine as use_machine does, and says what a move answered", () => {
@@ -262,10 +262,13 @@ describe("pt machines", () => {
 		expect(findMachine(rows, "office-pc")?.runnerId).toBe("office");
 		expect(findMachine(rows, "primary")?.runnerId).toBe("mac");
 		expect(findMachine(rows, "toaster")).toBeUndefined();
+		// As the list names it, unless a runner has that name.
+		expect(findMachine(rows, "Sandbox")?.runnerId).toBe("cloud");
+		expect(findMachine([...rows, { runnerId: "sb", name: "sandbox" }], "sandbox")?.runnerId).toBe("sb");
 		expect([placeNamed("Cloud", true), placeNamed("auto", true), placeNamed("auto", false), placeNamed("mac", true)]).toEqual([
-			{ runnerId: "cloud", name: "the cloud machine" },
-			{ runnerId: "cloud.workspace", name: "the cloud workspace" },
-			{ runnerId: "auto", name: "the primary machine" },
+			{ runnerId: "cloud", name: "the sandbox" },
+			{ runnerId: "cloud.workspace", name: "the cloud" },
+			{ runnerId: "auto", name: "the default runner" },
 			undefined,
 		]);
 		expect(placeNamed("auto", false, "Raspberry")).toEqual({ runnerId: "auto", name: "Raspberry" });
@@ -293,7 +296,7 @@ describe("review fixes (PR #318)", () => {
 		expect(chatMachineLine([{ ...MAC, online: false }, awakeBox], fallback)).toBe("this chat's tools run on Linux box (Mac is asleep)");
 		expect(chatMachineLine([MAC, awakeBox], fallback)).toBe("this chat's tools run on Linux box (instead of Mac)");
 		// An open project keeps the chat on the cloud machine while its own is awake: that is why, not a machine asleep.
-		expect(chatMachineLine([MAC, awakeBox, CLOUD], { ...VIEW, machine: "cloud", why: "project", locked: "project" })).toBe("this chat's tools run on the cloud machine (a project is open)");
+		expect(chatMachineLine([MAC, awakeBox, CLOUD], { ...VIEW, machine: "cloud", why: "project", locked: "project" })).toBe("this chat's tools run in the sandbox (a project is open)");
 	});
 
 	it("offers no free move to a Restricted machine when none is Personal", () => {
@@ -311,7 +314,7 @@ describe("review fixes (PR #318)", () => {
 		const tools = { ...VIEW, locked: "tools" as const };
 		expect(showsMachineChip([MAC, LINUX, CLOUD], tools)).toBe(false);
 		expect(places([MAC, LINUX, CLOUD], tools).every((o) => o.disabled === "This agent has no files and shell tools")).toBe(true);
-		expect(chatMachineLine([MAC, LINUX], tools)).toBe("this agent has no files and shell tools, so it isn't moved between machines");
+		expect(chatMachineLine([MAC, LINUX], tools)).toBe("this agent has no files and shell tools, so it isn't moved");
 	});
 
 	it("reads the machines it is given, not the last listed, for the relay's words", () => {
@@ -347,7 +350,7 @@ describe("review fixes (PR #318)", () => {
 	it("prints a chat's status line in pt once its machine is known, and again when its machine frame changes it", () => {
 		const lines = new StatusLines();
 		// Several machines: the snapshot's line waits for the machine frame.
-		expect(lines.shown("2 of your machines online · GPT", false)).toBeUndefined();
+		expect(lines.shown("2 of your runners online · GPT", false)).toBeUndefined();
 		expect(lines.machine("on Mac · GPT via Mac")).toBe("on Mac · GPT via Mac");
 		// The same frame again prints nothing; one that moves the chat does, after runners printed the old place.
 		expect(lines.machine("on Mac · GPT via Mac")).toBeUndefined();
@@ -373,13 +376,13 @@ describe("review fixes, round 2 (PR #318)", () => {
 	});
 
 	it("marks no machine as the chat's in pt for an agent that runs nothing on one", () => {
-		expect(machineLines([MAC, CLOUD], { ...VIEW, locked: "tools" }, NOW)).toEqual(["  Mac (mac)  online  primary, macOS", "  Cloud (cloud)  online"]);
+		expect(machineLines([MAC, CLOUD], { ...VIEW, locked: "tools" }, NOW)).toEqual(["  Mac (mac)  online  default, macOS", "  Sandbox (cloud)  online"]);
 	});
 
 	it("says a relayed model isn't relayed, not that the machines sleep, when every machine is Restricted", () => {
 		const restricted = [{ ...MAC, restricted: true, models: [] }, OFFICE, CLOUD];
 		const unrelayed = { ...VIEW, relay: { "openai/gpt-6.1-sol": null } };
-		expect(answerPath(stateWith(restricted, unrelayed))).toMatchObject({ kind: "fallback", state: "not relayed", why: "your machines are all Restricted, and a Restricted machine doesn't relay" });
+		expect(answerPath(stateWith(restricted, unrelayed))).toMatchObject({ kind: "fallback", state: "not relayed", why: "your runners are all Restricted, and a Restricted runner doesn't relay" });
 		// Asleep too: waking one wouldn't help.
 		expect(answerPath(stateWith([{ ...MAC, restricted: true, online: false, models: [] }, { ...OFFICE, online: false }, CLOUD], unrelayed))).toMatchObject({ state: "not relayed" });
 		stateWith([MAC, CLOUD]);
@@ -398,7 +401,7 @@ describe("review fixes, round 2 (PR #318)", () => {
 		const fitBox = { ...LINUX, online: true, canHostSessions: true };
 		const onCloud = { ...VIEW, machine: "cloud", home: "mac", work: "mac", why: "unfit", session: true as const };
 		expect(chipText([unfitMac, CLOUD], onCloud)).toEqual({ name: "Sandbox", note: "Mac has no checkout folder", state: "online" });
-		expect(chatMachineLine([unfitMac, CLOUD], onCloud)).toBe("this chat's tools run on the cloud machine (Mac has no checkout folder)");
+		expect(chatMachineLine([unfitMac, CLOUD], onCloud)).toBe("this chat's tools run in the sandbox (Mac has no checkout folder)");
 		const onMac = { ...VIEW, machine: "mac", home: "mac", work: "mac", why: "unfit", pref: "pin" as const, session: true as const };
 		expect(chipText([unfitMac, CLOUD], onMac)).toEqual({ name: "Mac", note: "no checkout folder", state: "online" });
 		expect(chatMachineLine([unfitMac, CLOUD], onMac)).toBe("this chat's tools run on Mac (no checkout folder)");
@@ -442,14 +445,14 @@ describe("a machine's version", () => {
 		const elsewhere = { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep", pref: "pin" as const };
 		expect(chipText([MAC, OLD, CLOUD], elsewhere)).toEqual({ name: "Sandbox", note: "Linux box needs update", state: "online" });
 		expect(chipText([MAC, OLD, CLOUD], { ...elsewhere, machine: "box", why: "offline" })).toEqual({ name: "Linux box", note: "needs update", state: "offline" });
-		expect(chatMachineLine([MAC, OLD, CLOUD], elsewhere)).toBe("this chat's tools run on the cloud machine (Linux box needs an update)");
+		expect(chatMachineLine([MAC, OLD, CLOUD], elsewhere)).toBe("this chat's tools run in the sandbox (Linux box needs an update)");
 	});
 
 	it("is in `pt machines`", () => {
 		expect(machineLines([{ ...MAC, version: "0.3.0" }, OLD, CLOUD], undefined, NOW)).toEqual([
-			"  Mac (mac)  online  primary, macOS, 0.3.0",
+			"  Mac (mac)  online  default, macOS, 0.3.0",
 			"  Linux box (box)  needs update  Linux, 0.1.0 (0.3.0 available: pt update)",
-			"  Cloud (cloud)  online",
+			"  Sandbox (cloud)  online",
 		]);
 	});
 });

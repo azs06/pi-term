@@ -28,7 +28,7 @@ export function UsagePage() {
 	// Each model by the name the picker gives it, its id beside it (usage.js modelNamer).
 	const choices = useConv((c) => c.choices);
 	const name = useMemo(() => modelNamer(choices), [choices]);
-	// With several machines of the user's, each by the name the Machines list gives it (By machine); with one, none.
+	// With several machines of the user's, each by the name the app gives it (By runner); with one, none.
 	const runners = useConv((c) => c.runners);
 	const machineName = useMemo(() => usageMachineNamer(runners), [runners]);
 	// Mutable, as usage.js keeps the picked day in it between draws.

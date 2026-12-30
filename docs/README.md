@@ -9,9 +9,9 @@
 - [Configure authentication and pair a machine](auth.md)
 - [Install a runner and grant folder access](runner.md)
 - [Install on Linux or Windows with WSL](runner-linux-wsl.md)
-- [Configure a cloud machine](cloud-machine.md)
+- [The sandbox](cloud-machine.md)
 - [The cloud workspace](cloud-workspace.md): files and a shell with no machine
-- [Work across several machines](machines.md)
+- [Work across several runners](machines.md)
 - [Use threads, helpers, and advisors](chats-and-agents.md)
 - [Schedule jobs, reminders, and live tickers](automation.md)
 - [Manage tool approvals](approvals.md)

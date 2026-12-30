@@ -89,7 +89,7 @@ export function runWords(run: RunState | undefined, pausedReason?: string, overL
 export const RUN_WORDS: Record<RunState, string> = { waiting: "Waiting for your approval", working: "Working", paused: "Paused", over: "Over today's limit", failed: "Last run failed" };
 
 /** What a run waits on before its tools can run (the server's `machine` frame, src/clients.ts `stage`), said in place of "Working". */
-export const STAGE_WORDS: Record<"machine" | "files" | "checkout", string> = { machine: "Starting the cloud machine", files: "Restoring your files", checkout: "Preparing the checkout" };
+export const STAGE_WORDS: Record<"machine" | "files" | "checkout", string> = { machine: "Starting the sandbox", files: "Restoring your files", checkout: "Preparing the checkout" };
 
 export const RUN_TONE: Record<RunState, "turn" | "working" | "idle" | "stopped" | "failed"> = { waiting: "turn", working: "working", paused: "idle", over: "stopped", failed: "failed" };
 
@@ -209,14 +209,16 @@ export function shownParts(parts: readonly OutputPart[], failed: boolean, notes 
 const RAN_ON = /^Ran on (.+)\.$/;
 
 /**
- * Where a call ran, as its opened card labels it: from pi-term's "Ran on …" note, the user's own words for it ("your
- * computer" with one machine, a machine's name with several, "the cloud machine"). Undefined when no note says.
+ * Where a call ran, as its opened card labels it: from pi-term's "Ran on …" note (the agent's words), in the app's: "your
+ * runner" with one, a runner's name with several, the sandbox, or the cloud. Undefined when no note says.
  */
 export function ranOnLabel(parts: readonly OutputPart[] | undefined): string | undefined {
 	const note = parts?.findLast((part) => part.kind === "note" && part.level === "info" && RAN_ON.test(part.text));
 	const where = note === undefined ? undefined : RAN_ON.exec(note.text)![1]!;
 	if (where === undefined) return undefined;
-	if (where === "the user's computer") return "Ran on your computer";
+	if (where === "the user's computer") return "Ran on your runner";
+	if (where === "the cloud machine") return "Ran in the sandbox";
+	if (where === "the cloud workspace") return "Ran in the cloud";
 	const named = /^the user's machine "(.+)"$/.exec(where);
 	return `Ran on ${named ? named[1] : where}`;
 }

@@ -11,7 +11,7 @@ all of that work's history in one place. Claude Code on the web and Grok's cloud
 |---|---|
 | What starts a session | Both. Main hands coding work off with a tool (`coding_session`) and leaves a card in its chat, and the project page has a **New session** button. (Since 2026-12-25 the page asks first: §8.) |
 | How much one covers | One per branch, which becomes one per PR once it is opened. Asking about the same PR again resumes its session. |
-| Where its code runs | The same rule as Main: the Mac when it is awake, otherwise the cloud machine. Not always the cloud. |
+| Where its code runs | The same rule as Main: the Mac when it is awake, otherwise the sandbox. Not always the cloud. |
 | Open-project mode | Replaced. Opening a project shows its sessions; Main no longer goes into a project. |
 
 Defaults taken where the user didn't decide (each can be changed):
@@ -29,11 +29,11 @@ Defaults taken where the user didn't decide (each can be changed):
 - **Merged or closed PRs.** Asking about one again starts a new session. The old session stays under the project as history.
 - **Checkouts.** Each session has a clone of its own on each machine it runs on. The user's own clones are never touched,
   and nothing is switched in them. On the Mac it goes under the first read-write folder the runner grants, in
-  `pi-term-sessions/<owner>/<repo>/<slug>`. On the cloud machine it goes in `~/cloud/sessions/<owner>/<repo>/<slug>`, so it
+  `pi-term-sessions/<owner>/<repo>/<slug>`. In the sandbox it goes in `~/cloud/sessions/<owner>/<repo>/<slug>`, so it
   is saved when the machine stops. On the Mac, the folder the tools start in is preferred, and the synced notes folder
   (`~/workspace`) is never used: a clone there would be pushed through notes sync. (Using a worktree of a clone the user
   already has is a follow-up: telling which folder is that clone is guesswork.)
-  - **Finished ones go (2026-12-28).** On the cloud machine, a session's checkout is deleted once its PR is merged or
+  - **Finished ones go (2026-12-28).** In the sandbox, a session's checkout is deleted once its PR is merged or
     closed, or the session is deleted: just before the save of the machine's next stop, or of a clean (so the save has
     the room). It stays if git finds anything GitHub doesn't have (changed or untracked files, a stash, commits not on
     any of origin's branches as last fetched), submodules or linked worktrees, or can't read it; Settings → Sandbox →
@@ -49,7 +49,7 @@ Defaults taken where the user didn't decide (each can be changed):
 |---|---|
 | A conversation can carry its own starting folder (`AgentChange.cwd`) | It can, and pi-durable passes it to `HarnessOptions.env` (pd/harness/harness.js:137). **Not used:** it is one fixed path, while a session's checkout is at a different path on each machine. The env factory works out the session's folder once the machine is chosen. |
 | `runner_id` and `forked_from` columns | Nothing reads or writes them (conversations.ts:156-158). Sessions don't need them: their machine is chosen per run, like Main's. |
-| Open-project mode is per conversation | It isn't. It is one global KV key (`project-open`, projects.ts:88) that only the main chat obeys. Threads and helpers follow Main onto the cloud machine with it (`followsMainMachine`, `projectTask`). |
+| Open-project mode is per conversation | It isn't. It is one global KV key (`project-open`, projects.ts:88) that only the main chat obeys. Threads and helpers follow Main onto the sandbox with it (`followsMainMachine`, `projectTask`). |
 | Sessions can open PRs | Not yet: `github_pr`/`github_comment` allow only the main chat or an agent given GitHub (github/extension.ts:116). Sessions are added to that gate. |
 | A PR knows its conversation | It doesn't. `TrackedPr` is keyed `repo#number` with `head` (github/prs.ts). Sessions keep `repo`, `branch` and `pr`, so a webhook notice (which has `repo`, `branch` and `pr.number`) finds its session. |
 | Adding a kind | Same as `'agent'`: rebuild the table with the wider `CHECK` (`allowAgentKind`, conversations.ts:283), now checking for `'session'`. |
@@ -79,12 +79,12 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 
 - **Which machine.** `followsMainMachine` is false for a session, so it never inherits Main's cloud task or an open
   project. It follows Main's rule with its own state:
-  - the Mac when it answers (PR #149's check), otherwise the cloud machine;
-  - once its work went to the cloud machine, later runs stay there, under a cloud task of its own (`cloud-task:<id>`), until
-    the user moves it (`stay_on_cloud` with `stay=false` *in that session* asks them, and hands off the cloud machine's
-    work, every chat's, first), or a day passes without using it (README "Cloud machine"); while the machine can't start,
+  - the Mac when it answers (PR #149's check), otherwise the sandbox;
+  - once its work went to the sandbox, later runs stay there, under a cloud task of its own (`cloud-task:<id>`), until
+    the user moves it (`stay_on_cloud` with `stay=false` *in that session* asks them, and hands off the sandbox's
+    work, every chat's, first), or a day passes without using it (README "Sandbox"); while the machine can't start,
     its tools fail rather than use the Mac's checkout;
-  - a Mac that goes away mid-run hands the run to the cloud machine (PR #149's `leaveMac`).
+  - a Mac that goes away mid-run hands the run to the sandbox (PR #149's `leaveMac`).
 - **Where.** When the run's machine is chosen (the env factory), PiTerm prepares the session's checkout there and starts
   the tools in it. The script is idempotent:
   1. Clone the repo (a partial clone, `--filter=blob:none`) unless the folder has one.
@@ -96,7 +96,7 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   It runs once per runner connection per session (kept in memory). A checkout that fails is said in the next tool result,
   and the tools start in the machine's default folder.
 - **Started with the message (2026-12-25).** When the user sends a session a message (or starts one with a task, or has
-  Main hand it one) and its tools would run on the cloud machine, the machine's start and then the checkout begin at once,
+  Main hand it one) and its tools would run in the sandbox, the machine's start and then the checkout begin at once,
   beside the model's first reply (`startEarly`). The run's first tool call joins them: one start, one checkout. It still
   chooses the machine itself, and nothing is pinned or kept before it does, so a move meanwhile stands. Nothing starts early:
   - for a session only opened or typed in: a start bills about a minute, then the machine idles for 5;
@@ -218,7 +218,7 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
   room, as for the sidebar; open or closed is kept per device), on a phone a full-screen page over it
   (`#changes?session=<id>`). **Branch** compares with where the branch left its base, so it reads as the PR will;
   **Uncommitted** with HEAD. `GET /git?session=<id>&scope=branch|uncommitted[&path=]` reads the session's checkout on
-  the computer, else on the cloud machine, whichever is on (neither is started, and reading doesn't keep the cloud
+  the computer, else in the sandbox, whichever is on (neither is started, and reading doesn't keep the cloud
   machine up); else, for Branch, the pushed branch through GitHub's compare (300 files at most). The list is asked again
   every 15 seconds while shown, and when the session's run ends.
 
@@ -271,7 +271,7 @@ answered, a change or a run goes to a session.
   `project_notes`, with the web, connectors, browser, reminders and tickers a repo's chat has, and no GitHub tools,
   deploys, code review or `coding_session` (`FOLDER_CHAT_WITHOUT`): a folder has no branches, and its prompt says nothing
   of them. The tools find the folder by the chat (`pt_project_chats`), never by the project open in the main chat
-  (`src/projects/extension.ts` `folderChat`). There is no `sync`, and a write isn't put on the cloud machine's copy: the
+  (`src/projects/extension.ts` `folderChat`). There is no `sync`, and a write isn't put in the sandbox's copy: the
   main chat may be changing it there, so it waits for the next sync, which keeps both versions if both changed. It can't
   open a PDF or an Office file, and says that **Open in chat** can. Once the project is removed the chat stays, as a
   repo's does, and its tools say so. In the sidebar a folder's files fold under its chats.

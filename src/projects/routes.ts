@@ -194,7 +194,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			if (entry === null || typeof entry !== "object") return fail("localPath must be { runnerId, path }.");
 			const runnerId = typeof entry.runnerId === "string" ? entry.runnerId.trim() : "";
 			if (runnerId === "" || runnerId === "cloud" || runnerId.length > 64 || !/^[a-z0-9-]+$/i.test(runnerId)) {
-				return fail("localPath.runnerId must name one of your machines.");
+				return fail("localPath.runnerId must name one of your runners.");
 			}
 			const next: Record<string, string> = { ...(project.localPaths ?? {}) };
 			if (entry.path === null || entry.path === "") {

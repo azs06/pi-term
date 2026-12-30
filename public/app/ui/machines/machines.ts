@@ -39,9 +39,9 @@ export type MachineEntry = {
 };
 
 /**
- * The Machines list: only paired local machines that have connected at least once (never-connected tokens are hidden
- * here, staying in Settings → Machines), followed by the cloud machine. When no local machine has ever connected, the
- * list shows Cloud alone ("stopped" while on standby, "online" while awake) instead of a phantom Mac.
+ * The sidebar's list: only paired local machines that have connected at least once (never-connected tokens are hidden
+ * here, staying in Settings → Runners), followed by the sandbox. When no local machine has ever connected, the
+ * list shows the sandbox alone ("stopped" while on standby, "online" while awake) instead of a phantom Mac.
  */
 export function deriveMachines(runners: readonly Runner[], connected: boolean, now = Date.now()): MachineEntry[] {
 	const seenOwn = ownMachines([...runners]).filter((runner) => runner.online || runner.state !== "never");
@@ -49,7 +49,7 @@ export function deriveMachines(runners: readonly Runner[], connected: boolean, n
 	if (seenOwn.length === 0) {
 		const state = !connected ? "unknown" : cloud?.online ? "online" : "offline";
 		const label = !connected ? "checking" : cloud?.online ? "online" : "stopped";
-		return [{ id: "cloud", name: "Cloud", ...(cloud?.hostname !== undefined && { hostname: cloud.hostname }), state, label }];
+		return [{ id: "cloud", name: "Sandbox", ...(cloud?.hostname !== undefined && { hostname: cloud.hostname }), state, label }];
 	}
 	const several = seenOwn.length > 1;
 	const listed: Runner[] = cloud ? [...seenOwn, cloud] : seenOwn;
@@ -69,7 +69,7 @@ export function deriveMachines(runners: readonly Runner[], connected: boolean, n
 	});
 }
 
-/** For Usage's By machine: a machine's name by its runner id, while several machines of the user's are paired; else none. */
+/** For Usage's By runner: a machine's name by its runner id, while several machines of the user's are paired; else none. */
 export function usageMachineNamer(runners: readonly Runner[]): ((runnerId: string) => string) | undefined {
 	if (!severalMachines([...runners])) return undefined;
 	return (runnerId) => machineLabel([...runners], runnerId);

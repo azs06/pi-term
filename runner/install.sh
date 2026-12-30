@@ -7,7 +7,7 @@
 #   name            the runner id (default PI_TERM_RUNNER, else the one runner.json names, else "mac" on macOS; on
 #                   Linux one of them is required, or --pair)
 #   --pair          pair this machine through the web first (runner/pair.ts): prints a code to approve in PiTerm's
-#                   Settings → Add machine (or with `pt pair <code>`), saves its credential and runner.json, then installs.
+#                   Settings → Runners → Add runner (or with `pt pair <code>`), saves its credential and runner.json, then installs.
 #                   The approval names the machine, so it takes no name.
 #   --grant <path>       grant a read-write folder in ~/.config/pi-term/access.jsonc (repeatable; e.g. ~/pi-term-sessions)
 #   --grant-read <path>  grant a read-only folder in ~/.config/pi-term/access.jsonc (repeatable)

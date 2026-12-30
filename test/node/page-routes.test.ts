@@ -6,11 +6,12 @@ const known = { views: ["agent", "files", "today", "artifacts", "memory", "usage
 
 describe("Settings' URL", () => {
 	it("builds each URL as it reads it back", () => {
-		for (const [section, plugin] of [["general"], ["models"], ["skills"], ["connectors"], ["approvals"], ["token"], ["integration", "hn"]]) {
+		for (const [section, plugin] of [["general"], ["models"], ["skills"], ["connectors"], ["runners"], ["sandbox"], ["approvals"], ["token"], ["integration", "hn"]]) {
 			const hash = settingsHash(section, plugin);
 			expect(parseRoute(hash, known)).toEqual({ kind: "settings", section, ...(plugin ? { plugin } : {}) });
 		}
 		expect(settingsHash("general")).toBe("#settings");
+		expect(settingsHash("runners")).toBe("#settings/runners");
 		expect(settingsHash("integration", "x")).toBe("#settings/connectors/x");
 		// The setup chip's link and the page's own are the same URL.
 		expect(setupTarget(settingsHash("integration", "x"))).toBe("x");

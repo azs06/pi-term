@@ -68,7 +68,7 @@ function ChangesView({ session, back = false, onClose }: { session: number; back
 			if (!next.delete(path)) next.add(path);
 			return next;
 		});
-	const where = data ? `${data.branch} → ${baseName(data.base)} · ${data.source === "github" ? "pushed, on GitHub" : data.source === "mac" ? `on ${data.machine ?? "your computer"}` : "on the cloud machine"}` : "";
+	const where = data ? `${data.branch} → ${baseName(data.base)} · ${data.source === "github" ? "pushed, on GitHub" : data.source === "mac" ? `on ${data.machine ?? "your runner"}` : "in the sandbox"}` : "";
 	return (
 		<>
 			<header className="changes-head">

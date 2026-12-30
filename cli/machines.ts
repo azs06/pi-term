@@ -29,7 +29,7 @@ export type MoveAnswer = { readonly moved?: string; readonly ask?: { readonly wh
 /** `pt machines [list] | primary <machine> | move <machine> [--yes]`. */
 export type MachinesCommand = { readonly kind: "list" } | { readonly kind: "primary"; readonly machine: string } | { readonly kind: "move"; readonly machine: string; readonly yes: boolean };
 
-export const MACHINES_USAGE = "usage: pt [--chat <chat>] machines [primary <machine> | move <machine> [--yes]]";
+export const MACHINES_USAGE = "usage: pt [--chat <chat>] machines [primary <runner> | move <runner> [--yes]]";
 
 export function parseMachines(args: readonly string[]): MachinesCommand {
 	const yes = args.includes("--yes") || args.includes("-y");
@@ -48,11 +48,11 @@ export function parseMachines(args: readonly string[]): MachinesCommand {
 	return { kind: "move", machine, yes };
 }
 
-/** A machine's name as the app's Machines list gives it: the name the user gave it, "Mac", "Cloud", its hostname, its id. */
+/** A machine's name as the app gives it: "Sandbox" for the cloud machine, the name the user gave it, "Mac", its hostname, its id. */
 export function machineName(row: MachineRow): string {
+	if (row.runnerId === "cloud") return "Sandbox";
 	if (row.name) return row.name;
 	if (row.runnerId === "mac") return "Mac";
-	if (row.runnerId === "cloud") return "Cloud";
 	return row.hostname || row.runnerId;
 }
 
@@ -65,11 +65,11 @@ function ago(at: number, now: number): string {
 const PLATFORMS: Record<string, string> = { darwin: "macOS", linux: "Linux", wsl: "Windows (WSL)" };
 
 export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView, now = Date.now()): string[] {
-	if (rows.length === 0) return ["no machines paired (pt runner-token <id> pairs one)"];
+	if (rows.length === 0) return ["no runners paired (pt runner-token <id> pairs one)"];
 	return rows.map((row) => {
 		const id = row.runnerId === machineName(row) ? "" : ` (${row.runnerId})`;
 		const state = row.online ? "online" : row.needsUpdate ? "needs update" : row.runnerId === "cloud" ? "stopped" : row.state === "never" ? "never connected" : "asleep";
-		const marks = [row.primary ? "primary" : "", row.restricted ? "restricted" : "", row.os ? (PLATFORMS[row.os] ?? row.os) : "", row.version ? `${row.version}${row.newVersion ? ` (${row.newVersion} available: pt update)` : ""}` : "", !row.online && !row.needsUpdate && row.lastSeenAt !== undefined && row.state !== "never" ? `last seen ${ago(row.lastSeenAt, now)}` : ""].filter(Boolean);
+		const marks = [row.primary ? "default" : "", row.restricted ? "restricted" : "", row.os ? (PLATFORMS[row.os] ?? row.os) : "", row.version ? `${row.version}${row.newVersion ? ` (${row.newVersion} available: pt update)` : ""}` : "", !row.online && !row.needsUpdate && row.lastSeenAt !== undefined && row.state !== "never" ? `last seen ${ago(row.lastSeenAt, now)}` : ""].filter(Boolean);
 		// An agent without files and shell (locked "tools") has no machine of its own to mark.
 		const here = chat?.work === row.runnerId && chat.locked !== "tools" ? "*" : " ";
 		return `${here} ${machineName(row)}${id}  ${state}${marks.length > 0 ? `  ${marks.join(", ")}` : ""}`;
@@ -81,7 +81,7 @@ export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView
  * asleep (a fallback approved stays after that one wakes: then it is "instead of" it), as the app's chip says.
  */
 export function chatMachineLine(rows: readonly MachineRow[], chat: ChatMachineView): string {
-	if (chat.locked === "tools") return "this agent has no files and shell tools, so it isn't moved between machines";
+	if (chat.locked === "tools") return "this agent has no files and shell tools, so it isn't moved";
 	const named = (id: string) => placeNamed(id, false)?.name ?? machineName(rows.find((row) => row.runnerId === id) ?? { runnerId: id });
 	const old = rows.some((row) => row.runnerId === chat.home && row.needsUpdate);
 	const awake = rows.some((row) => row.runnerId === chat.home && row.online);
@@ -97,7 +97,7 @@ export function chatMachineLine(rows: readonly MachineRow[], chat: ChatMachineVi
 						? ` (instead of ${named(chat.home)})`
 						: ` (${named(chat.home)} ${old ? "needs an update" : "is asleep"})`
 					: "";
-	return `this chat's tools run on ${named(chat.machine)}${standIn}`;
+	return `this chat's tools run ${chat.machine === "cloud" || chat.machine === "cloud.workspace" ? "in" : "on"} ${named(chat.machine)}${standIn}`;
 }
 
 /**
@@ -143,26 +143,26 @@ const steady = (line: string) => line.replace(/ · working$/, "");
 
 /**
  * The machine a word names, as the server's use_machine reads it: "primary", "cloud", or a machine by id, name or
- * hostname (any case). Undefined for none.
+ * hostname (any case); "sandbox", as the list names it, unless a runner has that name. Undefined for none.
  */
 export function findMachine(rows: readonly MachineRow[], asked: string): MachineRow | undefined {
 	const wanted = asked.trim().toLowerCase();
 	if (wanted === "primary") return rows.find((row) => row.primary);
-	return rows.find((row) => row.runnerId === wanted) ?? rows.find((row) => row.name?.toLowerCase() === wanted) ?? rows.find((row) => row.hostname?.toLowerCase() === wanted);
+	return rows.find((row) => row.runnerId === wanted) ?? rows.find((row) => row.name?.toLowerCase() === wanted) ?? rows.find((row) => row.hostname?.toLowerCase() === wanted) ?? (wanted === "sandbox" ? rows.find((row) => row.runnerId === "cloud") : undefined);
 }
 
 /** The words that name no paired machine: "auto" (the agent's own place; `own`: the machine it is set to, by name), "cloud", and the cloud workspace by its id. */
 export function placeNamed(asked: string, inCloud: boolean, own?: string): { runnerId: string; name: string } | undefined {
 	const wanted = asked.trim().toLowerCase();
-	if (wanted === "cloud") return { runnerId: "cloud", name: "the cloud machine" };
-	if (wanted === "cloud.workspace") return { runnerId: wanted, name: "the cloud workspace" };
+	if (wanted === "cloud") return { runnerId: "cloud", name: "the sandbox" };
+	if (wanted === "cloud.workspace") return { runnerId: wanted, name: "the cloud" };
 	// Named outright, so a question answered later moves the chat there or nowhere, whatever its agent is set to by then.
 	if (wanted === "auto" && inCloud) return placeNamed("cloud.workspace", inCloud);
-	return wanted === "auto" ? { runnerId: wanted, name: own ?? "the primary machine" } : undefined;
+	return wanted === "auto" ? { runnerId: wanted, name: own ?? "the default runner" } : undefined;
 }
 
 export function moveText(answer: MoveAnswer, asked: string, again: string): string {
 	if (answer.ask) return `${answer.ask.what}\n${answer.ask.detail}\nTo move it, run again with --yes: ${again}`;
-	if (answer.handoff) return `asked the agent to move this chat to ${asked}: its work on the cloud machine is copied first, once you approve its card in the app`;
+	if (answer.handoff) return `asked the agent to move this chat to ${asked}: its work in the sandbox is copied first, once you approve its card in the app`;
 	return `moved: this chat uses ${asked} from its next run`;
 }

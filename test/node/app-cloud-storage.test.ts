@@ -149,10 +149,10 @@ describe("Settings → Sandbox → Storage", () => {
 		expect(text).toContain("Saved copy: 2.7 GB packed");
 		expect(text).toContain("No space left on device");
 		expect(text).toContain("Figures from");
-		expect(text).toContain("The cloud machine is asleep. Wake it above to refresh live figures or clean up disk space.");
+		expect(text).toContain("Asleep. Wake it above for live figures or to free up space.");
 		expect(text).toContain("4.4 GB");
 		expect(button("Free up space")).toBeUndefined();
-		expect(button("Wake machine")).toBeUndefined();
+		expect(button("Wake")).toBeUndefined();
 	});
 
 	it("when awake, shows breakdown and confirms what goes and what stays before freeing space", async () => {
@@ -164,7 +164,7 @@ describe("Settings → Sandbox → Storage", () => {
 
 		act(() => button("Free up space")!.click());
 		const ask = confirming.getState().ask!;
-		expect(ask.title).toBe("Free up space on the cloud machine?");
+		expect(ask.title).toBe("Free up space in the sandbox?");
 		expect(ask.body).toContain("installed packages");
 		expect(ask.body).toContain("download caches");
 		expect(ask.body).toContain("without a package.json");
@@ -259,7 +259,7 @@ describe("Settings → Sandbox → Storage", () => {
 	it("disables Free up space when busy or when restore was incomplete", async () => {
 		await draw(storage({ busy: true }));
 		expect(button("Free up space")!.disabled).toBe(true);
-		expect(host.textContent).toContain("Another chat or coding session is using the cloud machine");
+		expect(host.textContent).toContain("A chat or coding session is using the sandbox");
 
 		queryClient.clear();
 		act(() => root.unmount());

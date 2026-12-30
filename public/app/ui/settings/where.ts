@@ -8,13 +8,16 @@ import { useApp } from "../../store/hooks.ts";
 import { type SettingsSection, useRoute } from "../../store/route.ts";
 import { pluginsQuery } from "./types.ts";
 
-export const SECTION_NAMES: Record<SettingsSection, string> = { general: "General", models: "Models", skills: "Skills", connectors: "Connectors", sandbox: "Sandbox", approvals: "Git", token: "Access token", integration: "Connectors" };
+/** The route's sections, with Runners (state.js SETTINGS_SECTIONS). */
+export type Section = SettingsSection | "runners";
+
+export const SECTION_NAMES: Record<Section, string> = { general: "General", models: "Models", skills: "Skills", connectors: "Connectors", runners: "Runners", sandbox: "Sandbox", approvals: "Git", token: "Access token", integration: "Connectors" };
 
 /** The section Settings last showed: kept while a page is drawn over it (a diff), which comes back to it on closing. */
-let last: { section: SettingsSection; plugin?: string } = { section: "general" };
+let last: { section: Section; plugin?: string } = { section: "general" };
 
 /** The section the URL names, as Settings shows it: the token is General's on a wider screen (MEDIA.twoPanes). */
-export function useSettingsAt(): { section: SettingsSection; plugin?: string } {
+export function useSettingsAt(): { section: Section; plugin?: string } {
 	const { chat } = useRoute();
 	const twoPanes = useMediaQuery(MEDIA.twoPanes);
 	if (chat.kind === "page") return last;

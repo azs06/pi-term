@@ -1210,7 +1210,7 @@ export class ClientHub {
 			if (result?.error) send(socket, { type: "error", message: name === undefined ? result.error : `${name}: ${result.error}` });
 			if (result?.moved) {
 				const subject = name === undefined ? "This chat" : `${name}'s chat`;
-				send(socket, { type: "notice", message: `${subject} moved to the cloud machine and stays there until you move it back.` });
+				send(socket, { type: "notice", message: `${subject} moved to the sandbox and stays there until you move it back.` });
 			}
 		};
 	}

@@ -10,7 +10,7 @@ export const FAILURE_KINDS = {
 	blocked: "Blocked by a rule",
 	interrupted: "Cut off by a restart",
 	checkout: "Checkout not prepared",
-	offline: "Machine offline",
+	offline: "Runner or sandbox offline",
 	timeout: "Timed out",
 	command_missing: "Command not found",
 	command_failed: "Command exited with an error",

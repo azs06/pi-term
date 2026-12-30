@@ -11,9 +11,9 @@ const day = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "num
 export function cloudAlertWords(alert: CloudAlert): string {
 	if (alert.kind === "save-failed") {
 		const last = alert.lastSavedAt === undefined ? "They have never been saved." : `Last saved ${day(alert.lastSavedAt)}.`;
-		return `Your cloud machine's files couldn't be saved. ${last}`;
+		return `The sandbox's files couldn't be saved. ${last}`;
 	}
-	return `Your cloud machine is running out of disk space (${Math.round((alert.usedBytes / alert.totalBytes) * 100)}% full), so its next save may fail.`;
+	return `The sandbox is running out of disk space (${Math.round((alert.usedBytes / alert.totalBytes) * 100)}% full), so its next save may fail.`;
 }
 
 /** Stays until the server says it is over (a save worked, there is room again), or for a day after "Not now". */

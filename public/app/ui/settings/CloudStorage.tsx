@@ -42,8 +42,8 @@ export function formatStorageDate(ms: number): string {
 /** Explicit confirmation + POST /sandbox/storage/wake, shared by the single Wake control in Sandbox overview. */
 export function askWakeCloudMachine(onStatus: { start(): void; end(): void; fail(message: string): void }): void {
 	askToConfirm({
-		title: "Wake the cloud machine?",
-		body: "Starts the cloud machine so PiTerm can check and clean its disk. It bills while awake and stops after 5 minutes of inactivity.",
+		title: "Wake the sandbox?",
+		body: "Lets PiTerm check and clean its disk. Takes 2 to 3 minutes. It bills while awake and stops after 5 minutes idle.",
 		action: "Wake",
 		run: async () => {
 			onStatus.start();
@@ -52,7 +52,7 @@ export function askWakeCloudMachine(onStatus: { start(): void; end(): void; fail
 				queryClient.setQueryData(qk.cloudStorage, next);
 				void queryClient.invalidateQueries({ queryKey: qk.sandbox });
 				void queryClient.invalidateQueries({ queryKey: qk.cloudUsage });
-				toast("success", "Cloud machine is awake.");
+				toast("success", "The sandbox is awake.");
 			} catch (err) {
 				onStatus.fail((err as Error).message);
 				void queryClient.invalidateQueries({ queryKey: qk.cloudStorage });
@@ -94,7 +94,7 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 				const savedWord = answer.cleaned.saveSize !== undefined ? ` Saved copy is now ${formatStorageBytes(answer.cleaned.saveSize)}.` : "";
 				toast("success", `Freed ${formatStorageBytes(answer.cleaned.freedBytes)}.${savedWord}`);
 			} else if (storage?.keepsWorkspace === false) {
-				toast("success", `Freed ${formatStorageBytes(answer.cleaned.freedBytes)} on the machine (workspace saving is off).`);
+				toast("success", `Freed ${formatStorageBytes(answer.cleaned.freedBytes)} in the sandbox (workspace saving is off).`);
 			} else {
 				setFailure(
 					`Freed ${formatStorageBytes(answer.cleaned.freedBytes)} on disk, but saving ~/cloud failed: ${answer.cleaned.saveError ?? "unknown error"}. The previous saved copy is still in place.`,
@@ -111,7 +111,7 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 
 	const askClean = () =>
 		askToConfirm({
-			title: "Free up space on the cloud machine?",
+			title: "Free up space in the sandbox?",
 			body: "Deletes installed packages (in folders with a package.json) and download caches, then saves ~/cloud right away. Also removes finished coding session folders whose work is on GitHub. Keeps your code, git history, chats, and packages without a package.json or tracked by git. Reinstall packages before running a project.",
 			action: "Free up space",
 			run: () => clean("all"),
@@ -172,10 +172,10 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 								<small className="setting-blocked">{`Last save failed ${formatStorageDate(storage.lastFailure.at)}: ${storage.lastFailure.error}`}</small>
 							)}
 							{storage.restoreIncomplete && (
-								<small className="setting-blocked">The saved ~/cloud did not finish restoring on this machine, so cleaning and saving are paused until a clean restore succeeds.</small>
+								<small className="setting-blocked">The saved ~/cloud did not finish restoring, so cleaning and saving are paused until a restore succeeds.</small>
 							)}
 							{storage.restoring && <small>Restoring ~/cloud…</small>}
-							{storage.awake && storage.busy && <small>Another chat or coding session is using the cloud machine, so cleaning is unavailable right now.</small>}
+							{storage.awake && storage.busy && <small>A chat or coding session is using the sandbox, so it can't be cleaned now.</small>}
 							{storage.measureError && <small className="setting-blocked">{`Couldn't measure live disk usage: ${storage.measureError}`}</small>}
 						</span>
 						{storage.awake && (
@@ -197,8 +197,8 @@ export function CloudStorageSection({ open }: { open: boolean }) {
 							<Icon path={INFO_ICON} size={16} />
 							<span>
 								{report
-									? "The cloud machine is asleep. Wake it above to refresh live figures or clean up disk space."
-									: "The cloud machine is asleep. Wake it above to check disk usage or clean up space."}
+									? "Asleep. Wake it above for live figures or to free up space."
+									: "Asleep. Wake it above to check its disk or free up space."}
 							</span>
 						</div>
 					)}

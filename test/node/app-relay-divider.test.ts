@@ -37,7 +37,7 @@ it("says why a fallback answered from the structured reasons, naming the machine
 	const none = { fallback: { requested: "openai/gpt-6.1-sol", reasons: ["x"], why: [{ model: "openai/gpt-6.1-sol", code: "no-relay" }] } };
 	const failed = { fallback: { requested: "openai/gpt-6.1-sol", reasons: ["x"], why: [{ model: "openai/gpt-6.1-sol", code: "failed", machine: "mac", detail: "usage limit reached" }] } };
 	expect(shown([MAC, WORK], [reply(1, "anthropic", "claude-sonnet-5-5", quiet)])[0]).toBe("Claude Sonnet 5.5 answered for GPT-6.1 Sol: Work laptop didn't answer (asleep?)");
-	expect(shown([MAC, WORK], [reply(1, "anthropic", "claude-sonnet-5-5", none)])[0]).toBe("Claude Sonnet 5.5 answered for GPT-6.1 Sol: none of your machines was relaying it");
+	expect(shown([MAC, WORK], [reply(1, "anthropic", "claude-sonnet-5-5", none)])[0]).toBe("Claude Sonnet 5.5 answered for GPT-6.1 Sol: none of your runners was relaying it");
 	// With one Mac, as before.
 	expect(shown([MAC], [reply(1, "anthropic", "claude-sonnet-5-5", none)])[0]).toBe("Claude Sonnet 5.5 answered for GPT-6.1 Sol: the Mac was asleep or not relaying it");
 	expect(shown([MAC], [reply(1, "anthropic", "claude-sonnet-5-5", failed)])[0]).toBe("Claude Sonnet 5.5 answered for GPT-6.1 Sol: it failed: usage limit reached");
