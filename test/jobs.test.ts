@@ -339,6 +339,32 @@ describe("scheduled jobs", () => {
 		expect((await call(stub, `/jobs/${id}/run`, { method: "POST" })).status).toBe(400); // resume it first
 	});
 
+	it("clears a failure from Today until the next one, leaving the job paused and listed", async () => {
+		const stub = agent("jobs-clear");
+		const { id } = await createJob(stub, { title: "Brief", prompt: "Morning brief.", schedule: { daily: "08:00" } });
+		const clear = () => call(stub, `/activity?id=job:${id}`, { method: "DELETE" });
+		const attention = async () => ((await call(stub, "/activity")).body.attention as { id: string }[]).map((item) => item.id);
+		const fail = () => inside(stub, (instance) => instance.jobs.failed(instance.jobs.get(id), "the run failed", 0));
+		expect((await clear()).status).toBe(404); // it hasn't run
+		await fail();
+		expect((await clear()).status).toBe(200);
+		expect(await job(stub, id)).toMatchObject({ status: "active", failures: 1, last: { outcome: "failed", cleared: true } });
+		await fail();
+		expect((await job(stub, id)).last.cleared).toBeUndefined();
+		await fail();
+		expect(await attention()).toEqual([`job:${id}`]);
+		await clear();
+		expect(await attention()).toEqual([]);
+		expect(await job(stub, id)).toMatchObject({ status: "paused", failures: 3 });
+		// Resumed, it comes back once it has paused itself again.
+		await call(stub, `/jobs/${id}/resume`, { method: "POST" });
+		for (let i = 0; i < 3; i++) await fail();
+		expect(await attention()).toEqual([`job:${id}`]);
+		await call(stub, `/jobs/${id}`, { method: "DELETE" });
+		expect(await attention()).toEqual([]);
+		expect((await clear()).status).toBe(404);
+	});
+
 	it("runs a machine job on the cloud machine with its own pin, leaving the main chat's alone", async () => {
 		const stub = agent("jobs-cloud");
 		cheap.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: "ls" })], { stopReason: "toolUse" }), report(true, "You have notes.")]);

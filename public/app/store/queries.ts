@@ -179,7 +179,10 @@ export function invalidateFor(message: Frame): void {
 	// asks for its branch preview from PublishedChip: other runs' ends change nothing online.)
 	if (events.some((e) => e.type === "tool_execution_end" && PUBLISH_TOOLS.has(e.toolName ?? ""))) refreshPublished();
 	// Something was recorded in the activity (a PR's news, a job's run): Today and its count, and a PR's state with it.
-	if (message.type === "activity") refreshSideLists();
+	if (message.type === "activity") {
+		refreshSideLists();
+		void queryClient.invalidateQueries({ queryKey: qk.today });
+	}
 	// A machine came online or went away: its repos appear or go.
 	if (message.type === "runners") {
 		const online = (message.runners ?? [])

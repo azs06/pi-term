@@ -25,6 +25,7 @@ This guide summarizes the primary client API. Internal routes are also used by t
 | `GET /jobs` | Scheduled jobs, today's spend, and the daily cap. |
 | `POST /jobs` `{title, prompt, schedule: {every} \| {daily, days?}, gate?: {url} \| {github}, machine?, id?}` | Create a job (or, with `id`, change one). The user's own request needs no confirmation. |
 | `POST /jobs/<id>/pause`, `/resume`, `/run`; `DELETE /jobs/<id>` | Pause, resume, run now (gated and capped), or delete a job. |
+| `GET /activity[?days=<n>]`; `DELETE /activity?id=job:<id>\|pr:<owner/name>#<n>` | What happened to the agent's PRs and jobs, and what needs attention; clear a job's failed last run or a PR from it, until it goes wrong again. |
 | `GET /reminders`; `POST /reminders` `{text, at}`; `DELETE /reminders/<id>` | Pending reminders; set one (`at` in epoch ms or local `"YYYY-MM-DD HH:MM"`); cancel one. |
 | `GET /approvals`; `POST /approvals/<id>` `{approve, always?}` | Outward actions waiting for your OK; approve or deny one (`always`: allow plain pushes from now on). |
 | `GET /approval-grants`; `DELETE /approval-grants?kind=push` | What you chose to always allow; revoke it. |

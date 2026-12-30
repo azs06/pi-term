@@ -3001,6 +3001,14 @@ export class AgentDO extends DurableObject<Env> {
 				const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 7));
 				return Response.json({ events: this.activity.list({ since: Date.now() - days * 86_400_000 }), attention: this.attention(), timeZone: this.reminders.timeZone });
 			}
+			// Clears one of Needs attention, or a job's failed last run, by its id there, until it goes wrong again.
+			if (request.method === "DELETE" && url.pathname === "/activity") {
+				const [, kind, id = "", number] = url.searchParams.get("id")?.match(/^(job|pr):([^#]+)(?:#(\d+))?$/) ?? [];
+				const cleared = kind === "job" ? this.jobs.clear(id) : kind === "pr" && this.prs.clear(id, Number(number));
+				if (!cleared) return Response.json({ error: "nothing to clear" }, { status: 404 });
+				this.clients.broadcastActivity();
+				return Response.json({ cleared });
+			}
 			// The cloud machine's awake time this month and its estimated cost (Settings); `configured: false` without one.
 			if (request.method === "GET" && url.pathname === "/cloud-usage") {
 				if (this.cloud?.usage === undefined) return Response.json({ configured: false });
@@ -10382,12 +10390,18 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json(await this.jobs.save({ ...((await request.json()) as JobDraft), agentId: undefined }, "user", () => this.github));
 			}
 			if (this.jobs.get(id)?.agentId !== undefined) return fail(`no job ${id}: it is an agent's schedule (PATCH /agents/<id>)`, 404);
-			if (request.method === "DELETE" && action === undefined) return Response.json({ deleted: await this.jobs.remove(id) });
+			if (request.method === "DELETE" && action === undefined) {
+				const deleted = await this.jobs.remove(id);
+				this.clients.broadcastActivity();
+				return Response.json({ deleted });
+			}
 			if (request.method !== "POST") return fail("method not allowed", 405);
 			const job =
 				action === "pause" ? await this.jobs.pause(id) : action === "resume" ? await this.jobs.resume(id) : action === "run" ? await this.jobs.runNow(id) : null;
 			if (job === null) return fail("unknown action", 404);
-			return job === undefined ? fail(`no job ${id}`, 404) : Response.json(job);
+			if (job === undefined) return fail(`no job ${id}`, 404);
+			this.clients.broadcastActivity();
+			return Response.json(job);
 		} catch (error) {
 			return fail(error);
 		}
@@ -11049,12 +11063,12 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * What needs the user now, from the state of things rather than from news (so it clears when they are fixed): an
 	 * open PR of the agent's with checks failing or changes asked for, and a job that paused itself after its runs went
-	 * wrong. Each PR or job once, however many checks fail on it.
+	 * wrong. Each PR or job once, however many checks fail on it. One the user cleared is left out until it goes wrong again.
 	 */
 	private attention(): { kind: "pr" | "job"; id: string; title: string; text: string; url?: string; repo?: string; pr?: number; session?: number; jobId?: string; at: number }[] {
 		const prs = this.prs
 			.list()
-			.filter((pr) => pr.state === "open" && (pr.failing.length > 0 || pr.review === "changes_requested"))
+			.filter((pr) => pr.state === "open" && !pr.cleared && (pr.failing.length > 0 || pr.review === "changes_requested"))
 			.map((pr) => {
 				const session = this.sessions.byPr(pr.repo, pr.number) ?? this.sessions.byBranch(pr.repo, pr.head);
 				const why = [pr.failing.length > 0 ? `${pr.failing.length === 1 ? "a check is" : `${pr.failing.length} checks are`} failing` : "", pr.review === "changes_requested" ? "changes were requested" : ""].filter(Boolean).join(", and ");
@@ -11062,7 +11076,7 @@ export class AgentDO extends DurableObject<Env> {
 			});
 		const jobs = this.jobs
 			.plain()
-			.filter((job) => job.status === "paused" && job.failures >= MAX_FAILURES)
+			.filter((job) => job.status === "paused" && job.failures >= MAX_FAILURES && !job.last?.cleared)
 			.map((job) => ({ kind: "job" as const, id: `job:${job.id}`, title: job.title, text: `Paused after ${MAX_FAILURES} runs in a row went wrong${job.pausedReason ? ` (last: ${job.pausedReason})` : ""}.`, jobId: job.id, at: job.last?.at ?? job.createdAt }));
 		return [...prs, ...jobs].sort((a, b) => b.at - a.at);
 	}

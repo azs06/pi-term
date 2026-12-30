@@ -19,6 +19,8 @@ export type TrackedPr = {
 	/** Some check passed on the latest commits. */
 	readonly passed: boolean;
 	readonly review: "none" | "approved" | "changes_requested";
+	/** The user cleared it from Today's Needs attention: until a check fails or changes are requested again. */
+	readonly cleared?: true;
 	readonly openedAt: number;
 	readonly updatedAt: number;
 };
@@ -68,9 +70,17 @@ export class PullRequests {
 			next = notice.ci.failed ? { ...next, failing: [...failing, notice.ci.key] } : { ...next, failing, passed: true };
 		}
 		if (notice.review === "approved" || notice.review === "changes_requested") next = { ...next, review: notice.review };
+		if (notice.ci?.failed || notice.review === "changes_requested") next = { ...next, cleared: undefined };
 		if (notice.closed) next = { ...next, state: notice.merged ? "merged" : "closed" };
 		if (notice.reopened) next = { ...next, state: "open" };
 		this.put(next);
+	}
+
+	clear(repo: string, number: number): boolean {
+		const pr = this.get(repo, number);
+		if (pr === undefined) return false;
+		this.put({ ...pr, cleared: true });
+		return true;
 	}
 
 	/** Whether a PR the agent opened (any state) is from this branch: the webhook counts its news as the agent's. */

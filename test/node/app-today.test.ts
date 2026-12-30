@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { agenda, byDay, clock, dayHeading, dayLabel, daysFrom, fromNow, type JobLine, jobColumns, jobDetail, jobLine, runningLine, splitRunning, when } from "../../public/app/ui/pages/when.ts";
+import { agenda, byDay, clock, dayHeading, dayLabel, daysFrom, fromNow, type JobLine, jobColumns, jobDetail, jobLine, reminderLine, runningLine, splitRunning, when } from "../../public/app/ui/pages/when.ts";
 
 // Thu 12 Nov 2026, 15:12 in Dhaka (UTC+6).
 const now = Date.UTC(2026, 10, 12, 9, 12);
@@ -33,6 +33,10 @@ it("draws a job's line from its fields, not the server's own times", () => {
 	// A wide row: the last run in a column of its own, the rest under the title.
 	expect(jobColumns({ ...job, running: true }, zone, now, "en-US")).toEqual({ detail: "daily at 08:00, runs every time · web and GitHub only · running now", last: "Last ok 8:00 AM", failed: false });
 	expect(jobColumns({ ...job, last: { at: Date.UTC(2026, 10, 12, 2, 0), outcome: "failed" } }, zone, now, "en-US").failed).toBe(true);
+	// Cleared, the row no longer says it.
+	const cleared = { ...job, last: { at: Date.UTC(2026, 10, 12, 2, 0), outcome: "failed", cleared: true } };
+	expect(jobColumns(cleared, zone, now, "en-US")).toEqual({ detail: "daily at 08:00, runs every time · web and GitHub only", last: "", failed: false });
+	expect(jobDetail(cleared, zone, now, "en-US")).toBe("daily at 08:00, runs every time · web and GitHub only");
 	expect(jobColumns({ ...job, last: undefined }, zone, now, "en-US")).toEqual({ detail: "daily at 08:00, runs every time · web and GitHub only", last: "", failed: false });
 	expect(jobColumns({ ...job, summary: "j1: something else" }, zone, now, "en-US")).toEqual({ detail: "something else", last: "", failed: false });
 });
@@ -114,4 +118,11 @@ it("says Running now first in the running block, then what the job does and how 
 	};
 	expect(runningLine(job, zone, now, "en-US")).toBe("Running now · every 6 hours, runs every time · web only · last ok 1:42 PM");
 	expect(runningLine({ ...job, summary: "j3: something else" }, zone, now, "en-US")).toBe("Running now · something else");
+});
+
+it("quotes a reminder that says tomorrow until the day it is sent", () => {
+	const reminder = { id: "r1", text: "Tomorrow (Thu 19 Nov): report cards, 10am", at: Date.UTC(2026, 10, 18, 14, 0) };
+	expect(reminderLine(reminder, zone, now, "en-US")).toEqual({ text: "“Tomorrow (Thu 19 Nov): report cards, 10am”", detail: "Reminder text for Wed, Nov 18" });
+	expect(reminderLine(reminder, zone, Date.UTC(2026, 10, 18, 3, 0), "en-US")).toEqual({ text: reminder.text, detail: "Reminder" });
+	expect(reminderLine({ ...reminder, text: "Thu 19 Nov: report cards" }, zone, now, "en-US")).toEqual({ text: "Thu 19 Nov: report cards", detail: "Reminder" });
 });

@@ -50,6 +50,26 @@ describe("the activity Today shows", () => {
 		expect(await attention()).toEqual([]);
 	});
 
+	it("leaves out a PR the user cleared until a check fails or changes are requested again", async () => {
+		const stub = agent("activity-clear");
+		const update = (news: object) => inside(stub, (instance) => instance.prs.update({ repo: "me/app", branch: "pi/fix", title: "", text: "", url: "", ...news }));
+		const ids = async () => ((await (await stub.fetch("https://agent/activity")).json()) as { attention: { id: string }[] }).attention.map((item) => item.id);
+		const clear = async (id: string) => (await stub.fetch(`https://agent/activity?id=${encodeURIComponent(id)}`, { method: "DELETE" })).status;
+		await inside(stub, (instance) => instance.prs.opened({ repo: "me/app", number: 5, title: "Fix", url: "https://github.com/me/app/pull/5", head: "pi/fix" }));
+		await update({ ci: { key: "a", failed: true } });
+		expect(await clear("pr:me/app#5")).toBe(200);
+		expect(await ids()).toEqual([]);
+		await update({ ci: { key: "b", failed: false } });
+		expect(await ids()).toEqual([]);
+		await update({ ci: { key: "a", failed: true } });
+		expect(await ids()).toEqual(["pr:me/app#5"]);
+		await clear("pr:me/app#5");
+		await update({ review: "changes_requested" });
+		expect(await ids()).toEqual(["pr:me/app#5"]);
+		expect(await clear("pr:me/app#6")).toBe(404);
+		expect(await clear("nonsense")).toBe(404);
+	});
+
 	it("is Main's activity tool, with times in the user's zone, and the main chat's only", async () => {
 		await inside(agent("activity-tool"), async (_instance, state) => {
 			const now = Date.UTC(2026, 10, 20, 12);

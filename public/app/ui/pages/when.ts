@@ -73,7 +73,8 @@ export type JobLine = {
 	nextAt?: number;
 	running?: boolean;
 	waitingSince?: number;
-	last?: { at: number; outcome: string; text?: string };
+	/** `cleared`: its failure was cleared, so the row no longer says how it went. */
+	last?: { at: number; outcome: string; text?: string; cleared?: boolean };
 	/** What it asks each run (empty for an agent's scheduled checks). */
 	prompt?: string;
 	pausedReason?: string;
@@ -122,7 +123,7 @@ export function splitRunning(upcoming: AgendaItem[]): { running: JobLine[]; rest
  */
 export function jobColumns(job: JobLine, timeZone?: string, now = Date.now(), locale?: string): { detail: string; last: string; failed: boolean } {
 	const parts = jobParts(job, timeZone, now, locale, false);
-	const failed = job.last?.outcome === "failed";
+	const failed = job.last?.outcome === "failed" && !job.last.cleared;
 	if (typeof parts === "string") return { detail: parts, last: "", failed };
 	const { what, where, state, last } = parts;
 	return { detail: [what, where, state].filter(Boolean).join(" · "), last: last ? last.charAt(0).toUpperCase() + last.slice(1) : "", failed };
@@ -152,11 +153,23 @@ function jobParts(job: JobLine, timeZone: string | undefined, now: number, local
 					: job.nextAt && next
 						? `next ${when(job.nextAt, timeZone, now, locale)}`
 						: "";
-	const last = job.last ? `last ${job.last.outcome} ${when(job.last.at, timeZone, now, locale)}` : "";
+	const last = job.last && !job.last.cleared ? `last ${job.last.outcome} ${when(job.last.at, timeZone, now, locale)}` : "";
 	return { what, where, state, last };
 }
 
 export type Reminder = { id: string; text: string; at: number };
+
+const RELATIVE_DAY = /\b(?:today|tonight|tomorrow|yesterday|(?:this|next) (?:morning|afternoon|evening|week|month))\b/i;
+
+/**
+ * A reminder's row. Its text is what is sent when it is due, so before that day a "tomorrow" in it isn't this
+ * tomorrow: the text is quoted then, and the line under it names the day it is for.
+ */
+export function reminderLine(reminder: Reminder, timeZone?: string, now = Date.now(), locale?: string): { text: string; detail: string } {
+	if (!RELATIVE_DAY.test(reminder.text) || daysFrom(reminder.at, timeZone, now) <= 0) return { text: reminder.text, detail: "Reminder" };
+	const day = new Date(reminder.at).toLocaleDateString(locale ? [locale] : [], { timeZone, weekday: "short", day: "numeric", month: "short" });
+	return { text: `“${reminder.text}”`, detail: `Reminder text for ${day}` };
+}
 
 /** One thing on Today's list, by when it comes: a reminder, or a job's next run (now, for one running or waiting). */
 export type AgendaItem = { kind: "reminder"; at: number; reminder: Reminder } | { kind: "job"; at: number; job: JobLine };
