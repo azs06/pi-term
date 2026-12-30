@@ -948,7 +948,7 @@ export function installContentHandlers(): void {
 			const what = media instanceof HTMLVideoElement ? "Video" : media instanceof HTMLAudioElement ? "Audio" : "Image";
 			const machine = media.dataset.machine;
 			const who = machine === undefined ? "the machine" : machine === "cloud" ? "the cloud machine" : machineLabel(app.getState().conv.runners, machine);
-			note.textContent = `${what} not available: ${media.dataset.machinePath} (${who} may be asleep)`;
+			note.textContent = `${what} not available: ${media.dataset.machinePath} (${machine === "cloud.workspace" ? "it is not in the cloud workspace" : `${who} may be asleep`})`;
 			media.replaceWith(note);
 		},
 		true,

@@ -142,6 +142,8 @@ export type AgentRecord = {
 	readonly whenMacSleeps: "fallback" | "wait";
 	/** The size its work starts the cloud machine at; none for the one in Settings, or what a task asks for. */
 	readonly sandboxSize?: SizeId;
+	/** Where its tools run unless a chat was moved: "cloud" for the cloud workspace (src/workspace/), none for the user's machines. */
+	readonly place?: "cloud";
 	readonly shareUserMd: boolean;
 	/** Which skills this agent sees: all shared skills (never for scouts), explicitly selected slugs, or none. */
 	readonly skillMode: AgentSkillMode;
@@ -181,6 +183,8 @@ export type AgentInput = {
 	readonly whenMacSleeps?: unknown;
 	/** tiny, standard or large; null for the size in Settings. */
 	readonly sandboxSize?: unknown;
+	/** "cloud", or null for the user's machines. */
+	readonly place?: unknown;
 	readonly shareUserMd?: unknown;
 	readonly skillMode?: unknown;
 	readonly skills?: unknown;
@@ -228,6 +232,7 @@ export type AgentInput = {
 export type AgentFields = Pick<AgentRecord, "name" | "avatar" | "color" | "purpose" | "model" | "whenMacSleeps" | "shareUserMd" | "skillMode" | "extensions" | "dailyUsd" | "runsPerDay" | "status"> & {
 	readonly thinkingLevel: string | undefined;
 	readonly sandboxSize: SizeId | undefined;
+	readonly place: "cloud" | undefined;
 	readonly pickerModels: readonly string[] | undefined;
 	readonly imageGen?: boolean | undefined;
 	readonly skills: readonly string[] | undefined;
@@ -482,6 +487,13 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		sandboxSize = input.sandboxSize as SizeId;
 	}
 
+	let place = current?.place;
+	if (input.place === null) place = undefined;
+	else if (given("place")) {
+		if (input.place !== "cloud") fail("place must be cloud, or null for your machines");
+		place = "cloud";
+	}
+
 	let shareUserMd = current?.shareUserMd ?? true;
 	if (given("shareUserMd")) {
 		if (typeof input.shareUserMd !== "boolean") fail("shareUserMd must be true or false");
@@ -565,6 +577,7 @@ export function checkAgent(input: AgentInput, choices: AgentChoices, current?: A
 		imageGen,
 		whenMacSleeps,
 		sandboxSize,
+		place,
 		shareUserMd,
 		skillMode,
 		skills,
@@ -662,6 +675,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 	image_gen INTEGER,
 	when_mac_sleeps TEXT NOT NULL DEFAULT 'fallback',
 	sandbox_size TEXT,
+	place TEXT,
 	share_user_md INTEGER NOT NULL DEFAULT 1,
 	skill_mode TEXT NOT NULL DEFAULT 'shared',
 	skills TEXT,
@@ -681,7 +695,7 @@ CREATE TABLE IF NOT EXISTS ${name} (
 );
 `;
 const COLUMNS =
-	"id, conversation_id, name, avatar, color, face, purpose, brief, brief_at, brief_by, notes, model, picker_models, thinking_level, image_gen, when_mac_sleeps, sandbox_size, share_user_md, skill_mode, skills, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
+	"id, conversation_id, name, avatar, color, face, purpose, brief, brief_at, brief_by, notes, model, picker_models, thinking_level, image_gen, when_mac_sleeps, sandbox_size, place, share_user_md, skill_mode, skills, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at, deleted_at";
 
 /**
  * The no-limit migration (docs/threads.md §18.3): a table made by PR 5 has `daily_usd` and `runs_per_day` NOT NULL,
@@ -718,6 +732,7 @@ type Row = {
 	image_gen: number | null;
 	when_mac_sleeps: string;
 	sandbox_size: string | null;
+	place: string | null;
 	share_user_md: number;
 	skill_mode: string;
 	skills: string | null;
@@ -754,6 +769,7 @@ const fromRow = (row: Row): AgentRecord => ({
 	...(row.image_gen === null ? {} : { imageGen: row.image_gen === 1 }),
 	whenMacSleeps: row.when_mac_sleeps === "wait" ? "wait" : "fallback",
 	...(isSizeId(row.sandbox_size) ? { sandboxSize: row.sandbox_size } : {}),
+	...(row.place === "cloud" ? { place: "cloud" as const } : {}),
 	shareUserMd: row.share_user_md === 1,
 	skillMode: row.skill_mode === "selected" || row.skill_mode === "none" ? row.skill_mode : "shared",
 	...(row.skills === null ? {} : { skills: JSON.parse(row.skills) as string[] }),
@@ -794,6 +810,8 @@ export class Agents {
 		// Provider-paired image generation override (Nano Banana 3 / GPT Image): NULL inherits deployment default for existing agents.
 		if (!columns.some((column) => column.name === "image_gen")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN image_gen INTEGER");
 		if (!columns.some((column) => column.name === "sandbox_size")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN sandbox_size TEXT");
+		// Where its tools run: none (the user's machines) for every agent made before.
+		if (!columns.some((column) => column.name === "place")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN place TEXT");
 		// Per-agent skills: existing agents default to 'shared' (scouts are enforced at runtime & on next edit).
 		if (!columns.some((column) => column.name === "skill_mode")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN skill_mode TEXT NOT NULL DEFAULT 'shared'");
 		if (!columns.some((column) => column.name === "skills")) storage.sql.exec("ALTER TABLE pt_agents ADD COLUMN skills TEXT");
@@ -853,8 +871,8 @@ export class Agents {
 	/** Store a new agent, configured onto its conversation already (`applied_rev = rev`). Call inside a transaction with its index row. */
 	insert(record: AgentRecord): void {
 		this.sql(
-			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, face, purpose, notes, model, picker_models, thinking_level, image_gen, when_mac_sleeps, sandbox_size, share_user_md, skill_mode, skills, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO pt_agents (id, conversation_id, name, avatar, color, face, purpose, notes, model, picker_models, thinking_level, image_gen, when_mac_sleeps, sandbox_size, place, share_user_md, skill_mode, skills, extensions, tools, connectors, daily_usd, runs_per_day, status, paused_reason, created_by, rev, applied_rev, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.id,
 			record.conversationId,
 			record.name,
@@ -869,6 +887,7 @@ export class Agents {
 			record.imageGen === undefined ? null : record.imageGen ? 1 : 0,
 			record.whenMacSleeps,
 			record.sandboxSize ?? null,
+			record.place ?? null,
 			record.shareUserMd ? 1 : 0,
 			record.skillMode,
 			record.skills === undefined ? null : JSON.stringify(record.skills),
@@ -890,7 +909,7 @@ export class Agents {
 	/** An edit: every field set from `fields`, and `rev` bumped (the caller configures the conversation, then `applied`). */
 	update(id: string, fields: AgentFields): AgentRecord {
 		this.sql(
-			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, face = ?, purpose = ?, notes = COALESCE(?, notes), model = ?, picker_models = ?, thinking_level = ?, image_gen = ?, when_mac_sleeps = ?, sandbox_size = ?, share_user_md = ?, skill_mode = ?, skills = ?, extensions = ?, tools = ?, connectors = ?,
+			`UPDATE pt_agents SET name = ?, avatar = ?, color = ?, face = ?, purpose = ?, notes = COALESCE(?, notes), model = ?, picker_models = ?, thinking_level = ?, image_gen = ?, when_mac_sleeps = ?, sandbox_size = ?, place = ?, share_user_md = ?, skill_mode = ?, skills = ?, extensions = ?, tools = ?, connectors = ?,
 			 daily_usd = ?, runs_per_day = ?, status = ?, paused_reason = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
 			fields.name,
 			fields.avatar,
@@ -904,6 +923,7 @@ export class Agents {
 			fields.imageGen === undefined ? null : fields.imageGen ? 1 : 0,
 			fields.whenMacSleeps,
 			fields.sandboxSize ?? null,
+			fields.place ?? null,
 			fields.shareUserMd ? 1 : 0,
 			fields.skillMode,
 			fields.skills === undefined ? null : JSON.stringify(fields.skills),

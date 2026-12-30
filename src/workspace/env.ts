@@ -17,6 +17,7 @@ import {
 	type WatchTarget,
 } from "@earendil-works/pi-durable/env";
 import { join } from "../runner/posix-path.ts";
+import type { UploadResult } from "../runner/protocol.ts";
 import type { WorkspaceDO } from "./do.ts";
 import { absolute, ROOT, TMP } from "./paths.ts";
 import type { Reply, ShellOutcome } from "./protocol.ts";
@@ -46,6 +47,8 @@ export class WorkspaceEnv implements ExecutionEnv {
 		/** Who its changes are kept as (undo). */
 		private readonly by: () => string,
 		public cwd: string = ROOT,
+		/** Takes a part of a file sent to a one-time upload URL (`uploadFile`): the agent's own, so no request is made. */
+		private readonly put?: (request: Request) => Promise<Response>,
 	) {
 		this.id = `workspace:${workspace.id.toString()}`;
 	}
@@ -160,6 +163,10 @@ export class WorkspaceEnv implements ExecutionEnv {
 		});
 	}
 
+	/** Beyond ExecutionEnv: a file as it arrives, never held whole. */
+	writeStream(path: string, content: ReadableStream<Uint8Array>, context: Context): Promise<Result<void, FileError>> {
+		return this.file(path, context, (at) => this.workspace.write(at, content, this.writer(), { parents: true }));
+	}
 	writeFile(path: string, content: string | Uint8Array, context: Context): Promise<Result<void, FileError>> {
 		const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
 		return this.file(path, context, (at) => this.workspace.write(at, bytes.byteLength <= PIECE ? bytes : new Blob([bytes as Uint8Array<ArrayBuffer>]).stream(), this.writer(), { parents: true }));
@@ -236,6 +243,33 @@ export class WorkspaceEnv implements ExecutionEnv {
 		const path = `${TMP}/${options?.prefix ?? "tmp-"}${crypto.randomUUID().slice(0, 12)}${options?.suffix ?? ""}`;
 		const made = await this.writeFile(path, "", context);
 		return made.ok ? ok(path) : made;
+	}
+
+	/** Beyond ExecutionEnv, as a runner has them (src/runner/protocol.ts): a slice of a file, and a file sent on in parts. */
+	async readRange(path: string, offset: number, length: number, context: Context): Promise<Result<Uint8Array, FileError>> {
+		const opened = await this.openBinaryReader(path, undefined, context);
+		return opened.ok ? opened.value.read(offset, length, context) : opened;
+	}
+	async uploadFile(path: string, url: string, partSize: number, context: Context): Promise<Result<UploadResult, FileError>> {
+		const put = this.put;
+		if (put === undefined) return err(new FileError("not_supported", "Files can't be sent from here.", path));
+		const opened = await this.openBinaryReader(path, undefined, context);
+		if (!opened.ok) return opened;
+		const info = await opened.value.info(context);
+		if (!info.ok) return info;
+		const { size } = info.value;
+		// In this object's memory, several files at once, unlike on a machine: small parts, though R2 takes none under 5 MB.
+		partSize = Math.min(partSize, 5 * 1024 * 1024);
+		const parts = Math.max(1, Math.ceil(size / partSize));
+		for (let part = 1; part <= parts; part++) {
+			const bytes = await opened.value.read((part - 1) * partSize, partSize, context);
+			if (!bytes.ok) return bytes;
+			const to = new URL(url);
+			to.searchParams.set("part", String(part));
+			const answer = await put(new Request(to, { method: "PUT", headers: { "content-length": String(bytes.value.byteLength) }, body: bytes.value as Uint8Array<ArrayBuffer> }));
+			if (!answer.ok) return err(new FileError("unknown", `Sending part ${part} of ${parts} failed: ${await answer.text()}`, path));
+		}
+		return ok({ size, parts });
 	}
 
 	/** As on a machine: nothing in a run watches files. */

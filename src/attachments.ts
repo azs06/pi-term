@@ -1,7 +1,9 @@
-import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
+import { type ConversationId, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import { contentTypeFor, fileName, randomId } from "./files/shares.ts";
 import { WORKSPACE_FOLDER } from "./runner/protocol.ts";
+import type { WorkspaceEnv } from "./workspace/env.ts";
 
 /**
  * Files sent from the app (tracker rank 9): uploaded into R2 (`attachments/<id>/<name>`) and named in the message; the
@@ -54,7 +56,8 @@ const Parameters = Type.Object({
 	save_to: Type.String({ description: "Where to save it on the machine: a file path (absolute or ~/…), in a folder you may write" }),
 });
 
-export function attachmentsExtension(bucket: R2Bucket, baseUrl: string) {
+/** `workspace`: the cloud workspace, when the conversation's tools run there: it takes the file straight from the bucket. */
+export function attachmentsExtension(bucket: R2Bucket, baseUrl: string, workspace: (conversationId: ConversationId, context: Context) => Promise<Pick<WorkspaceEnv, "writeStream"> | undefined> = async () => undefined) {
 	const attachment = defineTool({
 		name: "attachment",
 		description: `Save a file the user attached to their message (it names the id) onto the machine, so you can open or use it there. Choose a sensible place they'd expect (e.g. ~/${WORKSPACE_FOLDER}/attachments/<name>), or the folder they asked for.`,
@@ -66,6 +69,14 @@ export function attachmentsExtension(bucket: R2Bucket, baseUrl: string) {
 			if (object === undefined) return out(`There is no attachment ${args.id}.`, true);
 			const path = await api.env.absolutePath(args.save_to, context);
 			if (!path.ok) return out(path.error.message, true);
+			const name = `Saved ${object.key.split("/").at(-1)} (${object.size} bytes) to ${path.value}.`;
+			const cloud = await workspace(api.conversationId, context);
+			if (cloud !== undefined) {
+				const kept = await bucket.get(object.key);
+				if (kept === null) return out(`There is no attachment ${args.id}.`, true);
+				const written = await cloud.writeStream(path.value, kept.body, context);
+				return written.ok ? out(name) : out(`Could not save it: ${written.error.message}`, true);
+			}
 			const token = randomId(32);
 			await bucket.put(`attachment-tokens/${token}`, JSON.stringify({ key: object.key, expires: Date.now() + TOKEN_TTL_MS }));
 			const url = `${baseUrl.replace(/\/$/, "")}/runner/attachment/${token}`;
@@ -74,7 +85,7 @@ export function attachmentsExtension(bucket: R2Bucket, baseUrl: string) {
 			await bucket.delete(`attachment-tokens/${token}`);
 			if (!saved.ok) return out(`Could not save it: ${saved.error.message}`, true);
 			if (saved.value.exitCode !== 0) return out(`Could not save it (the download exited with ${saved.value.exitCode}); is ${dir} a folder you may write?`, true);
-			return out(`Saved ${object.key.split("/").at(-1)} (${object.size} bytes) to ${path.value}.`);
+			return out(name);
 		},
 	});
 	return defineExtension({ name: "attachments", tools: [attachment] });

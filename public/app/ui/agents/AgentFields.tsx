@@ -65,7 +65,7 @@ function TextInput({ sheet, field, invalid = false, ...attributes }: { sheet: Sh
 	);
 }
 
-function Select({ sheet, field, options, invalid = false, ...attributes }: { sheet: Sheet; field: "model" | "everyUnit" | "whenMacSleeps" | "sandboxSize"; options: [string, string, string?][]; invalid?: boolean; disabled?: boolean; "aria-label"?: string; "aria-labelledby"?: string; "aria-describedby"?: string; "aria-invalid"?: boolean }) {
+function Select({ sheet, field, options, invalid = false, ...attributes }: { sheet: Sheet; field: "model" | "everyUnit" | "whenMacSleeps" | "sandboxSize" | "place"; options: [string, string, string?][]; invalid?: boolean; disabled?: boolean; "aria-label"?: string; "aria-labelledby"?: string; "aria-describedby"?: string; "aria-invalid"?: boolean }) {
 	return (
 		<select
 			data-field={field}
@@ -965,6 +965,27 @@ function ModelSection({ sheet }: { sheet: Sheet }) {
 	);
 }
 
+/** Where an agent with files and shell runs them. */
+function PlaceSection({ sheet }: { sheet: Sheet }) {
+	const { fields, errors } = sheet;
+	if (!fields.extensions.includes("coding-tools")) return null;
+	return (
+		<Section id="agent-sec-place" title="Where it works">
+			<Field label="Files and shell" error={errors.place} hint={fields.place === "cloud" ? "Files and Python in the cloud, always on. No git, npm or network in its shell." : undefined}>
+				<Select
+					sheet={sheet}
+					field="place"
+					invalid={Boolean(errors.place)}
+					options={[
+						["", "Your machines"],
+						["cloud", "The cloud"],
+					]}
+				/>
+			</Field>
+		</Section>
+	);
+}
+
 /** The cloud machine's size for this agent, each with its price; for one with a shell, where there is a machine and a choice. */
 function SandboxSection({ sheet }: { sheet: Sheet }) {
 	const { fields, errors } = sheet;
@@ -1009,6 +1030,7 @@ function Sections({ sheet }: { sheet: Sheet }) {
 				</div>
 				<div className="agent-config-col">
 					<ModelSection sheet={sheet} />
+					<PlaceSection sheet={sheet} />
 					<SandboxSection sheet={sheet} />
 					<LimitsSection sheet={sheet} />
 				</div>

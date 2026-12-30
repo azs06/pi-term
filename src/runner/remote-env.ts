@@ -1,4 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
+import { WorkspaceEnv } from "../workspace/env.ts";
+import { WORKSPACE } from "../workspace/paths.ts";
 import {
 	type BinaryReader,
 	type DirReader,
@@ -665,11 +667,11 @@ export class DeferredExecutionEnv implements ExecutionEnv {
 	/** The machine chosen for this env (choosing it now if it isn't yet). */
 	async machine(context: Context): Promise<string | undefined> {
 		const env = await this.env(context);
-		return env instanceof RemoteExecutionEnv ? env.runnerId : undefined;
+		return env instanceof RemoteExecutionEnv ? env.runnerId : env instanceof WorkspaceEnv ? WORKSPACE : undefined;
 	}
 	async uploadFile(path: string, url: string, partSize: number, context: Context) {
-		const env = (await this.env(context)) as RemoteExecutionEnv;
-		return { runnerId: env.runnerId, result: await env.uploadFile(path, url, partSize, context) };
+		const env = (await this.env(context)) as RemoteExecutionEnv | WorkspaceEnv;
+		return { runnerId: env instanceof WorkspaceEnv ? WORKSPACE : env.runnerId, result: await env.uploadFile(path, url, partSize, context) };
 	}
 	async listDir(path: string, context: Context) {
 		return (await this.env(context)).listDir(path, context);

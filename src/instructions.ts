@@ -27,25 +27,27 @@ export function storeInstructions(kv: SyncKvStorage, runnerId: string, frame: In
 }
 
 /** `workspace`: the synced folder as the agent should name it (`~/workspace` unless the Mac syncs another). */
-export function instructionsText(instructions: Instructions | undefined, workspace = `~/${WORKSPACE_FOLDER}`): string {
+export function instructionsText(instructions: Instructions | undefined, workspace = `~/${WORKSPACE_FOLDER}`, writable = true): string {
 	const PATH = `${workspace}/${INSTRUCTIONS_FILE}`;
 	const text = instructions?.text.trim() ?? "";
-	const editing = `When the user asks you to remember a preference or a rule for the future, add it to ${PATH} (create it if needed) with your file tools, keep it short and organized, and tell them you did. Change it only when the user asks.`;
+	const editing = !writable ? "You can't change them from this chat: when the user asks you to remember something for every chat, tell them to ask in a chat that works on one of their machines." : `When the user asks you to remember a preference or a rule for the future, add it to ${PATH} (create it if needed) with your file tools, keep it short and organized, and tell them you did. Change it only when the user asks.`;
+	if (text === "" && !writable) return `Standing instructions: the user has none for now. ${editing}`;
 	if (text === "") return `Standing instructions: the user keeps standing instructions for you in ${PATH}; it is empty or missing for now. ${editing}`;
 	const safe = text.replaceAll("</user_instructions>", "</user_instructions_>");
 	return [
-		`Standing instructions from the user, from ${PATH} (synced to every machine). Follow them unless the user says otherwise in the chat. ${editing}`,
+		`Standing instructions from the user${writable ? `, from ${PATH} (synced to every machine)` : ""}. Follow them unless the user says otherwise in the chat. ${editing}`,
 		`<user_instructions>\n${safe}\n</user_instructions>`,
 	].join("\n");
 }
 
 /**
  * `shares`: whether a conversation gets them. A dedicated agent whose "Share my USER.md" switch is off, and the helpers
- * and readers working for it, don't (docs/threads.md §18.10): their prompt has no such section at all.
+ * and readers working for it, don't (docs/threads.md §18.10): their prompt has no such section at all. `writable`: its
+ * file tools reach the file; in the cloud workspace they don't.
  */
-export function instructionsExtension(kv: SyncKvStorage, workspace: () => string = () => `~/${WORKSPACE_FOLDER}`, shares: (conversationId: ConversationId) => boolean = () => true) {
+export function instructionsExtension(kv: SyncKvStorage, workspace: () => string = () => `~/${WORKSPACE_FOLDER}`, shares: (conversationId: ConversationId) => boolean = () => true, writable: (conversationId: ConversationId) => boolean | Promise<boolean> = () => true) {
 	return defineExtension({
 		name: "standing-instructions",
-		sections: [section("standing-instructions", ({ conversationId }) => (shares(conversationId) ? instructionsText(kv.get<Instructions>(KEY), workspace()) : undefined))],
+		sections: [section("standing-instructions", async ({ conversationId }) => (shares(conversationId) ? instructionsText(kv.get<Instructions>(KEY), workspace(), await writable(conversationId)) : undefined))],
 	});
 }

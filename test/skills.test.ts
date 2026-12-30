@@ -590,7 +590,7 @@ describe("End-to-end AgentDO skills integration", () => {
 		// Ensure AgentDO harness is initialized, then verify Main's access does NOT leak `secret-playbook` from legacy fallback!
 		expect((await apiCall("/agents")).status).toBe(200);
 		await inside(stub, async (instance) => {
-			const mainAccess = instance.skillsAccessFor(instance.root.id);
+			const mainAccess = await instance.skillsAccessFor(instance.root.id);
 			expect(mainAccess.skills.map((s: any) => s.slug)).toEqual(["shared-one"]);
 			const legacyFiles = (mainAccess.legacy ?? []).map((s: any) => s.file);
 			expect(legacyFiles).not.toContain("pi-term/skills/secret-playbook/SKILL.md");

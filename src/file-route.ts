@@ -1,5 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { RemoteExecutionEnv } from "./runner/remote-env.ts";
+import type { WorkspaceEnv } from "./workspace/env.ts";
 
 /**
  * Serves an image, video, or audio file from a machine to the chat, so media the agent made (a chart, a GIF, a clip)
@@ -36,7 +37,7 @@ const MEDIA_TYPES: Record<string, string> = {
 	flac: "audio/flac",
 };
 
-export type FileSource = Pick<RemoteExecutionEnv, "fileInfo" | "readRange">;
+export type FileSource = Pick<RemoteExecutionEnv, "fileInfo" | "readRange"> | Pick<WorkspaceEnv, "fileInfo" | "readRange">;
 
 /** `~/x` against the machine's home; anything else must already be absolute. */
 export function machinePath(raw: string, home: string | undefined): string | undefined {

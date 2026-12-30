@@ -77,10 +77,11 @@ export function usageMachineNamer(runners: readonly Runner[]): ((runnerId: strin
 
 /**
  * Whether a chat gets a machine chip: only while several machines of the user's are paired, as names appear only then,
- * and never for an agent that runs nothing on a machine.
+ * and never for an agent that runs nothing on a machine. An agent set to the cloud has one as soon as its chat could
+ * be moved anywhere else.
  */
 export function showsMachineChip(runners: readonly Runner[], machine: ChatMachine | null | undefined): boolean {
-	return machine !== null && machine !== undefined && machine.locked !== "tools" && severalMachines([...runners]);
+	return machine !== null && machine !== undefined && machine.locked !== "tools" && (severalMachines([...runners]) || (machine.place === "cloud" && (machine.cloud === true || ownMachines([...runners]).length > 0)));
 }
 
 /**
@@ -88,6 +89,7 @@ export function showsMachineChip(runners: readonly Runner[], machine: ChatMachin
  * approved stays after its own machine wakes: it is then "instead of" that one, not while it sleeps.
  */
 export function chipText(runners: readonly Runner[], machine: ChatMachine): { name: string; note?: string; state: "online" | "offline" } {
+	if (machine.machine === WORKSPACE) return { name: "Cloud workspace", state: "online" };
 	const name = machine.machine === "cloud" ? "Cloud" : machineLabel([...runners], machine.machine);
 	const online = machine.machine === "cloud" || runners.some((r) => r.runnerId === machine.machine && r.online);
 	const home = machineLabel([...runners], machine.home);
@@ -111,6 +113,9 @@ export function chipText(runners: readonly Runner[], machine: ChatMachine): { na
 						: undefined;
 	return { name, ...(note && { note }), state: online ? "online" : "offline" };
 }
+
+/** Where an agent set to the cloud runs its tools (src/workspace/paths.ts). */
+export const WORKSPACE = "cloud.workspace";
 
 /** The sheet's "Automatic" choice, as the server's move takes it (use_machine "auto"). */
 export const AUTO_MACHINE = "auto";
@@ -159,7 +164,7 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 						: "Asleep: the cloud machine's work is copied to it first"
 					: undefined;
 	// The chat has no machine of its own: it follows the primary ("Automatic" is where it is).
-	const follows = machine.pref === "primary" && primary !== undefined && !machine.session;
+	const follows = machine.pref === "primary" && primary !== undefined && !machine.session && machine.place !== "cloud";
 	const options: SheetOption[] = own.map((runner) => ({
 		id: runner.runnerId,
 		name: machineLabel([...runners], runner.runnerId),
@@ -171,7 +176,9 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 		...(versionLabel(runner) && { version: versionLabel(runner) }),
 		asks: runner.runnerId !== primary,
 	}));
-	if (primary !== undefined && !machine.session) {
+	if (machine.place === "cloud") {
+		options.unshift({ id: WORKSPACE, name: "Cloud workspace", ...(locked && { disabled: locked }), current: where === WORKSPACE, primary: false, restricted: false, state: "Always on", asks: true });
+	} else if (primary !== undefined && !machine.session) {
 		const name = machineLabel([...runners], primary);
 		const runner = own.find((r) => r.runnerId === primary);
 		// Off the cloud machine it is the hand-off to the primary, as that machine's own row is.
@@ -180,7 +187,7 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 	}
 	if (machine.cloud) {
 		const cloud = runners.find((r) => r.runnerId === "cloud");
-		options.push({ id: "cloud", name: "Cloud", ...(locked && { disabled: locked }), current: where === "cloud", primary: false, restricted: false, state: cloud?.online ? "online" : "stopped", ...(cloud?.version && { version: versionLabel(cloud) }), asks: false });
+		options.push({ id: "cloud", name: machine.place === "cloud" ? "Cloud machine" : "Cloud", ...(locked && { disabled: locked }), current: where === "cloud", primary: false, restricted: false, state: cloud?.online ? "online" : "stopped", ...(cloud?.version && { version: versionLabel(cloud) }), asks: false });
 	}
 	return options;
 }

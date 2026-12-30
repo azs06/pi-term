@@ -22,3 +22,6 @@ export function absolute(path: string, cwd: string): string {
 export const parentOf = (path: string): string => path.slice(0, path.lastIndexOf("/")) || "/";
 export const nameOf = (path: string): string => (path === "/" ? "/" : path.slice(path.lastIndexOf("/") + 1));
 export const isInside = (path: string, folder: string): boolean => path === folder || path.startsWith(folder === "/" ? "/" : `${folder}/`);
+
+/** The cloud workspace where a machine's runner id goes: with a dot, which no runner's id can have (src/runner/tokens.ts). */
+export const WORKSPACE = "cloud.workspace";
