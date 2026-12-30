@@ -1,8 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { build } from "esbuild";
 import { claudeCodeCommand, piScript, RunReader } from "../../src/claude-code/extension.ts";
 
 let dir: string;
@@ -12,6 +13,7 @@ beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "pi-term-claude-test-"));
 	script = join(dir, "pi.mjs");
 	writeFileSync(script, piScript());
+	return () => rmSync(dir, { recursive: true, force: true });
 });
 
 /** Runs the hook on one tool call: its exit code and what it told Claude Code. */
@@ -55,6 +57,39 @@ describe("the PreToolUse hook", () => {
 		expect(hook("Edit", { file_path: "/r/src/git/config.ts" }).code).toBe(0);
 		expect(hook("mcp__gmail__send", {}).code).toBe(2);
 		expect(spawnSync("node", [script, "hook"], { input: "{not json", encoding: "utf8" }).status).toBe(2);
+	});
+});
+
+describe("the PreToolUse hook in the user's own clone", () => {
+	const own = { branches: ["pi/fix", "main"], theirs: ["notes.md"] };
+	const refusedThere = ["git clean -fd", "git reset --hard", "cd x && git checkout -- a.ts", "git checkout .", "g'it' stash dr\"op\"", "bash -c 'git branch -D old'", "git ls-files | xargs git restore", "git checkout old"];
+	const check = () => {
+		for (const command of refusedThere) expect(hook("Bash", { command }).code, command).toBe(2);
+		expect(hook("Bash", { command: "git clean -fd" }).said).toContain("so the user can be asked, or the work done in a copy");
+		expect(hook("Bash", { command: "git push" }).code).toBe(2);
+		for (const command of ["git status", "git add a.ts && git commit -m x", "git checkout pi/fix", "git stash", "npm test"]) expect(hook("Bash", { command }).code, command).toBe(0);
+	};
+
+	it("refuses git that throws work away, there only", () => {
+		for (const command of refusedThere) expect(hook("Bash", { command }).code, command).toBe(0);
+		writeFileSync(script, piScript(own));
+		check();
+	});
+
+	it("does so as the Worker's bundler leaves the function, too", async () => {
+		for (const minify of [false, true]) {
+			const out = join(dir, `bundle-${minify}.mjs`);
+			await build({ stdin: { contents: `import { piScript } from "./src/claude-code/extension.ts"; console.log(piScript(${JSON.stringify(own)}));`, resolveDir: process.cwd() }, bundle: true, keepNames: true, minify, format: "esm", platform: "node", target: "es2024", outfile: out, logLevel: "silent" });
+			writeFileSync(script, execFileSync("node", [out], { encoding: "utf8" }));
+			expect(spawnSync("node", [script, "hook"], { input: "{}", encoding: "utf8" }).stderr, `minify ${minify}`).toBe("");
+			check();
+		}
+	});
+
+	it("is told whose the folder is", () => {
+		const run = { dir: "/tmp/x", folder: "/r", task: "t", mode: "edit" as const, maxTurns: 1 };
+		expect(claudeCodeCommand({ ...run, own })).toContain("the user changed these files".replace("the", "The"));
+		expect(claudeCodeCommand(run)).not.toContain("own clone");
 	});
 });
 

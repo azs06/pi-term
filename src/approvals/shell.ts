@@ -364,78 +364,96 @@ export const OUTWARD_COMMANDS: readonly [RegExp, string][] = [
 	[/(?:>|\btee\b|\bcp\b|\bmv\b|\bln\b|\binstall\b|\bsed\s+-i)[^;&|]*\.git\/(?:hooks|config)\b/, "Change where git pushes"],
 ];
 
-/** `git reset` modes that throw away changes, staged or not. */
-const RESET_LOSES = /^--(?:hard|merge)$/;
-/** Among git's short options run together: `git branch -rD`, `git checkout -qf`. */
-const short = (args: readonly string[], letters: string) => args.some((arg) => /^-[A-Za-z]+$/.test(arg) && [...letters].some((letter) => arg.includes(letter)));
-const long = (args: readonly string[], ...names: string[]) => args.some((arg) => names.some((name) => arg === `--${name}` || arg.startsWith(`--${name}=`)));
+/**
+ * Makes `destructiveGit`. Claude Code's hook runs the same function on the user's machine from its source text
+ * (`destructiveGitScript`), so it uses nothing but its arguments and what is inside it.
+ */
+function gitLossFinder(split: (line: string) => string[][], known: { readonly prefixes: readonly string[]; readonly shells: readonly string[]; readonly valued: readonly string[] }) {
+	/** Among git's short options run together: `git branch -rD`, `git checkout -qf`. */
+	const short = (args: readonly string[], letters: string) => args.some((arg) => /^-[A-Za-z]+$/.test(arg) && [...letters].some((letter) => arg.includes(letter)));
+	const long = (args: readonly string[], ...names: string[]) => args.some((arg) => names.some((name) => arg === `--${name}` || arg.startsWith(`--${name}=`)));
+	/** The commands `losesWork` looks at. */
+	const losing = ["clean", "reset", "restore", "checkout", "switch", "stash", "branch", "rm", "worktree", "update-ref", "reflog", "gc", "prune"];
 
-/** The commands `losesWork` looks at. */
-const LOSING = new Set(["clean", "reset", "restore", "checkout", "switch", "stash", "branch", "rm", "worktree", "update-ref", "reflog", "gc", "prune"]);
-
-/** Whether a git command can throw away what no commit holds, or a branch's commits. `branches`: names `git checkout` surely takes for a branch. */
-function losesWork(sub: string, args: readonly string[], branches: readonly string[]): boolean {
-	const cut = args.indexOf("--");
-	const options = cut === -1 ? args : args.slice(0, cut);
-	const named = options.filter((arg) => !arg.startsWith("-"));
-	switch (sub) {
-		case "clean":
-			return !short(options, "n") && !long(options, "dry-run");
-		case "reset":
-			return options.some((arg) => RESET_LOSES.test(arg));
-		case "restore":
-			// Only what is staged: the files stay as they are.
-			return !(long(options, "staged") || short(options, "S")) || long(options, "worktree") || short(options, "W");
-		case "checkout": {
-			if (short(options, "fBp") || long(options, "force", "patch", "pathspec-from-file", "ours", "theirs")) return true;
-			if (cut !== -1 && cut < args.length - 1) return true;
-			if (short(options, "b") || long(options, "orphan")) return false;
-			// `git checkout <word>` puts a file back when the word is no branch: only a known branch is sure to be one.
-			return named.length > 1 || (named.length === 1 && !branches.includes(named[0]!) && !named[0]!.startsWith("origin/"));
+	/** Whether a git command can throw away what no commit holds, or a branch's commits. `branches`: names `git checkout` surely takes for a branch. */
+	function losesWork(sub: string, args: readonly string[], branches: readonly string[]): boolean {
+		const cut = args.indexOf("--");
+		const options = cut === -1 ? args : args.slice(0, cut);
+		const named = options.filter((arg) => !arg.startsWith("-"));
+		switch (sub) {
+			case "clean":
+				return !short(options, "n") && !long(options, "dry-run");
+			case "reset":
+				return options.some((arg) => /^--(?:hard|merge)$/.test(arg));
+			case "restore":
+				// Only what is staged: the files stay as they are.
+				return !(long(options, "staged") || short(options, "S")) || long(options, "worktree") || short(options, "W");
+			case "checkout": {
+				if (short(options, "fBp") || long(options, "force", "patch", "pathspec-from-file", "ours", "theirs")) return true;
+				if (cut !== -1 && cut < args.length - 1) return true;
+				if (short(options, "b") || long(options, "orphan")) return false;
+				// `git checkout <word>` puts a file back when the word is no branch: only a known branch is sure to be one.
+				return named.length > 1 || (named.length === 1 && !branches.includes(named[0]!) && !named[0]!.startsWith("origin/"));
+			}
+			case "switch":
+				return short(options, "fC") || long(options, "force", "discard-changes", "force-create");
+			case "stash":
+				return named[0] === "drop" || named[0] === "clear";
+			case "branch":
+				return short(options, "DfMC") || (long(options, "force") && (short(options, "dmc") || long(options, "delete", "move", "copy") || named.length > 0));
+			case "rm":
+				return short(options, "f") || long(options, "force");
+			case "worktree":
+				return named[0] === "remove" && (short(options, "f") || long(options, "force"));
+			case "update-ref":
+				return short(options, "d") || long(options, "stdin");
+			case "reflog":
+				return named[0] === "expire" || named[0] === "delete";
+			case "gc":
+				return long(options, "prune");
+			case "prune":
+				return true;
+			default:
+				return false;
 		}
-		case "switch":
-			return short(options, "fC") || long(options, "force", "discard-changes", "force-create");
-		case "stash":
-			return named[0] === "drop" || named[0] === "clear";
-		case "branch":
-			return short(options, "DfMC") || (long(options, "force") && (short(options, "dmc") || long(options, "delete", "move", "copy") || named.length > 0));
-		case "rm":
-			return short(options, "f") || long(options, "force");
-		case "worktree":
-			return named[0] === "remove" && (short(options, "f") || long(options, "force"));
-		case "update-ref":
-			return short(options, "d") || long(options, "stdin");
-		case "reflog":
-			return named[0] === "expire" || named[0] === "delete";
-		case "gc":
-			return long(options, "prune");
-		case "prune":
-			return true;
-		default:
-			return false;
 	}
+
+	const reads = (line: string, branches: readonly string[], depth: number): boolean => {
+		for (const words of split(line)) {
+			const program = words.find((word) => !known.prefixes.includes(word) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word))?.split("/").at(-1);
+			// What a shell is given to run is one word here.
+			if (depth < 3 && program !== undefined && (known.shells.includes(program) || program === "eval" || program === "xargs") && words.some((word) => /\s/.test(word) && reads(word, branches, depth + 1))) return true;
+			for (let at = 0; at < words.length; at++) {
+				if (words[at]!.replace(/^`/, "").split("/").at(-1) !== "git") continue;
+				let i = at + 1;
+				for (; i < Math.min(words.length, at + 100) && words[i]!.startsWith("-") && words[i] !== "--"; i++) if (known.valued.includes(words[i]!)) i++;
+				const sub = words[i]?.replace(/`$/, "");
+				if (sub === undefined || !losing.includes(sub)) continue;
+				// Bounded, so a line that is all git reads in linear time. The end of a `…` or of find's -exec, and a redirection, are no argument of git's.
+				const args = words.slice(i + 1, i + 100).map((word) => word.replace(/`$/, "")).filter((word) => !/^\d*(?:>|<)/.test(word));
+				if (losesWork(sub, args, branches)) return true;
+			}
+		}
+		return false;
+	};
+	return (line: string, branches: readonly string[] = []): boolean => reads(line, branches, 0);
 }
 
+const KNOWN_WORDS = { prefixes: [...PREFIXES], shells: [...SHELLS], valued: [...GIT_VALUED] };
+
 /**
- * Whether a line runs git to throw work away (`losesWork`): asked about in the user's own folder (docs/folder-access.md).
- * git counts anywhere in a command (`xargs git checkout --`, `find -exec git …`, `timeout 5 git clean`), so a mention
- * asks too: a card too many costs less than the user's file. A script's own commands and git's aliases aren't seen.
+ * Whether a line runs git to throw work away: asked about in the user's own folder (docs/folder-access.md), and refused
+ * to Claude Code there. git counts anywhere in a command (`xargs git checkout --`, `find -exec git …`, `timeout 5 git
+ * clean`), so a mention asks too: a card too many costs less than the user's file. A script's own commands and git's
+ * aliases aren't seen.
  */
-export function destructiveGit(line: string, branches: readonly string[] = [], depth = 0): boolean {
-	for (const words of simpleCommands(line)) {
-		const program = words.find((word) => !PREFIXES.has(word) && !ASSIGNMENT.test(word))?.split("/").at(-1);
-		// What a shell is given to run is one word here.
-		if (depth < 3 && program !== undefined && (SHELLS.has(program) || program === "eval" || program === "xargs") && words.some((word) => /\s/.test(word) && destructiveGit(word, branches, depth + 1))) return true;
-		for (let at = 0; at < words.length; at++) {
-			if (words[at]!.replace(/^`/, "").split("/").at(-1) !== "git") continue;
-			let i = at + 1;
-			for (; i < Math.min(words.length, at + 100) && words[i]!.startsWith("-") && words[i] !== "--"; i++) if (GIT_VALUED.has(words[i]!)) i++;
-			const sub = words[i]?.replace(/`$/, "");
-			if (sub === undefined || !LOSING.has(sub)) continue;
-			// Bounded, so a line that is all git reads in linear time. The end of a `…` or of find's -exec, and a redirection, are no argument of git's.
-			const args = words.slice(i + 1, i + 100).map((word) => word.replace(/`$/, "")).filter((word) => !/^\d*(?:>|<)/.test(word));
-			if (losesWork(sub, args, branches)) return true;
-		}
-	}
-	return false;
+export const destructiveGit: (line: string, branches?: readonly string[]) => boolean = gitLossFinder(simpleCommands, KNOWN_WORDS);
+
+/** JavaScript that defines `destructiveGit`, for a script run elsewhere. */
+export function destructiveGitScript(): string {
+	const source = `const destructiveGit = (${gitLossFinder.toString()})(${simpleCommands.toString()}, ${JSON.stringify(KNOWN_WORDS)});`;
+	// The Worker's bundler may wrap inner functions in a helper that keeps their names (`__name(losesWork, "losesWork")`),
+	// which isn't there.
+	const helper = /([\w$]+)\([\w$]+, ?"losesWork"\)/.exec(source)?.[1];
+	return helper === undefined ? source : `const ${helper} = (fn) => fn;\n${source}`;
 }

@@ -71,6 +71,10 @@ const MAC = {
 	defaultCwd: `${HOME}/code`,
 } as unknown as RunnerHello;
 
+/** Which of the server's scripts this is. */
+const kindOf = (script: string) =>
+	script.endsWith("echo looked") ? "find" : script.includes("refuse() {") ? (script.includes("\nfiles\n") ? "check" : "take") : script.endsWith("echo noted") ? "note" : script.endsWith("echo returned") ? "return" : script.includes("git clone --quiet") ? "copy" : undefined;
+
 /** The user's clone as the fake runner has it. */
 type Clone = { branch: string; files: Record<string, string>; under?: string };
 
@@ -85,11 +89,25 @@ async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, he
 		scripts: [] as string[],
 		/** Drops the connection when a script of this kind comes. */
 		dropAt: undefined as string | undefined,
+		/** Answers a script of this kind only once this many of them came, all at once. */
+		together: {} as Record<string, number>,
+		/** Answers scripts of this kind this late. */
+		lateMs: {} as Record<string, number>,
 	};
+	const waiting: Record<string, (() => void)[]> = {};
 	socket.addEventListener("message", (event) => {
 		if (event.data === "pong") return;
 		const frame = JSON.parse(event.data as string);
 		if (frame.type !== "call") return;
+		const kind = kindOf(String(frame.args[0]));
+		const held = kind === undefined ? undefined : machine.together[kind];
+		const go = () => (kind !== undefined && machine.lateMs[kind] !== undefined ? void setTimeout(() => hear(frame), machine.lateMs[kind]) : hear(frame));
+		if (kind === undefined || held === undefined) return go();
+		const list = (waiting[kind] ??= []);
+		list.push(go);
+		if (list.length === held) for (const each of list.splice(0)) each();
+	});
+	const hear = (frame: any) => {
 		const script = String(frame.args[0]);
 		const answer = (output: string, exitCode = 0) => {
 			socket.send(JSON.stringify({ type: "output", id: frame.id, text: `${output}\n` }));
@@ -100,9 +118,9 @@ async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, he
 		const clone = clones[dir];
 		const files = () => (clone === undefined ? "" : [`head ${clone.branch}-sha refs/heads/${clone.branch}`, ...Object.entries(clone.files).map(([path, sum]) => `file ${sum}\t${path}`)].join("\n"));
 		const dirty = clone !== undefined && (Object.keys(clone.files).length > 0 || clone.under !== undefined);
-		const kind = script.endsWith("echo looked") ? "find" : script.includes("refuse() {") ? (script.includes("\nfiles\n") ? "check" : "take") : script.endsWith("echo noted") ? "note" : script.endsWith("echo returned") ? "return" : script.includes("git clone --quiet") ? "copy" : undefined;
+		const kind = kindOf(script);
 		if (kind === undefined) {
-			if (/\.pi-term-|\.tmp-repos|find \/tmp\//.test(JSON.stringify(frame.args))) return void socket.send(JSON.stringify({ type: "result", id: frame.id, ok: false, error: { kind: "exec", code: "unknown", message: "not in this test" } }));
+			if (!script.includes("/tmp/pi-term-claude-") && /\.pi-term-|\.tmp-repos|find \/tmp\//.test(JSON.stringify(frame.args))) return void socket.send(JSON.stringify({ type: "result", id: frame.id, ok: false, error: { kind: "exec", code: "unknown", message: "not in this test" } }));
 			machine.calls.push(frame);
 			return answer("ran");
 		}
@@ -140,7 +158,7 @@ async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, he
 			case "copy":
 				return answer(ready);
 		}
-	});
+	};
 	socket.send(JSON.stringify(hello));
 	await waitForRunner(stub, hello.hostname);
 	return machine;
@@ -302,6 +320,88 @@ describe("a session on a runner that guards git", () => {
 		await merged(stub, session.branch);
 		await settle(stub);
 		expect(mac.did.some((each) => each.startsWith("return"))).toBe(false);
+	});
+
+	it("gives the folder to one of two sessions starting at the same moment", async () => {
+		const stub = agent("own-race");
+		const mac = await runner(stub, { [SHOP]: { branch: "dev", files: {} } });
+		const { id } = await project(stub);
+		// Neither hears of the clone before the other has looked too, and the taking is slow.
+		mac.together["find"] = 2;
+		mac.lateMs["take"] = 150;
+		const answer = (context: any) =>
+			(context.messages as Message[]).some((each) => each.role === "toolResult") ? fauxAssistantMessage("done") : fauxAssistantMessage([fauxToolCall("bash", { command: "pwd" })], { stopReason: "toolUse" });
+		faux.setResponses([answer, answer, answer, answer]);
+		const started = await Promise.all(["One", "Two"].map((task) => call(stub, `/projects/${id}/sessions`, "POST", { task, machine: "mac" })));
+		await until(() => mac.calls.length === 2, "both ran");
+		await settle(stub);
+		const sessions = started.map((each) => each.body.session as { conversationId: number; branch: string });
+		const places = await Promise.all(sessions.map((each) => checkout(stub, each.conversationId)));
+		const winner = places.findIndex((each) => each.own);
+		expect(places[winner]).toEqual({ dir: "~/code/shop", own: true });
+		expect(places[1 - winner]).toMatchObject({ own: false, why: "busy" });
+		expect(mac.did.filter((each) => each.startsWith("find"))).toHaveLength(2);
+		expect(mac.did.filter((each) => each.startsWith("take"))).toHaveLength(1);
+		expect(mac.clones[SHOP]!.branch).toBe(sessions[winner]!.branch);
+		expect(mac.calls.map((each) => each.cwd).sort()).toEqual([SHOP, copyOf(sessions[1 - winner]!)].sort());
+	});
+
+	it("keeps what the agent must read first in storage, with that turn's calls, until the next turn", async () => {
+		const stub = agent("own-held");
+		const mac = await runner(stub, { [SHOP]: { branch: "dev", files: {} } });
+		const { id } = await project(stub);
+		script(["pwd"]);
+		const session = await start(stub, id);
+		const key = `session-held:${session.conversationId}`;
+		const stored = () => inside(stub, (_instance, state) => state.storage.kv.get<{ text: string; calls: string[] }>(key));
+		mac.clones[SHOP]!.files["notes.md"] = "7:7";
+		let asked = false;
+		let read = false;
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("bash", { command: "git add ." })], { stopReason: "toolUse" }),
+			async () => {
+				asked = true;
+				while (!read) await new Promise((resolve) => setTimeout(resolve, 10));
+				return fauxAssistantMessage([fauxToolCall("bash", { command: "git status" })], { stopReason: "toolUse" });
+			},
+			fauxAssistantMessage("done"),
+		]);
+		const said = say(stub, session.conversationId);
+		await until(() => asked, "the model heard back");
+		const held = await stored();
+		read = true;
+		await said;
+		expect(held).toEqual({ text: expect.stringContaining("notes.md"), calls: [expect.any(String)] });
+		expect(mac.calls.map((each) => each.args[0])).toEqual(["pwd", "git status"]);
+		expect(await stored()).toBeUndefined();
+	});
+
+	it("runs Claude Code in the session's checkout, with a hook that refuses to throw work away", async () => {
+		const stub = agent("own-claude");
+		const mac = await runner(stub, { [SHOP]: { branch: "dev", files: {} } });
+		const { id } = await project(stub);
+		const claude = async (conversation: number, folder?: string) => {
+			faux.setResponses([fauxAssistantMessage([fauxToolCall("claude_code", { task: "Fix it", ...(folder !== undefined && { folder }) })], { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
+			await say(stub, conversation);
+			return mac.calls.at(-1)!;
+		};
+		faux.setResponses([fauxAssistantMessage("ok")]);
+		const session = await start(stub, id);
+		let ran = await claude(session.conversationId);
+		// The folder was found and taken for it, as for the session's own calls.
+		expect(mac.did.slice(0, 2)).toEqual(["find", "take ~/code/shop"]);
+		expect(ran.cwd).toBe(SHOP);
+		expect(String(ran.args[0])).toContain(`destructiveGit(command, ["${session.branch}","main","master"])`);
+		// Main's, in the folder a session has: refused there too, and not elsewhere.
+		ran = await claude(1, "~/code/shop/src");
+		expect(String(ran.args[0])).toContain("destructiveGit(command,");
+		ran = await claude(1, "~/code/other");
+		expect(String(ran.args[0])).not.toContain("destructiveGit(command,");
+		// The user's edit is heard of before Claude Code starts.
+		mac.clones[SHOP]!.files["notes.md"] = "7:7";
+		const before = mac.calls.length;
+		await claude(session.conversationId);
+		expect(mac.calls).toHaveLength(before);
 	});
 
 	it("clones into the folder of projects when there is no clone", async () => {

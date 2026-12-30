@@ -124,13 +124,17 @@ What it does and why is in [folder-access.md](folder-access.md); this is how. Th
 - **Before each run's first call** the folder is looked at again. On the session's branch nothing is changed. Its changed
   files are compared, by checksum, with those noted at the last run's end (`own-folder:<runner>:<session>`), up to 300.
 - **The agent hears first.** When the user changed files, or the session had to move to a copy, the calls the model had
-  already written in that turn don't run: they fail with what happened, and the model decides again.
+  already written in that turn don't run: they fail with what happened, and the model decides again. The hold is stored
+  (`session-held:<session>`), so a restart of the server keeps it.
 - **Moving to a copy** brings the branch's commits with a fetch from the folder. If they can't be brought the move fails.
   Uncommitted work stays in the folder, and the agent is told so.
 - **Finished.** On a merge, a close, a delete, the end of a run or the runner's connection, folders of finished sessions
   are switched back. A folder left as it is isn't tried again.
 - **Git that throws work away** (`destructiveGit` in `src/approvals/shell.ts`) always asks there. It reads the command
-  line only: a script's own git commands and git aliases are not seen, nor are Claude Code's (`claude_code`).
+  line only: a script's own git commands and git aliases are not seen.
+- **Claude Code** (`claude_code`) from such a session starts in the session's checkout, after the same look at the folder.
+  In a clone a session has, its hook refuses the commands above by the same function, sent to the runner with each call,
+  so no runner needs an update for it.
 
 ## 4. The session's prompt and tools
 
