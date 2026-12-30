@@ -3,6 +3,7 @@ import { accessConfigured, authorizeClient, forUser, type Identity, otherOrigin 
 import { PLUGIN_CALLBACK } from "./plugins/routes.ts";
 import { cliRefusal } from "./cli-auth.ts";
 import type { Box } from "./cloud/box.ts";
+import type { WorkspaceDO } from "./workspace/do.ts";
 import { fileRoute, serveFile as serveSharedFile, shareRoute } from "./files/serve.ts";
 import { deleteSharedFile, sharedFileId } from "./files/shares.ts";
 import { receiveAttachment, serveAttachmentDownload } from "./attachments.ts";
@@ -23,6 +24,8 @@ export interface Env {
 	AGENT: DurableObjectNamespace;
 	/** The cloud machine's container; absent in tests. */
 	BOX?: DurableObjectNamespace<Box>;
+	/** The cloud workspace: files and a shell that need no machine (src/workspace/). */
+	WORKSPACE?: DurableObjectNamespace<WorkspaceDO>;
 	/** "off" stops keeping the cloud machine's ~/cloud between starts (src/cloud/workspace.ts). */
 	CLOUD_WORKSPACE?: string;
 	/** "off": the cloud machine's disk is not kept as a Cloudflare snapshot (src/cloud/snapshot.ts), only ~/cloud's tarball. */
@@ -163,6 +166,7 @@ export class StorageProbeDO extends DurableObject<Env> {}
 
 export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
+export { WorkspaceDO } from "./workspace/do.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
 const AGENT_PATHS = new Set(["/sandbox", "/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/cli-logins", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/models", "/advisor-model", "/cloud-usage"]);

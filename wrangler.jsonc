@@ -22,7 +22,8 @@
 		"bindings": [
 			{ "name": "AGENT", "class_name": "AgentDO" },
 			{ "name": "STORAGE_PROBE", "class_name": "StorageProbeDO" },
-			{ "name": "BOX", "class_name": "Box" }
+			{ "name": "BOX", "class_name": "Box" },
+			{ "name": "WORKSPACE", "class_name": "WorkspaceDO" }
 		]
 	},
 	// The cloud machine: pi-term's runner in a container, used when the Mac is asleep (docs/cloud-sandbox.md).
@@ -79,6 +80,7 @@
 	"browser": { "binding": "BROWSER" },
 	"migrations": [
 		{ "tag": "v1", "new_sqlite_classes": ["AgentDO", "StorageProbeDO"] },
-		{ "tag": "v2", "new_sqlite_classes": ["Box"] }
+		{ "tag": "v2", "new_sqlite_classes": ["Box"] },
+		{ "tag": "v3", "new_sqlite_classes": ["WorkspaceDO"] }
 	]
 }

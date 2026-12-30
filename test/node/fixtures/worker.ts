@@ -6,7 +6,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { setAgentDepsFactory } from "../../../src/agent-do.ts";
 
-export { AgentDO, StorageProbeDO, default } from "../../../src/index.ts";
+export { AgentDO, StorageProbeDO, WorkspaceDO, default } from "../../../src/index.ts";
 
 setAgentDepsFactory(() => {
 	const models = createModels();
