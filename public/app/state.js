@@ -1571,12 +1571,13 @@ export function sessionModelOptions(choices, main, name) {
  * @param {string} requestId
  * @param {string} model `provider/modelId`, or "" for Main's
  * @param {{ data: string, mimeType: string }[]} [photos]
+ * @param {string} [where] the place picked (docs/where-it-runs.md), or "" for Auto; a session's only, never a chat's
  */
-export function sessionStartBody(task, requestId, model, photos = []) {
-	const images = photos.length > 0 ? { images: photos.map(({ data, mimeType }) => ({ data, mimeType })) } : {};
-	if (!model) return { task, requestId, ...images };
+export function sessionStartBody(task, requestId, model, photos = [], where = "") {
+	const rest = { ...(photos.length > 0 && { images: photos.map(({ data, mimeType }) => ({ data, mimeType })) }), ...(where && { where }) };
+	if (!model) return { task, requestId, ...rest };
 	const at = model.indexOf("/");
-	return { task, requestId, model: { provider: model.slice(0, at), modelId: model.slice(at + 1) }, ...images };
+	return { task, requestId, model: { provider: model.slice(0, at), modelId: model.slice(at + 1) }, ...rest };
 }
 
 /**
@@ -1630,16 +1631,17 @@ export function sessionTaskKey(task, photos = []) {
 }
 
 /**
- * The request a New session sends: the one not yet confirmed again when its task and model are the same (the server
+ * The request a New session sends: the one not yet confirmed again when its task, model and place are the same (the server
  * gives back the session it made for that requestId, ignoring what else is sent), else a new one.
- * @param {{ task: string, model: string, requestId: string } | undefined} pending
+ * @param {{ task: string, model: string, where?: string, requestId: string } | undefined} pending
  * @param {string} task
  * @param {string} model the one it would run on: the pick, else Main's by name ("" only while Main's isn't known), so
  *   a retry after Main changed model is a new request, and one whose pick Main moved onto is the same
  * @param {() => string} newId
+ * @param {string} [where] the place picked, "" for Auto
  */
-export function sessionRequest(pending, task, model, newId) {
-	return pending && pending.task === task && pending.model === model ? pending : { task, model, requestId: newId() };
+export function sessionRequest(pending, task, model, newId, where = "") {
+	return pending && pending.task === task && pending.model === model && (pending.where ?? "") === where ? pending : { task, model, ...(where && { where }), requestId: newId() };
 }
 
 /**

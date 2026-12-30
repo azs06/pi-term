@@ -10,7 +10,7 @@ import { useShallow } from "zustand/react/shallow";
 import { app, type AppState, type ConvView } from "./app.ts";
 import { PENDING_CHAT } from "./protocol.ts";
 import { agentsQuery, type AgentRecord } from "./queries.ts";
-import type { Summary, TranscriptItem } from "./types.ts";
+import type { SandboxView, Summary, TranscriptItem } from "./types.ts";
 
 export { useShallow };
 
@@ -85,6 +85,11 @@ export function useTranscriptItem(id: string): TranscriptItem | undefined {
 
 export function useConnected(): boolean {
 	return useApp((s) => s.session.connected);
+}
+
+/** The sandbox as the shown chat's machine tells it, for something not made yet: false when there is none, undefined while not known. */
+export function useSandbox(): SandboxView | false | undefined {
+	return useConv((c) => (c.machine ? c.machine.cloud === true && c.machine.sandbox : undefined));
 }
 
 export function useTab(): AppState["ui"]["tab"] {

@@ -104,6 +104,7 @@ describe("a new coding session's model (the project page's Coding sessions card)
 
 	it("leaves the model out of the request unless one was picked, so the server's default keeps Main's thinking level", () => {
 		expect(sessionStartBody("Fix it", "r1", "")).toEqual({ task: "Fix it", requestId: "r1" });
+		expect(sessionStartBody("Fix it", "r1", "a/b", [], "sandbox")).toEqual({ task: "Fix it", requestId: "r1", model: { provider: "a", modelId: "b" }, where: "sandbox" });
 		expect(sessionStartBody("", "r1", "openrouter/meta/llama-5")).toEqual({ task: "", requestId: "r1", model: { provider: "openrouter", modelId: "meta/llama-5" } });
 	});
 

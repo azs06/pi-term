@@ -271,6 +271,45 @@
 	flex: 0 1 auto;
 	min-width: 0;
 }
+/* The model's pill, for a place: the model gives way first */
+.session-place {
+	position: relative;
+	display: flex;
+	align-items: center;
+	flex: none;
+	min-width: 0;
+	min-height: var(--control-h-md);
+	padding: 0 var(--space-6) 0 var(--space-3);
+	font: var(--type-code-sm);
+	color: var(--color-text-muted);
+	background: var(--color-tint-subtle);
+	border: 1px solid var(--color-border-faint);
+	border-radius: var(--radius-full);
+	box-shadow: none;
+	cursor: pointer;
+}
+.session-place:hover:not(:disabled) {
+	background: var(--color-fill);
+	border-color: var(--color-border);
+	color: var(--color-text);
+}
+.session-place-name {
+	max-width: 12em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.session-place::after {
+	content: "";
+	position: absolute;
+	right: var(--size-10);
+	top: calc(50% - var(--space-1-5));
+	width: var(--size-12);
+	height: var(--size-12);
+	background: currentColor;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E") center / contain no-repeat;
+	pointer-events: none;
+}
 .session-send.round {
 	flex: none;
 	width: var(--control-h-md);
@@ -738,6 +777,14 @@ textarea.project-notes-field {
 		min-height: var(--size-44);
 		font-family: inherit;
 		padding: 0 var(--space-5) 0 var(--space-2);
+	}
+	.session-place {
+		min-height: var(--size-44);
+		font-family: inherit;
+		padding: 0 var(--space-6) 0 var(--space-2);
+	}
+	.session-place-name {
+		max-width: 8em;
 	}
 }
 .sheet.project-sheet {

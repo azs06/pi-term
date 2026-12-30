@@ -27,6 +27,7 @@ import { type FileListing, type Git, type GithubRepo, gitQuery, listedProjects, 
 import { askDeleteFile, openProjectMenu } from "./menu.tsx";
 import { CardHead, DOWNLOAD_ICON, FILE_ICON, FoldToggle, NEXT_ICON, openCount, ProjectButton, prCheckTone, PullRequestList, prStatus, RepoDetails, repoState, rowsOf, SessionPr, TextButton, TRASH_ICON } from "./parts.tsx";
 import { type LiveSession, type LiveSessionCtx, liveProjectChats, liveProjectSessions, rowHash, rowName, sessionRunTone, sessionRunWords, startedFrom } from "./sessionState.ts";
+import { SessionPlace } from "./SessionPlace.tsx";
 import { ProjectIconPicker } from "./ProjectIconPicker.tsx";
 import { PageHead } from "../pages/PageHead.tsx";
 import { useMainName } from "../agents/main.ts";
@@ -219,19 +220,19 @@ function Facts({ project }: { project: Project | undefined }) {
 							</span>
 						))}
 						{onCloud && (
-							<span className="tag tag-wide tag-surface project-badge project-badge-live" title={`On the cloud machine at ${project.path}`}>
+							<span className="tag tag-wide tag-surface project-badge project-badge-live" title={`In the sandbox at ${project.path}`}>
 								<span className="project-badge-dot" aria-hidden="true" />
-								Active on Cloud
+								Active in the sandbox
 							</span>
 						)}
-						{syncing && <span className="tag tag-wide tag-surface project-badge">Syncing to cloud…</span>}
+						{syncing && <span className="tag tag-wide tag-surface project-badge">Syncing to the sandbox…</span>}
 						{uploading && <span className="tag tag-wide tag-surface project-badge">{uploading}</span>}
 					</span>
 				)}
 			</div>
 			{failed && (
 				<p className="project-facts-line project-machine failed" aria-live="polite">
-					{`Sync to the cloud machine failed: ${machine?.error ?? "unknown error"}`}
+					{`Sync to the sandbox failed: ${machine?.error ?? "unknown error"}`}
 				</p>
 			)}
 		</div>
@@ -518,6 +519,7 @@ export function TaskBox({ project }: { project: Project }) {
 						<Icon path={PLUS_ICON} size={20} />
 					</button>
 					<SessionModel project={project} />
+					{project.kind === "github" && <SessionPlace project={project} busy={busy} />}
 					<button type="button" className="round primary session-send" aria-label={starting ? "Starting…" : "Send"} title={attaching ? "Adding the files…" : words.send} disabled={busy} aria-busy={starting !== undefined || undefined} onClick={ask}>
 						<Icon path={SEND_ICON} size={20} />
 					</button>
@@ -829,7 +831,7 @@ function Instructions({ project, unfolded, onFold }: { project: Project; unfolde
 	);
 }
 
-const BY: Record<string, string> = { user: "you", agent: "agent", machine: "cloud machine" };
+const BY: Record<string, string> = { user: "you", agent: "agent", machine: "sandbox" };
 
 /** A size against a limit: "1 GB", not "1024.0 MB". */
 function limitLabel(bytes: number): string {
@@ -1005,8 +1007,8 @@ function OtherCheckouts({ repo, others }: { repo: string | undefined; others: { 
 	if (!others.length) return null;
 	return (
 		<div className="repo-elsewhere">
-			<h3>On your other machines</h3>
-			<ul aria-label={`Clones of ${repo} on other machines`}>
+			<h3>On your other runners</h3>
+			<ul aria-label={`Clones of ${repo} on other runners`}>
 				{others.map(({ name, runnerId, clone }) => (
 					<li key={`${runnerId}:${clone.path}`} className="repo-meta-row">
 						<span className="repo-where-path mono" title={`${clone.path} on ${name}`}>
@@ -1311,7 +1313,7 @@ export function LocalFolder({ project }: { project: Project }) {
 			} else if (raw === "") {
 				toast("info", "Cleared local folder.");
 			} else if (!online) {
-				toast("info", "Saved local folder. Connect the machine to grant read-write access.");
+				toast("info", "Saved local folder. Connect the runner to grant read-write access.");
 			} else {
 				toast("success", `Saved local folder ${raw}.`);
 			}
@@ -1354,7 +1356,7 @@ export function LocalFolder({ project }: { project: Project }) {
 		<>
 			<CardHead title="Local folder" />
 			<div className="project-card-body">
-				<p className="project-hint">Optional local repo path per machine. When set and granted read-write, coding sessions work directly in this folder instead of cloning into your working folder.</p>
+				<p className="project-hint">Optional local repo path per runner. When set and granted read-write, coding sessions work directly in this folder instead of cloning into your working folder.</p>
 				<div className="project-local-rows">
 					{personal.map((runner) => {
 						const saved = project.localPaths?.[runner.runnerId] ?? "";

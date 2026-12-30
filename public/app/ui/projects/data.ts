@@ -15,8 +15,9 @@ import { current, notify } from "../../store/conversation.ts";
 import { api, authHeaders, qk, queryClient, refreshSideListsNow } from "../../store/queries.ts";
 import { applyRoute } from "../../store/route.ts";
 import { type FileListing, listedProjects, type Project, type ProjectChat, type PullRequest, type Session, type TrashListing } from "../../store/projects.ts";
-import type { Attachment, Photo } from "../../store/types.ts";
+import type { Attachment, Photo, Runner } from "../../store/types.ts";
 import { MAX_PHOTO_CHARS, MAX_PHOTOS, shrink, submitText, uploadAttachment } from "../composer/compose.ts";
+import { AUTO, runnerPlace, SANDBOX } from "../machines/machines.ts";
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -126,6 +127,8 @@ type Local = {
 	 * a few sessions in a row on one model shouldn't each need it picked again (the task, used up, is cleared).
 	 */
 	sessionModels: Record<string, string>;
+	/** id → where its next coding sessions run, as `where` says it (docs/where-it-runs.md); none, Auto. Kept as the model is. */
+	sessionPlaces: Record<string, string>;
 	/** id → what its task box is starting now. */
 	starting: Record<string, Start>;
 	/** The project whose task box takes the focus as its page shows (askAbout). */
@@ -140,7 +143,7 @@ type Local = {
 	iconPicker?: string;
 };
 
-export const local = createStore<Local>(() => ({ drafts: {}, editing: {}, uploads: {}, sessionDrafts: {}, sessionFiles: {}, sessionAttaching: {}, sessionErrors: {}, sessionModels: {}, starting: {}, trashSeq: 0 }));
+export const local = createStore<Local>(() => ({ drafts: {}, editing: {}, uploads: {}, sessionDrafts: {}, sessionFiles: {}, sessionAttaching: {}, sessionErrors: {}, sessionModels: {}, sessionPlaces: {}, starting: {}, trashSeq: 0 }));
 
 export function useLocal<T>(select: (state: Local) => T): T {
 	return useStore(local, select);
@@ -200,13 +203,13 @@ export function dropSessionFile(id: string, key: number): void {
 }
 
 /**
- * Each project's New session not yet confirmed: its task, the model it would run on and its requestId. A retry of the
+ * Each project's New session not yet confirmed: its task, the model and place it would run on and its requestId. A retry of the
  * same task on the same model after a failure (its answer lost, say) sends the same requestId, so the server gives back
- * the session it made rather than a second one; it ignores the model then, so a changed model is a new request. The
+ * the session it made rather than a second one; it ignores the rest then, so a changed model or place is a new request. The
  * model is the one in effect, not the one sent: Main's by name when none is sent, so Main moving to another model
  * between the tries is a change, and a pick that Main has moved onto (no longer sent) is not.
  */
-const sessionRequests: Record<Start, Map<string, { task: string; model: string; requestId: string }>> = { ask: new Map(), session: new Map() };
+const sessionRequests: Record<Start, Map<string, { task: string; model: string; where?: string; requestId: string }>> = { ask: new Map(), session: new Map() };
 
 /**
  * The model a new session in project `id` is asked for (state.js sessionModel): its pick, checked against the models
@@ -221,7 +224,22 @@ function pickedModel(id: string): string {
 }
 
 /**
- * Start a session in `project` with the box's task (or none) and the files added to it, on the picked model, then show
+ * Where a new session in project `id` is asked to run: its pick, "" for Auto. One whose runner was removed, or with no
+ * sandbox any more, is dropped, as the box no longer shows it; a runner asleep is still asked for, and refused in words.
+ */
+export function placePicked(pick: string | undefined, runners: readonly Runner[], sandbox: boolean | undefined): string {
+	if (!pick || pick === AUTO) return "";
+	if (pick === SANDBOX) return sandbox === false ? "" : pick;
+	return runners.length === 0 || runners.some((r) => runnerPlace(r.runnerId) === pick) ? pick : "";
+}
+
+/** The runners that can't hold a checkout of `project`: none granted, and no local folder set there for it. */
+export function unfitRunners(project: Project, runners: readonly Runner[]): string[] {
+	return runners.filter((r) => r.canHostSessions === false && !project.localPaths?.[r.runnerId]).map((r) => r.runnerId);
+}
+
+/**
+ * Start a session in `project` with the box's task (or none) and the files added to it, on the picked model and place, then show
  * its chat. The task names each file that uploaded (the composer's line, which the session's attachment tool reads) and
  * carries the pictures' shrunk copies. Why it didn't start, if it didn't.
  */
@@ -253,9 +271,12 @@ async function start(project: Project, task: string, kind: Start): Promise<strin
 	const long = sessionTaskTooLong(text, files.filter((item) => item.file).length);
 	if (long !== undefined) return failedFor(long);
 	local.setState((s) => ({ starting: { ...s.starting, [id]: kind } }));
-	// The same task on the same model tried again keeps its requestId; a changed one is a new start.
+	// The same task on the same model and place tried again keeps its requestId; a changed one is a new start.
 	const model = pickedModel(id);
-	const request = sessionRequest(sessionRequests[kind].get(id), sessionTaskKey(text, photos), model || mainModel(current().summaries), () => crypto.randomUUID());
+	const { runners, machine } = current();
+	// A chat about the project runs nothing on a machine, so it takes no place.
+	const where = ask ? "" : placePicked(local.getState().sessionPlaces[id], runners, machine ? machine.cloud === true : undefined);
+	const request = sessionRequest(sessionRequests[kind].get(id), sessionTaskKey(text, photos), model || mainModel(current().summaries), () => crypto.randomUUID(), where);
 	sessionRequests[kind].set(id, request);
 	const hash = projectHash(id);
 	try {
@@ -267,9 +288,9 @@ async function start(project: Project, task: string, kind: Start): Promise<strin
 		};
 		const chat = ask
 			? await chatOf()
-			: sessionHash((await post<{ session: { conversationId: number } }>("sessions", sessionStartBody(text, request.requestId, model, photos))).session.conversationId);
+			: sessionHash((await post<{ session: { conversationId: number } }>("sessions", sessionStartBody(text, request.requestId, model, photos, where))).session.conversationId);
 		sessionRequests[kind].delete(id);
-		// The task and its files are used up; the model stays picked (Local.sessionModels).
+		// The task and its files are used up; the model and place stay picked (Local.sessionModels, sessionPlaces).
 		local.setState((s) => ({ sessionDrafts: withKey(s.sessionDrafts, id, undefined), sessionFiles: withKey(s.sessionFiles, id, undefined) }));
 		const listed: Promise<unknown> = ask ? queryClient.fetchQuery({ ...chatsQuery(id), staleTime: 0 }) : queryClient.fetchQuery({ ...sessionsQuery(id), staleTime: 0 });
 		await Promise.all([refetchProjects(), listed.catch(() => undefined)]);

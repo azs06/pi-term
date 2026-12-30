@@ -154,7 +154,7 @@ export function RepoDetails({ repo, tree = true, machine, machineName, prs, sess
 	const sync = [repo.ahead ? `↑${repo.ahead}` : "", repo.behind ? `↓${repo.behind}` : ""].filter(Boolean).join(" ");
 	const count = repo.changes.length + (repo.more ? "+" : "");
 	// The machine's name as the user gave it with several machines (GET /git's `name`); with one, the Mac.
-	const where = machine === "cloud" ? "Cloud" : machine ? (machineName ?? "Mac") : undefined;
+	const where = machine === "cloud" ? "Sandbox" : machine ? (machineName ?? "Mac") : undefined;
 	const prList = prs ?? repo.prs ?? [];
 	const stats = inCard && repo.changes.length > 0 ? changeStats(repo.changes) : [];
 	return (
@@ -162,7 +162,7 @@ export function RepoDetails({ repo, tree = true, machine, machineName, prs, sess
 			{inCard ? (
 				<div className="repo-checkout">
 					<div className="repo-subhead">
-						<h3>{machine === "cloud" ? "Cloud checkout" : "Local checkout"}</h3>
+						<h3>{machine === "cloud" ? "Sandbox checkout" : "Local checkout"}</h3>
 						{where && (
 							<span className="repo-where-path mono" title={`${repo.path} on ${machine}`}>
 								{where} · {repo.path}
