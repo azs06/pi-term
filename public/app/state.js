@@ -1571,7 +1571,7 @@ export function sessionModelOptions(choices, main, name) {
  * @param {string} requestId
  * @param {string} model `provider/modelId`, or "" for Main's
  * @param {{ data: string, mimeType: string }[]} [photos]
- * @param {string} [where] the place picked (docs/where-it-runs.md), or "" for Auto; a session's only, never a chat's
+ * @param {string} [where] the place picked (docs/where-it-runs.md), or "" for Auto; a project chat keeps it for the sessions it starts
  */
 export function sessionStartBody(task, requestId, model, photos = [], where = "") {
 	const rest = { ...(photos.length > 0 && { images: photos.map(({ data, mimeType }) => ({ data, mimeType })) }), ...(where && { where }) };

@@ -29,7 +29,7 @@ One component wherever a place is chosen, in this order: Auto; Runners (awake fi
 
 `src/runner/where.ts` has `parseWhere` and `SandboxView`. `where` is `"auto"`, `"sandbox"` or `"runner:<id>"`.
 
-- `POST /projects/:id/sessions` and the socket's `open {new:"thread"}` take `where`, checked before anything is made. Left out: as today. It is part of the retry key, as the model is. Project chats run nothing on any machine, so they don't take it.
+- `POST /projects/:id/sessions` and the socket's `open {new:"thread"}` take `where`, checked before anything is made. Left out: as today. It is part of the retry key, as the model is. `POST /projects/:id/chats` takes it too: the chat itself runs nothing on any machine, and keeps it for the coding sessions it starts.
 - `sandbox` and `runner:<id>` write a pin when the chat is made, always (today naming the only runner writes none). `auto` writes nothing.
 - A coding session on Auto goes as today: the default runner if it is awake and can hold a checkout, else the sandbox.
 - Refusals are `{error}` in the user's words. 400: `where` is malformed. 404: no such runner. 409: Restricted, no folder for sessions, asleep (sessions only), no sandbox. On the socket: the error frame a refused open already uses.

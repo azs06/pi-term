@@ -275,14 +275,14 @@ async function start(project: Project, task: string, kind: Start): Promise<strin
 	const model = pickedModel(id);
 	const { runners, machine } = current();
 	// A chat about the project runs nothing on a machine, so it takes no place.
-	const where = ask ? "" : placePicked(local.getState().sessionPlaces[id], runners, machine ? machine.cloud === true : undefined);
+	const where = project.kind !== "github" ? "" : placePicked(local.getState().sessionPlaces[id], runners, machine ? machine.cloud === true : undefined);
 	const request = sessionRequest(sessionRequests[kind].get(id), sessionTaskKey(text, photos), model || mainModel(current().summaries), () => crypto.randomUUID(), where);
 	sessionRequests[kind].set(id, request);
 	const hash = projectHash(id);
 	try {
 		const post = <T>(part: string, body: unknown) => api<T>(`/projects/${id}/${part}`, { method: "POST", body: JSON.stringify(body) });
 		const chatOf = async () => {
-			const { id: made } = (await post<{ conversation: { id: number } }>("chats", askStartBody(text, request.requestId, model, photos))).conversation;
+			const { id: made } = (await post<{ conversation: { id: number } }>("chats", askStartBody(text, request.requestId, model, photos, where))).conversation;
 			chatAsked(made);
 			return chatHash(made);
 		};

@@ -46,7 +46,6 @@ export function SessionPlace({ project, busy }: { project: Project; busy: boolea
 							}}
 							onSettings={close}
 						/>
-						{value !== AUTO && <p className="machine-sheet-note">Send starts a chat, which doesn’t use this.</p>}
 						<div className="chat-delete-actions">
 							<button type="button" className="ghost" onClick={close}>
 								Done

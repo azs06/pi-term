@@ -326,6 +326,8 @@ const SESSION_PHOTOS_SENT_PREFIX = "session-photos-sent:";
 const SESSION_UNNAMED_PREFIX = "session-unnamed:";
 /** The chat a project page's box made, by its requestId, and whether its message went in (`askProject`). */
 const ASK_REQUEST_PREFIX = "project-chat-request:";
+/** KV `<prefix><chat>` → the place picked for the coding sessions it starts, as `where` says it; none, Auto. */
+const CHAT_WHERE_PREFIX = "project-chat-where:";
 const BRANCH_PROMPT =
 	"You name git branches. Reply with a name for the coding task below: 2 to 5 lowercase English words joined by hyphens, saying what the work is (add-pricing-page, fix-login-redirect). Translate a task that isn't in English. No prefix, no quotes, nothing else.";
 /** The longest a session's start or first message waits for that name before the task's own first words are used. */
@@ -2146,7 +2148,9 @@ export class AgentDO extends DurableObject<Env> {
 				start: async (project, body, from) => {
 					const sole = from !== ROOT_CONVERSATION_ID && (await this.onlyFirstMessage(from));
 					const told = await this.untrusted(String(from));
-					const started = await this.startSession(project, body, told, !told && (await this.attended(from)));
+					// Where the user picked for this project's sessions, in the box the chat was sent from.
+					const where = this.ctx.storage.kv.get<string>(`${CHAT_WHERE_PREFIX}${from}`);
+					const started = await this.startSession(project, { ...body, ...(where !== undefined && { where }) }, told, !told && (await this.attended(from)));
 					if (from !== ROOT_CONVERSATION_ID) this.sessions.setFrom(started.session.conversationId, Number(from));
 					if (sole) this.handChat(from, started.session.conversationId);
 					return { session: started.session, resumed: started.resumed, title: started.conversation?.title ?? "" };
@@ -8954,6 +8958,7 @@ export class AgentDO extends DurableObject<Env> {
 					unreadMarkKey(id),
 					// A chat's cloud task, where its tools last ran and are to go, and the notices its next tool result would have had.
 					`${PREF_KEY}:${id}`,
+					`${CHAT_WHERE_PREFIX}${id}`,
 					`${LEGACY_CLOUD_TASK_KEY}:${id}`,
 					`session:${id}-notices`,
 					chatNoticesKey(id),
@@ -11435,9 +11440,12 @@ export class AgentDO extends DurableObject<Env> {
 		const asked = askInput(body, [...THINKING_LEVELS, "off"]);
 		const photos = validPhotos(body.images);
 		if (asked.text === "" && photos.length === 0) throw new Error("Write a message first.");
+		const where = whereAsked(body.where);
+		// Checked as a session's is, so a place that can't take one is said before the chat exists.
+		if (project.kind === "github" && this.ctx.storage.kv.get(`${ASK_REQUEST_PREFIX}${asked.requestId}`) === undefined) await this.placeFor(where, project);
 		let going = this.asking.get(asked.requestId);
 		if (going === undefined) {
-			going = this.takeAsk(project, asked, photos).finally(() => this.asking.delete(asked.requestId));
+			going = this.takeAsk(project, asked, photos, where === undefined || where.kind === "auto" ? undefined : String(body.where)).finally(() => this.asking.delete(asked.requestId));
 			this.asking.set(asked.requestId, going);
 		}
 		const row = this.conversations.live(await going);
@@ -11445,7 +11453,7 @@ export class AgentDO extends DurableObject<Env> {
 		return { conversation: await this.conversations.summary(row) };
 	}
 
-	private async takeAsk(project: Project, asked: ReturnType<typeof askInput>, photos: readonly Photo[]): Promise<number> {
+	private async takeAsk(project: Project, asked: ReturnType<typeof askInput>, photos: readonly Photo[], where?: string): Promise<number> {
 		const kv = this.ctx.storage.kv;
 		const key = `${ASK_REQUEST_PREFIX}${asked.requestId}`;
 		const before = kv.get<{ id: number; sent?: true }>(key);
@@ -11465,6 +11473,7 @@ export class AgentDO extends DurableObject<Env> {
 				(made) => {
 					this.projectChats.add(made, project);
 					kv.put(key, { id: made });
+					if (where !== undefined && project.kind === "github") kv.put(`${CHAT_WHERE_PREFIX}${made}`, where);
 				},
 				{ thread: true, title: title.slice(0, 60), model: asked.model, thinkingLevel: asked.thinkingLevel },
 			);

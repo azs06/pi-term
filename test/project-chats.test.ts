@@ -158,6 +158,22 @@ describe("asking about a project", () => {
 	const start = (task: string, title?: string) => fauxAssistantMessage([fauxToolCall("coding_session", { action: "start", task, ...(title && { title }) })], { stopReason: "toolUse" });
 	const look = () => fauxAssistantMessage([fauxToolCall("github_api", { path: "/repos/me/app/contents/src/a.ts" })], { stopReason: "toolUse" });
 
+	it("starts its sessions in the place picked for the project", async () => {
+		const stub = agent("ask-where");
+		const project = await addRepo(stub);
+		const ask = (body: object) => call(stub, `/projects/${project.id}/chats`, "POST", { text: "Change the port", ...body });
+		expect((await ask({ where: "mars" })).status).toBe(400);
+		expect((await ask({ where: "runner:none" })).status).toBe(404);
+		expect((await call(stub, `/projects/${project.id}/chats`)).body.chats).toEqual([]);
+		for (const [where, pref] of [["sandbox", "pin"], ["auto", "primary"]] as const) {
+			script([start(`Change the port: ${where}.`, `Port ${where}`), fauxAssistantMessage("Started.")]);
+			expect((await ask({ where })).status).toBe(201);
+			await settle(stub);
+			const session = (await call(stub, `/projects/${project.id}/sessions`)).body.sessions.find((each: { title: string }) => each.title === `Port ${where}`);
+			expect((await call(stub, `/conversations/${session.conversationId}/machine`)).body.machine.pref).toBe(pref);
+		}
+	});
+
 	it("starts the session the first message asks for at once, linked back to the chat", async () => {
 		const stub = agent("ask-at-once");
 		const project = await addRepo(stub);

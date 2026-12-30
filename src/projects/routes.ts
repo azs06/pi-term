@@ -265,7 +265,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		try {
 			return Response.json(await deps.ask(project, body), { status: 201 });
 		} catch (error) {
-			return fail(error instanceof Error ? error.message : String(error));
+			return fail(error instanceof Error ? error.message : String(error), error instanceof StartRefused ? error.status : 400);
 		}
 	}
 
