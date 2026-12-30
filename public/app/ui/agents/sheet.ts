@@ -69,6 +69,8 @@ export type Sheet = {
 	errors: Record<string, string>;
 	requestId?: string;
 	busy: boolean;
+	/** Main's page opened before its row came: the first row replaces what it shows whole (followMainRow). */
+	waiting?: boolean;
 	picking: boolean;
 	theirs?: { brief?: string; notes?: string };
 	reloading?: boolean;
@@ -227,9 +229,9 @@ export function followMainRow(): void {
 	if (sheet?.id !== MAIN_ID || !current().summaries.some((r) => r.kind === "main")) return;
 	const record = mainRecord();
 	// The first rows after a cold link: what the page was opened with was a guess ("Main"), so they replace it whole.
-	if (sheet.busy) {
+	if (sheet.waiting) {
 		const fields = fieldsOf({ id: MAIN_ID, record });
-		return void change(sheet.key, { record, fields, pristine: fields, busy: false });
+		return void change(sheet.key, { record, fields, pristine: fields, busy: false, waiting: false });
 	}
 	change(sheet.key, takeRecord(sheet, record));
 }
@@ -256,7 +258,7 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 		const record = mainRecord();
 		const waiting = !current().summaries.some((r) => r.kind === "main");
 		const fields = fieldsOf({ id: MAIN_ID, record });
-		sheetStore.setState({ sheet: { key, mode: "settings", id: MAIN_ID, record, fields, pristine: fields, errors: {}, busy: waiting, picking: false, top } });
+		sheetStore.setState({ sheet: { key, mode: "settings", id: MAIN_ID, record, fields, pristine: fields, errors: {}, busy: waiting, waiting, picking: false, top } });
 		return;
 	} else if (target.mode === "settings") {
 		const record = recordOf(target.agentId);

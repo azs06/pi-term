@@ -378,6 +378,74 @@ describe("Main, and a machine by name", () => {
 		expect(await inside(stub, (_instance, state) => state.storage.kv.get("machine-pref"))).toMatchObject({ machine: "cloud" });
 	});
 
+	it("keeps Main's quick notes in the cloud, and lists its files for a message to mention, with no machine paired", async () => {
+		const { stub } = await fresh();
+		expect((await call(stub, "/capture", "POST", { text: "buy milk" })).body.written).toBe(false);
+		await call(stub, "/main", "PATCH", { place: "cloud" });
+		expect((await call(stub, "/capture", "POST", { text: "call Sam" })).body.written).toBe(true);
+		const inbox = await inside(stub, async (instance) => (await instance.workspaceEnv().readTextFile("/home/pi/workspace/inbox.md", BACKGROUND_CONTEXT)).value);
+		expect(inbox).toMatch(/buy milk\n.*call Sam/);
+		const roots = (await call(stub, `/browse?chat=${root}`)).body;
+		expect(roots.roots[0].path).toBe("~/workspace");
+		const listed = (await call(stub, `/browse?chat=${root}&path=${encodeURIComponent("~/workspace")}`)).body;
+		expect(listed.entries.map((each: { name: string }) => each.name)).toContain("inbox.md");
+	});
+
+	it("runs Claude Code on no machine of the user's unasked while Main works in the cloud", async () => {
+		const { stub } = await fresh();
+		await fakeRunner(stub, { hello: { claudeCode: "ok" } });
+		const asked = () => inside(stub, async (instance) => {
+			let cards = 0;
+			instance.claudeCodeElsewhere = async () => { cards++; return "no"; };
+			await instance.claudeCodeMachine(root, {}, BACKGROUND_CONTEXT, "t1");
+			return cards;
+		});
+		expect(await asked()).toBe(0);
+		await call(stub, "/main", "PATCH", { place: "cloud" });
+		expect(await asked()).toBe(1);
+	});
+
+	it("takes Main's threads off a sleeping machine's stand-in with it, but not one the user moved", async () => {
+		const { stub } = await fresh();
+		const thread = async () => (await call(stub, "/conversations", "POST", { kind: "thread" })).body.id as number;
+		const [stood, moved] = [await thread(), await thread()];
+		await inside(stub, (_instance, state) => {
+			state.storage.kv.put(`machine-pref:${stood}`, { kind: "fallback", machine: "pi", from: "mac", since: Date.now(), usedAt: Date.now() });
+			state.storage.kv.put(`machine-pref:${moved}`, { kind: "pin", machine: "pi", at: Date.now() });
+		});
+		await call(stub, "/main", "PATCH", { place: "cloud" });
+		expect(await inside(stub, (instance) => [instance.inWorkspace(stood), instance.inWorkspace(moved)])).toEqual([true, false]);
+	});
+
+	it("forgets the machine a chat was on before the cloud machine once its setting changes", async () => {
+		const { stub } = await fresh();
+		await inside(stub, (instance, state) => {
+			state.storage.kv.put("machine-pref", { kind: "fallback", machine: "cloud", from: "mac", pinned: true, since: Date.now(), usedAt: Date.now() });
+			instance.cloudTask = () => ({ since: 1, usedAt: Date.now() });
+			instance.placeChanged(root);
+			expect(state.storage.kv.get("machine-pref")).toMatchObject({ kind: "fallback", machine: "cloud" });
+			expect(state.storage.kv.get("machine-pref")).not.toHaveProperty("pinned");
+		});
+	});
+
+	it("follows only the machine the user approved, though the agent was set to another while the card waited", async () => {
+		const { stub, id, conversationId, machine } = await open({});
+		await fakeRunner(stub);
+		await fakeRunner(stub, { runnerId: "pi" });
+		await inside(stub, (_instance, state) => state.storage.kv.put(`machine-pref:${conversationId}`, { kind: "pin", machine: "pi", at: Date.now() }));
+		const running = run(stub, conversationId, "use_machine", { machine: "auto" });
+		let card: { id: string; what: string } | undefined;
+		for (let i = 0; i < 300 && card === undefined; i++) {
+			card = (await call(stub, "/approvals")).body.pending[0];
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		expect(card?.what).toBe("Have this chat follow your primary machine?");
+		await inside(stub, (instance) => instance.agents.update(id, { ...instance.agents.live(id), place: "pi", notes: undefined }));
+		await call(stub, `/approvals/${encodeURIComponent(card!.id)}`, "POST", { approve: true });
+		expect((await running).prompt).toContain("so the chat was not moved");
+		expect(await machine()).toMatchObject({ machine: "pi", pref: "pin" });
+	});
+
 	it("goes to the cloud machine while a project is open, and back once it closes", async () => {
 		const { stub, root } = await fresh();
 		await call(stub, "/main", "PATCH", { place: "cloud" });
@@ -386,6 +454,8 @@ describe("Main, and a machine by name", () => {
 			instance.projects.openId = () => "p1";
 			expect(instance.inWorkspace(root)).toBe(false);
 			expect(instance.decide(root, false, undefined)).toMatchObject({ machine: "cloud", why: "project" });
+			// Its own place is still the workspace, not a machine of the user's.
+			expect(instance.chatMachine(root)).toMatchObject({ machine: "cloud", work: "cloud.workspace", locked: "project" });
 			instance.projects.openId = () => undefined;
 			expect(instance.inWorkspace(root)).toBe(true);
 		});

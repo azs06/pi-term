@@ -5,7 +5,7 @@ import { localTime } from "./jobs/schedule.ts";
 
 /**
  * Quick capture: a thought the user jots down from the app goes into the main chat as a note (no model call, so it is
- * instant and free) and is appended to `workspace/inbox.md` on one of the user's machines (the primary when it is awake),
+ * instant and free) and is appended to `workspace/inbox.md` in the cloud workspace when Main works there, else on one of the user's machines (the primary when it is awake),
  * which the workspace sync then carries to every machine. While they all sleep, captures wait in a queue and are written
  * when one connects.
  */
@@ -29,7 +29,7 @@ export type CaptureDeps = {
 	readonly kv: SyncKvStorage;
 	readonly root: () => Conversation;
 	readonly timeZone: string;
-	/** A machine of the user's that is awake, with the folder it syncs (the inbox goes there); never the cloud machine. */
+	/** The cloud workspace when Main works there; else a machine of the user's that is awake, with the folder it syncs (the inbox goes there); never the cloud machine. */
 	readonly machine: () => { env: Pick<RemoteExecutionEnv, "appendFile">; home: string; workspace: string } | undefined;
 	readonly now?: () => number;
 };

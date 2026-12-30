@@ -191,6 +191,7 @@ describe("pt machines", () => {
 			{ runnerId: "auto", name: "the primary machine" },
 			undefined,
 		]);
+		expect(placeNamed("auto", false, "Raspberry")).toEqual({ runnerId: "auto", name: "Raspberry" });
 		expect(moveText({ ask: { what: "Move this chat to Linux box?", detail: "Files don't move." } }, "Linux box", "pt machines move box --yes")).toBe("Move this chat to Linux box?\nFiles don't move.\nTo move it, run again with --yes: pt machines move box --yes");
 		expect(moveText({ moved: "box" }, "Linux box", "")).toBe("moved: this chat uses Linux box from its next run");
 		expect(moveText({ handoff: true }, "Mac", "")).toContain("asked the agent to move this chat to Mac");

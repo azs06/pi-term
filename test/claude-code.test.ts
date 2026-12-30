@@ -1,3 +1,4 @@
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
@@ -128,7 +129,11 @@ describe("claude_code", () => {
 	});
 
 	it("doesn't run anywhere else while the Mac is offline", async () => {
+		const none = await toolResult(env.AGENT.get(env.AGENT.idFromName("claude-code-none")), { task: "x" });
+		expect(none.isError).toBe(true);
+		expect(none.text).toContain("None of the user's machines is paired");
 		const stub = env.AGENT.get(env.AGENT.idFromName("claude-code-offline"));
+		await runInDurableObject(stub, (_instance, state) => state.storage.kv.put("runner-hello:mac", { hostname: "mac", home: "/Users/me" }));
 		const { text, isError } = await toolResult(stub, { task: "x" });
 		expect(isError).toBe(true);
 		expect(text).toContain("The Mac is offline");

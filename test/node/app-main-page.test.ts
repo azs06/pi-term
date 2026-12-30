@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentPageHash, mainFormFields, mainLabel, mainName, mainPayload, mainTile, parseRoute, reduce } from "../../public/app/state.js";
 import { receive } from "../../public/app/store/conversation.ts";
 import { MainForm, SaveBar } from "../../public/app/ui/agents/AgentFields.tsx";
-import { change, discardSheetEdits, MAIN_ID, openAgentSheet, sheetStore, sheetUnsaved, submitSheet } from "../../public/app/ui/agents/sheet.ts";
+import { change, discardSheetEdits, followMainRow, MAIN_ID, openAgentSheet, sheetStore, sheetUnsaved, submitSheet } from "../../public/app/ui/agents/sheet.ts";
 import { emptyTitle } from "../../public/app/ui/transcript/live.ts";
 
 const mainRow = (extra: object = {}): any => ({ id: 1, kind: "main", title: "", updatedAt: 1, pinned: true, busy: false, model: { provider: "anthropic", modelId: "claude-haiku-5-5" }, ...extra });
@@ -100,6 +100,19 @@ describe("Main's page", () => {
 		change(sheet.key, (s) => ({ fields: { ...s.fields, place: "" } }));
 		await submitSheet();
 		expect(calls.at(-1)).toEqual({ path: "/main", method: "PATCH", body: { place: null } });
+	});
+
+	it("keeps what is typed while a save is out, though Main's row comes meanwhile", async () => {
+		await openAgentSheet({ mode: "settings", agentId: MAIN_ID });
+		const sheet = sheetStore.getState().sheet!;
+		change(sheet.key, (s) => ({ fields: { ...s.fields, place: "cloud" } }));
+		const saving = submitSheet();
+		change(sheet.key, (s) => ({ fields: { ...s.fields, name: "Ada" } }));
+		receive({ type: "summaries", list: [mainRow({ name: "Jarvis", face: "fox", place: "cloud" })] });
+		followMainRow();
+		expect(sheetStore.getState().sheet).toMatchObject({ busy: true, fields: { name: "Ada", place: "cloud" } });
+		await saving;
+		expect(sheetStore.getState().sheet).toMatchObject({ busy: false, fields: { name: "Ada", place: "cloud" }, pristine: { name: "Jarvis", place: "cloud" } });
 	});
 
 	it("offers no Delete and no Pause: Main is never deleted or paused", async () => {

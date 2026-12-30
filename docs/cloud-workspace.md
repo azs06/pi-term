@@ -25,7 +25,7 @@ An agent's `place` is `"cloud"`, one of the user's machines by id, or none for t
 - **Moving a chat:** `use_machine` or the machine sheet takes one chat to a machine or the cloud machine, on the user's card, and `"auto"` brings it back. No files go along.
 - **Coding sessions** need git, so they never run here.
 - **An open project** has Main's chats on the cloud machine, as before; they come back once it closes.
-- **Changing the setting** ends an earlier move of the agent's chat, except while its work is on the cloud machine: only a move, which copies that work, takes it off.
+- **Changing the setting** ends an earlier move of the agent's chat, except while its work is on the cloud machine: it stays until the user moves it. A move to a machine copies that work first; a move here doesn't (it stays in the saved `~/cloud`), and the question says so. A thread the user moved keeps its own machine.
 - **With a machine chosen,** the chat uses that one where it would use the primary (`primaryFor`): while it sleeps, the same card or cloud machine stands in.
 - **Scheduled jobs of Main's** (not an agent's own checks) still choose per run: a machine, or the cloud machine while it sleeps.
 

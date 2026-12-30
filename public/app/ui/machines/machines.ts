@@ -132,7 +132,10 @@ export function placeOptions(runners: readonly Runner[], current: string): [stri
 		["", primary === undefined ? "Your machines" : `Primary machine (${machineLabel([...runners], primary)})`],
 		...(own.length > 1 ? own.map((r): [string, string] => [r.runnerId, machineLabel([...runners], r.runnerId)]) : []),
 	];
-	if (!options.some(([id]) => id === current)) options.push([current, own.some((r) => r.runnerId === current) ? machineLabel([...runners], current) : "A machine that is gone"]);
+	if (!options.some(([id]) => id === current)) {
+		const paired = ownMachines([...runners]).find((r) => r.runnerId === current);
+		options.push([current, paired === undefined ? "A machine that is gone" : `${machineLabel([...runners], current)}${paired.restricted ? " (Restricted)" : ""}`]);
+	}
 	return options;
 }
 
