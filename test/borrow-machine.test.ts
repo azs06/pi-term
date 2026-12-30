@@ -309,6 +309,7 @@ describe("borrowing a machine", () => {
 		);
 		expect(heard[2]).toContain("Call it again");
 		expect(heard[3]).toContain("/home/pi/workspace");
+		expect(heard.slice(2).join()).not.toContain("Ran on the user's computer");
 		expect(mac.commands).toEqual([]);
 	});
 

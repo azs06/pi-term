@@ -2477,10 +2477,18 @@ export class AgentDO extends DurableObject<Env> {
 							const loan = pinNow?.borrowed === true && pinNow.runnerId === runnerId ? pinNow : undefined;
 							// A tool beside this one returned the machine, or the chat was moved, as this was found: nothing goes there, nor
 							// elsewhere by itself (a command may be approved for this one only). The next call finds the run's machine anew.
-							const refused =
+							const refusal =
 								pinNow !== undefined && pinNow.runnerId !== runnerId
 									? async (): Promise<Settled> => ({ ok: false, error: { kind: "exec", code: "shell_unavailable", message: "Where this chat's tools run changed just as this call began, so nothing was done. Call it again." } })
 									: loan && this.unlessLent(runnerId, () => this.loanOver(conversationId, loan));
+							const refused =
+								refusal &&
+								(async () => {
+									const no = await refusal();
+									// It went nowhere: results name the run's machine, not this one.
+									if (no !== undefined) this.dispatched.delete(conversationId);
+									return no;
+								});
 							// Always there: nothing to start, wait for or lose.
 							if (runnerId === WORKSPACE) return this.workspaceEnv(conversationId, cwd !== undefined && isInside(cwd, WORKSPACE_HOME) ? cwd : undefined);
 							const chosen = helloOf(runnerId);
