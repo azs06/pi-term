@@ -4001,7 +4001,8 @@ export function agentFormFields(record) {
 		...(record === undefined ? { briefFromMain: false } : {}),
 		whenMacSleeps: record?.whenMacSleeps === "wait" ? "wait" : "fallback",
 		sandboxSize: record?.sandboxSize ?? "",
-		place: record?.place ?? "",
+		// A new agent works in the cloud unless the user picks a machine.
+		place: record === undefined ? "cloud" : (record.place ?? ""),
 		// A stored limit as it is ($0.125 stays so: rounded, a save would raise it); to the cent when it has no more.
 		dailyUsd: record?.dailyUsd === null || record?.dailyUsd === undefined ? (record ? "" : AGENT_LIMITS.dailyUsd.toFixed(2)) : usdField(record.dailyUsd),
 		noDailyLimit: record !== undefined && record?.dailyUsd === null,

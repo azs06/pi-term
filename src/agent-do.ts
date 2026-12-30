@@ -982,6 +982,8 @@ type StickyCheckout = { readonly dir: string; readonly direct?: true; readonly l
 
 /** Where a conversation's pin is kept; the root's key predates other conversations. */
 const PIN_PREFIX = "pinned-runner";
+/** Whether Main's first place was decided (startInCloudIfNew). */
+const PLACE_DECIDED_KEY = "main-place-decided";
 /** CI checks that failed last on a branch, so a later pass is news: `github-ci:<repo>|<branch>|<check>`. */
 const GITHUB_CI_PREFIX = "github-ci:";
 /** The requestId an approved draft creates its agent under: an Approve sent again finds that agent (`Agents.madeFor`). */
@@ -1075,6 +1077,8 @@ export type AgentDeps = {
 	fallbacks?: readonly ModelRef[];
 	/** The model scheduled jobs run on (default: FALLBACK_MODEL). */
 	jobModel?: ModelRef;
+	/** Where a new install's Main and each new agent work until the user says otherwise (default: the primary machine). */
+	newPlace?: "cloud";
 	/** The model the advisor answers on (default: ADVISOR_MODEL, Claude Opus 5.6). */
 	advisorModel?: ModelRef;
 	/** How scheduled jobs' gates fetch pages; tests supply a fake web. */
@@ -1207,6 +1211,8 @@ export let createAgentDeps = (env: Env): AgentDeps => {
 		model: fallbacks[0],
 		fallbacks,
 		jobModel: env.ANTHROPIC_API_KEY ? JOB_MODEL : flash[0],
+		// Cloud first (the owner's decision, 2026-12-30): a machine is a choice, so nothing starts out waiting for one.
+		...(env.WORKSPACE !== undefined && env.LOADER !== undefined && { newPlace: "cloud" as const }),
 		// Nothing stands in for Opus when the key is missing: an advisor is a stronger model or it isn't one (ADVISOR_MODEL alone).
 		advisorModel: env.ANTHROPIC_API_KEY ? ADVISOR_MODEL : undefined,
 		memory: { ...memory, compactorFallbacks: compactorFallbacks(env, models, memory.compactor) },
@@ -1402,6 +1408,8 @@ export class AgentDO extends DurableObject<Env> {
 	private pluginGrants: PluginGrants | undefined;
 	/** Whether outward actions wait for the user (APPROVALS isn't "off"); without it, nothing writes to Artifacts. */
 	private approvalsOn = false;
+	/** Where a new agent works unless its form says (AgentDeps `newPlace`). */
+	private newPlace: "cloud" | undefined;
 	/** Connectors added in Settings (src/mcp/store.ts); the MCP_SERVERS ones are `configServers`. */
 	private connectors!: Connectors;
 	private configServers: readonly McpServerConfig[] = [];
@@ -1602,13 +1610,14 @@ export class AgentDO extends DurableObject<Env> {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
 			this.migrateCloudTasks();
-			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
+			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, newPlace, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
 			this.github = github ?? evalGitHub(env.EVAL_WEB_URL, ctx.id.name ?? "root") ?? gitHubAppFrom(env);
 			this.registry = models;
 			this.defaultModel = model;
+			this.newPlace = newPlace;
 			this.defaultAdvisorModel = advisorModel;
 			this.fallbackModels = fallbacks;
 			this.cloud = cloud ?? this.boxCloud();
@@ -2705,6 +2714,7 @@ export class AgentDO extends DurableObject<Env> {
 			const t4 = mark();
 			await this.threads.restore();
 			const t5 = mark();
+			await this.startInCloudIfNew();
 			await this.memory.startFreshIfNew();
 			// Before `harness.resume()`, no `GenerationTask.prepare` can be in flight, so even an interrupted run's
 			// pre-run history can be trimmed safely (`allowBusy: true`).
@@ -5091,7 +5101,7 @@ export class AgentDO extends DurableObject<Env> {
 		const made = this.drafts.made(requestId);
 		if (made !== undefined) return made;
 		const color = input.color ?? nextAgentColor(this.agents.list().map((agent) => agent.color));
-		const full = { ...input, model: input.model ?? this.defaultModel, color };
+		const full = { ...input, model: input.model ?? this.defaultModel, color, ...(input.place === undefined && this.newPlace !== undefined && { place: this.newPlace }) };
 		const checked = checkAgent(full, this.agentChoices());
 		// A scout never gets USER.md (`checkAgent` stores it so): its card says so too, whatever Main sent.
 		const draft = this.drafts.add({ kind: "create", input: checked.shareUserMd ? full : { ...full, shareUserMd: false }, brief }, requestId);
@@ -5300,7 +5310,8 @@ export class AgentDO extends DurableObject<Env> {
 			if (making !== undefined) return await making;
 		}
 		const creating = this.oneAgentWrite(async () => {
-			const fields = checkAgent(input, this.agentChoices());
+			// Left out, a new agent works where new ones do; null is the primary machine, said.
+			const fields = checkAgent({ ...input, place: input.place === undefined ? this.newPlace : input.place }, this.agentChoices());
 			const id = this.agents.newId();
 			// Its conversation id isn't known until it is made: the record's other fields are what the agent is made of.
 			const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" }, agent: this.agentChange(this.agents.draft(id, 0, fields, from.createdBy)) }, context);
@@ -6107,6 +6118,19 @@ export class AgentDO extends DurableObject<Env> {
 	/** The machines an agent or Main can be set to work on (`placeInput`): only ones with every power, as for the primary. */
 	private placeMachines(): string[] {
 		return this.machines().flatMap((t) => (isPersonal(t.caps) ? [t.runnerId] : []));
+	}
+
+	/**
+	 * Once, as an install first starts: with no machine paired and nothing said to Main, Main works in the cloud
+	 * (`newPlace`). It is stored, so pairing a machine later doesn't move Main there; and one in use already, which
+	 * follows its primary machine without having been set to, stays as it is.
+	 */
+	private async startInCloudIfNew(): Promise<void> {
+		const kv = this.ctx.storage.kv;
+		if (kv.get(PLACE_DECIDED_KEY) !== undefined) return;
+		const used = this.machines().length > 0 || (await this.conversations.last(ROOT_CONVERSATION_ID)) !== undefined;
+		if (!used && this.conversations.mainPlace() === undefined) this.conversations.setMainPlace(this.newPlace);
+		kv.put(PLACE_DECIDED_KEY, true);
 	}
 
 	/**
@@ -9988,6 +10012,7 @@ export class AgentDO extends DurableObject<Env> {
 					runsPerDay: input.runsPerDay === undefined ? AGENT_DEFAULT_RUNS : input.runsPerDay,
 					whenMacSleeps: input.whenMacSleeps ?? "fallback",
 					...(isSizeId(input.sandboxSize) && { sandboxSize: input.sandboxSize }),
+					...(typeof input.place === "string" && input.place !== "" && { place: input.place }),
 					shareUserMd: input.shareUserMd ?? true,
 					// The Runs row: the schedule and gate as proposed, and in words ("When you message it" with none).
 					schedule: input.schedule ?? null,

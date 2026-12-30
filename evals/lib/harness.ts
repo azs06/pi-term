@@ -408,6 +408,8 @@ export async function runScenario(worker: Worker, agent: string, scenario: Scena
 		};
 		await scenario.setup?.(setup);
 
+		// The scenarios are about work on a machine; a new install's Main starts in the cloud.
+		await api("PATCH", "/main", { place: null });
 		const { token } = await api("POST", "/runner-tokens", { runnerId: "mac" });
 		const runner = spawn(process.execPath, [join(ROOT, "runner/main.ts")], {
 			cwd: ROOT,
