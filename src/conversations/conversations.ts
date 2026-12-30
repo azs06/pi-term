@@ -496,9 +496,10 @@ export class Conversations {
 
 	/**
 	 * A new chat on `model` (else the main chat's, which is what the app's picker shows), indexed in the same turn as it
-	 * is made. A crash between the two leaves a conversation nothing lists, as a helper's does.
+	 * is made. A crash between the two leaves a conversation nothing lists, as a helper's does. `added` writes what goes
+	 * with its row, before anyone can send to it.
 	 */
-	async create(kind: ConversationKind, options: { model?: ModelRef; thinkingLevel?: string } = {}): Promise<ConversationSummary> {
+	async create(kind: ConversationKind, options: { model?: ModelRef; thinkingLevel?: string; added?: (id: number) => void } = {}): Promise<ConversationSummary> {
 		if (kind !== "thread" && kind !== "temp") throw new Error("kind must be thread or temp");
 		const main = await this.deps.root().agent(context);
 		const model = options.model ?? main.model;
@@ -509,7 +510,10 @@ export class Conversations {
 		const thinkingLevel = options.thinkingLevel ?? (options.model === undefined ? main.thinkingLevel : undefined);
 		const conversation = await this.deps.harness().createConversation({ ownership: { kind: "ownerless" }, agent: this.deps.agentFor(kind, { provider: model.provider, modelId: model.modelId }, thinkingLevel) }, context);
 		const now = this.now();
-		this.sql("INSERT INTO pt_conversations (id, kind, created_at, updated_at, expires_at) VALUES (?, ?, ?, ?, ?)", conversation.id, kind, now, now, kind === "temp" ? now + TEMP_TTL_MS : null);
+		this.deps.storage.transactionSync(() => {
+			this.sql("INSERT INTO pt_conversations (id, kind, created_at, updated_at, expires_at) VALUES (?, ?, ?, ?, ?)", conversation.id, kind, now, now, kind === "temp" ? now + TEMP_TTL_MS : null);
+			options.added?.(conversation.id as unknown as number);
+		});
 		// A temporary chat is in no list: nobody needs telling.
 		if (kind === "thread") this.changed();
 		return this.summary(this.row(conversation.id as unknown as number)!);

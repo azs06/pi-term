@@ -39,6 +39,16 @@ export type ProjectsRouteDeps = {
 	onLocalPathChanged?(): void;
 };
 
+/** A start refused with a status of its own (what `where` names isn't there, say); any other error is a 400. */
+export class StartRefused extends Error {
+	constructor(
+		message: string,
+		readonly status: number,
+	) {
+		super(message);
+	}
+}
+
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
 
 /** A GitHub project's sessions, and any project's chats, listed with it (GET /projects); its page asks for them all (GET /projects/:id/sessions, /chats). */
@@ -240,7 +250,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		try {
 			return Response.json(await deps.startSession(project, body), { status: 201 });
 		} catch (error) {
-			return fail(error instanceof Error ? error.message : String(error));
+			return fail(error instanceof Error ? error.message : String(error), error instanceof StartRefused ? error.status : 400);
 		}
 	}
 

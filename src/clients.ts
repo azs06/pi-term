@@ -104,7 +104,7 @@ export type ClientToServer =
 	 */
 	| { readonly type: "seen"; readonly conversationId: number; readonly entryId: number; readonly requestId?: string };
 
-export type OpenTarget = number | "main" | { readonly new: "thread" | "temp"; readonly model?: ModelRef; readonly thinkingLevel?: string };
+export type OpenTarget = number | "main" | { readonly new: "thread" | "temp"; readonly model?: ModelRef; readonly thinkingLevel?: string; /** A new thread's place, as src/runner/where.ts parses it. */ readonly where?: string };
 
 export type FocusKind = "main" | "thread" | "temp" | "agent" | "session";
 

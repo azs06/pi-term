@@ -120,6 +120,7 @@ import { CAPS_PRESETS, type CapsPreset, cleanRunnerName, isPersonal, mintableRun
 import { claimFacts, crossSiteRefusal, formatCode, machineRefusal, PAIR_BODY_LIMIT, type PairApproval, PAIR_POLL_MS, PAIR_TTL_MS, Pairings, readCapped, runnerIdFor } from "./runner/pairing.ts";
 import { gitRunFor, gitRunKey, gitRunOwner } from "./runner/git-run.ts";
 import { type Decision, decideMachine, declined, effectivePref, fallbackTiming as routingTiming, homeMachine, type MachinePref, type RoutingInput, staysHome } from "./runner/routing.ts";
+import { parseWhere, type Where } from "./runner/where.ts";
 import { repoDiff } from "./git-status.ts";
 import { CompareError, compareChanges, compareDiff } from "./github/compare.ts";
 import { appAccounts, evalGitHub, type GitHubApp, gitHubAppFrom } from "./github/app.ts";
@@ -190,7 +191,7 @@ import { codingSessionExtension } from "./sessions/extension.ts";
 import { branchWords, checkoutPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, stageReader, validBranch, withoutStages } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
 import { activityExtension } from "./activity/extension.ts";
-import { addGitHubProject, projectsRoute, receiveProjectFile } from "./projects/routes.ts";
+import { addGitHubProject, projectsRoute, receiveProjectFile, StartRefused } from "./projects/routes.ts";
 import {
 	baseAfterSyncDown,
 	batches,
@@ -268,6 +269,13 @@ const scoutToldInputKey = (requestId: string) => `scout-told-input:${requestId}`
  */
 const agentScoutKey = (conversationId: number) => `agent-scout:${conversationId}`;
 type TelegramReply = { readonly conversationId: ConversationId; readonly requestId: string };
+
+/** `where` as a request gives it (src/runner/where.ts), said as such when it is malformed. */
+function whereAsked(value: unknown): Where | undefined {
+	const where = parseWhere(value);
+	if (where === "bad") throw new StartRefused('where must be "auto", "sandbox" or "runner:<id>".', 400);
+	return where;
+}
 
 /** A request the AgentDO refuses with a status of its own (not a 500), e.g. a `?conversation=` it doesn't know. */
 class BadRequest extends Error {
@@ -8733,7 +8741,10 @@ export class AgentDO extends DurableObject<Env> {
 	/** `open` from a client: the main chat, a thread by id, or a new thread (on the model asked for, else the main chat's). */
 	private async openConversation(target: OpenTarget): Promise<Opened> {
 		if (typeof target === "object") {
-			const made = await this.conversations.create(target.new, { model: target.model, thinkingLevel: target.thinkingLevel });
+			const where = whereAsked(target.where);
+			if (where !== undefined && target.new !== "thread") throw new Error("a temporary chat takes no `where`");
+			const place = await this.placeFor(where);
+			const made = await this.conversations.create(target.new, { model: target.model, thinkingLevel: target.thinkingLevel, added: (id) => this.startsAt(id, place) });
 			if (target.new === "temp") await this.alarmForDeadlines();
 			return { conversation: await this.conversationFor(made.id), kind: target.new, title: made.title };
 		}
@@ -11123,9 +11134,9 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * Start a coding session in a GitHub project (docs/coding-sessions.md §5): `title` (else the task's first line),
 	 * `task` (its first message), `images` (photos sent with it, as a chat message's: src/photos.ts), `branch` (else a new
-	 * `pi/<title>`), `model`, `thinkingLevel`. A branch a live session has already resumes that session, with the task
-	 * sent into it (`told`: from a run a scout's words started, `untrusted`). `early`: the user asked for it, so its
-	 * machine starts at once (startEarly). Throws with what was wrong.
+	 * `pi/<title>`), `model`, `thinkingLevel`, `where` (docs/where-it-runs.md). A branch a live session has
+	 * already resumes that session, where it is, with the task sent into it (`told`: from a run a scout's words started,
+	 * `untrusted`). `early`: the user asked for it, so its machine starts at once (startEarly). Throws with what was wrong.
 	 */
 	private async startSession(project: Project, body: Record<string, unknown>, told = false, early = true): Promise<{ session: SessionRecord; conversation: ConversationSummary | undefined; resumed: boolean }> {
 		if (project.kind !== "github" || project.repo === undefined) throw new Error("Coding sessions are for GitHub projects.");
@@ -11147,6 +11158,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (model !== undefined && (typeof model !== "object" || model === null || Array.isArray(model) || typeof model.provider !== "string" || model.provider === "" || typeof model.modelId !== "string" || model.modelId === "")) {
 			throw new Error("model must be {provider, modelId}, both text.");
 		}
+		const where = whereAsked(body.where);
 		// No title: the task's first line of words (a task Main wrote may open with "# Fix login" or "**Goal:**"), never a
 		// line the app wrote naming an attached file: a task of files alone is untitled, on a branch named as one is.
 		const title = text(body.title, "title", 120) ?? (task === undefined ? undefined : (plainText(task).split("\n").find((line) => line.trim() && !ATTACHED_LINE.test(line)) ?? "").slice(0, 60).trim() || undefined);
@@ -11158,10 +11170,12 @@ export class AgentDO extends DurableObject<Env> {
 		// from what there is, before the session exists: its first run, and what it pushes, must be on the branch it keeps.
 		// Not for a request sent again (the session is there already), nor a start on a branch given.
 		const fresh = this.ctx.storage.kv.get(`session-request:${requestId}`) === undefined;
+		// Refused before its words or photos cost anything; takeSession checks again, as those take a while.
+		if (fresh && !this.photoStarts.has(requestId) && (branch === undefined || this.sessions.byBranch(repo, branch) === undefined)) await this.placeFor(where, project);
 		const words = branch === undefined && fresh && branchWords(title ?? "") === "" && (task !== undefined || photos.length > 0) ? await this.sessionBranchWords(task ?? "", photos) : undefined;
 		// One at a time (takeSession).
 		const take = () => {
-			const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, words, unnamed: task === undefined && photos.length === 0, requestId, model: picked, thinkingLevel: body.thinkingLevel as string | undefined }));
+			const made = this.sessionWrites.then(() => this.takeSession(project, repo, { branch, title, words, unnamed: task === undefined && photos.length === 0, requestId, model: picked, thinkingLevel: body.thinkingLevel as string | undefined, where }));
 			this.sessionWrites = made.catch(() => {});
 			return made;
 		};
@@ -11299,7 +11313,7 @@ export class AgentDO extends DurableObject<Env> {
 	private async takeSession(
 		project: Project,
 		repo: string,
-		options: { branch?: string; title?: string; words?: string; unnamed?: boolean; requestId: string; model?: ModelRef; thinkingLevel?: string },
+		options: { branch?: string; title?: string; words?: string; unnamed?: boolean; requestId: string; model?: ModelRef; thinkingLevel?: string; where?: Where },
 	): Promise<{ session: SessionRecord; resumed: boolean }> {
 		const { branch, title, requestId } = options;
 		const requestKey = `session-request:${requestId}`;
@@ -11323,18 +11337,57 @@ export class AgentDO extends DurableObject<Env> {
 		// `words`: what the title model made of a task whose own words name no branch (startSession).
 		const stem = branchWords(title ?? "") || branchWords(options.words ?? "");
 		const named = branch ?? this.sessions.newBranch(repo, stem || "session", (each) => this.prs.hasHead(repo, each));
+		const place = await this.placeFor(options.where, project);
 		let made: SessionRecord | undefined;
 		await this.conversations.createSession(
 			(model, thinkingLevel) => this.agentFor({ model, thinkingLevel, session: true }),
 			(id) => {
 				made = this.sessions.add({ conversationId: id, projectId: project.id, repo, branch: named, base: project.context?.defaultBranch ?? "HEAD" });
 				this.ctx.storage.kv.put(requestKey, id);
+				this.startsAt(id, place);
 				// Started with nothing said: its first message names the branch (nameUnnamedSession).
 				if (branch === undefined && stem === "" && options.unnamed) this.ctx.storage.kv.put(`${SESSION_UNNAMED_PREFIX}${id}`, id);
 			},
 			{ title, model: options.model, thinkingLevel: options.thinkingLevel },
 		);
 		return { session: made!, resumed: false };
+	}
+
+	/**
+	 * The pin a new chat starts with for its `where`, or for a coding session in `project`; none for "auto" or none asked.
+	 * Throws a StartRefused, in the user's words, for a place it can't start on. A chat may start on a runner asleep or
+	 * Restricted, as one can be moved there; a session needs its checkout, and GitHub, at once.
+	 */
+	private async placeFor(where: Where | undefined, project?: Project): Promise<MachinePref | undefined> {
+		if (where === undefined || where.kind === "auto") return undefined;
+		if (where.kind === "sandbox") {
+			if (this.cloud === undefined || !this.keepsWorkspace) throw new StartRefused("There is no sandbox here.", 409);
+			return { kind: "pin", machine: CLOUD_RUNNER, at: Date.now() };
+		}
+		const { id } = where;
+		const listed = this.machines().find((t) => t.runnerId === id);
+		if (listed === undefined) throw new StartRefused("There is no such runner. It may have been removed.", 404);
+		const name = this.machineShown(id);
+		if (project === undefined) {
+			// An open project keeps Main's chats in the sandbox whatever they are pinned to (decideMachine), as moveChat says.
+			const open = this.projects.opened();
+			if (open !== undefined) throw new StartRefused(`The project "${open.name}" is open, which keeps chats in the sandbox. Close it to use ${name}.`, 409);
+		} else {
+			if (!isPersonal(listed.caps)) throw new StartRefused(`${name} is Restricted (no GitHub), and a coding session needs GitHub.`, 409);
+			const hello = this.helloOf(id);
+			if (hello !== undefined && !hasCheckoutFolder(hello, project.localPaths?.[id])) {
+				throw new StartRefused(`${name} has no writable folder for coding sessions. Add one in Settings → Runners, or set a local folder on the project page.`, 409);
+			}
+			// Asked now: one that looks connected may be asleep.
+			if ((await this.link(id)?.check()) !== true) throw new StartRefused(`${name} ${this.needsUpdate(id) ? "needs an update: run pt update on it" : "is asleep"}.`, 409);
+		}
+		return { kind: "pin", machine: id, at: Date.now() };
+	}
+
+	/** Pin a new chat to its place as its row is written (in that transaction), before any run or early start can choose one. */
+	private startsAt(id: number, place: MachinePref | undefined): void {
+		const key = this.prefKeyOf(id as unknown as ConversationId);
+		if (place !== undefined && key !== undefined) this.movePref(key, place);
 	}
 
 	/**
