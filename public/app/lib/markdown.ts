@@ -802,7 +802,9 @@ export function enhance(html: string, { controls = true }: { controls?: boolean 
 		try {
 			path = decodeURI(src);
 		} catch {}
-		img.setAttribute("src", `/file?path=${encodeURIComponent(path)}`);
+		// A chat in the cloud workspace shows its own files first: a machine can have a file at the same path.
+		const first = app.getState().conv.machine?.machine === "workspace" ? "&first=workspace" : "";
+		img.setAttribute("src", `/file?path=${encodeURIComponent(path)}${first}`);
 		img.setAttribute("loading", "lazy");
 		(img as HTMLElement).dataset.machinePath = path;
 	}

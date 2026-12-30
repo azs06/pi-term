@@ -5,6 +5,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { handleApps } from "../src/apps/host.ts";
 import { fakeRunner } from "./helpers.ts";
 
 /** An agent set to the cloud (src/agents/agents.ts `place`): its files, shell and Python with no machine paired, ever. */
@@ -86,6 +87,24 @@ describe("an agent set to the cloud", () => {
 		expect([shown.status, shown.headers.get("content-type"), await shown.text()]).toEqual([200, "image/svg+xml", "<svg/>"]);
 	});
 
+	it("never shows its file for another chat's picture at the same path on a machine", async () => {
+		const { stub, run } = await open();
+		await run(["bash", { command: "printf '<svg/>' > chart.svg" }]);
+		const theirs = new TextEncoder().encode("<svg>pi</svg>");
+		await fakeRunner(stub, {
+			runnerId: "raspberrypi",
+			hello: { home: "/home/pi", platform: "linux" },
+			onCall: (call, send) => {
+				if (call.method === "fileInfo") return send({ type: "result", id: call.id, ok: true, value: { name: "chart.svg", path: "/home/pi/workspace/chart.svg", kind: "file", size: theirs.length, mtimeMs: 1 } });
+				if (call.method === "readRange") return send({ type: "result", id: call.id, ok: true, value: { $bytes: btoa("<svg>pi</svg>") } } as never);
+				send({ type: "result", id: call.id, ok: false, error: { message: "not in this test" } } as never);
+			},
+		});
+		const link = `https://agent/file?path=${encodeURIComponent("/home/pi/workspace/chart.svg")}`;
+		expect((await stub.fetch(link)).headers.get("etag")).toBe(`"${theirs.length}-1"`);
+		expect(await (await stub.fetch(`${link}&first=workspace`)).text()).toBe("<svg/>");
+	});
+
 	it("stays there while a machine is awake, and moves to one and back only when asked", async () => {
 		const { stub, run, machine, move } = await open();
 		const mac = await fakeRunner(stub);
@@ -119,6 +138,19 @@ describe("an agent set to the cloud", () => {
 		});
 		expect(size).toBe(wanted.length);
 		expect(stored).toBe(wanted);
+	});
+
+	it("builds a web page there, publishes its folder and takes a new version, with no machine paired", async () => {
+		const { run } = await open({ place: "cloud", extensions: ["coding-tools", "apps"] });
+		const name = `cloud-${crypto.randomUUID().slice(0, 8)}`;
+		const build = (title: string) => `mkdir -p site/img && python3 - <<'PY'\nopen('site/index.html','w').write('<!doctype html><title>${title}</title><img src="img/dot.png">')\nopen('site/img/dot.png','wb').write(bytes([137,80,78,71,13,10,26,10]))\nPY`;
+		const heard = await run(["bash", { command: build("One") }], ["app", { action: "publish", name, folder: "site" }], ["bash", { command: build("Two") }], ["app", { action: "publish", name, folder: "site" }]);
+		expect(heard[1]).toContain(`Published ${name} v1 from site (2 files)`);
+		expect(heard[3]).toContain(`Published ${name} v2`);
+		const page = await handleApps(new Request(`https://apps.example/${name}/`), { FILES: env.FILES!, LOADER: env.LOADER! });
+		expect(await page.text()).toContain("<title>Two</title>");
+		const dot = await handleApps(new Request(`https://apps.example/${name}/img/dot.png`), { FILES: env.FILES!, LOADER: env.LOADER! });
+		expect([...new Uint8Array(await dot.arrayBuffer())]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
 	});
 
 	it("asks the user before the agent moves itself to a machine, which its helpers then follow", async () => {

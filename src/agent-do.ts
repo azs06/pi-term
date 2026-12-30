@@ -2975,15 +2975,23 @@ export class AgentDO extends DurableObject<Env> {
 				const raw = url.searchParams.get("path") ?? "";
 				const asked = url.searchParams.get("runner");
 				let refused: Response | undefined;
-				if (this.env.WORKSPACE !== undefined && (asked === null || asked === WORKSPACE)) {
-					const response = await serveFile(request, raw, this.workspaceEnv(), WORKSPACE_HOME);
-					if (response.status !== 404 || asked === WORKSPACE) return response;
+				// The cloud workspace: first for a chat that works there (`?first=workspace`), last for any other, since a
+				// machine of the user's can have the same home folder.
+				const inWorkspace = () => (this.env.WORKSPACE === undefined ? undefined : serveFile(request, raw, this.workspaceEnv(), WORKSPACE_HOME));
+				const first = url.searchParams.get("first") === WORKSPACE;
+				if (first || asked === WORKSPACE) {
+					const response = await inWorkspace();
+					if (response !== undefined && (response.status !== 404 || asked === WORKSPACE)) return response;
 				}
 				for (const runnerId of asked === null ? this.fileRunners(raw) : this.link(asked)?.alive ? [asked] : []) {
 					const home = this.link(runnerId)?.hello?.home;
 					const response = await serveFile(request, raw, new RemoteExecutionEnv(runnerId, home ?? "/", () => this.link(runnerId)), home);
 					if (response.status !== 403 && response.status !== 404) return response;
 					refused ??= response;
+				}
+				if (asked === null && !first) {
+					const response = await inWorkspace();
+					if (response !== undefined && response.status !== 404) return response;
 				}
 				return refused ?? (await serveFile(request, raw, undefined, undefined));
 			}
