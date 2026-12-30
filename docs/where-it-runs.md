@@ -39,6 +39,7 @@ One component wherever a place is chosen, in this order: Auto; Runners (awake fi
 
 - The user picking Sandbox is the approval: move the chat, start the sandbox, show "Starting the sandbox…", then ready.
 - A failed start says why in one line, with Try again and Use Auto. The message the user sent is kept.
+- When Auto needs a sandbox whose last start failed, it tries once more by itself, at most three times a day across all chats; after that it asks on the wake card, as today. A sandbox nothing uses still stops after 5 minutes. (The user's decision, 31 Dec 2026: cost is the concern.)
 - No text written for the agent (tool names, "call …") may reach the app from `moveChat`.
 - Find why the restore stopped (28 Dec 02:37, "it stopped while ~/cloud was restored"), and test a stop midway. The saved copy must never be overwritten by a sandbox whose restore didn't finish.
 
