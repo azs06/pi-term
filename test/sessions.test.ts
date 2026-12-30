@@ -429,7 +429,7 @@ describe("coding sessions", () => {
 			card = ((await call(stub, "/approvals")).body.pending as { id: string; what: string }[]).find((each) => each.id.startsWith("machine-fallback:"));
 			if (card === undefined) await new Promise((resolve) => setTimeout(resolve, 10));
 		}
-		expect(card).toMatchObject({ what: "Use the cloud machine?" });
+		expect(card).toMatchObject({ what: "Use the sandbox?" });
 		await call(stub, `/approvals/${encodeURIComponent(card!.id)}`, "POST", { approve: false });
 		await settle(stub);
 		expect(starts).toEqual([]);

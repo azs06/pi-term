@@ -122,7 +122,7 @@ describe("ThemeToggle shortcut and Devices sandbox pill", () => {
 		expect(pill!.textContent).toBe("Sandbox");
 		expect(pill!.textContent).not.toContain("only");
 		expect(pill!.getAttribute("data-tip")).toBe("Sandbox");
-		expect(pill!.getAttribute("data-tip-sub")).toBe("stopped");
+		expect(pill!.getAttribute("data-tip-sub")).toBe("asleep");
 	});
 
 	it("counts the runners, not the sandbox, with a single status dot", () => {

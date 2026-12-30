@@ -4,7 +4,7 @@ import { approvalView, cloudWakeAnswerError, cloudWakeView } from "../../public/
 import { stylesheet } from "../../scripts/css-guard.ts";
 
 const at = Date.UTC(2026, 9, 21, 14, 5);
-const card = (more: Record<string, unknown> = {}) => ({ id: "cloud-wake:9", kind: "cloud-wake", what: "Wake the cloud machine again?", detail: "", conversationId: "0", at, wake: { at, reason: "container failed to start" }, ...more });
+const card = (more: Record<string, unknown> = {}) => ({ id: "cloud-wake:9", kind: "cloud-wake", what: "Start the sandbox again?", detail: "", conversationId: "0", at, wake: { at, reason: "container failed to start" }, ...more });
 const time = (when: number) => (when === at ? "14:05" : "?");
 
 describe("the cloud wake card", () => {

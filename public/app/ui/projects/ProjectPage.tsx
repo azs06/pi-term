@@ -986,7 +986,7 @@ export function RepoCard({ project, open, onFold }: { project: Project; open: bo
 				) : prs && prs.length > 0 ? (
 					<PullRequestList repo={project.repo ?? ghProject?.repo ?? ""} prs={prs} sessionPrs={sessionPrs} openTotal={openTotal} openMore={livePrs?.more} />
 				) : others.length > 0 ? null : (
-					<p className="project-note">No machine has a clone of it yet, and there are no open pull requests.</p>
+					<p className="project-note">No runner has a clone of it yet, and there are no open pull requests.</p>
 				)}
 				<OtherCheckouts repo={project.repo} others={others} />
 				<ProjectDeploys repo={project.repo} />

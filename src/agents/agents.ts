@@ -62,7 +62,7 @@ export function scoutProblem(extensions: readonly string[], plugins: readonly st
 	const integrations = extensions.filter((name) => plugins.includes(name));
 	const reaching = extensions.filter((name) => SCOUT_REFUSES.includes(name));
 	if (integrations.length === 0 || reaching.length === 0) return undefined;
-	return `${integrations.join(" and ")} ${integrations.length === 1 ? "reads what other people write and sends" : "read what other people write and send"} searches out, so an agent with ${integrations.length === 1 ? "it" : "them"} can't also have ${reaching.join(", ")}, which reach your machine, notes, email, code or apps: give that work to another agent`;
+	return `${integrations.join(" and ")} ${integrations.length === 1 ? "reads what other people write and sends" : "read what other people write and send"} searches out, so an agent with ${integrations.length === 1 ? "it" : "them"} can't also have ${reaching.join(", ")}, which reach your runners, notes, email, code or apps: give that work to another agent`;
 }
 
 export const AGENT_MAX_DAILY_USD = 5;
@@ -313,7 +313,7 @@ const fail = (message: string): never => {
 export function placeInput(value: unknown, current: string | undefined, machines: readonly string[]): string | undefined {
 	if (value === undefined) return current;
 	if (value === null || value === "") return undefined;
-	if (typeof value !== "string" || (value !== "cloud" && value !== current && !machines.includes(value))) throw new AgentInputError("place must be cloud, one of your machines, or null for your primary machine");
+	if (typeof value !== "string" || (value !== "cloud" && value !== current && !machines.includes(value))) throw new AgentInputError("place must be cloud, one of your runners, or null for the default runner");
 	return value;
 }
 

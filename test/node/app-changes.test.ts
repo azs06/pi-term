@@ -25,8 +25,8 @@ it("reads a session's changes, and takes another shape of answer as an error, no
 	await expect(queryClient.fetchQuery(changesQuery(7, "branch"))).rejects.toThrow("answered something else");
 
 	queryClient.clear();
-	answering([503, { error: "Uncommitted changes are on the machine the session works on, and neither is on now." }]);
-	await expect(queryClient.fetchQuery(changesQuery(7, "uncommitted"))).rejects.toThrow("neither is on now");
+	answering([503, { error: "Uncommitted changes are where the session works, which is asleep." }]);
+	await expect(queryClient.fetchQuery(changesQuery(7, "uncommitted"))).rejects.toThrow("which is asleep");
 });
 
 it("reads one file's diff, and refuses an answer without one", async () => {

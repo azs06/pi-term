@@ -35,11 +35,11 @@ describe("the runners list", () => {
 		]);
 	});
 
-	it("with several machines, says which is primary or Restricted, each one's platform, and when one disconnected was last seen (omitting never-connected)", () => {
+	it("with several machines, says which is primary or Restricted, each one's platform, and when one asleep was last seen (omitting never-connected)", () => {
 		const never = { runnerId: "new", hostname: "new", name: "New one", online: false, models: [], state: "never" as const };
 		expect(deriveMachines([MAC, LINUX, OFFICE, never, CLOUD], true, NOW)).toEqual([
 			{ id: "mac", name: "Mac", hostname: "MacBook-Pro", state: "online", label: "online", primary: true, platform: "macOS" },
-			{ id: "box", name: "Linux box", hostname: "box.lan", state: "offline", label: "disconnected", platform: "Linux", seen: "last seen 3h ago" },
+			{ id: "box", name: "Linux box", hostname: "box.lan", state: "offline", label: "asleep", platform: "Linux", seen: "last seen 3h ago" },
 			{ id: "office", name: "Office PC", hostname: "OFFICE-PC", state: "online", label: "online", restricted: true, platform: "Windows (WSL)" },
 			{ id: "cloud", name: "Sandbox", hostname: "cloud", state: "online", label: "online" },
 		]);
@@ -285,7 +285,7 @@ describe("review fixes (PR #318)", () => {
 			["cloud", "online"],
 		]);
 		expect(deriveMachines([CLOUD], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "online"]]);
-		expect(deriveMachines([], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "stopped"]]);
+		expect(deriveMachines([], true, NOW).map((m) => [m.id, m.label])).toEqual([["cloud", "asleep"]]);
 	});
 
 	it("says an approved fallback is instead of the chat's machine once that one wakes, not that it sleeps", () => {
