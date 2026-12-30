@@ -987,13 +987,15 @@ const NOTES_TOKEN_TTL_S = 60 * 60;
 function artifactsNotes(artifacts: Artifacts): NotesHub {
 	return {
 		async credentials() {
-			let repo: ArtifactsRepo;
-			try {
-				repo = await artifacts.get(NOTES_REPO);
-			} catch {
-				await artifacts.create(NOTES_REPO, { setDefaultBranch: "main", description: "PiTerm workspace, synced with every machine" });
-				repo = await artifacts.get(NOTES_REPO);
-			}
+			const open = async () => {
+				try {
+					return await artifacts.get(NOTES_REPO);
+				} catch {
+					await artifacts.create(NOTES_REPO, { setDefaultBranch: "main", description: "PiTerm workspace, synced with every machine" });
+					return artifacts.get(NOTES_REPO);
+				}
+			};
+			using repo = await open(); // a stub: held on the other side until disposed
 			const { remote } = await repo.info();
 			const token = await repo.createToken("write", NOTES_TOKEN_TTL_S);
 			return { remote, token: token.plaintext, expiresAt: token.expiresAt };
@@ -1575,6 +1577,8 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		// Runner heartbeats are answered by the runtime without waking a hibernated object.
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+		// Sockets outlive hibernation but not a restart: 0 here, as machines report a drop, is a restart.
+		console.log(`[start] version=${env.CF_VERSION_METADATA?.id ?? "local"} sockets=${ctx.getWebSockets().length}`);
 		void ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
