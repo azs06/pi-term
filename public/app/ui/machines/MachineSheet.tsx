@@ -8,7 +8,7 @@ import { useStore } from "zustand";
 import { machineLabel } from "../../state.js";
 import { useConv, useShallow } from "../../store/hooks.ts";
 import { Dialog } from "../common/Dialog.tsx";
-import { AUTO_MACHINE, canMove, chipText, sheetOptions } from "./machines.ts";
+import { AUTO_MACHINE, canMove, chipText, sheetOptions, WORKSPACE } from "./machines.ts";
 import { closeMachineSheet, machineSheet, makePrimary, submitMove } from "./sheet.ts";
 
 export function MachineSheet() {
@@ -19,10 +19,10 @@ export function MachineSheet() {
 	useEffect(() => {
 		if (open && !shown) closeMachineSheet();
 	}, [open, shown]);
-	const name = (id: string) => (id === "cloud" ? "the cloud machine" : id === AUTO_MACHINE ? (machine?.place === "cloud" ? "the cloud workspace" : "your primary machine while it's awake") : machineLabel(runners, id));
+	const name = (id: string) => (id === "cloud" ? "the cloud machine" : id === WORKSPACE ? "the cloud workspace" : id === AUTO_MACHINE ? "your primary machine while it's awake" : machineLabel(runners, id));
 	const options = machine ? sheetOptions(runners, machine) : [];
 	const now = machine ? chipText(runners, machine) : undefined;
-	const leavingCloud = machine?.handoff === true && picked !== undefined && picked !== "cloud" && !(picked === AUTO_MACHINE && machine.place === "cloud");
+	const leavingCloud = machine?.handoff === true && picked !== undefined && picked !== "cloud" && picked !== WORKSPACE;
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
 		void submitMove(name, (id) => {
@@ -80,7 +80,7 @@ export function MachineSheet() {
 										<span className="machine-option-meta">{[option.disabled ?? option.state, option.version].filter(Boolean).join(" · ")}</span>
 									</span>
 								</label>
-								{option.id !== "cloud" && option.id !== AUTO_MACHINE && !option.primary && !option.restricted && (
+								{option.id !== "cloud" && option.id !== AUTO_MACHINE && option.id !== WORKSPACE && !option.primary && !option.restricted && (
 									<button type="button" className="text-button machine-make-primary" disabled={busy} onClick={() => void makePrimary(option.id, option.name)}>
 										Make primary
 									</button>

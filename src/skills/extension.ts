@@ -49,7 +49,7 @@ export type ConversationSkillAccess = {
 
 export type SkillsExtensionDeps = {
 	readonly store: () => SkillsStore;
-	readonly accessFor: (conversationId: ConversationId) => ConversationSkillAccess;
+	readonly accessFor: (conversationId: ConversationId) => ConversationSkillAccess | Promise<ConversationSkillAccess>;
 	readonly workspace?: () => string;
 	readonly onChanged?: () => void;
 	readonly onDeleted?: (slug: string) => void;
@@ -146,7 +146,7 @@ export function buildSkillsExtension(deps: SkillsExtensionDeps) {
 		parameters: ReadSkillParams,
 		replay: "safe",
 		async execute(args, api) {
-			const access = deps.accessFor(api.conversationId);
+			const access = await deps.accessFor(api.conversationId);
 			if (access.disabled) return out("No skills are enabled for this agent.", true);
 			const store = deps.store();
 			const skill = store.resolve(args.name, access.skills);
@@ -220,7 +220,7 @@ export function buildSkillsExtension(deps: SkillsExtensionDeps) {
 			"Create, update, delete, or import a skill from GitHub. Every change requires the user's approval on a card. Only call this when the user asks you to save, edit, import, or remove a skill.",
 		parameters: ManageSkillParams,
 		async execute(args, api, context) {
-			const access = deps.accessFor(api.conversationId);
+			const access = await deps.accessFor(api.conversationId);
 			if (!access.canManage) {
 				return out("This conversation cannot create, edit, import, or delete skills.", true);
 			}
@@ -366,6 +366,6 @@ export function buildSkillsExtension(deps: SkillsExtensionDeps) {
 	return defineExtension({
 		name: "skills",
 		tools: [readSkill, manageSkill],
-		sections: [section("skills", ({ conversationId }) => renderSkillsSection(deps.accessFor(conversationId), workspace()))],
+		sections: [section("skills", async ({ conversationId }) => renderSkillsSection(await deps.accessFor(conversationId), workspace()))],
 	});
 }

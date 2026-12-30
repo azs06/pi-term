@@ -21,7 +21,7 @@ export type MachineRow = {
 };
 
 /** Where a chat runs, as the server says it (src/clients.ts ChatMachine); only what `pt` reads. */
-export type ChatMachineView = { readonly machine: string; readonly home: string; readonly work: string; readonly why: string; readonly handoff?: true; readonly locked?: string };
+export type ChatMachineView = { readonly machine: string; readonly home: string; readonly work: string; readonly why: string; readonly handoff?: true; readonly locked?: string; readonly place?: "cloud" };
 
 /** The server's answer to a move (src/agent-do.ts moveChat). */
 export type MoveAnswer = { readonly moved?: string; readonly ask?: { readonly what: string; readonly detail: string }; readonly handoff?: true; readonly error?: string };
@@ -82,7 +82,7 @@ export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView
  */
 export function chatMachineLine(rows: readonly MachineRow[], chat: ChatMachineView): string {
 	if (chat.locked === "tools") return "this agent has no files and shell tools, so it isn't moved between machines";
-	const named = (id: string) => (id === "cloud" ? "the cloud machine" : machineName(rows.find((row) => row.runnerId === id) ?? { runnerId: id }));
+	const named = (id: string) => placeNamed(id, false)?.name ?? machineName(rows.find((row) => row.runnerId === id) ?? { runnerId: id });
 	const old = rows.some((row) => row.runnerId === chat.home && row.needsUpdate);
 	const awake = rows.some((row) => row.runnerId === chat.home && row.online);
 	const standIn =
@@ -149,6 +149,14 @@ export function findMachine(rows: readonly MachineRow[], asked: string): Machine
 	const wanted = asked.trim().toLowerCase();
 	if (wanted === "primary") return rows.find((row) => row.primary);
 	return rows.find((row) => row.runnerId === wanted) ?? rows.find((row) => row.name?.toLowerCase() === wanted) ?? rows.find((row) => row.hostname?.toLowerCase() === wanted);
+}
+
+/** The words that name no paired machine: "auto" (the agent's own place), "cloud", and the cloud workspace by its id. */
+export function placeNamed(asked: string, inCloud: boolean): { runnerId: string; name: string } | undefined {
+	const wanted = asked.trim().toLowerCase();
+	if (wanted === "cloud") return { runnerId: "cloud", name: "the cloud machine" };
+	if (wanted === "cloud.workspace") return { runnerId: wanted, name: "the cloud workspace" };
+	return wanted === "auto" ? { runnerId: wanted, name: inCloud ? "the cloud workspace" : "the primary machine" } : undefined;
 }
 
 export function moveText(answer: MoveAnswer, asked: string, again: string): string {

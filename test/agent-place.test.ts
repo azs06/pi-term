@@ -196,6 +196,60 @@ describe("an agent set to the cloud", () => {
 		expect((await machine()).machine).toBe("cloud.workspace");
 	});
 
+	it("names no machine that isn't there: with none paired the chat stays", async () => {
+		const { run, machine } = await open();
+		expect((await run(["use_machine", { machine: "primary" }]))[0]).toContain("No machine of the user's is paired");
+		expect(await machine()).toMatchObject({ machine: "cloud.workspace" });
+	});
+
+	it("moves a chat nowhere the user didn't approve when the agent's setting changed meanwhile", async () => {
+		const { stub, id, conversationId, run, move, machine } = await open();
+		await fakeRunner(stub);
+		await move("mac");
+		const set = (place: string | null) => call(stub, `/agents/${id}`, "PATCH", { place });
+		// A sheet left open: it names the workspace, which the agent no longer works in.
+		await set(null);
+		expect((await move("cloud.workspace")).status).toBe(409);
+		expect(await machine()).toMatchObject({ machine: "mac", pref: "pin" });
+		// The other way: "follow my primary machine?" approved once the agent works in the cloud.
+		const running = run(["use_machine", { machine: "auto" }]);
+		let card: { id: string } | undefined;
+		for (let i = 0; i < 300 && card === undefined; i++) {
+			card = (await call(stub, "/approvals")).body.pending[0];
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		await inside(stub, (instance) => instance.agents.update(id, { ...instance.agents.live(id), place: "cloud", notes: undefined }));
+		await call(stub, `/approvals/${encodeURIComponent(card!.id)}`, "POST", { approve: true });
+		expect((await running)[0]).toContain("so the chat was not moved");
+		expect(await machine()).toMatchObject({ machine: "mac", pref: "pin" });
+		expect(conversationId).toBeGreaterThan(0);
+	});
+
+	it("says why a chat left the workspace when its agent's setting did, and offers no way back", async () => {
+		const { stub, conversationId } = await open();
+		const said = await inside(stub, (instance) => {
+			const heard: string[] = [];
+			instance.noticeFor = (_id: number, text: string) => heard.push(text);
+			instance.switched(conversationId, "mac", "why", "cloud.workspace");
+			instance.setToWorkspace = () => false;
+			instance.switched(conversationId, "mac", "why", "cloud.workspace");
+			instance.switched(conversationId, "cloud.workspace", "why", "mac");
+			return heard;
+		});
+		expect(said[0]).toContain('call use_machine with "auto"');
+		expect(said[1]).not.toContain("go back");
+		expect(said[2]).toContain("now run in the cloud workspace");
+	});
+
+	it("tells a helper of a run in the workspace that it is there too, though the agent was set to the machines since", async () => {
+		const { stub, id, conversationId } = await open();
+		await call(stub, `/agents/${id}`, "PATCH", { place: null });
+		expect(await inside(stub, async (instance) => {
+			instance.parentMachine = async () => "cloud.workspace";
+			return instance.runsInWorkspace(conversationId);
+		})).toBe(true);
+	});
+
 	it("starts no cloud machine for a run whose machine slept after its agent was set to the cloud", async () => {
 		const { stub, id, conversationId } = await open({});
 		await call(stub, `/agents/${id}`, "PATCH", { place: "cloud" });

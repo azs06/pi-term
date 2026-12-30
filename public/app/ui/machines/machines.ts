@@ -177,7 +177,7 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 		asks: runner.runnerId !== primary,
 	}));
 	if (machine.place === "cloud") {
-		options.unshift({ id: AUTO_MACHINE, name: "Cloud workspace", ...(locked && { disabled: locked }), current: where === WORKSPACE, primary: false, restricted: false, state: "Always on", asks: true });
+		options.unshift({ id: WORKSPACE, name: "Cloud workspace", ...(locked && { disabled: locked }), current: where === WORKSPACE, primary: false, restricted: false, state: "Always on", asks: true });
 	} else if (primary !== undefined && !machine.session) {
 		const name = machineLabel([...runners], primary);
 		const runner = own.find((r) => r.runnerId === primary);

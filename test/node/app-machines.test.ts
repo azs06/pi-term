@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { chatMachineLine, findMachine, machineLines, moveText, parseMachines, StatusLines } from "../../cli/machines.ts";
+import { chatMachineLine, findMachine, machineLines, moveText, parseMachines, placeNamed, StatusLines } from "../../cli/machines.ts";
 import { machineMedia } from "../../public/app/lib/markdown.ts";
 import { answerPath, emptyState, loginTitle, machineLabel, reduce, viaWords } from "../../public/app/state.js";
 import { canMove, chipText, deriveMachines, projectMachines, sheetOptions, showsMachineChip, usageMachineNamer } from "../../public/app/ui/machines/machines.ts";
@@ -57,11 +57,11 @@ describe("the machine chip and sheet", () => {
 	it("names the cloud workspace for an agent set to the cloud, and offers it as the way back from a machine", () => {
 		const there = { ...VIEW, machine: "cloud.workspace", home: "cloud.workspace", work: "cloud.workspace", place: "cloud" as const };
 		expect(chipText([MAC, LINUX], there)).toEqual({ name: "Cloud workspace", state: "online" });
-		expect(sheetOptions([MAC, LINUX, CLOUD], there)[0]).toMatchObject({ id: "auto", name: "Cloud workspace", current: true });
+		expect(sheetOptions([MAC, LINUX, CLOUD], there)[0]).toMatchObject({ id: "cloud.workspace", name: "Cloud workspace", current: true });
 		expect(sheetOptions([MAC, LINUX, CLOUD], there).filter((o) => o.current)).toHaveLength(1);
 		const moved = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, pref: "pin", place: "cloud" });
-		expect(moved[0]).toMatchObject({ id: "auto", current: false });
-		expect(canMove(moved, "auto")).toBe(true);
+		expect(moved[0]).toMatchObject({ id: "cloud.workspace", current: false });
+		expect(canMove(moved, "cloud.workspace")).toBe(true);
 		// Shown with one machine, or only the cloud machine, but not with nowhere else to go.
 		expect([showsMachineChip([MAC], there), showsMachineChip([], { ...there, cloud: true }), showsMachineChip([], { ...there, cloud: undefined }), showsMachineChip([MAC], VIEW)]).toEqual([true, true, false, false]);
 	});
@@ -185,6 +185,12 @@ describe("pt machines", () => {
 		expect(findMachine(rows, "office-pc")?.runnerId).toBe("office");
 		expect(findMachine(rows, "primary")?.runnerId).toBe("mac");
 		expect(findMachine(rows, "toaster")).toBeUndefined();
+		expect([placeNamed("Cloud", true), placeNamed("auto", true), placeNamed("auto", false), placeNamed("mac", true)]).toEqual([
+			{ runnerId: "cloud", name: "the cloud machine" },
+			{ runnerId: "auto", name: "the cloud workspace" },
+			{ runnerId: "auto", name: "the primary machine" },
+			undefined,
+		]);
 		expect(moveText({ ask: { what: "Move this chat to Linux box?", detail: "Files don't move." } }, "Linux box", "pt machines move box --yes")).toBe("Move this chat to Linux box?\nFiles don't move.\nTo move it, run again with --yes: pt machines move box --yes");
 		expect(moveText({ moved: "box" }, "Linux box", "")).toBe("moved: this chat uses Linux box from its next run");
 		expect(moveText({ handoff: true }, "Mac", "")).toContain("asked the agent to move this chat to Mac");

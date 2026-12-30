@@ -42,7 +42,7 @@ import { VERSION } from "../runner/version.ts";
 import { UPDATE_REQUIRED } from "../src/runner/protocol.ts";
 import { askCli, authFor, deviceId, endedText, LOGIN_CLOSED, readLogin, savedAddress, stateDirOf } from "./auth.ts";
 import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
-import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, moveText, parseMachines, StatusLines } from "./machines.ts";
+import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, placeNamed, moveText, parseMachines, StatusLines } from "./machines.ts";
 import { submissionOutcome } from "./outcome.ts";
 import { pairCode, parsePair } from "./pair.ts";
 import { type Item, itemText, LivePrinter } from "./printer.ts";
@@ -250,10 +250,13 @@ async function machinesOf(conversationId: number, move: { machine: string; yes: 
 		return [...(machine ? [chatMachineLine(machines, machine)] : []), ...machineLines(machines, machine ?? undefined)];
 	}
 	const rows = await api<MachineRow[]>("/runners");
-	const named = move.machine.toLowerCase() === "cloud" ? { runnerId: "cloud" } : findMachine(rows, move.machine);
+	// Where "auto" is depends on the chat's agent.
+	const machine = move.machine.trim().toLowerCase() === "auto" ? (await api<{ machine: ChatMachineView | null }>(machinePath(conversationId))).machine : null;
+	const found = findMachine(rows, move.machine);
+	const named = placeNamed(move.machine, machine?.place === "cloud") ?? (found && { runnerId: found.runnerId, name: machineName(found) });
 	if (named === undefined) throw new Error(`no machine "${move.machine}" (${rows.map((row) => machineName(row)).join(", ") || "none paired"})`);
 	const answer = await asked<MoveAnswer>(machinePath(conversationId), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ machine: named.runnerId, ...(move.yes && { approved: true }) }) });
-	return [moveText(answer, named.runnerId === "cloud" ? "the cloud machine" : machineName(named), again)];
+	return [moveText(answer, named.name, again)];
 }
 
 async function attach(chat?: string): Promise<void> {
