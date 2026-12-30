@@ -41,7 +41,11 @@ import { CHECKOUT, CODE_ROOT } from "./root.ts";
 import { answerPeer, newSecret, RUNNER_SECRET, RUNNER_SOCK, type RunnerStatus } from "./status.ts";
 import { VERSION } from "./version.ts";
 
-const HEARTBEAT_MS = 25_000;
+/**
+ * Connections were cut about twice an hour, 12 to 25 s after a ping and hardly ever sooner (the Mac and a Raspberry Pi,
+ * December 2026), as if something on the way drops one that has been quiet for 12 s. So never quiet that long.
+ */
+const HEARTBEAT_MS = 10_000;
 /** No pong for this long means the socket is dead (typically after the Mac slept); reconnect. */
 const DEAD_AFTER_MS = 70_000;
 /** Node's WebSocket has no handshake timeout; a stalled connect (e.g. right after wake) would otherwise hang forever. */
