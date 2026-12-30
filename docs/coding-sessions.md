@@ -137,8 +137,9 @@ What it does and why is in [folder-access.md](folder-access.md); this is how. Th
   are switched back, and so are those a session left for a copy. Commits not pushed stay on the session's branch. When
   it can't be done (uncommitted changes, an ignored file in the way, a merge or rebase), the user's branch is kept and it
   is tried again at the next of these, or when the next session looks for a folder, while the folder is on the session's
-  branch. A session that takes the folder first takes the user's branch over. A `pi/` branch is never recorded as the
-  user's: with nothing known, it is the branch the session starts from.
+  branch at the commit the session left: once the user commits there, the branch is theirs to go on with. A session that
+  takes the folder first takes the user's branch over. A branch PiTerm made is never recorded as the user's: with nothing
+  known, it is the branch the session starts from.
 - **Staging by name.** The user may edit while a run goes, and such files can't be told from the run's own (its commands
   write files too). So `git add -A`, `git add .`, `git commit -a` and their like are refused there, with that reason.
 - **SSH aliases.** An origin like `git@github.com-work:owner/repo.git` is the repo's too. The runner's git forwarder

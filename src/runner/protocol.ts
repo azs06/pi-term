@@ -110,9 +110,10 @@ export type RunnerHello = {
 	 * What isn't guarded, and why. With `repos` (as `~/code/app`) only those, and `guardsGit` is there; without, nothing is.
 	 * `many`: more than the sandbox takes. `windows`: on a Windows drive. `sandbox`: there is none that works. `planted`: a
 	 * repo that runs something appeared in it while a command ran. Several reasons: the first of planted,
-	 * windows, many.
+	 * windows, many. Repos are named under the opened folder's path as the config has it, symlink or not. `planted`: the
+	 * repos that appeared, each itself: one inside another is in `repos` as that other.
 	 */
-	readonly gitGuard?: { readonly off: "many" | "windows" | "sandbox" | "planted"; readonly repos?: readonly string[] };
+	readonly gitGuard?: { readonly off: "many" | "windows" | "sandbox" | "planted"; readonly repos?: readonly string[]; readonly planted?: readonly string[] };
 	/** Where tools start when a conversation has no cwd of its own: inside a granted folder. */
 	readonly defaultCwd?: string;
 	/** The folder this runner keeps in sync (absolute): `~/workspace` unless set otherwise (PI_TERM_NOTES). */

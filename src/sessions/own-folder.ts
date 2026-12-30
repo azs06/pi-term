@@ -48,10 +48,13 @@ const MOST_NAMED = 100;
 export function guardFields(hello: RunnerHello): Pick<RunnerHello, "guardsGit" | "gitGuard"> {
 	const guard: unknown = hello.gitGuard;
 	if (guard === undefined) return guardsGit(hello) ? { guardsGit: true } : {};
-	const { off: said, repos } = (guard ?? {}) as { off?: unknown; repos?: unknown };
+	const { off: said, repos, planted: seen } = (guard ?? {}) as { off?: unknown; repos?: unknown; planted?: unknown };
 	const off = (["many", "windows", "sandbox", "planted"] as const).find((each) => each === said) ?? "sandbox";
-	const named = Array.isArray(repos) && repos.length <= MOST_NAMED && repos.every((repo) => typeof repo === "string" && /^[~/]/.test(repo) && repo.length <= 1024);
-	return guardsGit(hello) && named ? { guardsGit: true, gitGuard: { off, repos } } : { gitGuard: { off } };
+	const path = (repo: unknown): repo is string => typeof repo === "string" && /^[~/]/.test(repo) && repo.length <= 1024;
+	const named = Array.isArray(repos) && repos.length <= MOST_NAMED && repos.every(path);
+	const planted = Array.isArray(seen) ? seen.filter(path).slice(0, MOST_NAMED) : [];
+	const why = { off, ...(planted.length > 0 && { planted }) };
+	return guardsGit(hello) && named ? { guardsGit: true, gitGuard: { ...why, repos } } : { gitGuard: why };
 }
 
 /** The hello's folder fields the app shows, as sent (sanitizeHello): how many repos are in it, and what it is for. */
@@ -294,19 +297,21 @@ export function noteScript(dir: string): string {
 /**
  * Switch the folder back to the branch it was on, once its session is finished or gone from it: only from the session's
  * branch, with nothing uncommitted and no file in the way. Commits not pushed are no reason to stay: the branch keeps
- * them. Its last line is `returned`; `stays` with why, to try again later; or `left` with why: the session's branch
- * isn't checked out there any more.
+ * them. Its last line is `returned`; `stays` with why, to try again later, after the commit it is at (`leftAt`); or
+ * `left` with why: the session's branch isn't checked out there any more, or is at another commit than `at`, where the
+ * session left it, so the user goes on with it.
  */
-export function returnScript(dir: string, branch: string, was: string): string {
+export function returnScript(dir: string, branch: string, was: string, at?: string): string {
 	return [
 		LIB,
 		`left() { printf 'left\\t%s\\n' "$1"; exit 0; }`,
-		`stays() { printf 'stays\\t%s\\n' "$1"; exit 0; }`,
+		`stays() { printf 'at %s\\nstays\\t%s\\n' "$(g rev-parse -q --verify "refs/heads/$branch")" "$1"; exit 0; }`,
 		`branch=${quote(branch)}; was=${quote(was)}`,
 		`cd ${quote(dir)} 2>/dev/null && [ -e .git ] || left gone`,
 		// A rebase has no branch checked out until it ends.
 		`! under_way || stays "a merge or rebase is under way in it"`,
 		`[ "$(git symbolic-ref -q HEAD)" = "refs/heads/$branch" ] || left "on another branch"`,
+		...(at === undefined ? [] : [`[ "$(g rev-parse -q --verify HEAD)" = ${quote(at)} ] || left "it is at another commit"`]),
 		`w=$(not_free first); [ -z "$w" ] || stays "$w"`,
 		`g show-ref --verify --quiet "refs/heads/$was" || stays "$was is gone"`,
 		`w=$(switch "refs/heads/$was" "$was" --) || stays "$w"`,
@@ -319,6 +324,9 @@ export function returned(out: string): "returned" | "stays" | "left" | undefined
 	const word = (out.trim().split("\n").at(-1) ?? "").split("\t")[0];
 	return word === "returned" || word === "stays" || word === "left" ? word : undefined;
 }
+
+/** The commit of the session's branch, from a returnScript that said `stays`. */
+export const leftAt = (out: string): string | undefined => /^at ([0-9a-f]{40,64})$/m.exec(out)?.[1];
 
 export function refusal(out: string): { readonly why: string; readonly text: string } | undefined {
 	const line = out.split("\n").findLast((each) => each.startsWith("refused "));
@@ -356,12 +364,20 @@ export type OwnFolder = {
 	readonly branch: string;
 	/** The branch the folder was on, to switch back to. */
 	readonly was?: string;
+	/** The commit the session left its branch at, once that is known: at another, the user goes on with the branch. */
+	readonly at?: string;
 	/** The run that is, or was last, working there; `files` is noted at its end. */
 	readonly run?: number;
 	readonly files?: Files;
 	/** Files the agent was told the user changed, while they stay changed. */
 	readonly theirs?: readonly string[];
 };
+
+/** The commit a run left the session's branch at, if it left the folder on that. */
+export function notedAt({ branch, files }: OwnFolder): string | undefined {
+	const [commit, on] = files?.head.split(" ") ?? [];
+	return on === `refs/heads/${branch}` ? commit : undefined;
+}
 
 const listed = (paths: readonly string[]) => `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ` and ${paths.length - 20} more` : ""}`;
 

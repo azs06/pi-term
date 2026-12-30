@@ -284,7 +284,7 @@ describe("commands in an opened folder", () => {
 					expect(ask(app), name).toBe(false);
 				} else {
 					expect(out, name).toContain("PiTerm: the git repo in ~/code/app/tools/x has settings or hooks");
-					expect(access.gitGuard, name).toEqual({ guardsGit: true, gitGuard: { off: "planted", repos: ["~/code/app"] } });
+					expect(access.gitGuard, name).toEqual({ guardsGit: true, gitGuard: { off: "planted", planted: ["~/code/app/tools/x"], repos: ["~/code/app"] } });
 					// The user may have made it.
 					expect(pathKind(join(app, "tools/x/.git")), name).not.toBe("missing");
 					rmSync(join(app, "tools"), { recursive: true });
@@ -305,7 +305,7 @@ describe("commands in an opened folder", () => {
 			await run("true");
 			expect(access.gitGuard).toEqual({ guardsGit: true });
 			const long = run(`git init -q ${temp}/y && ${commit(`${temp}/y`)} && ${bad(`${temp}/y`)} && mv ${temp}/y y && ${link("y")}; sleep 6`);
-			await vi.waitFor(() => expect(access.gitGuard.gitGuard).toEqual({ off: "planted", repos: ["~/code/app"] }), 5_000);
+			await vi.waitFor(() => expect(access.gitGuard.gitGuard).toEqual({ off: "planted", planted: ["~/code/app/y"], repos: ["~/code/app"] }), 5_000);
 			expect((await long).out).toContain("has settings or hooks");
 			// Not forgotten between commands.
 			await run("true");
@@ -326,7 +326,7 @@ describe("commands in an opened folder", () => {
 			}
 			// Nothing on Linux can keep one from being made: it is told of.
 			expect(out).toContain("PiTerm: the git repo in ~/code has settings or hooks");
-			expect(access.gitGuard).toEqual({ guardsGit: true, gitGuard: { off: "planted", repos: ["~/code"] } });
+			expect(access.gitGuard).toEqual({ guardsGit: true, gitGuard: { off: "planted", planted: ["~/code"], repos: ["~/code"] } });
 			rmSync(at("code/.git"), { recursive: true });
 			rmSync(at("code/.GIT"), { recursive: true });
 			await run("true");
@@ -440,6 +440,25 @@ describe("what is found", () => {
 		const second = findGuards(policy(), { platform: "darwin", most: 18, known: first.repos })!;
 		expect([...second.unguarded]).toEqual(Array.from({ length: 6 }, (_, i) => [at(`code/a${i}`), "many"]));
 		expect([...second.repos].sort()).toEqual([...first.repos].sort());
+	});
+
+	it("names one under the opened folder as the config has it, though that is a symlink", () => {
+		mkdirSync(at("disk/projects"), { recursive: true });
+		symlinkSync(at("disk/projects"), at("linked"));
+		const app = repo("disk/projects/app");
+		const deep = at("disk/projects", ...Array.from({ length: 4 }, () => "d".repeat(230)), "wt");
+		mkdirSync(deep, { recursive: true });
+		mkdirSync(join(app, ".git/worktrees/wt"), { recursive: true });
+		writeFileSync(join(deep, ".git"), `gitdir: ${join(app, ".git/worktrees/wt")}\n`);
+		writeFileSync(join(app, ".git/worktrees/wt/gitdir"), `${join(deep, ".git")}\n`);
+		open("~/workspace", "~/linked");
+		start();
+		if (!mac) return;
+		expect(access.gitGuard).toEqual({ guardsGit: true, gitGuard: { off: "many", repos: ["~/linked/app"] } });
+		// Opened by both names, it is known by both.
+		open("~/workspace", "~/linked", at("disk/projects"));
+		access.guard(true);
+		expect(access.gitGuard.gitGuard?.repos).toEqual(["~/linked/app", at("disk/projects/app")]);
 	});
 
 	it("guards those last worked in where not all can be", () => {

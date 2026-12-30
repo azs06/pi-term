@@ -189,7 +189,7 @@ import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/file
 import { fetchRepoContext } from "./projects/github.ts";
 import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, type ProjectKind, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
-import { chooseFolder, cloneRoots, type CopyWhy, findScript, folderExtras, type Found, GUARD_OFF, guardFields, guardOff, guardsGit, hasRule, isAliased, noteScript, type OwnFolder, ownScript, parseFound, readFiles, refusal, REFUSED, removalWidens, returned, returnScript, shownFolder, userChanges, wasBranch, writable } from "./sessions/own-folder.ts";
+import { chooseFolder, cloneRoots, type CopyWhy, findScript, folderExtras, type Found, GUARD_OFF, guardFields, guardOff, guardsGit, hasRule, isAliased, leftAt, noteScript, notedAt, type OwnFolder, ownScript, parseFound, readFiles, refusal, REFUSED, removalWidens, returned, returnScript, shownFolder, userChanges, wasBranch, writable } from "./sessions/own-folder.ts";
 import { branchWords, checkoutPath, expandHelloPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, stageReader, validBranch, withoutStages } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
 import { activityExtension } from "./activity/extension.ts";
@@ -1069,6 +1069,9 @@ type StickyCheckout = {
 /** A session's state in the user's own folder, until the folder is switched back (src/sessions/own-folder.ts). */
 const OWN_FOLDER_PREFIX = "own-folder:";
 const ownFolderKey = (runnerId: string, conversationId: number) => `${OWN_FOLDER_PREFIX}${runnerId}:${conversationId}`;
+/** Repos that appeared in the user's folders on a runner while a command ran, by path, and when: for Needs attention. */
+type PlantedRepos = Record<string, { readonly at: number; readonly cleared?: true }>;
+const plantedReposKey = (runnerId: string) => `planted-repos:${runnerId}`;
 /** What a session's agent must read before anything more of its turn runs, with that turn's calls (heldTurn): a restart must not lose it. */
 type HeldTurn = { /** Its first words, which the app shows under the step: to the user. */ readonly said: string; readonly text: string; readonly calls: readonly string[] };
 const heldTurnKey = (conversationId: number) => `session-held:${conversationId}`;
@@ -3092,8 +3095,9 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			// Clears one of Needs attention, or a job's failed last run, by its id there, until it goes wrong again.
 			if (request.method === "DELETE" && url.pathname === "/activity") {
+				const planted = /^repo:([^:]+):(.+)$/s.exec(url.searchParams.get("id") ?? "");
 				const [, kind, id = "", number] = url.searchParams.get("id")?.match(/^(job|pr):([^#]+)(?:#(\d+))?$/) ?? [];
-				const cleared = kind === "job" ? this.jobs.clear(id) : kind === "pr" && this.prs.clear(id, Number(number));
+				const cleared = planted !== null ? this.clearPlanted(planted[1]!, planted[2]!) : kind === "job" ? this.jobs.clear(id) : kind === "pr" && this.prs.clear(id, Number(number));
 				if (!cleared) return Response.json({ error: "nothing to clear" }, { status: 404 });
 				this.clients.broadcastActivity();
 				return Response.json({ cleared });
@@ -6201,7 +6205,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private forgetRunner(runnerId: string): void {
 		const kv = this.ctx.storage.kv;
-		for (const key of [`runner-hello:${runnerId}`, `skills:${runnerId}`, `notes-skipped:${runnerId}`, runnerSeenKey(runnerId)]) kv.delete(key);
+		for (const key of [`runner-hello:${runnerId}`, `skills:${runnerId}`, `notes-skipped:${runnerId}`, runnerSeenKey(runnerId), plantedReposKey(runnerId)]) kv.delete(key);
 		if (kv.get<string>(PRIMARY_KEY) === runnerId) kv.delete(PRIMARY_KEY);
 		// Its clones no longer count among the user's GitHub projects (Main's list).
 		this.projects.sawRepos(runnerId, []);
@@ -6826,6 +6830,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (runnerId === CLOUD_RUNNER && !supported(hello)) return this.cloudTooOld(attachment.credential, hello.bundleFallback);
 			this.ctx.storage.kv.put(`runner-hello:${runnerId}`, hello);
+			this.notePlanted(runnerId, hello, attachment.hello);
 			this.ctx.storage.kv.put(runnerSeenKey(runnerId), Date.now());
 			socket.serializeAttachment({ ...attachment, hello, helloAt: Date.now() } satisfies RunnerAttachment);
 			if (!supported(hello)) {
@@ -11412,8 +11417,9 @@ export class AgentDO extends DurableObject<Env> {
 	 * What needs the user now, from the state of things rather than from news (so it clears when they are fixed): an
 	 * open PR of the agent's with checks failing or changes asked for, and a job that paused itself after its runs went
 	 * wrong. Each PR or job once, however many checks fail on it. One the user cleared is left out until it goes wrong again.
+	 * And a git repo that would run something, which appeared in a folder of the user's while a task ran.
 	 */
-	private attention(): { kind: "pr" | "job"; id: string; title: string; text: string; url?: string; repo?: string; pr?: number; session?: number; jobId?: string; at: number }[] {
+	private attention(): { kind: "pr" | "job" | "repo"; id: string; title: string; text: string; url?: string; repo?: string; pr?: number; session?: number; jobId?: string; at: number }[] {
 		const prs = this.prs
 			.list()
 			.filter((pr) => pr.state === "open" && !pr.cleared && (pr.failing.length > 0 || pr.review === "changes_requested"))
@@ -11426,7 +11432,49 @@ export class AgentDO extends DurableObject<Env> {
 			.plain()
 			.filter((job) => job.status === "paused" && job.failures >= MAX_FAILURES && !job.last?.cleared)
 			.map((job) => ({ kind: "job" as const, id: `job:${job.id}`, title: job.title, text: `Paused after ${MAX_FAILURES} runs in a row went wrong${job.pausedReason ? ` (last: ${job.pausedReason})` : ""}.`, jobId: job.id, at: job.last?.at ?? job.createdAt }));
-		return [...prs, ...jobs].sort((a, b) => b.at - a.at);
+		const repos = this.machines().flatMap(({ runnerId }) =>
+			Object.entries(this.ctx.storage.kv.get<PlantedRepos>(plantedReposKey(runnerId)) ?? {})
+				.filter(([, { cleared }]) => cleared !== true)
+				.map(([path, { at }]) => ({ kind: "repo" as const, id: `repo:${runnerId}:${path}`, ...this.plantedNotice(runnerId, path), at })),
+		);
+		return [...prs, ...jobs, ...repos].sort((a, b) => b.at - a.at);
+	}
+
+	private plantedNotice(runnerId: string, path: string): { title: string; text: string } {
+		// A command may have named the folder.
+		const shown = path.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ").slice(0, 300);
+		return { title: `New git repo on ${this.machineShown(runnerId)}`, text: `A git repo with its own hooks appeared in ${shown} while a task ran. If you didn't make it, remove it before you use git there.` };
+	}
+
+	/**
+	 * Tell the user, once each, of the repos a runner names as planted. One leaves Needs attention when the runner stops
+	 * naming it, but not by a restart, after which the runner no longer knows it: then it stays until it is cleared.
+	 * `before`: the last hello on this connection.
+	 */
+	private notePlanted(runnerId: string, hello: RunnerHello, before: RunnerHello | undefined): void {
+		const kv = this.ctx.storage.kv;
+		const key = plantedReposKey(runnerId);
+		const kept = kv.get<PlantedRepos>(key) ?? {};
+		const now = hello.gitGuard?.planted ?? [];
+		// Without a sandbox that works nothing is looked at, so nothing is known to be gone.
+		const gone = (path: string) => !now.includes(path) && guardsGit(hello) && (kept[path]!.cleared === true || before?.gitGuard?.planted?.includes(path) === true);
+		const fresh = [...new Set(now)].filter((path) => !Object.hasOwn(kept, path));
+		const left = Object.entries(kept).filter(([path]) => !gone(path));
+		if (fresh.length === 0 && left.length === Object.keys(kept).length) return;
+		kv.put(key, Object.fromEntries([...left, ...fresh.map((path) => [path, { at: Date.now() }] as const)]) satisfies PlantedRepos);
+		this.clients.broadcastActivity();
+		if (fresh.length === 0) return;
+		const { title, text } = this.plantedNotice(runnerId, fresh[0]!);
+		const body = fresh.length === 1 ? text : `${text} And ${fresh.length - 1} more: see Today.`;
+		void this.notify({ title, body, tag: `planted-${runnerId}`, url: "/#today" }).catch((error: unknown) => console.warn(`planted repo not told: ${String(error)}`));
+	}
+
+	/** Cleared by the user: not told again until it is gone and there anew. */
+	private clearPlanted(runnerId: string, path: string): boolean {
+		const kept = this.ctx.storage.kv.get<PlantedRepos>(plantedReposKey(runnerId));
+		if (kept === undefined || !Object.hasOwn(kept, path) || kept[path]!.cleared === true) return false;
+		this.ctx.storage.kv.put(plantedReposKey(runnerId), { ...kept, [path]: { ...kept[path]!, cleared: true } } satisfies PlantedRepos);
+		return true;
 	}
 
 	/** The tracked pull request a session opened, if pi-term still tracks it (src/github/prs.ts). */
@@ -12331,7 +12379,8 @@ export class AgentDO extends DurableObject<Env> {
 				const state = kv.get<OwnFolder>(stateKey);
 				if (state !== undefined) {
 					// Kept until the folder is off this session's branch: nothing else knows the user's.
-					kv.put(stateKey, { dir: state.dir, branch: state.branch, ...(state.was !== undefined && { was: state.was }) } satisfies OwnFolder);
+					const at = notedAt(state);
+					kv.put(stateKey, { dir: state.dir, branch: state.branch, ...(at !== undefined && { at }), ...(state.was !== undefined && { was: state.was }) } satisfies OwnFolder);
 					void this.returnFolder(runnerId, id, state).catch((error: unknown) => console.warn(`folder not switched back: ${String(error)}`));
 				}
 				this.releaseDirectCheckout(conversationId, runnerId, dir);
@@ -12563,7 +12612,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * Whether the session is done with the folder is asked again once it is this script's turn. One that can't be switched
-	 * back yet (uncommitted changes, say) is tried again at the next occasion, while it is on the session's branch.
+	 * back yet (uncommitted changes, say) is tried again at the next occasion, while it is on the session's branch, at the
+	 * commit the session left: a user who commits there goes on with that branch, and it is theirs.
 	 */
 	private async returnFolder(runnerId: string, id: number, { dir, branch }: OwnFolder): Promise<void> {
 		const kv = this.ctx.storage.kv;
@@ -12583,7 +12633,11 @@ export class AgentDO extends DurableObject<Env> {
 			// Another session has it: that one takes this state over, or leaves the folder as it was.
 			if (owner !== undefined && owner !== id) return;
 			if (state.was !== undefined && state.was !== branch) {
-				const answer = returned((await this.inFolder(runnerId, dir, returnScript(dir, branch, state.was))) ?? "");
+				const at = state.at ?? notedAt(state);
+				const out = (await this.inFolder(runnerId, dir, returnScript(dir, branch, state.was, at))) ?? "";
+				const answer = returned(out);
+				const now = at ?? leftAt(out);
+				if (answer === "stays" && now !== undefined) kv.put(key, { ...state, at: now } satisfies OwnFolder);
 				// No answer: asleep, or the folder is closed to agents now.
 				if (answer === undefined || answer === "stays") return;
 			}

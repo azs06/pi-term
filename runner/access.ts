@@ -2069,7 +2069,19 @@ export class AccessControl {
 		if (left.size === 0) return { guardsGit: true };
 		const off = (["planted", "windows", "many"] as const).find((why) => [...left.values()].includes(why))!;
 		// Too many to name: then none is said to be guarded.
-		return left.size > MOST_NAMED ? { gitGuard: { off } } : { guardsGit: true, gitGuard: { off, repos: [...left.keys()].map((path) => tilded(path)) } };
+		const repos = [...left.keys()].flatMap((path) => this.asOpened(path));
+		const planted = [...this.planted.left].map((path) => this.asOpened(path)[0]!).slice(0, MOST_NAMED);
+		const named = { off, ...(planted.length > 0 && { planted }) };
+		return repos.length > MOST_NAMED ? { gitGuard: named } : { guardsGit: true, gitGuard: { ...named, repos } };
+	}
+
+	/** A real path as the server knows it: under each opened folder it is in, as the config names that, symlink or not. */
+	private asOpened(path: string): string[] {
+		const names = this.current.summary.folders.flatMap(({ path: name }) => {
+			const real = canonical(expandHome(name));
+			return within(path, real) ? [`${name.replace(/\/+$/, "")}${path.slice(real === "/" ? 0 : real.length)}`] : [];
+		});
+		return names.length > 0 ? [...new Set(names)] : [tilded(path)];
 	}
 
 	/** Notes the repos commands put in the user's own that would run something (runner/git-planted.ts). */

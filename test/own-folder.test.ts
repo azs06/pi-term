@@ -78,7 +78,7 @@ const kindOf = (script: string) =>
 const FORWARDER = "http://127.0.0.1:4455/abc123/";
 
 /** The user's clone as the fake runner has it. */
-type Clone = { branch: string; files: Record<string, string>; under?: string };
+type Clone = { branch: string; files: Record<string, string>; under?: string; /** Its commit, a digit. */ commit?: string };
 
 async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, hello: RunnerHello = MAC) {
 	const socket = await openRunnerSocket(stub, hello.runnerId);
@@ -125,7 +125,8 @@ async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, he
 		const dir = /(?:^|\n)(?:dir=|cd )'([^']+)'/.exec(script)?.[1] ?? "";
 		const branch = /branch='([^']+)'/.exec(script)?.[1] ?? "";
 		const clone = clones[dir];
-		const files = () => (clone === undefined ? "" : [`head ${clone.branch}-sha refs/heads/${clone.branch}`, ...Object.entries(clone.files).map(([path, sum]) => `file ${sum}\t${path}`)].join("\n"));
+		const sha = (clone?.commit ?? "1").repeat(40);
+		const files = () => (clone === undefined ? "" : [`head ${sha} refs/heads/${clone.branch}`, ...Object.entries(clone.files).map(([path, sum]) => `file ${sum}\t${path}`)].join("\n"));
 		const dirty = clone !== undefined && (Object.keys(clone.files).length > 0 || clone.under !== undefined);
 		const kind = kindOf(script);
 		if (kind === undefined) {
@@ -166,7 +167,8 @@ async function runner(stub: DurableObjectStub, clones: Record<string, Clone>, he
 			case "return": {
 				const was = /was='([^']+)'/.exec(script)![1]!;
 				if (clone?.branch !== branch) return answer("left\ton another branch");
-				if (dirty || machine.stuck) return answer("stays\tit has uncommitted changes");
+				if (/^\[ "\$\(g rev-parse -q --verify HEAD\)" = '(\w+)'/m.exec(script)?.[1] !== undefined && !script.includes(`= '${sha}' ]`)) return answer("left\tit is at another commit");
+				if (dirty || machine.stuck) return answer(`at ${sha}\nstays\tit has uncommitted changes`);
 				clone.branch = was;
 				return answer("returned");
 			}
@@ -507,6 +509,27 @@ describe("a session on a runner that guards git", () => {
 		await until(() => clones[SHOP]!.branch === "dev", "the folder is back on dev");
 	});
 
+	it("leaves the folder to a user who committed on the session's branch, once the tree is clean", async () => {
+		const stub = agent("own-goes-on");
+		const clones = { [SHOP]: { branch: "dev", files: {} } as Clone };
+		let mac = await runner(stub, clones);
+		const { id } = await project(stub);
+		script(["pwd"]);
+		const session = await start(stub, id);
+		clones[SHOP]!.files["notes.md"] = "7:7";
+		await merged(stub, session.branch);
+		await until(() => mac.did.at(-1) === "return ~/code/shop", "the switch back was tried");
+		await settle(stub);
+		clones[SHOP]!.files = {};
+		clones[SHOP]!.commit = "2";
+		mac.socket.close(1001, "lid closed");
+		await waitForRunnerGone(stub, MAC.hostname);
+		mac = await runner(stub, clones);
+		await until(() => inside(stub, (_instance, state) => [...state.storage.kv.list({ prefix: "own-folder:" })].length === 0), "nothing more is kept");
+		expect(mac.did).toContain("return ~/code/shop");
+		expect(clones[SHOP]!.branch).toBe(session.branch);
+	});
+
 	it("hands the user's branch on to the next session, and never takes one of PiTerm's for it", async () => {
 		const stub = agent("own-handed-on");
 		const mac = await runner(stub, { [SHOP]: { branch: "dev", files: {} } });
@@ -630,6 +653,47 @@ describe("GET /projects/<id>/folders", () => {
 		await waitForRunnerGone(stub, MAC.hostname);
 		expect(await entry()).toMatchObject({ online: false, clones });
 		expect((await call(stub, `/projects/${id}`, "PATCH", { copyOn: ["no such/id"] })).status).toBe(400);
+	});
+});
+
+describe("a git repo that appeared while a command ran", () => {
+	it("is told once, on Today and by push, until it is gone or cleared", async () => {
+		const stub = agent("own-planted-notice");
+		const mac = await runner(stub, {});
+		const told: { title: string; body: string }[] = [];
+		await inside(stub, (instance) => void (instance.notify = async (message: { title: string; body: string }) => void told.push(message)));
+		const say = async (machine: { socket: WebSocket }, ...planted: string[]) => {
+			machine.socket.send(JSON.stringify(planted.length === 0 ? MAC : { ...MAC, gitGuard: { off: "planted", repos: ["~/code/shop"], planted } }));
+			const want = JSON.stringify(planted);
+			await until(() => inside(stub, (instance) => JSON.stringify(instance.helloOf("mac")?.gitGuard?.planted ?? []) === want), "the hello was taken");
+		};
+		const attention = async () => ((await call(stub, "/activity")).body.attention as { id: string; text: string }[]).map((each) => each.id);
+		const clear = (id: string) => call(stub, `/activity?id=${encodeURIComponent(id)}`, "DELETE");
+		const [x, y] = ["repo:mac:~/code/shop/x", "repo:mac:~/code/shop/y#1"];
+
+		await say(mac, "~/code/shop/x");
+		expect(await attention()).toEqual([x]);
+		expect(told).toEqual([expect.objectContaining({ body: "A git repo with its own hooks appeared in ~/code/shop/x while a task ran. If you didn't make it, remove it before you use git there.", url: "/#today" })]);
+		await say(mac, "~/code/shop/x", "~/code/shop/y#1");
+		await say(mac, "~/code/shop/y#1", "~/code/shop/x");
+		expect(told).toHaveLength(2);
+		// One removed goes by itself; one cleared isn't told again while it is there.
+		await say(mac, "~/code/shop/y#1");
+		expect(await attention()).toEqual([y]);
+		expect((await clear(y)).status).toBe(200);
+		expect((await clear(y)).status).toBe(404);
+		await say(mac, "~/code/shop/x", "~/code/shop/y#1");
+		expect(await attention()).toEqual([x]);
+		expect(told).toHaveLength(3);
+		// The runner starts again and no longer knows it: it stays until the user clears it.
+		mac.socket.close(1001, "restart");
+		await waitForRunnerGone(stub, MAC.hostname);
+		const next = await runner(stub, {});
+		expect(await attention()).toEqual([x]);
+		expect((await clear(x)).status).toBe(200);
+		await say(next);
+		await say(next, "~/code/shop/x");
+		expect(told).toHaveLength(4);
 	});
 });
 

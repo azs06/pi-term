@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { branchChanges } from "../../src/git-status.ts";
 import type { RunnerHello } from "../../src/runner/protocol.ts";
-import { chooseFolder, cloneRoots, findScript, isAliased, noteScript, guardFields, guardOff, ownScript, parseFound, readFiles, REFUSED, refusal, removalWidens, returned, returnScript, userChanges, wasBranch } from "../../src/sessions/own-folder.ts";
+import { chooseFolder, cloneRoots, findScript, isAliased, leftAt, noteScript, guardFields, guardOff, ownScript, parseFound, readFiles, REFUSED, refusal, removalWidens, returned, returnScript, userChanges, wasBranch } from "../../src/sessions/own-folder.ts";
 import { prepareScript, readyText } from "../../src/sessions/sessions.ts";
 
 /** The scripts of docs/folder-access.md on real git: what must never happen to the user's files, and what must. */
@@ -375,7 +375,7 @@ describe("before each run", () => {
 });
 
 describe("when the session is finished", () => {
-	const back = async (was = "dev") => sh(returnScript(clone, "pi/fix", was));
+	const back = async (was = "dev", at?: string) => sh(returnScript(clone, "pi/fix", was, at));
 	beforeEach(async () => {
 		expect((await first()).code).toBe(0);
 	});
@@ -400,6 +400,18 @@ describe("when the session is finished", () => {
 			await git(clone, kind, "--abort");
 		}
 		expect(returned((await back()).out)).toBe("returned");
+	});
+
+	it("leaves the branch to a user who committed on it since", async () => {
+		await commit("mine.txt", "m");
+		const tip = await git(clone, "rev-parse", "HEAD");
+		write("user.txt", "x");
+		expect(leftAt((await back()).out)).toBe(tip);
+		await git(clone, "add", ".");
+		await git(clone, "commit", "-q", "-m", "user's");
+		expect(returned((await back("dev", tip)).out)).toBe("left");
+		expect(await branchOf(clone)).toBe("pi/fix");
+		expect(returned((await back("dev", await git(clone, "rev-parse", "HEAD"))).out)).toBe("returned");
 	});
 
 	it("stays with anything uncommitted, on another branch, or when the old branch is gone", async () => {
@@ -466,6 +478,7 @@ it("reads what the runner says of its guard, and trusts none of it that can't be
 	expect(said({ guardsGit: true })).toEqual({ guardsGit: true });
 	const named = { guardsGit: true, gitGuard: { off: "many", repos: ["~/code/app"] } };
 	expect(said({ ...named, gitGuard: { ...named.gitGuard, more: 1 } })).toEqual(named);
+	expect(said({ guardsGit: true, gitGuard: { off: "planted", repos: ["~/code/app"], planted: ["~/code/app/x", 1, "x"] } }).gitGuard?.planted).toEqual(["~/code/app/x"]);
 	for (const gitGuard of [{ off: "many" }, { off: "many", repos: Array(101).fill("~/x") }, { off: "many", repos: [1] }, { off: "many", repos: ["x"] }]) expect(said({ guardsGit: true, gitGuard })).toEqual({ gitGuard: { off: "many" } });
 	expect(said({ guardsGit: true, gitGuard: null })).toEqual({ gitGuard: { off: "sandbox" } });
 	const h = { ...hello(), ...named } as unknown as RunnerHello;
