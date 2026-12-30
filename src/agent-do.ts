@@ -799,7 +799,7 @@ function workspaceText(hasCloud: boolean): string {
 	const more = hasCloud ? `ask to move the chat with use_machine: "cloud" for the cloud machine (a Linux sandbox, about a minute or more to start), or one of the user's machines. The user approves it, it applies from your next run, and no files go along: say so` : `they need one of the user's machines (use_machine, which asks them)`;
 	return [
 		`Your tools (read, write, edit, bash) run in the cloud workspace: files kept in the cloud, always available, with no computer of the user's involved. Home is ${WORKSPACE_HOME}; work in ~/${WORKSPACE_FOLDER}, which is kept. /tmp is cleared after a day. Nothing else can be written.`,
-		`Its shell is a small bash with the usual text commands (grep, rg, sed, awk, find, sort, jq, tar, diff) and python3 with the standard library only. It has no network, no git, no node or npm, no pip, no background processes, and stops a command after 30 s of computing. For the web use your web tools. Work that needs real programs belongs on a machine: ${more}.`,
+		`Its shell is a small bash with the usual text commands (grep, rg, sed, awk, find, sort, jq, tar, diff) and python3 with the standard library only. Its git has the everyday commands and reaches Artifacts repos only (push is a command of its own, which asks the user). It has no other network, no node or npm, no pip, no background processes, and stops a command after 30 s of computing. For the web use your web tools. Work that needs real programs belongs on a machine: ${more}.`,
 		`A python3 script is given its folder's files (up to 12 MB) and any it names; what it changed is saved when it ends.`,
 		...toolUseText(),
 		`To show the user an image, video, or audio file, embed it in your reply with Markdown image syntax and its absolute path, written so: ![chart](/file?runner=${WORKSPACE}&path=${WORKSPACE_ROOT}/chart.png), with spaces and symbols in the path percent-encoded. A path alone is not shown.`,
@@ -6763,6 +6763,9 @@ export class AgentDO extends DurableObject<Env> {
 		return new WorkspaceEnv(workspaces!.get(workspaces!.idFromName(this.ctx.id.name ?? "root")), () => by, cwd, (request) => {
 			const token = new URL(request.url).pathname.split("/").at(-1)!;
 			return this.shares === undefined ? Promise.resolve(new Response("no file storage", { status: 503 })) : this.shares.receive(request, token);
+		}, conversationId === undefined ? undefined : async () => {
+			const author = this.gitIdentity();
+			return { push: this.approvalsOn && (await this.approvals.pushRecentlyApproved(this.approvals.scopeOf(String(conversationId)), WORKSPACE)), ...(author && { author }) };
 		});
 	}
 

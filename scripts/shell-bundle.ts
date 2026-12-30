@@ -26,6 +26,8 @@ export async function buildShell(): Promise<void> {
 		mainFields: ["module", "main"],
 		// It finds its worker files by its own address; the isolate has none, and starts none of them.
 		define: { "import.meta.url": '"file:///shell.js"' },
+		// Its build for Node asks for crypto by `require`, which an isolate has not; the other uses the platform's.
+		alias: { "isomorphic-git": `${root}node_modules/isomorphic-git/index.js` },
 		// Native add-ons (zstd, xz) can't load in an isolate; whether they are there depends on how npm installed them.
 		external: ["cloudflare:*", "node:*", "*.node", ...builtinModules],
 		banner: { js: 'import { Buffer } from "node:buffer";' },
