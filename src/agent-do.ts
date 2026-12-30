@@ -11984,7 +11984,7 @@ export class AgentDO extends DurableObject<Env> {
 	 *
 	 * Only for a run under way that has chosen no machine, and only where that run would go with no card: never while the
 	 * machine is marked unavailable (but for its one retry: cloudOut), nor for a run nobody is there for. A start that
-	 * fails is marked as a run's own is, and so isn't tried again by the run. A start bills about a minute, then the
+	 * fails is marked as a run's own is, and so isn't tried again by the run. A start bills a few minutes, then the
 	 * idle time: worth it for a message to a coding session, not for opening one or typing in it.
 	 */
 	private startEarly(conversationId: ConversationId): void {

@@ -764,7 +764,7 @@ describe("second review: stale cards, approvals that mean another move, and move
 		await answer(stub, (await cardFor(stub, (c) => c.id.startsWith("machine-fallback:"))).id, true);
 		for (let i = 0; i < 500 && starts.length === 0; i++) await sleep(10);
 		const said = await inside<{ text: string; isError?: boolean }>(stub, (instance) => instance.useMachine(1, "primary", false, "x", BACKGROUND_CONTEXT));
-		expect(said).toMatchObject({ isError: true, text: expect.stringContaining("This run's tools are moving to the cloud machine (it is starting, about a minute)") });
+		expect(said).toMatchObject({ isError: true, text: expect.stringContaining("This run's tools are moving to the cloud machine (it is starting, 2 to 3 minutes)") });
 		expect(said.text).toContain("Nothing changed. Call use_machine again after your next tool call there");
 		const cloud = await cloudStarted(stub);
 		expect((await wait(stub, await run)).status).toBe("done");

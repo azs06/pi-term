@@ -488,7 +488,7 @@ describe("the user's move while a run is on the cloud machine", () => {
 			});
 			return { moved, pref: kv.get("machine-pref"), move: kv.get("machine-move:1") };
 		});
-		expect(out.moved.starting).toMatchObject({ isError: true, text: expect.stringContaining("This run's tools are moving to the cloud machine (it is starting, about a minute)") });
+		expect(out.moved.starting).toMatchObject({ isError: true, text: expect.stringContaining("This run's tools are moving to the cloud machine (it is starting, 2 to 3 minutes)") });
 		expect(out.moved.untouched).toBeUndefined();
 		expect(out.moved.late.isError).toBeUndefined();
 		expect(out.pref).toMatchObject({ kind: "pin", machine: "box" });
