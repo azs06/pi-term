@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { chatMachineLine, findMachine, machineLines, moveText, parseMachines, placeNamed, StatusLines } from "../../cli/machines.ts";
 import { machineMedia } from "../../public/app/lib/markdown.ts";
 import { answerPath, emptyState, loginTitle, machineLabel, reduce, viaWords } from "../../public/app/state.js";
-import { canMove, chipText, deriveMachines, projectMachines, sheetOptions, showsMachineChip, usageMachineNamer } from "../../public/app/ui/machines/machines.ts";
+import { canMove, chipText, deriveMachines, placeOptions, projectMachines, sheetOptions, showsMachineChip, usageMachineNamer } from "../../public/app/ui/machines/machines.ts";
 import { renderUsage } from "../../public/app/usage.js";
 
 const NOW = Date.UTC(2026, 11, 1, 12);
@@ -51,7 +51,7 @@ describe("the machine chip and sheet", () => {
 		expect(showsMachineChip([MAC, LINUX, CLOUD], VIEW)).toBe(true);
 		expect(showsMachineChip([MAC, LINUX, CLOUD], null)).toBe(false);
 		expect(chipText([MAC, LINUX], VIEW)).toEqual({ name: "Mac", state: "online" });
-		expect(chipText([MAC, LINUX], { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep", pref: "pin" })).toEqual({ name: "Cloud", note: "Linux box asleep", state: "online" });
+		expect(chipText([MAC, LINUX], { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep", pref: "pin" })).toEqual({ name: "Cloud machine", note: "Linux box asleep", state: "online" });
 	});
 
 	it("names the cloud workspace for an agent set to the cloud, and offers it as the way back from a machine", () => {
@@ -76,7 +76,7 @@ describe("the machine chip and sheet", () => {
 			["office", false, false, true, true, ""],
 			["cloud", false, false, false, false, ""],
 		]);
-		expect(options[0]).toMatchObject({ name: "Automatic", state: "Mac while it's awake, Cloud while it sleeps" });
+		expect(options[0]).toMatchObject({ name: "Automatic", state: "Mac while it's awake, the cloud machine while it sleeps" });
 		expect(canMove(options, "mac")).toBe(true);
 		const pinned = sheetOptions([MAC, LINUX, OFFICE, CLOUD], { ...VIEW, pref: "pin" });
 		expect(pinned.filter((o) => o.current).map((o) => o.id)).toEqual(["mac"]);
@@ -191,6 +191,7 @@ describe("pt machines", () => {
 			{ runnerId: "auto", name: "the primary machine" },
 			undefined,
 		]);
+		expect(placeNamed("auto", false, "Raspberry")).toEqual({ runnerId: "auto", name: "Raspberry" });
 		expect(moveText({ ask: { what: "Move this chat to Linux box?", detail: "Files don't move." } }, "Linux box", "pt machines move box --yes")).toBe("Move this chat to Linux box?\nFiles don't move.\nTo move it, run again with --yes: pt machines move box --yes");
 		expect(moveText({ moved: "box" }, "Linux box", "")).toBe("moved: this chat uses Linux box from its next run");
 		expect(moveText({ handoff: true }, "Mac", "")).toContain("asked the agent to move this chat to Mac");
@@ -317,7 +318,7 @@ describe("review fixes, round 2 (PR #318)", () => {
 		const unfitMac = { ...MAC, canHostSessions: false };
 		const fitBox = { ...LINUX, online: true, canHostSessions: true };
 		const onCloud = { ...VIEW, machine: "cloud", home: "mac", work: "mac", why: "unfit", session: true as const };
-		expect(chipText([unfitMac, CLOUD], onCloud)).toEqual({ name: "Cloud", note: "Mac has no checkout folder", state: "online" });
+		expect(chipText([unfitMac, CLOUD], onCloud)).toEqual({ name: "Cloud machine", note: "Mac has no checkout folder", state: "online" });
 		expect(chatMachineLine([unfitMac, CLOUD], onCloud)).toBe("this chat's tools run on the cloud machine (Mac has no checkout folder)");
 		const onMac = { ...VIEW, machine: "mac", home: "mac", work: "mac", why: "unfit", pref: "pin" as const, session: true as const };
 		expect(chipText([unfitMac, CLOUD], onMac)).toEqual({ name: "Mac", note: "no checkout folder", state: "online" });
@@ -341,11 +342,11 @@ describe("a machine's version", () => {
 	it("is on the sheet, with the newest release when it runs an older one", () => {
 		const options = sheetOptions([{ ...MAC, version: "0.2.0", newVersion: "0.3.0" }, OLD, { ...OFFICE, version: "0.0.0-dev" }, { ...CLOUD, version: "0.2.0" }], VIEW);
 		expect(options.map(({ id, state, version }) => [id, state, version])).toEqual([
-			["auto", "Mac while it's awake, Cloud while it sleeps", undefined],
+			["auto", "Mac while it's awake, the cloud machine while it sleeps", undefined],
 			["mac", "online", "0.2.0 · 0.3.0 available"],
 			["box", "Needs update", "0.1.0 · 0.3.0 available"],
 			["office", "online", "0.0.0-dev"],
-			["cloud", "online", "0.2.0"],
+			["cloud", "Git, npm and network, online", "0.2.0"],
 		]);
 		// Its work can't be copied there, though it may well be awake.
 		expect(sheetOptions([MAC, OLD, CLOUD], { ...VIEW, handoff: true }).find((option) => option.id === "box")?.disabled).toBe("Needs update");
@@ -359,7 +360,7 @@ describe("a machine's version", () => {
 
 	it("is why the chat's tools run elsewhere, not sleep", () => {
 		const elsewhere = { ...VIEW, machine: "cloud", home: "box", work: "box", why: "asleep", pref: "pin" as const };
-		expect(chipText([MAC, OLD, CLOUD], elsewhere)).toEqual({ name: "Cloud", note: "Linux box needs update", state: "online" });
+		expect(chipText([MAC, OLD, CLOUD], elsewhere)).toEqual({ name: "Cloud machine", note: "Linux box needs update", state: "online" });
 		expect(chipText([MAC, OLD, CLOUD], { ...elsewhere, machine: "box", why: "offline" })).toEqual({ name: "Linux box", note: "needs update", state: "offline" });
 		expect(chatMachineLine([MAC, OLD, CLOUD], elsewhere)).toBe("this chat's tools run on the cloud machine (Linux box needs an update)");
 	});
@@ -370,5 +371,21 @@ describe("a machine's version", () => {
 			"  Linux box (box)  needs update  Linux, 0.1.0 (0.3.0 available: pt update)",
 			"  Cloud (cloud)  online",
 		]);
+	});
+});
+
+describe("where an agent works", () => {
+	it("offers the cloud, the primary, and each machine by name once there are several", () => {
+		expect(placeOptions([CLOUD], "")).toEqual([["cloud", "Cloud workspace"], ["", "Primary machine (none paired)"]]);
+		expect(placeOptions([MAC, CLOUD], "").map(([id]) => id)).toEqual(["cloud", ""]);
+		const several = placeOptions([MAC, LINUX, CLOUD], LINUX.runnerId);
+		expect(several.map(([id]) => id)).toEqual(["cloud", "", MAC.runnerId, LINUX.runnerId]);
+		expect(placeOptions([MAC, CLOUD], "gone").at(-1)).toEqual(["gone", "A machine that is gone"]);
+	});
+
+	it("has Automatic follow the machine its agent is set to", () => {
+		const options = sheetOptions([MAC, LINUX, CLOUD], { ...VIEW, pref: "primary", own: LINUX.runnerId });
+		expect(options[0]).toMatchObject({ id: "auto", current: true });
+		expect(options[0]!.state).toContain(placeOptions([MAC, LINUX], LINUX.runnerId).at(-1)![1]);
 	});
 });

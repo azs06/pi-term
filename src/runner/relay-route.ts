@@ -112,7 +112,8 @@ export function claudeCodeOrder(input: CodeInput): CodeChoice {
 	};
 	const order: string[] = [];
 	for (const id of [input.chat, input.primary]) if (fits(id) && !order.includes(id!)) order.push(id!);
-	for (const m of input.machines) if (!order.includes(m.id) && m.id !== CLOUD_RUNNER && m.claudeCode && m.online && m.state === "ok") order.push(m.id);
+	// One that said it is signed in before one that couldn't say.
+	for (const state of ["ok", undefined]) for (const m of input.machines) if (!order.includes(m.id) && m.id !== CLOUD_RUNNER && m.claudeCode && m.online && m.state === state) order.push(m.id);
 	// Last, the chat's machine and the primary whatever their hello said: their command checks the login live.
 	for (const id of [input.chat, input.primary]) {
 		const m = id === undefined || id === CLOUD_RUNNER ? undefined : machine(id);

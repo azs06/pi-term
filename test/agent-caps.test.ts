@@ -622,14 +622,18 @@ describe("review fixes", () => {
 	it("counts a failed run once when the alarm and the run's end settle it at once", async () => {
 		const stub = agent("caps-fix-settle-once");
 		const { id, conversationId } = await make(stub);
+		// Held until its reservation is read below: a slow computer would find it settled already.
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
 		faux.setResponses([
 			async () => {
-				await new Promise((resolve) => setTimeout(resolve, 200));
+				await gate;
 				return fauxAssistantMessage([], { stopReason: "error", errorMessage: "the provider fell over" });
 			},
 		]);
 		expect(await deliver(stub, id, 1)).toBe("submitted");
 		const [[key, reservation]] = await reservations(stub, id);
+		release();
 		expect(reservation.submissionId).toBeDefined();
 		await settle(stub);
 		// Its end seen once already (one failure): reserved again, as if both looks below were the first.

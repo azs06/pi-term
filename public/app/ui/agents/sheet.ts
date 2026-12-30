@@ -69,6 +69,8 @@ export type Sheet = {
 	errors: Record<string, string>;
 	requestId?: string;
 	busy: boolean;
+	/** Main's page opened before its row came: the first row replaces what it shows whole (followMainRow). */
+	waiting?: boolean;
 	picking: boolean;
 	theirs?: { brief?: string; notes?: string };
 	reloading?: boolean;
@@ -197,13 +199,14 @@ export const MAIN_ID = "main";
 
 /** Main as its page reads it, from its row in the summaries (it has no agent record): its name, face, model and reasoning level. */
 export function mainRecord(): Agent {
-	const row = current().summaries.find((r) => r.kind === "main") as { face?: string; avatar?: string; model?: { provider: string; modelId: string }; thinkingLevel?: string } | undefined;
+	const row = current().summaries.find((r) => r.kind === "main") as { face?: string; avatar?: string; place?: string; model?: { provider: string; modelId: string }; thinkingLevel?: string } | undefined;
 	return {
 		id: MAIN_ID,
 		name: mainName(current().summaries),
 		extensions: [],
 		...(row?.face ? { face: row.face } : {}),
 		...(row?.avatar ? { avatar: row.avatar } : {}),
+		...(row?.place ? { place: row.place } : {}),
 		...(row?.model ? { model: row.model } : {}),
 		...(row?.thinkingLevel ? { thinkingLevel: row.thinkingLevel } : {}),
 	} as Agent;
@@ -226,10 +229,12 @@ export function followMainRow(): void {
 	if (sheet?.id !== MAIN_ID || !current().summaries.some((r) => r.kind === "main")) return;
 	const record = mainRecord();
 	// The first rows after a cold link: what the page was opened with was a guess ("Main"), so they replace it whole.
-	if (sheet.busy) {
+	if (sheet.waiting) {
 		const fields = fieldsOf({ id: MAIN_ID, record });
-		return void change(sheet.key, { record, fields, pristine: fields, busy: false });
+		return void change(sheet.key, { record, fields, pristine: fields, busy: false, waiting: false });
 	}
+	// A save is out: it reads the row when it ends, against what it sent (saved), so a field put back meanwhile stays put back.
+	if (sheet.busy) return;
 	change(sheet.key, takeRecord(sheet, record));
 }
 
@@ -255,7 +260,7 @@ export async function openAgentSheet(target: AgentSheetTarget): Promise<void> {
 		const record = mainRecord();
 		const waiting = !current().summaries.some((r) => r.kind === "main");
 		const fields = fieldsOf({ id: MAIN_ID, record });
-		sheetStore.setState({ sheet: { key, mode: "settings", id: MAIN_ID, record, fields, pristine: fields, errors: {}, busy: waiting, picking: false, top } });
+		sheetStore.setState({ sheet: { key, mode: "settings", id: MAIN_ID, record, fields, pristine: fields, errors: {}, busy: waiting, waiting, picking: false, top } });
 		return;
 	} else if (target.mode === "settings") {
 		const record = recordOf(target.agentId);
@@ -473,7 +478,7 @@ function saved(key: number, sent: Fields, record: Agent): void {
 }
 
 /**
- * Main's Save: its name and face (PATCH /main), then its model (its chat's, as the model picker sets it: POST
+ * Main's Save: its name, face and where it works (PATCH /main), then its model (its chat's, as the model picker sets it: POST
  * /configure), each only when changed. Its row comes back with the summaries, which its page reads.
  */
 async function submitMain(sheet: Sheet): Promise<void> {
@@ -481,8 +486,19 @@ async function submitMain(sheet: Sheet): Promise<void> {
 	const { errors, body, model, thinkingLevel } = mainPayload(sheet.fields, sheet.pristine);
 	if (!body) return void change(key, { errors, ...focusOn("[aria-invalid='true']") });
 	change(key, { errors, busy: true });
+	/** What PATCH /main stored, should the model after it fail: the page starts from that now, so an edit made since stays one. */
+	let stored: Partial<Fields> = {};
+	/** The same as its row will say it, which may come later than the failure. */
+	let row: Partial<Agent> = {};
 	try {
 		if (Object.keys(body).length > 0) await api("/main", { method: "PATCH", body: JSON.stringify(body) });
+		stored = Object.fromEntries(Object.keys(body).map((field) => [field, sheet.fields[field as keyof Fields]]));
+		row = {
+			...("name" in body ? { name: (body.name as string | null) ?? "Main" } : {}),
+			...("face" in body ? { face: (body.face as string | null) ?? undefined } : {}),
+			...("avatar" in body ? { avatar: (body.avatar as string | null) ?? undefined } : {}),
+			...("place" in body ? { place: (body.place as string | null) ?? undefined } : {}),
+		} as Partial<Agent>;
 		if (model || thinkingLevel !== undefined) {
 			await api("/configure", {
 				method: "POST",
@@ -492,9 +508,7 @@ async function submitMain(sheet: Sheet): Promise<void> {
 		if (!isOpen(key)) return;
 		const record = {
 			...mainRecord(),
-			...("name" in body ? { name: (body.name as string | null) ?? "Main" } : {}),
-			...("face" in body ? { face: (body.face as string | null) ?? undefined } : {}),
-			...("avatar" in body ? { avatar: (body.avatar as string | null) ?? undefined } : {}),
+			...row,
 			...(model ? { model } : {}),
 			...(thinkingLevel !== undefined ? { thinkingLevel: thinkingLevel ?? undefined } : {}),
 		} as Agent;
@@ -503,7 +517,7 @@ async function submitMain(sheet: Sheet): Promise<void> {
 	} catch (error) {
 		const message = (error as Error)?.message ?? String(error);
 		const field = agentErrorField(message);
-		change(key, { busy: false, errors: { [field === "name" || field === "face" || field === "model" || field === "thinkingLevel" ? field : "form"]: agentErrorText(message) } });
+		change(key, (now) => ({ ...takeRecord({ ...now, pristine: { ...(now.pristine ?? now.fields), ...stored } }, { ...mainRecord(), ...row } as Agent), busy: false, errors: { [field === "name" || field === "face" || field === "place" || field === "model" || field === "thinkingLevel" ? field : "form"]: agentErrorText(message) } }));
 	}
 }
 

@@ -841,15 +841,6 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	min-width: 0;
 	cursor: pointer;
 }
-.machine-sheet .machine-option input[type="radio"] {
-	flex: none;
-	width: var(--size-16);
-	height: var(--size-16);
-	min-height: 0;
-	margin: 0;
-	padding: 0;
-	accent-color: var(--color-primary);
-}
 .machine-option-main {
 	display: grid;
 	gap: 1px;
@@ -928,7 +919,7 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	background: var(--color-fill);
 }
 /* Drawn here, as the form's inputs are: the browser's own radio is near invisible on the dark card. */
-.add-machine .machine-option input[type="radio"] {
+:is(.add-machine, .machine-sheet) .machine-option input[type="radio"] {
 	appearance: none;
 	flex: none;
 	width: var(--size-18);
@@ -940,7 +931,7 @@ body[data-thread] .bar-start:has(> .chat-back) > .bar-brand {
 	border-radius: 50%;
 	background: transparent;
 }
-.add-machine .machine-option input[type="radio"]:checked {
+:is(.add-machine, .machine-sheet) .machine-option input[type="radio"]:checked {
 	border-color: var(--color-text);
 	background: radial-gradient(circle, var(--color-text) 0 4px, transparent 4.5px);
 }

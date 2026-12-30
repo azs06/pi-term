@@ -252,8 +252,9 @@ async function machinesOf(conversationId: number, move: { machine: string; yes: 
 	const rows = await api<MachineRow[]>("/runners");
 	// Where "auto" is depends on the chat's agent.
 	const machine = move.machine.trim().toLowerCase() === "auto" ? (await api<{ machine: ChatMachineView | null }>(machinePath(conversationId))).machine : null;
+	const own = machine?.own === undefined ? undefined : rows.find((row) => row.runnerId === machine.own);
 	const found = findMachine(rows, move.machine);
-	const named = placeNamed(move.machine, machine?.place === "cloud") ?? (found && { runnerId: found.runnerId, name: machineName(found) });
+	const named = placeNamed(move.machine, machine?.place === "cloud", own && machineName(own)) ?? (found && { runnerId: found.runnerId, name: machineName(found) });
 	if (named === undefined) throw new Error(`no machine "${move.machine}" (${rows.map((row) => machineName(row)).join(", ") || "none paired"})`);
 	const answer = await asked<MoveAnswer>(machinePath(conversationId), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ machine: named.runnerId, ...(move.yes && { approved: true }) }) });
 	return [moveText(answer, named.name, again(named.runnerId === "cloud.workspace" ? named.runnerId : move.machine))];

@@ -6,7 +6,7 @@
  * @typedef {{ id: number, kind: string, model?: any[], data?: any, conversationId?: number, head?: number }} Entry
  * @typedef {{ callId: string, name: string, args?: any, output: string, status: string }} LiveTool
  * @typedef {{ runnerId: string, hostname: string, online: boolean, models: string[], name?: string, primary?: boolean, state?: "online" | "asleep" | "never", os?: string, lastSeenAt?: number, restricted?: boolean, folders?: { path: string, access: "read" | "read-write", note?: string }[], canHostSessions?: boolean, version?: string, newVersion?: string, needsUpdate?: true }} Runner
- * @typedef {{ machine: string, home: string, work: string, cloud?: true, why: string, place?: "cloud", stage?: "machine" | "files" | "checkout", pref: "pin" | "fallback" | "pending" | "primary", locked?: "project" | "helper" | "tools", session?: true, unfit?: string[], handoff?: true, relay: Record<string, string | null> }} ChatMachine
+ * @typedef {{ machine: string, home: string, work: string, cloud?: true, why: string, place?: "cloud", own?: string, stage?: "machine" | "files" | "checkout", pref: "pin" | "fallback" | "pending" | "primary", locked?: "project" | "helper" | "tools", session?: true, unfit?: string[], handoff?: true, relay: Record<string, string | null> }} ChatMachine
  * @typedef {{
  *   entries: Entry[],
  *   live: any | null,
@@ -3442,6 +3442,7 @@ export function mainFormFields(main) {
 		avatar: main?.avatar ?? "",
 		color: "",
 		face: main?.face ?? "",
+		place: main?.place ?? "",
 		model: main?.model ? `${main.model.provider}/${main.model.modelId}` : "",
 		thinkingLevel: normalizeThinkingLevel(main?.thinkingLevel),
 	};
@@ -3449,7 +3450,7 @@ export function mainFormFields(main) {
 
 /**
  * Main's edit as typed, checked as the server will (src/conversations/conversations.ts setMainName): PATCH /main's body
- * (`name`: null for "Main"; `face`: null for the letter) and the model and reasoning level for its chat, by what changed from `started`.
+ * (`name`: null for "Main"; `face`: null for the letter; `place`: null for the primary machine) and the model and reasoning level for its chat, by what changed from `started`.
  * @returns {{ errors: Record<string, string>, body?: Record<string, unknown>, model?: { provider: string, modelId: string }, thinkingLevel?: string | null }}
  */
 export function mainPayload(form, started) {
@@ -3471,6 +3472,7 @@ export function mainPayload(form, started) {
 	if (name !== was("name").replace(/\s+/g, " ").trim()) body.name = name === "" || name.toLowerCase() === "main" ? null : name;
 	if ((form.face || "") !== was("face")) body.face = form.face || null;
 	if (avatar !== was("avatar").trim()) body.avatar = avatar || null;
+	if ((form.place || "") !== was("place")) body.place = form.place || null;
 	const model = form.model && form.model !== was("model") ? { provider: form.model.slice(0, at), modelId: form.model.slice(at + 1) } : undefined;
 	const level = normalizeThinkingLevel(form.thinkingLevel);
 	const prevLevel = normalizeThinkingLevel(started?.thinkingLevel);

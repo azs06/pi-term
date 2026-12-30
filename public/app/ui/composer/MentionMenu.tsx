@@ -36,16 +36,16 @@ const BROWSE_STALE_MS = 30_000;
 export function useCandidates(token: Token | undefined, taggedAgents: readonly string[]): Candidate[] {
 	const open = token !== undefined;
 	const query = token?.query ?? "";
-	const { summaries, approvals, conversations, focusId } = useConv(useShallow((c) => ({ summaries: c.summaries, approvals: c.approvals, conversations: c.conversations, focusId: c.focusId })));
+	const { summaries, approvals, conversations, focusId, where } = useConv(useShallow((c) => ({ summaries: c.summaries, approvals: c.approvals, conversations: c.conversations, focusId: c.focusId, where: c.machine?.machine })));
 	const connected = useConnected();
 	// The sidebar's lists, as it has them (asked for once the socket is open, as it asks).
 	const projects = useQuery({ ...projectsQuery, enabled: () => open && sideListsReady() }).data;
 	const artifacts = useQuery({ ...galleryQuery, enabled: () => open && sideListsReady() }).data;
 	const sandbox = useQuery({ ...sandboxQuery(open), enabled: () => open && sideListsReady() }).data;
-	// Files: the agent's folders on the connected machine, the first (the workspace) unless a path is typed.
-	const roots = useQuery({ queryKey: ["mention-browse", ""], queryFn: () => api<BrowseRoots>("/browse"), enabled: open && connected, staleTime: BROWSE_STALE_MS, retry: false }).data;
+	// Files: the agent's folders where the chat works (the cloud workspace, or the connected machine), the first (the workspace) unless a path is typed.
+	const roots = useQuery({ queryKey: ["mention-browse", focusId, where, ""], queryFn: () => api<BrowseRoots>(`/browse?chat=${focusId}`), enabled: open && connected, staleTime: BROWSE_STALE_MS, retry: false }).data;
 	const files = fileQuery(query, roots?.roots[0]?.path);
-	const listing = useQuery({ queryKey: ["mention-browse", files?.folder ?? ""], queryFn: () => api<BrowseFolder>(`/browse?path=${encodeURIComponent(files?.folder ?? "")}`), enabled: open && connected && files !== undefined, staleTime: BROWSE_STALE_MS, retry: false }).data;
+	const listing = useQuery({ queryKey: ["mention-browse", focusId, where, roots?.runnerId, files?.folder ?? ""], queryFn: () => api<BrowseFolder>(`/browse?chat=${focusId}${roots?.runnerId ? `&runner=${encodeURIComponent(roots.runnerId)}` : ""}&path=${encodeURIComponent(files?.folder ?? "")}`), enabled: open && connected && files !== undefined, staleTime: BROWSE_STALE_MS, retry: false }).data;
 
 	return useMemo(() => {
 		if (!open) return [];

@@ -187,6 +187,8 @@ export type ChatMachine = {
 	readonly why: string;
 	/** Its agent is set to the cloud workspace: "auto" is there, not the primary machine. */
 	readonly place?: "cloud";
+	/** Its agent is set to this machine, not the primary: what "auto" follows. */
+	readonly own?: string;
 	/** What its run waits on now, before its tools can run: the cloud machine starting, its saved ~/cloud coming back, or a session's checkout. */
 	readonly stage?: "machine" | "files" | "checkout";
 	/** "pin": the user or the agent moved it; "fallback" or "pending": a fallback card's; "primary": it follows the primary. */

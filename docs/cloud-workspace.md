@@ -2,7 +2,7 @@
 
 Files and a shell that every PiTerm has from the first minute, with no computer connected. Code: `src/workspace/`.
 
-**Status:** an agent uses it once its setting **Where it works** says **The cloud**; every other agent works as before. Copying `~/workspace` into it comes next.
+**Status:** an agent, or Main, uses it once its setting **Where it works** says **Cloud workspace**; it is off until then. Copying `~/workspace` into it comes next.
 
 ## What it is
 
@@ -20,11 +20,14 @@ Paths are a machine's: the home folder is `/home/pi`, the workspace `~/workspace
 
 ## Which agent uses it
 
-An agent's `place` is `"cloud"` or none (`src/agents/agents.ts`). With `"cloud"`, its chats and its helpers run read, edit, write and bash in the workspace, whether or not any machine is paired or awake (`inWorkspace` in `src/agent-do.ts`). In routing it stands where a machine's id does: `"cloud.workspace"`, which no runner's id can be.
+An agent's `place` is `"cloud"`, one of the user's machines by id, or none for the primary machine (`placeInput` in `src/agents/agents.ts`). Main's is kept beside its name (`PATCH /main`), and its threads and temporary chats go by it. With `"cloud"`, its chats and its helpers run read, edit, write and bash in the workspace, whether or not any machine is paired or awake (`inWorkspace` in `src/agent-do.ts`). In routing it stands where a machine's id does: `"cloud.workspace"`, which no runner's id can be.
 
 - **Moving a chat:** `use_machine` or the machine sheet takes one chat to a machine or the cloud machine, on the user's card, and `"auto"` brings it back. No files go along.
 - **Coding sessions** need git, so they never run here.
-- **Main** has no such setting yet.
+- **An open project** has Main's chats on the cloud machine, as before; they come back once it closes.
+- **Changing the setting** ends an earlier move of the agent's chat, except while its work is on the cloud machine: it stays until the user moves it. A move to a machine copies that work first; a move here doesn't (it stays in the saved `~/cloud`), and the question says so. A thread the user moved keeps its own machine.
+- **With a machine chosen,** the chat uses that one where it would use the primary (`primaryFor`): while it sleeps, the same card or cloud machine stands in.
+- **Scheduled jobs of Main's** (not an agent's own checks) still choose per run: a machine, or the cloud machine while it sleeps.
 
 ## What it can't do
 
