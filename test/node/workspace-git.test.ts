@@ -369,7 +369,9 @@ describe("the workspace's git", () => {
 		expect(readdirSync(folder).sort()).toEqual(["empty", "seed"]);
 		await ok(at("empty"), "fetch", "origin", "old");
 		real(bare, "branch", "-D", "old");
-		expect((await git(at("empty"), "fetch", "origin", "old")).exitCode).not.toBe(0);
+		for (const command of ["fetch", "pull"]) expect((await git(at("empty"), command, "origin", "old")).stderr).toContain("couldn't find remote ref old");
+		await ok(at("empty"), "fetch", "origin", "main");
+		expect(real(at("empty"), "branch", "-r")).toContain("origin/old");
 		expect((await git(folder, "clone", URL_OF("here"), "empty")).stderr).toContain("not an empty directory");
 	});
 

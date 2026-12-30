@@ -7453,13 +7453,17 @@ export class AgentDO extends DurableObject<Env> {
 		// A pin of an earlier run is chosen afresh anyway, and this run did nothing on the machine.
 		const current = run ?? (await this.currentRun(conversationId));
 		if (pin === undefined || pin.runnerId === CLOUD_RUNNER || pin.runnerId === WORKSPACE || pin.run !== current) return false;
-		// A call the user approved on the machine is under way: the run stays (its calls fail offline) until it ends.
-		if (this.holdsMachine(conversationId, current)) return false;
+		// Moved already (stay_on_cloud, use_machine): its next call chooses, and goes there.
+		if (pin.borrowed === true && pin.rechoose === true) return false;
+		const ends = pin.borrowed === true ? await this.loanEnds(conversationId, pin) : undefined;
+		// A call the user approved on the machine is under way: the run stays (its calls fail offline) until it ends. Not on
+		// a borrowed one it may no longer have: a call already there goes on, and no other gets there.
+		if (ends === undefined && this.holdsMachine(conversationId, current)) return false;
 		// Borrowed: the run goes back to the workspace, where the rest of its work is, once it may not have the machine or it is gone.
 		if (pin.borrowed === true) {
-			const why = (await this.loanEnds(conversationId, pin)) ?? ((await this.link(pin.runnerId)?.check(runnerTiming.quietMs)) === true ? undefined : "went offline");
+			const why = ends ?? ((await this.link(pin.runnerId)?.check(runnerTiming.quietMs)) === true ? undefined : "went offline");
 			const still = this.ctx.storage.kv.get<Pin>(key);
-			if (why === undefined || still?.runnerId !== pin.runnerId || still.run !== pin.run || this.holdsMachine(conversationId, current)) return false;
+			if (why === undefined || JSON.stringify(still) !== JSON.stringify(pin) || (ends === undefined && this.holdsMachine(conversationId, current))) return false;
 			this.ctx.storage.kv.put(key, { runnerId: WORKSPACE, run: current } satisfies Pin);
 			this.dispatched.delete(conversationId);
 			this.ranOn(conversationId, WORKSPACE);
@@ -7874,11 +7878,11 @@ export class AgentDO extends DurableObject<Env> {
 		if (this.machineOwner(conversationId) !== conversationId) return no("Only the chat itself borrows a machine, not a helper or a scheduled job: say in your answer what needs one.");
 		const run = await this.currentRun(conversationId);
 		if (run === undefined) return no("This run has ended.");
+		// A loan it may no longer have ends first: nothing is read from that machine or copied to it.
+		const ended = await this.leaveMac(conversationId, run);
 		if (this.holdsMachine(conversationId, run)) return no("A command the user approved is still running where your tools are now: wait for it, then call this again.");
 		const done = kv.get<Pin>(key);
 		if (action === "return" && done?.run === run && done.returned?.task === taskId) return { text: done.returned.text };
-		// A loan it may no longer have ends first: nothing is read from that machine or copied to it.
-		const ended = await this.leaveMac(conversationId, run);
 		const pin = kv.get<Pin>(key);
 		const now = pin !== undefined && pin.run === run ? pin : undefined;
 		const borrowed = now?.borrowed === true ? now.runnerId : undefined;
@@ -7904,7 +7908,7 @@ export class AgentDO extends DurableObject<Env> {
 			const made = await workspace.createDir(folder, { recursive: true }, ctx);
 			const real = made.ok ? await workspace.canonicalPath(folder, ctx) : made;
 			if (!real.ok || real.value !== folder) return no(`${folder} can't take them: ${real.ok ? "it is, or is in, a link" : real.error.message}.`);
-			const copied = files.length === 0 ? { placed: [], skipped: [] } : await carry(this.borrowedEnv(conversationId, borrowed), workspace, files, folder, ctx, TMP);
+			const copied = files.length === 0 ? { placed: [], skipped: [] } : await carry(this.borrowedEnv(conversationId, borrowed, now?.stamp), workspace, files, folder, ctx, TMP);
 			if ("error" in copied) return { text: `Not everything could be copied back, so you still have ${this.machineName(borrowed)}: ${copied.error}`, isError: true };
 			const text = `${copied.placed.length > 0 ? ` Copied here: ${copied.placed.join(", ")} (not executable: chmod +x a script).` : " Nothing was copied back."}${leftOut(copied.skipped)}`;
 			if (!(await same())) return { text: `Where your tools run changed meanwhile, and stays as it is.${text}`, isError: true };
@@ -7921,6 +7925,7 @@ export class AgentDO extends DurableObject<Env> {
 			if ("no" in chosen) return no(chosen.no);
 			target = chosen.runnerId;
 		}
+		const stamp = target === CLOUD_RUNNER ? undefined : target === borrowed ? now?.stamp : this.tokens.stamp(target);
 		const preparing = target === CLOUD_RUNNER && !this.preparingCloud.has(conversationId);
 		try {
 			if (target === CLOUD_RUNNER) {
@@ -7944,13 +7949,12 @@ export class AgentDO extends DurableObject<Env> {
 			if (this.link(target)?.alive !== true) return no(`${this.machineName(target)} went offline.`);
 			// Stopped, or the chat was moved, while it started.
 			if (!(await same()) || (borrowed === undefined && !(await this.runsInWorkspace(conversationId)))) return no("The chat changed while the machine was got ready.");
-			const stamp = target === CLOUD_RUNNER ? undefined : this.tokens.stamp(target);
 			const loan = { runnerId: target, run, ...(target === CLOUD_RUNNER ? { up: true } : { stamp }), borrowed: true } satisfies Pin;
-			const env = this.borrowedEnv(conversationId, target);
+			const env = this.borrowedEnv(conversationId, target, stamp);
 			const folder = `/tmp/pi-borrow-${crypto.randomUUID().slice(0, 8)}`;
 			const made = await env.createDir(folder, { recursive: true }, ctx);
 			if (!made.ok) return no(`No folder could be made on ${this.machineName(target)}: ${made.error.message}.${target === CLOUD_RUNNER ? "" : ' machine "cloud" takes the cloud machine instead.'}`);
-			const source = borrowed === undefined || borrowed === target ? workspace : this.borrowedEnv(conversationId, borrowed);
+			const source = borrowed === undefined || borrowed === target ? workspace : this.borrowedEnv(conversationId, borrowed, now?.stamp);
 			const copied = files.length === 0 ? { placed: [], skipped: [] } : await carry(source, env, files, folder, ctx);
 			if ("error" in copied) return no(`The files could not be copied to ${this.machineName(target)}: ${copied.error}.`);
 			const ends = await this.loanEnds(conversationId, loan);
@@ -8021,9 +8025,8 @@ export class AgentDO extends DurableObject<Env> {
 		return { no: own ? "None of the user's machines is awake, and there is no cloud machine here." : "There is no cloud machine here, and this run can't borrow one of the user's own." };
 	}
 
-	private borrowedEnv(conversationId: ConversationId, runnerId: string): RemoteExecutionEnv {
-		// The pairing as it is now: once it is another, or Restricted, no more of a copy goes to it or comes from it.
-		const stamp = this.tokens.stamp(runnerId);
+	private borrowedEnv(conversationId: ConversationId, runnerId: string, stamp: number | undefined): RemoteExecutionEnv {
+		// The pairing it was lent under: once it is another, or Restricted, no more of a copy goes to it or comes from it.
 		const link = () => (runnerId === CLOUD_RUNNER || (this.tokens.stamp(runnerId) === stamp && isPersonal(this.tokens.caps(runnerId))) ? this.link(runnerId) : undefined);
 		return new RemoteExecutionEnv(runnerId, "/tmp", link, undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call) : undefined, () => this.gitRunEnv(conversationId, runnerId));
 	}

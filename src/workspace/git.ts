@@ -157,13 +157,10 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 		try {
 			await fs.promises.mkdir(making, { recursive: true });
 			await git.clone({ fs, http, dir: making, url, ...(ref !== undefined && { ref }), ...(depth !== undefined && { depth: count(depth) }), singleBranch: o.has("--single-branch") || depth !== undefined, noTags: false });
-			if (!(await world.exists(dir))) await world.rename(making, dir);
-			else {
-				// Into the folder that is there, which is never removed: something may be in it by now.
-				if (((await fs.promises.readdir(dir)) as string[]).length > 0) throw new GitError(`destination path '${to ?? dir}' is not empty any more`);
-				for (const name of (await fs.promises.readdir(making)) as string[]) await world.rename(`${making}/${name}`, `${dir}/${name}`);
-				await fs.promises.rmdir(making);
-			}
+			// Over an empty folder too, but never one that something was put in meanwhile.
+			await world.rename(making, dir).catch((error: unknown) => {
+				throw new GitError(`can't clone into '${dir}' (${error instanceof Error ? error.message : String(error)}): name a new folder`);
+			});
 		} catch (error) {
 			await world.remove(making);
 			throw error;
@@ -475,14 +472,13 @@ async function run(argv: string[], world: GitWorld, out: (line: string) => void,
 			const o = parse(command, argv, ["-q", "--quiet", "--ff-only", "--no-rebase", "--no-edit", "--prune", "-p", "--all"]);
 			const { here, remote, url } = await upstream(o);
 			if (o.rest.length > 2 || (o.has("--all") && (o.rest.length > 0 || (await git.listRemotes({ fs, dir })).length > 1))) throw new GitError(`name one remote, and one branch at most, for a ${command} here`, 129);
-			await git.fetch({ fs, http, dir, remote, url, prune: o.has("--prune", "-p") || o.rest[1] !== undefined, tags: false });
-			if (command === "fetch") {
-				const asked = o.rest[1]?.replace(/^refs\/heads\//, "");
-				if (asked !== undefined && !(await git.listBranches({ fs, dir, remote })).includes(asked)) throw new GitError(`couldn't find remote ref ${asked}`);
-				return 0;
-			}
+			// The remote's own word: a branch that is gone there can still have its tracking ref here.
+			const wanted = o.rest[1]?.replace(/^refs\/heads\//, "");
+			if (wanted !== undefined && !(await git.listServerRefs({ http, url, prefix: `refs/heads/${wanted}`, protocolVersion: 1 })).some(({ ref }) => ref === `refs/heads/${wanted}`)) throw new GitError(`couldn't find remote ref ${wanted}`);
+			await git.fetch({ fs, http, dir, remote, url, prune: o.has("--prune", "-p"), tags: false });
+			if (command === "fetch") return 0;
 			if (here === undefined) throw new GitError("You are not currently on a branch.");
-			const theirs = o.rest[1] ?? (await config(`branch.${here}.merge`))?.replace(/^refs\/heads\//, "") ?? here;
+			const theirs = wanted ?? (await config(`branch.${here}.merge`))?.replace(/^refs\/heads\//, "") ?? here;
 			await refuseDirty("a pull");
 			const incoming = await git.resolveRef({ fs, dir, ref: `refs/remotes/${remote}/${theirs}` }).catch(() => {
 				throw new GitError(`couldn't find remote ref ${theirs}`, 1);

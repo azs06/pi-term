@@ -209,6 +209,29 @@ describe("borrowing a machine", () => {
 		expect((await run(() => ["borrow_machine", { action: "use" }]))[0]).toContain("From your next call");
 	});
 
+	it("ends a loan that may not go on though a command the user approved is still running there", async () => {
+		const { stub, conversationId, run } = await open();
+		const mac = machine("the mac");
+		await fakeRunner(stub, { onCall: mac.onCall });
+		let agent: any;
+		await inside(stub, (instance) => void (agent = instance));
+		let read = false;
+		await inside(stub, (instance) => (instance.untrusted = async () => read));
+		const heard = await run(
+			() => ["borrow_machine", { action: "use" }],
+			() => {
+				const pin = agent.ctx.storage.kv.get(`pinned-runner:${conversationId}`) ?? [...agent.ctx.storage.kv.list({ prefix: "pinned-runner" })].map(([, value]: any) => value).find((value: any) => value.borrowed);
+				agent.approvedCalls.set(conversationId, new Map([["t", { runnerId: "mac", run: pin.run }]]));
+				read = true;
+				return ["read", { path: "/home/pi/workspace/none" }];
+			},
+			() => (agent.approvedCalls.delete(conversationId), ["bash", { command: "pwd" }]),
+		);
+		expect(heard[2]).toContain("/home/pi/workspace");
+		expect(heard[1]).toContain("cloud workspace");
+		expect(mac.commands).toEqual([]);
+	});
+
 	it("ends a loan when its machine is Restricted or another is paired under its name", async () => {
 		for (const change of ["caps", "stamp"] as const) {
 			const { stub, run } = await open();
