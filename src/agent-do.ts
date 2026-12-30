@@ -189,7 +189,7 @@ import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/file
 import { fetchRepoContext } from "./projects/github.ts";
 import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, type ProjectKind, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
-import { chooseFolder, cloneRoots, type CopyWhy, findScript, folderExtras, type Found, GUARD_OFF, guardFields, guardOff, guardsGit, hasRule, isAliased, madeByPiTerm, noteScript, type OwnFolder, ownScript, parseFound, readFiles, refusal, REFUSED, removalWidens, returned, returnScript, shownFolder, userChanges, wasBranch, writable } from "./sessions/own-folder.ts";
+import { chooseFolder, cloneRoots, type CopyWhy, findScript, folderExtras, type Found, GUARD_OFF, guardFields, guardOff, guardsGit, hasRule, isAliased, noteScript, type OwnFolder, ownScript, parseFound, readFiles, refusal, REFUSED, removalWidens, returned, returnScript, shownFolder, userChanges, wasBranch, writable } from "./sessions/own-folder.ts";
 import { branchWords, checkoutPath, expandHelloPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, stageReader, validBranch, withoutStages } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
 import { activityExtension } from "./activity/extension.ts";
@@ -12543,12 +12543,14 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The branch to go back to from a folder a session finds on `on`. One another session left it on stands for the
-	 * user's before that; a branch of PiTerm's that nothing is known of, for the one the session starts from.
+	 * user's before that; a branch of PiTerm's that nothing is known of, for the one the session starts from. The name
+	 * alone doesn't make it PiTerm's: the user may be on a `pi/` branch of their own.
 	 */
 	private usersBranch(runnerId: string, session: SessionRecord, dir: string, on: string): string | undefined {
 		const before = this.otherStates(runnerId, session.conversationId, dir).find(([, state]) => state.branch === on && state.was !== undefined)?.[1].was;
 		const was = before ?? (on === session.branch ? undefined : on);
-		return was !== undefined && madeByPiTerm(was) ? (session.base === "HEAD" ? undefined : session.base) : was;
+		const ours = was?.startsWith("pi/") === true && (this.branches.pushedBranch(session.repo, was) || this.sessions.byBranch(session.repo, was) !== undefined);
+		return ours ? (session.base === "HEAD" ? undefined : session.base) : was;
 	}
 
 	/** Switch back the folders on this runner that sessions are finished with, or left for a copy (docs/folder-access.md); one still at work waits for its run's end. */

@@ -524,12 +524,21 @@ describe("a session on a runner that guards git", () => {
 		mac.stuck = false;
 		await merged(stub, two.branch);
 		await until(() => mac.clones[SHOP]!.branch === "dev", "the folder is back on dev");
-		// Nothing is known of this one.
-		mac.clones[SHOP]!.branch = "pi/long-gone";
+		// One the user made with such a name is theirs.
+		mac.clones[SHOP]!.branch = "pi/mine";
 		script(["pwd"]);
 		const three = await start(stub, id, "Three");
 		await until(async () => (await states()).length === 1, "only the last one's state is there");
-		expect(await states()).toEqual([[three.conversationId, "main"]]);
+		expect(await states()).toEqual([[three.conversationId, "pi/mine"]]);
+		await merged(stub, three.branch);
+		await until(() => mac.clones[SHOP]!.branch === "pi/mine", "the folder is back on pi/mine");
+		// One PiTerm pushed, and nothing is known of what was there before.
+		await inside(stub, (instance) => (instance as unknown as { branches: { pushed(repo: string, branches: string[]): void } }).branches.pushed("me/shop", ["pi/long-gone"]));
+		mac.clones[SHOP]!.branch = "pi/long-gone";
+		script(["pwd"]);
+		const four = await start(stub, id, "Four");
+		await until(async () => (await states()).some(([conversation]) => conversation === four.conversationId), "the last one has the folder");
+		expect(await states()).toEqual([[four.conversationId, "main"]]);
 	});
 
 	it("goes back later too when a session was moved to a copy while the folder had changes", async () => {

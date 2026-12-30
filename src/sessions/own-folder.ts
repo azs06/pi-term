@@ -320,9 +320,6 @@ export function returned(out: string): "returned" | "stays" | "left" | undefined
 	return word === "returned" || word === "stays" || word === "left" ? word : undefined;
 }
 
-/** Whether a branch is one PiTerm names itself (Sessions.newBranch), so never one the user was on. */
-export const madeByPiTerm = (branch: string): boolean => branch.startsWith("pi/");
-
 export function refusal(out: string): { readonly why: string; readonly text: string } | undefined {
 	const line = out.split("\n").findLast((each) => each.startsWith("refused "));
 	if (line === undefined) return undefined;
