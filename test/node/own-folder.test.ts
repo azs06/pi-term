@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { branchChanges } from "../../src/git-status.ts";
 import type { RunnerHello } from "../../src/runner/protocol.ts";
-import { chooseFolder, cloneRoots, findScript, isAliased, noteScript, ownScript, parseFound, readFiles, REFUSED, refusal, removalWidens, returned, returnScript, userChanges, wasBranch } from "../../src/sessions/own-folder.ts";
+import { chooseFolder, cloneRoots, findScript, isAliased, noteScript, guardFields, guardOff, ownScript, parseFound, readFiles, REFUSED, refusal, removalWidens, returned, returnScript, userChanges, wasBranch } from "../../src/sessions/own-folder.ts";
 import { prepareScript, readyText } from "../../src/sessions/sessions.ts";
 
 /** The scripts of docs/folder-access.md on real git: what must never happen to the user's files, and what must. */
@@ -448,4 +448,18 @@ it("the Changes panel shows nothing of the user's branch", async () => {
 	write("user.txt", "x");
 	expect(await branchChanges(env, clone, "main", "uncommitted", "pi/fix")).toBeUndefined();
 	expect((await branchChanges(env, clone, "main", "uncommitted", "dev"))?.files).toEqual([{ code: "?", path: "user.txt" }]);
+});
+
+it("reads what the runner says of its guard, and trusts none of it that can't be read", () => {
+	const said = (more: object) => guardFields({ ...hello(), guardsGit: undefined, ...more } as unknown as RunnerHello);
+	expect(said({})).toEqual({});
+	expect(said({ guardsGit: true })).toEqual({ guardsGit: true });
+	const named = { guardsGit: true, gitGuard: { off: "many", repos: ["~/code/app"] } };
+	expect(said({ ...named, gitGuard: { ...named.gitGuard, more: 1 } })).toEqual(named);
+	for (const gitGuard of [{ off: "many" }, { off: "many", repos: Array(101).fill("~/x") }, { off: "many", repos: [1] }, { off: "many", repos: ["x"] }]) expect(said({ guardsGit: true, gitGuard })).toEqual({ gitGuard: { off: "many" } });
+	expect(said({ guardsGit: true, gitGuard: null })).toEqual({ gitGuard: { off: "sandbox" } });
+	const h = { ...hello(), ...named } as unknown as RunnerHello;
+	expect(["~/code/app", "~/code/App/sub", "~/code/apple", "~/code"].map((path) => guardOff(h, path))).toEqual(["many", "many", undefined, undefined]);
+	expect(guardOff(h)).toBeUndefined();
+	expect(guardOff({ ...h, guardsGit: undefined, gitGuard: { off: "windows" } }, "~/x")).toBe("unguarded");
 });

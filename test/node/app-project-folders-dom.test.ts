@@ -101,6 +101,18 @@ it("says why a runner that is up to date can't guard git, without asking for an 
 	expect(row().querySelector("input, select")).toBeNull();
 });
 
+it("shows which clones aren't protected, and offers them no more", async () => {
+	const clones = [{ path: "~/code/a", why: "planted" }, { path: "~/code/b" }];
+	await show({ body: { runners: [answer({ folder: "~/code/b", clones })] } });
+	expect([...host.querySelectorAll("option")].map((o) => [o.textContent, o.disabled])).toEqual([
+		["~/code/b", false],
+		["~/code/a (a repo in your folder could run programs on your machine)", true],
+	]);
+	queryClient.clear();
+	await show({ body: { runners: [answer({ clones: [clones[0]] })] } }, { project: { ...PROJECT, id: "p2" } });
+	expect(row().querySelector(".project-folder-copy")!.textContent).toBe("A copy (a repo in your folder could run programs on your machine)");
+});
+
 it("with a server without the route, shows the folder set on the project, else a copy, and no controls", async () => {
 	await show({ status: 404, body: { error: "not found" } }, { runners: [MAC, BOX], project: { ...PROJECT, localPaths: { mac: "~/code/pi-term" } } });
 	expect([row(0).textContent, row(1).textContent]).toEqual(["Mac~/code/pi-term", "Linux box asleepA copy"]);

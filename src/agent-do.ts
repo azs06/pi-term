@@ -189,7 +189,7 @@ import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/file
 import { fetchRepoContext } from "./projects/github.ts";
 import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, type ProjectKind, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
-import { chooseFolder, cloneRoots, type CopyWhy, findScript, folderExtras, type Found, guardFields, guardOff, guardsGit, hasRule, isAliased, noteScript, type OwnFolder, ownScript, parseFound, readFiles, refusal, REFUSED, removalWidens, returned, returnScript, shownFolder, userChanges, wasBranch, writable } from "./sessions/own-folder.ts";
+import { chooseFolder, cloneRoots, type CopyWhy, findScript, folderExtras, type Found, GUARD_OFF, guardFields, guardOff, guardsGit, hasRule, isAliased, noteScript, type OwnFolder, ownScript, parseFound, readFiles, refusal, REFUSED, removalWidens, returned, returnScript, shownFolder, userChanges, wasBranch, writable } from "./sessions/own-folder.ts";
 import { branchWords, checkoutPath, expandHelloPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, stageReader, validBranch, withoutStages } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
 import { activityExtension } from "./activity/extension.ts";
@@ -7485,6 +7485,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (conversationId === undefined || runnerId === CLOUD_RUNNER) return undefined;
 		const session = this.sessions.get(conversationId as unknown as number);
 		if (session === undefined) return undefined;
+		// A repo there could run programs, and the runner can't say which: no folder of the user's, though set by hand.
+		if (guardOff(this.helloOf(runnerId)) === "planted") return undefined;
 		return this.projects.get(session.projectId)?.localPaths?.[runnerId];
 	}
 
@@ -12296,6 +12298,7 @@ export class AgentDO extends DurableObject<Env> {
 		const sticky = kv.get<StickyCheckout>(stickyKey);
 		const project = this.projects.get(session.projectId);
 		const copies = project?.copyOn?.includes(runnerId) === true;
+		const set = project?.localPaths?.[runnerId];
 
 		const prepare = async (path: { dir: string; root: string }, copy?: { because?: string; from?: string }) => ({ result: await this.prepareCheckout(conversationId, runnerId, session, path, where, copy), dir: path.dir, direct: false });
 		const copy = async (why?: CopyWhy, because?: string, from?: string): Promise<{ result: CheckoutResult; dir: string; direct: boolean }> => {
@@ -12305,7 +12308,7 @@ export class AgentDO extends DurableObject<Env> {
 				return { result: { ok: false, code: "permission_denied", reason }, dir: "", direct: false };
 			}
 			const placed = await prepare(path, { ...(because !== undefined && { because }), ...(from !== undefined && { from }) });
-			if (placed.result.ok) kv.put(stickyKey, { dir: path.dir, ...(why !== undefined && { why }) } satisfies StickyCheckout);
+			if (placed.result.ok) kv.put(stickyKey, { dir: path.dir, ...(why !== undefined && { why }), ...(set !== undefined && { localPath: set }) } satisfies StickyCheckout);
 			return placed;
 		};
 
@@ -12323,7 +12326,7 @@ export class AgentDO extends DurableObject<Env> {
 				const placed = await copy(why, because, bring ? dir : undefined);
 				if (!placed.result.ok) return placed;
 				const state = kv.get<OwnFolder>(stateKey);
-				if (why === "chosen" && state !== undefined) void this.returnFolder(runnerId, id, state).catch((error: unknown) => console.warn(`folder not switched back: ${String(error)}`));
+				if ((why === "chosen" || why === "planted") && state !== undefined) void this.returnFolder(runnerId, id, state).catch((error: unknown) => console.warn(`folder not switched back: ${String(error)}`));
 				else kv.delete(stateKey);
 				this.releaseDirectCheckout(conversationId, runnerId, dir);
 				const came = bring && placed.result.alone !== true ? `The commits on ${session.branch} came along.` : `Only what was pushed of ${session.branch} is in it: the branch couldn't be brought from there.`;
@@ -12332,6 +12335,7 @@ export class AgentDO extends DurableObject<Env> {
 			};
 			const root = matchingWritableRoot(dir, hello);
 			if (root === undefined) return leave("moved", `it is no longer open to agents on ${where}`, false);
+			if (guardOff(hello, dir) === "planted") return leave("planted", GUARD_OFF.planted, true);
 			// One that has only too many repos now keeps the sessions already there: moving them is no safer than going on.
 			if (!this.guardKnown(hello)) return leave("outdated", "its runner went back to a version that doesn't protect git's settings there", true);
 			if (copies) return leave("chosen", "the project always uses a copy there now", true);
@@ -12373,7 +12377,6 @@ export class AgentDO extends DurableObject<Env> {
 		if (!this.approvalsOn || project === undefined) return copy();
 		// A finished session's folder first: it may be this project's clone, still on that session's branch.
 		await this.returnFolders(runnerId);
-		const set = project.localPaths?.[runnerId];
 		const looked = await this.findClones(runnerId, session.repo, hello, FIND_TIMEOUT_S, set, checkoutPath(session, hello, false)?.dir);
 		if (looked === "gone") return { result: { ok: false, code: "spawn_error", reason: `${where} went away while this session's folder was looked for. Nothing ran: call it again.` }, dir: "", direct: false };
 		// A copy made already (its answer never came, say) holds this session's work.
@@ -12381,6 +12384,7 @@ export class AgentDO extends DurableObject<Env> {
 		const root = choice === undefined ? undefined : matchingWritableRoot(choice.dir, hello);
 		if (choice === undefined || root === undefined) return copy();
 		const { dir } = choice;
+		if (choice.off !== undefined) return copy(choice.off, `in ${dir}, ${GUARD_OFF[choice.off]}`);
 		if (!(await this.claimFolder(conversationId, runnerId, dir, session.branch))) return copy("busy", `another coding session works in ${dir}`);
 		const chosen = set !== undefined && expandHelloPath(set, hello.home) === dir;
 		const made = choice.make === true ? ("new" as const) : chosen ? ("empty" as const) : undefined;
@@ -12596,7 +12600,7 @@ export class AgentDO extends DurableObject<Env> {
 				} else if (found === undefined) return [];
 				// A folder closed since isn't offered.
 				const clones = (found?.clones ?? []).filter((each) => writable(each.path, hello));
-				const fixed = set !== undefined && writable(expandHelloPath(set, hello.home), hello) ? { dir: expandHelloPath(set, hello.home) } : undefined;
+				const fixed = set !== undefined && guardOff(hello) !== "planted" && writable(expandHelloPath(set, hello.home), hello) ? { dir: expandHelloPath(set, hello.home) } : undefined;
 				const choice = guardsGit(hello) ? chooseFolder(repo, hello, { clones, holders: found?.holders ?? [] }, set, kv.get<string>(lastCloneKey(project.id, runnerId))) : fixed;
 				const busy = choice !== undefined && this.directCheckoutConflict(-1 as unknown as ConversationId, runnerId, choice.dir) !== undefined;
 				const dirty = guardsGit(hello) && clones.find((each) => each.path === choice?.dir)?.dirty === true;
@@ -12607,8 +12611,11 @@ export class AgentDO extends DurableObject<Env> {
 						online,
 						guardsGit: guardsGit(hello),
 						...(!guardsGit(hello) && { why: guardOff(hello) ?? "outdated" }),
-						...(choice !== undefined && !copy && !busy && !dirty && { folder: shownFolder(choice.dir, hello) }),
-						clones: clones.map((each) => ({ ...each, path: shownFolder(each.path, hello) })),
+						...(choice !== undefined && !("off" in choice) && !copy && !busy && !dirty && { folder: shownFolder(choice.dir, hello) }),
+						clones: clones.map((each) => {
+							const why = guardOff(hello, each.path);
+							return { ...each, path: shownFolder(each.path, hello), ...(why !== undefined && { why }) };
+						}),
 						copy,
 					},
 				];

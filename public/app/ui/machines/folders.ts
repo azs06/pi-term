@@ -34,10 +34,14 @@ const COPY_WHY: Record<NonNullable<Checkout["why"]>, string> = {
 	chosen: "set on the project",
 	outdated: "the runner needs an update",
 	many: "too many repos on the runner to protect them",
+	planted: "a repo in your folder could run programs on your machine",
 	unguarded: "the runner can't protect your repos",
 	// It was closed or removed, or the user went on in it on another branch.
 	moved: "it had to leave your folder",
 };
+
+/** Why a clone is only copied from, in words. */
+export const whyWords = (why: NonNullable<Checkout["why"]>): string | undefined => COPY_WHY[why];
 
 /** "A copy", with why when there is a reason. A reason this app doesn't know is left out. */
 export function copyWords(why?: Checkout["why"]): string {

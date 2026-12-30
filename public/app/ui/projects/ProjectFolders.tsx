@@ -8,7 +8,7 @@ import { machineLabel, ownMachines } from "../../state.js";
 import { useConv } from "../../store/hooks.ts";
 import type { Project } from "../../store/projects.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
-import { copyWords } from "../machines/folders.ts";
+import { copyWords, whyWords } from "../machines/folders.ts";
 import { projectFoldersQuery, refetchProjects, type RunnerFolderUse } from "./data.ts";
 import { CardHead } from "./parts.tsx";
 
@@ -90,9 +90,14 @@ function FolderRow({ name, online, saved, answer, known, asking, busy, failure, 
 	const old = unguarded && off === undefined;
 	const choice = !copy && !unguarded && paths.length > 1;
 	const picked = folder ?? (saved !== undefined && paths.includes(saved) ? saved : "");
-	const dirty = (path: string) => clones.some((clone) => clone.path === path && clone.dirty);
+	const reason = (path: string) => {
+		const clone = clones.find((each) => each.path === path);
+		return clone?.why ?? (clone?.dirty ? "dirty" : undefined);
+	};
 	const looked = picked ? [picked] : paths;
-	const words = answer || known ? copyWords(off ? off : !copy && !old && looked.length > 0 && looked.every(dirty) ? "dirty" : undefined) : online && asking ? "…" : undefined;
+	// The reason all of them share.
+	const reasons = new Set(looked.map(reason));
+	const words = answer || known ? copyWords(off ? off : !copy && !old && reasons.size === 1 ? [...reasons][0] : undefined) : online && asking ? "…" : undefined;
 	return (
 		<li className="project-folder">
 			<span className="project-folder-main">
@@ -107,11 +112,14 @@ function FolderRow({ name, online, saved, answer, known, asking, busy, failure, 
 								Choose a folder
 							</option>
 						)}
-						{paths.map((path) => (
-							<option key={path} value={path}>
-								{path}
-							</option>
-						))}
+						{paths.map((path) => {
+							const why = clones.find((clone) => clone.path === path)?.why;
+							return (
+								<option key={path} value={path} disabled={why !== undefined}>
+									{why ? `${path} (${whyWords(why) ?? "a copy"})` : path}
+								</option>
+							);
+						})}
 					</select>
 				)}
 				{folder ? !choice && <code className="project-folder-path">{folder}</code> : words && <span className="project-folder-copy">{words}</span>}

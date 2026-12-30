@@ -11,23 +11,48 @@ import { cloneLines, effectiveFolderAccess, expandHelloPath, matchingWritableRoo
  * sure of, it refuses (REFUSED), and the session works in a copy.
  */
 
-/** What a runner's hello gains with folder access. Read defensively: a runner may be older than the fields. */
-type FolderHello = RunnerHello & { readonly guardsGit?: unknown; readonly gitGuard?: { readonly off?: unknown } };
+/** The runner keeps git's hooks and config in opened folders read-only, so a session may work in the user's clone (but see `guardOff`). */
+export const guardsGit = (hello: RunnerHello | undefined): boolean => hello?.guardsGit === true;
 
-/** The runner keeps git's hooks and config in opened folders read-only, so a session may work in the user's clone. */
-export const guardsGit = (hello: RunnerHello | undefined): boolean => (hello as FolderHello | undefined)?.guardsGit === true;
+/** Why a runner that knows the guard has it off: too many repos, one that a command put there and that runs something, or it can't. */
+export type GuardOff = "many" | "planted" | "unguarded";
 
-/** A runner that can guard git but doesn't now: "many" repos in its folders, or something else ("unguarded"). An old one says neither. */
-export function guardOff(hello: RunnerHello | undefined): "many" | "unguarded" | undefined {
-	const off = (hello as FolderHello | undefined)?.gitGuard?.off;
-	return typeof off !== "string" || off === "" || guardsGit(hello) ? undefined : off === "many" ? "many" : "unguarded";
+/**
+ * Whether git is unguarded at `dir`, and why: in a repo the runner names, or anywhere when it names none. Without `dir`,
+ * whether it is everywhere. An old runner says nothing (`guardsGit` is false).
+ */
+export function guardOff(hello: RunnerHello | undefined, dir?: string): GuardOff | undefined {
+	const guard = hello?.gitGuard;
+	if (hello === undefined || guard === undefined) return undefined;
+	if (guardsGit(hello)) {
+		if (dir === undefined) return undefined;
+		// A Mac's folders are the same in any case.
+		const plain = (path: string) => expandHelloPath(path, hello.home).toLowerCase();
+		const at = plain(dir);
+		if (!(guard.repos ?? []).some((repo) => at === plain(repo) || at.startsWith(`${plain(repo)}/`))) return undefined;
+	}
+	return guard.off === "many" || guard.off === "planted" ? guard.off : "unguarded";
 }
 
-/** What a hello says of git's guard, as kept (sanitizeHello). */
-export const guardFields = (hello: RunnerHello): object => ({
-	...(guardsGit(hello) && { guardsGit: true }),
-	...(guardOff(hello) !== undefined && { gitGuard: { off: guardOff(hello) } }),
-});
+/** The same, for the agent. */
+export const GUARD_OFF: Record<GuardOff, string> = {
+	many: "there are too many repos on the runner to protect this one",
+	planted: "a repo in it could run programs on the user's machine",
+	unguarded: "the runner can't protect git's settings there",
+};
+
+/** Most repos a hello may name; the runner names none when there are more. */
+const MOST_NAMED = 100;
+
+/** What a hello says of git's guard, checked (sanitizeHello). What can't be read counts as no guard at all. */
+export function guardFields(hello: RunnerHello): Pick<RunnerHello, "guardsGit" | "gitGuard"> {
+	const guard: unknown = hello.gitGuard;
+	if (guard === undefined) return guardsGit(hello) ? { guardsGit: true } : {};
+	const { off: said, repos } = (guard ?? {}) as { off?: unknown; repos?: unknown };
+	const off = (["many", "windows", "sandbox", "planted"] as const).find((each) => each === said) ?? "sandbox";
+	const named = Array.isArray(repos) && repos.length <= MOST_NAMED && repos.every((repo) => typeof repo === "string" && /^[~/]/.test(repo) && repo.length <= 1024);
+	return guardsGit(hello) && named ? { guardsGit: true, gitGuard: { off, repos } } : { gitGuard: { off } };
+}
 
 /** The hello's folder fields the app shows, as sent (sanitizeHello): how many repos are in it, and what it is for. */
 export function folderExtras(folder: unknown): { projects?: number; use?: "notes" | "copies" } {
@@ -39,7 +64,7 @@ export function folderExtras(folder: unknown): { projects?: number; use?: "notes
 }
 
 /** Why a session works in a copy, not in the user's clone; the app words it (ChatMachine.checkout). */
-export type CopyWhy = "dirty" | "busy" | "chosen" | "outdated" | "many" | "unguarded" | "moved";
+export type CopyWhy = "dirty" | "busy" | "chosen" | "outdated" | GuardOff | "moved";
 
 /** How deep a clone may lie in an opened folder. */
 const DEPTH = 3;
@@ -163,18 +188,24 @@ export function parseFound(out: string, hello: RunnerHello): Found | undefined {
 
 /**
  * Which folder of the user's a new session goes to: the one set for the project, else the clone it last used, else the
- * one with the shortest path, else a new clone in the first opened folder that holds projects. None: a copy.
+ * one with the shortest path, else a new clone in the first opened folder that holds projects. None: a copy, as with
+ * `off`: git isn't guarded there, and in no other clone.
  */
-export function chooseFolder(repo: string, hello: RunnerHello, found: Found, set?: string, last?: string): { readonly dir: string; readonly make?: true } | undefined {
+export function chooseFolder(repo: string, hello: RunnerHello, found: Found, set?: string, last?: string): { readonly dir: string; readonly make?: true; readonly off?: GuardOff } | undefined {
 	const chosen = set === undefined ? undefined : expandHelloPath(set, hello.home);
-	if (chosen !== undefined && usable(chosen, hello)) return { dir: chosen };
-	const clone = found.clones.find((each) => each.path === last) ?? found.clones[0];
-	if (clone !== undefined) return { dir: clone.path };
+	const at = (dir: string) => {
+		const off = guardOff(hello, dir);
+		return { dir, ...(off !== undefined && { off }) };
+	};
+	if (chosen !== undefined && usable(chosen, hello)) return at(chosen);
+	const guarded = found.clones.filter((each) => guardOff(hello, each.path) === undefined);
+	const clone = guarded.find((each) => each.path === last) ?? guarded[0] ?? found.clones[0];
+	if (clone !== undefined) return at(clone.path);
 	const name = repo.split("/")[1]!;
 	const home = expandHelloPath("~", hello.home);
 	const named = new Set((hello.access?.folders ?? []).filter((each) => each.note?.startsWith("Project: ")).map((each) => expandHelloPath(each.path, home)));
 	// Never straight into the home folder, and no hidden folder, which wouldn't be found again.
-	const folder = name.startsWith(".") ? undefined : found.holders.find((each) => each !== home && !named.has(each) && usable(`${each}/${name}`, hello));
+	const folder = name.startsWith(".") ? undefined : found.holders.find((each) => each !== home && !named.has(each) && usable(`${each}/${name}`, hello) && guardOff(hello, `${each}/${name}`) === undefined);
 	return folder === undefined ? undefined : { dir: `${folder}/${name}`, make: true };
 }
 

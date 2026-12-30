@@ -568,6 +568,67 @@ describe("a runner that doesn't guard git", () => {
 		expect((await call(stub, `/projects/${id}/folders`)).body.runners[0]).toMatchObject({ guardsGit: false, why: "many" });
 	});
 
+	const naming = (off: string, repos: string[]) => ({ ...MAC, gitGuard: { off, repos } }) as unknown as RunnerHello;
+
+	it("works in the repos that are guarded, and copies those the runner names, with the reason", async () => {
+		const stub = agent("own-named");
+		const old = `${HOME}/code/old/shop`;
+		const clones: Record<string, Clone> = { [SHOP]: { branch: "dev", files: {} }, [old]: { branch: "dev", files: {} } };
+		const mac = await runner(stub, clones, naming("many", ["~/code/Shop"]));
+		const { id } = await project(stub);
+		script(["pwd"]);
+		await start(stub, id);
+		// The shorter path is the named one.
+		expect(mac.calls.at(-1)?.cwd).toBe(old);
+		const listed = (await call(stub, `/projects/${id}/folders`)).body.runners[0];
+		expect(listed.clones.map((each: { path: string; why?: string }) => [each.path, each.why])).toEqual([["~/code/shop", "many"], ["~/code/old/shop", undefined]]);
+		// Set by hand, it is copied all the same.
+		await call(stub, `/projects/${id}`, "PATCH", { localPaths: { mac: "~/code/shop" } });
+		expect((await call(stub, `/projects/${id}/folders`)).body.runners[0].folder).toBeUndefined();
+		const seen = script(["pwd"]);
+		const copied = await start(stub, id, "Two");
+		expect(mac.calls.at(-1)?.cwd).toBe(copyOf(copied));
+		expect(seen.results[0]).toContain("too many repos on the runner to protect this one");
+		expect(await checkout(stub, copied.conversationId)).toMatchObject({ own: false, why: "many" });
+		expect(clones[SHOP]).toEqual({ branch: "dev", files: {} });
+	});
+
+	it("keeps a session in a folder named for too many repos, and moves it out of one with a planted repo", async () => {
+		const stub = agent("own-planted");
+		const clones = { [SHOP]: { branch: "dev", files: {} } as Clone };
+		let mac = await runner(stub, clones);
+		const { id } = await project(stub);
+		script(["pwd"]);
+		const session = await start(stub, id);
+		const again = async (hello: RunnerHello) => {
+			mac.socket.close(1001, "restart");
+			await waitForRunnerGone(stub, MAC.hostname);
+			mac = await runner(stub, clones, hello);
+			const seen = script(["git commit -m x"], ["pwd"]);
+			await say(stub, session.conversationId);
+			return seen;
+		};
+		await again(naming("many", ["~/code/shop"]));
+		expect(mac.calls.map((each) => each.cwd)).toEqual([SHOP, SHOP]);
+		const seen = await again(naming("planted", ["~/code/shop"]));
+		expect(seen.results[0]).toContain("a repo in it could run programs on the user's machine");
+		expect(mac.calls.map((each) => [each.args[0], each.cwd])).toEqual([["pwd", copyOf(session)]]);
+		expect(mac.scripts.find((each) => each.includes("git clone --quiet"))).toContain(`from='${SHOP}'`);
+		expect(await checkout(stub, session.conversationId)).toMatchObject({ own: false, why: "planted" });
+		await until(() => clones[SHOP]!.branch === "dev", "the folder is back on dev");
+	});
+
+	it("uses no folder set by hand while a planted repo can't be named", async () => {
+		const stub = agent("own-planted-all");
+		const mac = await runner(stub, { [SHOP]: { branch: "dev", files: {} } }, { ...OLD, gitGuard: { off: "planted" } } as unknown as RunnerHello);
+		const { id } = await project(stub);
+		await call(stub, `/projects/${id}`, "PATCH", { localPaths: { mac: "~/code/shop" } });
+		script(["pwd"]);
+		const session = await start(stub, id);
+		expect(mac.calls.map((each) => each.cwd)).toEqual([copyOf(session)]);
+		expect(await checkout(stub, session.conversationId)).toMatchObject({ own: false, why: "planted" });
+	});
+
 	it("takes a session out of the user's folder when the runner goes back to such a version", async () => {
 		const stub = agent("own-downgraded");
 		const clones = { [SHOP]: { branch: "dev", files: {} } as Clone };

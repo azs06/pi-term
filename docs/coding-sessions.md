@@ -117,7 +117,9 @@ What it does and why is in [folder-access.md](folder-access.md); this is how. Th
 - **Which runners.** Those whose hello says `guardsGit`. On an older one a session works in a copy, or in the folder set
   by hand, as before.
 - **A runner that can't guard git now** (its hello's `gitGuard.off`, too many repos say) gives new sessions a copy. One
-  already in the user's folder stays, and is looked at before each run as before.
+  already in the user's folder stays, and is looked at before each run as before. When the runner names the repos it
+  can't guard, that holds for those alone. For `planted` (a repo there could run programs on the user's machine) a
+  session leaves at its next run, its commits with it, and a folder set by hand isn't used either.
 - **Decided once.** The session's first tool call on the runner looks for the project's clones with one read-only script,
   picks a folder, claims it (one live session per folder) and puts the session's branch in it. The answer is kept in
   `session-checkout:<session>:<runner>`. If the runner goes away meanwhile nothing is kept, and the next call decides again.
