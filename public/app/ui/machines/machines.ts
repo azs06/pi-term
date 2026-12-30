@@ -90,7 +90,7 @@ export function showsMachineChip(runners: readonly Runner[], machine: ChatMachin
  */
 export function chipText(runners: readonly Runner[], machine: ChatMachine): { name: string; note?: string; state: "online" | "offline" } {
 	if (machine.machine === WORKSPACE) return { name: "Cloud workspace", state: "online" };
-	const name = machine.machine === "cloud" ? "Cloud" : machineLabel([...runners], machine.machine);
+	const name = machine.machine === "cloud" ? "Cloud machine" : machineLabel([...runners], machine.machine);
 	const online = machine.machine === "cloud" || runners.some((r) => r.runnerId === machine.machine && r.online);
 	const home = machineLabel([...runners], machine.home);
 	const homeAwake = runners.some((r) => r.runnerId === machine.home && r.online);
@@ -128,8 +128,8 @@ export function placeOptions(runners: readonly Runner[], current: string): [stri
 	const own = ownMachines([...runners]).filter((r) => !r.restricted);
 	const primary = primaryOf(own);
 	const options: [string, string][] = [
-		["cloud", "The cloud"],
-		["", primary === undefined ? "Your machines" : `Primary machine (${machineLabel([...runners], primary)})`],
+		["cloud", "Cloud workspace"],
+		["", primary === undefined ? "Primary machine (none paired)" : `Primary machine (${machineLabel([...runners], primary)})`],
 		...(own.length > 1 ? own.map((r): [string, string] => [r.runnerId, machineLabel([...runners], r.runnerId)]) : []),
 	];
 	if (!options.some(([id]) => id === current)) {
@@ -203,17 +203,17 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 		asks: runner.runnerId !== primary,
 	}));
 	if (machine.place === "cloud") {
-		options.unshift({ id: WORKSPACE, name: "Cloud workspace", ...(locked && { disabled: locked }), current: where === WORKSPACE, primary: false, restricted: false, state: "Always on", asks: true });
+		options.unshift({ id: WORKSPACE, name: "Cloud workspace", ...(locked && { disabled: locked }), current: where === WORKSPACE, primary: false, restricted: false, state: "Files and Python, always on", asks: true });
 	} else if (auto !== undefined && !machine.session) {
 		const name = machineLabel([...runners], auto);
 		const runner = own.find((r) => r.runnerId === auto);
 		// Off the cloud machine it is the hand-off to the primary, as that machine's own row is.
 		const off = locked ?? (runner === undefined ? undefined : refused(runner));
-		options.unshift({ id: AUTO_MACHINE, name: "Automatic", ...(off && { disabled: off }), current: follows, primary: false, restricted: false, state: `${name} while it's awake${machine.cloud ? ", Cloud while it sleeps" : ""}`, asks: false });
+		options.unshift({ id: AUTO_MACHINE, name: "Automatic", ...(off && { disabled: off }), current: follows, primary: false, restricted: false, state: `${name} while it's awake${machine.cloud ? ", the cloud machine while it sleeps" : ""}`, asks: false });
 	}
 	if (machine.cloud) {
 		const cloud = runners.find((r) => r.runnerId === "cloud");
-		options.push({ id: "cloud", name: machine.place === "cloud" ? "Cloud machine" : "Cloud", ...(locked && { disabled: locked }), current: where === "cloud", primary: false, restricted: false, state: cloud?.online ? "online" : "stopped", ...(cloud?.version && { version: versionLabel(cloud) }), asks: false });
+		options.push({ id: "cloud", name: "Cloud machine", ...(locked && { disabled: locked }), current: where === "cloud", primary: false, restricted: false, state: `Git, npm and network, ${cloud?.online ? "online" : "starts when needed"}`, ...(cloud?.version && { version: versionLabel(cloud) }), asks: false });
 	}
 	return options;
 }

@@ -2,7 +2,7 @@
 
 Files and a shell that every PiTerm has from the first minute, with no computer connected. Code: `src/workspace/`.
 
-**Status:** an agent, or Main, uses it once its setting **Where it works** says **The cloud**; it is off until then. Copying `~/workspace` into it comes next.
+**Status:** an agent, or Main, uses it once its setting **Where it works** says **Cloud workspace**; it is off until then. Copying `~/workspace` into it comes next.
 
 ## What it is
 

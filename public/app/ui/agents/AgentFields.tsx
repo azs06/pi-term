@@ -970,11 +970,12 @@ function ModelSection({ sheet }: { sheet: Sheet }) {
 function PlaceSection({ sheet }: { sheet: Sheet }) {
 	const { fields, errors } = sheet;
 	const runners = useConv((c) => c.runners);
+	const cloud = useConv((c) => c.machine?.cloud === true);
 	// Main always has them.
 	if (sheet.id !== MAIN_ID && !fields.extensions.includes("coding-tools")) return null;
 	return (
 		<Section id="agent-sec-place" title="Where it works">
-			<Field label="Files and shell" error={errors.place} hint={fields.place === "cloud" ? "Files and Python in the cloud, always on. No git, npm or network in its shell." : undefined}>
+			<Field label="Files and shell" error={errors.place} hint={fields.place === "cloud" ? "Files and Python, always on. No git, npm or network in its shell." : cloud && runners.some((r) => r.runnerId !== "cloud") ? "While it sleeps, the cloud machine is used." : undefined}>
 				<Select
 					sheet={sheet}
 					field="place"

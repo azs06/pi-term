@@ -91,7 +91,7 @@ describe("Main's page", () => {
 		await openAgentSheet({ mode: "settings", agentId: MAIN_ID });
 		const sheet = sheetStore.getState().sheet!;
 		const html = renderToStaticMarkup(createElement(MainForm, { sheet }));
-		for (const each of ["Where it works", ">The cloud<"]) expect(html).toContain(each);
+		for (const each of ["Where it works", ">Cloud workspace<"]) expect(html).toContain(each);
 		change(sheet.key, (s) => ({ fields: { ...s.fields, place: "cloud" } }));
 		expect(sheetUnsaved()).toBe("where it works");
 		await submitSheet();

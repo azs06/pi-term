@@ -63,7 +63,7 @@ export async function makePrimary(runnerId: string, name: string): Promise<void>
 	try {
 		await api("/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId, primary: true }) });
 		machineSheet.setState({ busy: false });
-		toast("info", `${name} is the primary machine now: new chats use it.`);
+		toast("info", `${name} is the primary machine now.`);
 	} catch (error) {
 		machineSheet.setState({ busy: false, error: error instanceof Error ? error.message : String(error) });
 	}

@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { MAIN_CONVERSATION, mainLabel, severalMachines, type SummaryAgent } from "../../state.js";
+import { MAIN_CONVERSATION, mainLabel, type SummaryAgent } from "../../state.js";
 import { composerInput, focusComposer } from "../../lib/focus.ts";
 import { app, type ConvView } from "../../store/app.ts";
 import { retryChat, setDraftText } from "../../store/chat.ts";
@@ -478,7 +478,6 @@ function Empty() {
 	const failed = useChatFailed();
 	const loading = waiting || failed;
 	const kind = useConv((c) => (c.focusId === MAIN_CONVERSATION ? "main" : c.focus.kind === "temp" ? "temp" : c.focus.kind === "agent" ? "agent" : "thread"));
-	const several = useConv((c) => severalMachines(c.runners));
 	const title = useConv((c) => c.focus.title);
 	const agent = useShownAgent()?.agent as SummaryAgent | undefined;
 	const expression = useChatFace(agent);
@@ -501,7 +500,7 @@ function Empty() {
 			<p id="empty-text">
 				{
 					{
-						main: `Ask anything. Your agent keeps working after you close this tab, and its tools run on ${several ? "your machines while they're" : "your Mac while it's"} awake.`,
+						main: "Ask anything. Your agent keeps working after you close this tab.",
 						thread: "A new chat starts fresh: it has your instructions and skills, not the main chat's memory.",
 						temp: `Nothing said here goes into ${mainLabel()}'s memory, your chats or search. Once it ends, it's deleted from storage within about a day.`,
 						agent: `Its own ongoing chat: it has your instructions and skills, not ${mainLabel()}'s memory, and runs on its own model and tools.`,
