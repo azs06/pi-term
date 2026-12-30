@@ -115,6 +115,18 @@ describe("Main's page", () => {
 		expect(sheetStore.getState().sheet).toMatchObject({ busy: false, fields: { name: "Ada", place: "cloud" }, pristine: { name: "Jarvis", place: "cloud" } });
 	});
 
+	it("keeps a choice put back while its save is out", async () => {
+		await openAgentSheet({ mode: "settings", agentId: MAIN_ID });
+		const sheet = sheetStore.getState().sheet!;
+		change(sheet.key, (s) => ({ fields: { ...s.fields, place: "cloud" } }));
+		const saving = submitSheet();
+		change(sheet.key, (s) => ({ fields: { ...s.fields, place: "" } }));
+		receive({ type: "summaries", list: [mainRow({ name: "Jarvis", face: "fox", place: "cloud" })] });
+		followMainRow();
+		await saving;
+		expect(sheetStore.getState().sheet).toMatchObject({ busy: false, fields: { place: "" }, pristine: { place: "cloud" } });
+	});
+
 	it("offers no Delete and no Pause: Main is never deleted or paused", async () => {
 		await openAgentSheet({ mode: "settings", agentId: MAIN_ID });
 		const sheet = sheetStore.getState().sheet!;

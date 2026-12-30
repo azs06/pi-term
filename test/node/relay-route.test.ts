@@ -65,6 +65,11 @@ function code(extra: Partial<CodeInput> = {}, online: Record<string, boolean> = 
 }
 
 describe("claudeCodeOrder", () => {
+	it("tries a machine that said it is signed in before one that couldn't say", () => {
+		const { primary: _primary, ...none } = code({}, {}, { mac: "none" });
+		expect(claudeCodeOrder(none)).toEqual({ kind: "try", machines: ["work", "mac"] });
+	});
+
 	it("one Mac whose hello says it isn't signed in: still the Mac, named, resumed or not, so its command checks the login live as before", () => {
 		const one = (state: CodeMachine["state"], extra: Partial<CodeInput> = {}): CodeInput => ({ machines: [{ id: "mac", claudeCode: true, online: true, state }], primary: "mac", chat: "mac", ...extra });
 		for (const state of ["signed-out", "other", "missing"] as const) {

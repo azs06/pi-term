@@ -1052,7 +1052,7 @@ export class Approvals {
 			const bound = { ...(plugin ? { plugin } : {}), ...(binding ? { binding } : {}) };
 			const resume = this.resumed(conversationId, { ...call, detail });
 			if (resume !== undefined) {
-				this.deps.kv.put(PREFIX + id, { id, what, detail, conversationId, at: this.now(), decision: "approved", decidedAt: this.now(), resumedFrom: { id: resume.id, at: resume.at }, ...bound } satisfies Approval);
+				this.deps.kv.put(PREFIX + id, { id, what, detail, conversationId, at: this.now(), decision: "approved", decidedAt: this.now(), resumedFrom: { id: resume.id, at: resume.at }, ...(digest ? { digest } : {}), ...bound } satisfies Approval);
 				return "approved";
 			}
 			record = {

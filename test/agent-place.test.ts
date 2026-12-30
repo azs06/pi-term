@@ -417,6 +417,51 @@ describe("Main, and a machine by name", () => {
 		expect(await inside(stub, (instance) => [instance.inWorkspace(stood), instance.inWorkspace(moved)])).toEqual([true, false]);
 	});
 
+	it("moves nowhere when the same request is made again after a restart and names another machine by then", async () => {
+		const { stub, id, conversationId } = await open({});
+		await fakeRunner(stub);
+		await fakeRunner(stub, { runnerId: "pi" });
+		await fakeRunner(stub, { runnerId: "lab" });
+		const card = (target: string) => inside(stub, async (instance) => {
+			const asked = instance.moveCard(conversationId, target, "t9", BACKGROUND_CONTEXT, true);
+			for (let i = 0; i < 100 && instance.approvals.pending().length === 0 && instance.approvals.find("machine-move:t9:auto") === undefined; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+			instance.approvals.decide("machine-move:t9:auto", true);
+			return await asked;
+		});
+		expect(await card("pi")).toBeUndefined();
+		expect(await card("lab")).toMatchObject({ isError: true });
+		expect(id).toBeTruthy();
+	});
+
+	it("sends a chat set to the cloud back there when the machine it stood in for is removed, never to the primary", async () => {
+		const { stub } = await fresh();
+		await call(stub, "/main", "PATCH", { place: "cloud" });
+		await inside(stub, (instance, state) => {
+			state.storage.kv.put("machine-pref", { kind: "fallback", machine: "pi", from: "lab", pinned: true, since: Date.now(), usedAt: Date.now() });
+			instance.forgetRunner("lab");
+			expect(instance.inWorkspace(root)).toBe(true);
+		});
+	});
+
+	it("leaves the run that is starting the cloud machine there, and the next one to the new setting", async () => {
+		const { stub } = await fresh();
+		await inside(stub, (instance, state) => {
+			instance.startingCloud = { since: 1, done: new Promise(() => {}), requested: false, spends: [] };
+			state.storage.kv.put("pinned-runner", { runnerId: "cloud", up: false });
+		});
+		await call(stub, "/main", "PATCH", { place: "cloud" });
+		expect(await inside(stub, (_instance, state) => state.storage.kv.get(`machine-move:${root}`))).toMatchObject({ to: "cloud.workspace" });
+	});
+
+	it("lists the files of the machine the chat shown works on, not Main's", async () => {
+		const { stub, id, conversationId } = await open({});
+		await fakeRunner(stub);
+		await fakeRunner(stub, { runnerId: "pi" });
+		await call(stub, `/agents/${id}`, "PATCH", { place: "pi" });
+		expect((await call(stub, `/browse?chat=${conversationId}`)).body.runnerId).toBe("pi");
+		expect((await call(stub, `/browse?chat=${root}`)).body.runnerId).toBe("mac");
+	});
+
 	it("forgets the machine a chat was on before the cloud machine once its setting changes", async () => {
 		const { stub } = await fresh();
 		await inside(stub, (instance, state) => {

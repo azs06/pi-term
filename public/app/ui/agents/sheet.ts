@@ -233,6 +233,8 @@ export function followMainRow(): void {
 		const fields = fieldsOf({ id: MAIN_ID, record });
 		return void change(sheet.key, { record, fields, pristine: fields, busy: false, waiting: false });
 	}
+	// A save is out: it reads the row when it ends, against what it sent (saved), so a field put back meanwhile stays put back.
+	if (sheet.busy) return;
 	change(sheet.key, takeRecord(sheet, record));
 }
 
@@ -508,6 +510,8 @@ async function submitMain(sheet: Sheet): Promise<void> {
 		const message = (error as Error)?.message ?? String(error);
 		const field = agentErrorField(message);
 		change(key, { busy: false, errors: { [field === "name" || field === "face" || field === "place" || field === "model" || field === "thinkingLevel" ? field : "form"]: agentErrorText(message) } });
+		// The row that came meanwhile (part of it may be saved).
+		if (shown()?.key === key) followMainRow();
 	}
 }
 

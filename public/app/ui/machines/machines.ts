@@ -200,7 +200,7 @@ export function sheetOptions(runners: readonly Runner[], machine: ChatMachine): 
 		restricted: runner.restricted === true,
 		state: machineState(runner),
 		...(versionLabel(runner) && { version: versionLabel(runner) }),
-		asks: runner.runnerId !== auto,
+		asks: runner.runnerId !== primary,
 	}));
 	if (machine.place === "cloud") {
 		options.unshift({ id: WORKSPACE, name: "Cloud workspace", ...(locked && { disabled: locked }), current: where === WORKSPACE, primary: false, restricted: false, state: "Always on", asks: true });
