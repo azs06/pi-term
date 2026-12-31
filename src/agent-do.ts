@@ -165,6 +165,7 @@ import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
+import { applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
 import { providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
 import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
@@ -1639,6 +1640,9 @@ export class AgentDO extends DurableObject<Env> {
 		// A copy, so the provider keys set in Settings can be laid over the Worker's own secrets (src/provider-keys.ts).
 		const env = { ...given };
 		super(ctx, env);
+		// A restored backup takes the tables' place before any store reads a row of them (src/backup/restore.ts).
+		const restored = applyPendingRestore(ctx.storage);
+		if (restored !== false) console.log(restored === true ? "restore: the backup's tables and settings are in place" : `restore: not done, the install is as it was (${restored.failed})`);
 		this.workerSecrets = given as unknown as Readonly<Record<string, unknown>>;
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.pairings = new Pairings(ctx.storage.kv);
@@ -3128,6 +3132,7 @@ export class AgentDO extends DurableObject<Env> {
 				const view = url.searchParams.has("view") ? this.memory.renderView() : undefined;
 				return Response.json({ ...stats, compactorSpend: this.memory.compactorSpend, view });
 			}
+			if (url.pathname === "/restore") return await this.restoreRoute(request, url);
 			if (url.pathname === "/provider-keys") return await this.providerKeysRoute(request, url);
 			if (request.method === "GET" && url.pathname === "/backup") {
 				const now = Date.now();
@@ -10257,9 +10262,55 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Restart once no work is in flight, so queued forgets are applied before pi-durable loads again. Idle means what
-	 * the startup checks (`workInFlight`): a message admitted while waiting is answered first.
+	 * A backup put into this install (src/backup/restore.ts), as `pt restore` sends it: `begin`, its lines in numbered
+	 * batches, then `finish`, after which the install starts again with the backup's tables in place.
 	 */
+	private async restoreRoute(request: Request, url: URL): Promise<Response> {
+		const storage = this.ctx.storage;
+		const state = () => ({ pending: restorePending(storage), done: restoreDone(storage) ?? null, failed: restoreFailed(storage) ?? null });
+		if (request.method === "GET") return Response.json(state());
+		if (request.method !== "POST") throw new BadRequest("GET or POST", 405);
+		const step = url.searchParams.get("step");
+		try {
+			if (step === "begin") {
+				beginRestore(storage);
+				return Response.json({ next: 0 });
+			}
+			if (step === "cancel") {
+				cancelRestore(storage);
+				return Response.json({ ok: true });
+			}
+			if (step === "lines") {
+				const n = Number(url.searchParams.get("n"));
+				if (!Number.isInteger(n) || n < 0) throw new RestoreError("Which batch this is must be said (n).");
+				const lines = (await request.text()).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as unknown);
+				const workspaces = this.env.WORKSPACE;
+				const workspace = workspaces?.get(workspaces.idFromName(this.ctx.id.name ?? "root"));
+				const did = (reply: { ok: true } | { ok: false; error: { message: string } }) => {
+					if (!reply.ok) throw new RestoreError(reply.error.message);
+				};
+				const writer = { by: "user", batch: "restore" };
+				const files: RestoreFiles | undefined = workspace && {
+					mkdir: async (path) => did(await workspace.mkdir(path, true)),
+					symlink: async (target, path) => did(await workspace.symlink(target, path)),
+					write: async (path, bytes) => did(await workspace.write(path, bytes, writer, { parents: true })),
+					join: async (parts, path) => did(await workspace.join(parts, path, writer)),
+				};
+				return Response.json({ next: await stageLines(storage, files, n, lines) });
+			}
+			if (step === "finish") {
+				const counts = finishRestore(storage);
+				// The swap is the next start's first act; this one ends once the answer is on its way.
+				this.ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, 200)).then(() => this.ctx.abort("starting again over the restored backup")));
+				return Response.json({ counts, pending: true });
+			}
+		} catch (error) {
+			if (error instanceof RestoreError || error instanceof SyntaxError) throw new BadRequest(error.message, 409);
+			throw error;
+		}
+		throw new BadRequest("step is begin, lines, finish or cancel");
+	}
+
 	/**
 	 * Model providers' API keys set in Settings (src/provider-keys.ts): where each is set, never a key; set one, or
 	 * remove one. A change is used from the agent's next start, asked for here once nothing is running.
@@ -10290,6 +10341,10 @@ export class AgentDO extends DurableObject<Env> {
 		throw new BadRequest("GET, PUT or DELETE", 405);
 	}
 
+	/**
+	 * Restart once no work is in flight, so queued forgets are applied before pi-durable loads again. Idle means what
+	 * the startup checks (`workInFlight`): a message admitted while waiting is answered first.
+	 */
 	private restartWhenIdle(): void {
 		if (this.restarting) return;
 		this.restarting = true;
