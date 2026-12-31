@@ -34,6 +34,7 @@ import { createHash } from "node:crypto";
 import { resolve as resolvePath } from "node:path";
 import { type AccessControl, canonical, scrubbedEnv } from "./access.ts";
 import { type ConfinedFiles, confinedFiles, type FileHelper } from "./confined-files.ts";
+import { openedFolderEnv } from "./git-proxy.ts";
 import { callArgs, toResultFrame } from "./results.ts";
 
 /** Streamed shell output is coalesced into one frame per call at most this often. */
@@ -367,11 +368,13 @@ export class RunnerServer {
 			// The command may name its own working directory, resolved against the environment's.
 			const options = args[1] as { cwd?: string } | undefined;
 			const where = options?.cwd ? resolvePath(frame.cwd, options.cwd) : frame.cwd;
+			// Repos made since the last command are guarded in this one.
+			this.access.guard();
 			const refused = this.access.check(where, "read");
 			if (refused !== undefined) return execError(frame.id, "spawn_error", `Cannot run commands here: ${refused}`);
 			const unsettled = this.access.unsettled();
 			if (unsettled !== undefined) return execError(frame.id, "spawn_error", `Cannot run commands now: ${unsettled}`);
-			return this.exec(frame.id, env, args, context);
+			return this.exec(frame.id, env, args, context, where);
 		}
 		if (PURE.has(method)) {
 			const call = env[method as "absolutePath" | "joinPath"] as (...params: unknown[]) => Promise<Result<unknown, unknown>>;
@@ -430,16 +433,16 @@ export class RunnerServer {
 		return { type: "result", id: frame.id, ok: true, value: null };
 	}
 
-	private async exec(id: number, env: NodeExecutionEnv, args: unknown[], context: Context): Promise<ResultFrame> {
+	private async exec(id: number, env: NodeExecutionEnv, args: unknown[], context: Context, where: string): Promise<ResultFrame> {
 		const [given, rawOptions] = args as [unknown, (Record<string, unknown> & { streamOutput?: boolean; env?: Record<string, string> }) | undefined];
 		const command = shellCommandOf(given);
 		if (command === undefined) return execError(id, "spawn_error", "A command is a string, or a program and its arguments as a list of strings.");
 		const { streamOutput, ...options } = rawOptions ?? {};
 		// The run's git key becomes git's settings for this command, over the shared ones; never a variable of its own.
-		if (options.env !== undefined && GIT_RUN_ENV in options.env) {
-			const { [GIT_RUN_ENV]: run, ...env } = options.env;
-			options.env = { ...env, ...(typeof run === "string" ? runExtras?.(run) : undefined) };
-		}
+		const { [GIT_RUN_ENV]: run, ...own } = options.env ?? {};
+		const git = typeof run === "string" ? runExtras?.(run) : undefined;
+		if (this.access.inOpened(where)) options.env = { ...own, ...openedFolderEnv(git ?? shellExtras) };
+		else if (run !== undefined) options.env = { ...own, ...git };
 		let buffer = "";
 		let stream: ShellOutputInfo["stream"] = "stdout";
 		/** What the environment left out before the buffered text (`window`): a frame says it before its text. */
@@ -466,11 +469,11 @@ export class RunnerServer {
 					timer ??= setTimeout(flush, OUTPUT_FLUSH_MS);
 				}
 			: undefined;
-		const ended = this.access.commandStarted();
+		const ended = this.access.commandStarted(where);
 		try {
 			return toResultFrame(id, await env.exec(command, { ...options, onOutput }, context));
 		} finally {
-			ended();
+			for (const path of ended()) onOutput?.(`\nPiTerm: the git repo in ${path} has settings or hooks that would run something from the user's own git. If this command made it, remove them or the repo.\n`, context, { stream: "stderr" } as ShellOutputInfo);
 			flush(); // output always precedes the result
 		}
 	}

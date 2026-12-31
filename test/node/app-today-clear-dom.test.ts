@@ -66,6 +66,18 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
+it("shows a git repo that appeared, and clears it", async () => {
+	const text = "If you didn't make ~/code/my_app/x, remove it before you use git there. It appeared while a task ran, and has its own hooks or git settings.";
+	attention = [{ kind: "repo", id: "repo:mac:~/code/my_app/x", title: "New git repo on Mac", text, at: 1 }];
+	await act(async () => void (await queryClient.invalidateQueries()));
+	await settle();
+	expect(host.querySelector(".today-attention")!.textContent).toContain(text);
+	act(() => button("Clear New git repo on Mac")!.click());
+	await settle();
+	expect(sent).toEqual(["/activity?id=repo:mac:~/code/my_app/x"]);
+	expect(host.querySelector(".today-attention")).toBeNull();
+});
+
 it("clears each kind of row in Needs attention, and a job's last failure", async () => {
 	act(() => button("Clear Digest")!.click());
 	await settle();

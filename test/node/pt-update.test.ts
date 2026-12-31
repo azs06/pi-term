@@ -162,6 +162,22 @@ describe("pt update", () => {
 		expect(await pt(["--check"])).toEqual({ code: 0, out: "pt 0.3.0 is installed, and is the newest." });
 	});
 
+	it("opens a folder for task copies where there is none, once, whether or not there is a newer release", async () => {
+		const access = state("access.jsonc");
+		const only = `// Mine.\n{ "folders": [{ "path": "${home}/workspace", "access": "read-write" }] }\n`;
+		writeFileSync(access, only);
+		newest("0.2.0");
+		const here = { env: { HOME: home } };
+		await pt(["--check"], here);
+		expect(readFileSync(access, "utf8")).toBe(only);
+		expect(await pt([], here)).toEqual({ code: 0, out: "pt 0.2.0 is the newest.\nGranted ~/pi-term-sessions (read-write), for the copies that tasks work in." });
+		expect(readFileSync(access, "utf8")).toMatch(/^\/\/ Mine\.[^]*pi-term-sessions/);
+		expect(existsSync(join(home, "pi-term-sessions"))).toBe(true);
+		writeFileSync(access, only);
+		await pt([], here);
+		expect(readFileSync(access, "utf8")).toBe(only);
+	});
+
 	it("runs nothing of a release that isn't one of ours, newer, for this machine and whole", async () => {
 		const file = (version: string, name: string) => join(releases, version, name);
 		const archive = file("0.3.0", archiveName("0.3.0", HERE));
@@ -713,7 +729,9 @@ describe("a runner that isn't the service's", () => {
 		publish("0.3.0");
 		await start("hand");
 		expect(await pt()).toMatchObject({ code: 0, out: expect.stringContaining("The runner started by hand is stopped. To start it again: pt runtime run") });
-		expect([await runner(), log()]).toEqual([undefined, ["0.2.0 started", "0.2.0 drained"]]);
+		// One that is just leaving still takes a connection, and says nothing.
+		await vi.waitFor(async () => expect(await runner()).toBeUndefined(), 5_000);
+		expect(log()).toEqual(["0.2.0 started", "0.2.0 drained"]);
 	});
 
 	it("is the service's when that runs it, though its file was changed", async () => {

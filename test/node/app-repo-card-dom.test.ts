@@ -48,11 +48,11 @@ it("lists a clone on another machine without saying no machine has one", async (
 	const text = await render({ machine: "MacBook-Pro", runnerId: "mac", name: "Mac", repos: [], github: [], others: [{ runnerId: "work", name: "Work laptop", repos: [{ path: "~/src/app", github: "me/app", branch: "main", changes: [] }] }] });
 	expect(text).toContain("On your other runners");
 	expect(text).toContain("Work laptop · ~/src/app");
-	expect(text).not.toContain("No runner has a clone of it yet");
+	expect(text).not.toContain("No open pull requests");
 });
 
-it("says no runner has a clone when none has", async () => {
+it("says there are no open pull requests when no runner has a clone", async () => {
 	const text = await render({ machine: "MacBook-Pro", runnerId: "mac", name: "Mac", repos: [], github: [], others: [{ runnerId: "work", name: "Work laptop", repos: [] }] });
-	expect(text).toContain("No runner has a clone of it yet, and there are no open pull requests.");
+	expect(text).toContain("No open pull requests.");
 	expect(text).not.toContain("On your other runners");
 });

@@ -27,12 +27,11 @@ Defaults taken where the user didn't decide (each can be changed):
 - **Folder projects.** v1 sessions are for GitHub projects only. A folder project has no branches, so it keeps today's
   open/close mode until a follow-up. (Since 2026-12-26 it also has chats of its own, §8.)
 - **Merged or closed PRs.** Asking about one again starts a new session. The old session stays under the project as history.
-- **Checkouts.** Each session has a clone of its own on each machine it runs on. The user's own clones are never touched,
-  and nothing is switched in them. On the Mac it goes under the first read-write folder the runner grants, in
-  `pi-term-sessions/<owner>/<repo>/<slug>`. In the sandbox it goes in `~/cloud/sessions/<owner>/<repo>/<slug>`, so it
-  is saved when the machine stops. On the Mac, the folder the tools start in is preferred, and the synced notes folder
-  (`~/workspace`) is never used: a clone there would be pushed through notes sync. (Using a worktree of a clone the user
-  already has is a follow-up: telling which folder is that clone is guesswork.)
+- **Checkouts.** On a runner a session works in the user's own clone when that is free, else in a copy (§3a). A copy goes
+  in `~/pi-term-sessions/<owner>/<repo>/<slug>` when that is open to agents, else in a `pi-term-sessions` in the opened
+  folder the tools start in, else in the first opened one. In the sandbox it goes in `~/cloud/sessions/<owner>/<repo>/<slug>`, so it
+  is saved when the machine stops. The synced notes folder
+  (`~/workspace`) is never used: a clone there would be pushed through notes sync.
   - **Finished ones go (2026-12-28).** In the sandbox, a session's checkout is deleted once its PR is merged or
     closed, or the session is deleted: just before the save of the machine's next stop, or of a clean (so the save has
     the room). It stays if git finds anything GitHub doesn't have (changed or untracked files, a stash, commits not on
@@ -110,6 +109,46 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 - **Stranded work.** The user accepted that a session moves machines. The session section tells the agent to commit and
   push its branch before its turn ends. On the other machine the checkout is made from the pushed branch, and anything not
   pushed is on the first machine only.
+
+## 3a. The user's own folder
+
+What it does and why is in [folder-access.md](folder-access.md); this is how. The scripts are in
+`src/sessions/own-folder.ts`, the decisions in `AgentDO.placeSession`.
+
+- **Which runners.** Those whose hello says `guardsGit`. On an older one a session works in a copy, or in the folder set
+  by hand, as before.
+- **A runner that can't guard git now** (its hello's `gitGuard.off`, too many repos say) gives new sessions a copy. One
+  already in the user's folder stays, and is looked at before each run as before. When the runner names the repos it
+  can't guard, that holds for those alone. For `planted` (a repo there could run programs on the user's machine) a
+  session leaves at its next run, its commits with it, and a folder set by hand isn't used either.
+- **Decided once.** The session's first tool call on the runner looks for the project's clones with one read-only script,
+  picks a folder, claims it (one live session per folder) and puts the session's branch in it. The answer is kept in
+  `session-checkout:<session>:<runner>`. If the runner goes away meanwhile nothing is kept, and the next call decides again.
+- **A copy instead** when the folder isn't free, git can't switch without writing over a file (one it ignores too), the
+  folder is a submodule or on no branch, the clones can't be listed in 20 seconds, or approvals are off.
+- **Before each run's first call** the folder is looked at again. On the session's branch nothing is changed. Its changed
+  files are compared, by checksum, with those noted at the last run's end (`own-folder:<runner>:<session>`), up to 300.
+- **The agent hears first.** When the user changed files, or the session had to move to a copy, the calls the model had
+  already written in that turn don't run: they fail with what happened (its first sentence is for the user: the app shows it under the step), and the model decides again. The hold is stored
+  (`session-held:<session>`), so a restart of the server keeps it.
+- **Moving to a copy** brings the branch's commits with a fetch from the folder. If they can't be brought the move fails.
+  Uncommitted work stays in the folder, and the agent is told so.
+- **Finished.** On a merge, a close, a delete, the end of a run or the runner's connection, folders of finished sessions
+  are switched back, and so are those a session left for a copy. Commits not pushed stay on the session's branch. When
+  it can't be done (uncommitted changes, an ignored file in the way, a merge or rebase), the user's branch is kept and it
+  is tried again at the next of these, or when the next session looks for a folder, while the folder is on the session's
+  branch at the commit the session left: once the user commits there, the branch is theirs to go on with. A session that
+  takes the folder first takes the user's branch over. A branch PiTerm made is never recorded as the user's: with nothing
+  known, it is the branch the session starts from.
+- **Staging by name.** The user may edit while a run goes, and such files can't be told from the run's own (its commands
+  write files too). So `git add -A`, `git add .`, `git commit -a` and their like are refused there, with that reason.
+- **SSH aliases.** An origin like `git@github.com-work:owner/repo.git` is the repo's too. The runner's git forwarder
+  doesn't know the alias, so PiTerm fetches from GitHub's address and the agent pushes to it, which asks on a card.
+- **Git that throws work away** (`destructiveGit` in `src/approvals/shell.ts`) always asks there. It reads the command
+  line only: a script's own git commands and git aliases are not seen.
+- **Claude Code** (`claude_code`) from such a session starts in the session's checkout, after the same look at the folder.
+  In a clone a session has, its hook refuses the commands above by the same function, sent to the runner with each call,
+  so no runner needs an update for it.
 
 ## 4. The session's prompt and tools
 

@@ -23,7 +23,7 @@ const home = await vi.hoisted(async () => {
 	delete process.env.PI_TERM_HOME;
 	return at;
 });
-const { onboard, parseOnboard } = await import("../../cli/onboard.ts");
+const { onboard, parseOnboard, pathWords } = await import("../../cli/onboard.ts");
 const { status } = await import("../../cli/runtime.ts");
 const { askRunner } = await import("../../runner/status.ts");
 const { noteChange } = await import("../../cli/download.ts");
@@ -189,24 +189,39 @@ describe("pt onboard", () => {
 		const ask = (question: string) => {
 			expect(piTerm.asked).toEqual([]);
 			asked.push(question);
-			return asked.length === 1 ? "~/sessions" : "";
+			return asked.length === 1 ? "~/code '~/my work'" : "";
 		};
 		await machine(MAC).run([piTerm.url], { ask });
-		expect(asked).toEqual([expect.stringContaining("coding sessions"), expect.stringContaining("screenshots")]);
-		expect(access()).toContain("~/sessions");
+		expect(asked).toEqual([expect.stringContaining("Where is your code?"), expect.stringContaining("screenshots")]);
+		expect([...access().matchAll(/"path": "([^"]+)"/g)].map(([, path]) => path)).toEqual(["~/workspace", "~/pi-term-sessions", "~/code", "~/my work"]);
 		expect(existsSync(data("browser"))).toBe(false);
 	});
 
 	it("takes no word that isn't a path for a folder to make", async () => {
-		for (const [answers, granted] of [[["n"], []], [["no"], []], [["skip", ""], []], [["y"], ["~/pi-term-sessions"]], [["skip", "~/mine"], ["~/mine"]]] as const) {
+		for (const [answers, granted] of [[["n"], []], [["skip"], []], [["y", ""], []], [["~/mine code", "~/mine ~/other"], ["~/mine", "~/other"]]] as const) {
 			const left: string[] = [...answers];
 			const { run } = machine();
 			await run([piTerm.url, "--no-service"], { ask: () => left.shift()! });
-			expect([...access().matchAll(/"path": "([^"]+)"/g)].map(([, path]) => path)).toEqual(["~/workspace", ...granted]);
-			expect(readdirSync(home).filter((each) => !each.startsWith("."))).toEqual([...granted.map((path) => path.slice(2)), "workspace"].sort());
+			expect([...access().matchAll(/"path": "([^"]+)"/g)].map(([, path]) => path)).toEqual(["~/workspace", "~/pi-term-sessions", ...granted]);
+			expect(readdirSync(home).filter((each) => !each.startsWith("."))).toEqual([...granted.map((path) => path.slice(2)), "pi-term-sessions", "workspace"].sort());
 			await endHome();
 			newHome(home);
 		}
+	});
+
+	it("takes folders apart as a shell does", () => {
+		expect(pathWords(`~/code  "/a b/c" ~/my\\ work '~/x "y"' ~/it\\'s ~/a"b c"d`)).toEqual(["~/code", "/a b/c", "~/my work", '~/x "y"', "~/it's", "~/ab cd"]);
+		expect(pathWords("~/it's")).toEqual(["~/it", "'", "s"]);
+	});
+
+	it("opens the folder for task copies by itself, says so, and not again once the user removed it", async () => {
+		const { run, said } = machine();
+		await run([piTerm.url, "--no-service"]);
+		expect(said()).toContain("Granted ~/pi-term-sessions (read-write), for the copies that tasks work in.");
+		writeFileSync(state("access.jsonc"), access().replace(/,\s*\{[^{}]*pi-term-sessions[^{}]*\}/, ""));
+		expect(access()).not.toContain("pi-term-sessions");
+		await run(["--no-service"]);
+		expect(access()).not.toContain("pi-term-sessions");
 	});
 
 	it("only warns where a machine that is paired has no sandbox", async () => {

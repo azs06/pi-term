@@ -137,7 +137,7 @@ export type RunnerStatus = {
 	/** The machine lacks some powers (workspace, relay, GitHub, instructions, Claude Code): only tools run there. */
 	readonly restricted?: boolean;
 	/** Granted folders from the machine's local access.jsonc (informational, shown read-only in Settings → Machines). */
-	readonly folders?: readonly { readonly path: string; readonly access: "read" | "read-write"; readonly note?: string }[];
+	readonly folders?: readonly { readonly path: string; readonly access: "read" | "read-write"; readonly note?: string; readonly projects?: number; readonly use?: "notes" | "copies" }[];
 	/** Whether the machine can host coding-session checkouts (Personal and grants a read-write folder outside ~/workspace). */
 	readonly canHostSessions?: boolean;
 	/** Its runner's version, as it last said hello. */
@@ -205,6 +205,14 @@ export type ChatMachine = {
 	readonly session?: true;
 	/** Runner ids that cannot host this coding session (e.g. no working folder and no granted local path for its project). */
 	readonly unfit?: readonly string[];
+	/**
+	 * A coding session's folder on `machine`, once it was made there. `own`: the user's own clone; else a copy, with `why`
+	 * it isn't the user's clone (docs/folder-access.md): it had changes (or a merge under way), another session is in it,
+	 * the project always uses copies there, the runner is too old to guard git, it has
+	 * too many repos to ("many"), a repo in the clone could run
+	 * programs ("planted"), it can't for another reason ("unguarded"), or the session had to leave the folder.
+	 */
+	readonly checkout?: { readonly dir: string; readonly own: boolean; readonly why?: "dirty" | "busy" | "chosen" | "outdated" | "many" | "planted" | "unguarded" | "moved" };
 	/** Its work is on the cloud machine (not so for one put there that hasn't come up since): a move off it first copies that work, which the agent does after the user's card. */
 	readonly handoff?: true;
 	/** For each relayed model the picker offers: the machine that relays it for this chat now, null when none does. */

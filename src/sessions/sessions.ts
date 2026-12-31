@@ -218,7 +218,7 @@ const checkoutDigest = (folder: string) => createHash("sha256").update(folder).d
 const normalizePosix = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
 const withinPosix = (path: string, root: string) => path === root || (root === "/" ? path.startsWith("/") : path.startsWith(`${root}/`));
 
-function expandHelloPath(path: string, home: string): string {
+export function expandHelloPath(path: string, home: string): string {
 	const cleanHome = normalizePosix(home);
 	if (path === "~") return cleanHome;
 	if (path.startsWith("~/")) return normalizePosix(`${cleanHome}/${path.slice(2)}`);
@@ -265,8 +265,9 @@ export function matchingWritableRoot(targetPath: string, hello: RunnerHello | un
  * the runner lets the script run there). The cloud machine: under ~/cloud, saved when it stops. On a user's machine:
  * - if the project has a configured `localPath` on this machine and it has effective `read-write` access (outside
  *   `~/workspace`), use that folder directly (`direct: true`);
- * - otherwise, under a read-write folder its runner grants (preferring a dedicated `.../pi-term-sessions` folder, then
- *   the folder tools start in, then the first usable grant), never the synced notes folder.
+ * - otherwise in `~/pi-term-sessions` when that is open (by itself or with the home folder), else in another opened
+ *   folder of that name, else in a `pi-term-sessions` made in the folder tools start in, else in the first usable one;
+ *   never the synced notes folder.
  * Returns `undefined` when no usable folder is granted.
  */
 export function checkoutPath(
@@ -305,7 +306,9 @@ export function checkoutPath(
 			const sessions = path.endsWith("/pi-term-sessions") ? path : `${path}/pi-term-sessions`;
 			return !withinPosix(sessions, synced) && !withinPosix(synced, sessions) && effectiveFolderAccess(sessions, hello) === "read-write";
 		});
-	const dedicated = usable.find((path) => path.endsWith("/pi-term-sessions"));
+	// Where the runner makes the folder for copies; open too when the home folder is.
+	const own = `${home}/pi-term-sessions`;
+	const dedicated = usable.find((path) => path === own) ?? usable.find((path) => path === home) ?? usable.find((path) => path.endsWith("/pi-term-sessions"));
 	const start = hello.defaultCwd ? normalizePosix(hello.defaultCwd) : undefined;
 	const found = dedicated ?? usable.find((path) => start !== undefined && withinPosix(start, path)) ?? usable[0];
 	if (found === undefined) return undefined;
@@ -320,14 +323,41 @@ export function hasCheckoutFolder(hello: RunnerHello | undefined, localPath?: st
 }
 
 /**
+ * Clone `url` to $dir unless a repo is there, setting $fresh; exits 3 when it can't, or something else is there. Old
+ * files' contents are fetched as git needs them, unless `full`.
+ */
+export function cloneLines(url: string, full = false): string[] {
+	const clone = `git clone --quiet ${full ? "" : "--filter=blob:none "}${quote(url)}`;
+	return [
+		`if [ ! -e "$dir/.git" ]; then`,
+		`  echo "${STAGE}clone"`,
+		`  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo "refusing to clone inside an existing git repository ($(pwd)): grant a folder outside git repos (e.g. ~/pi-term-sessions)"; exit 3; fi`,
+		`  if [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then echo "checkout path already exists and is not a git repo: $dir"; exit 3; fi`,
+		`  if [ -d "$dir" ]; then`,
+		`    ${clone} "$dir" || { find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true; echo "git clone failed"; exit 3; }`,
+		`  else`,
+		`    mkdir -p "$(dirname "$dir")" || { echo "git clone failed"; exit 3; }`,
+		`    tmp=$(mktemp -d "$(dirname "$dir")/.pi-term-clone.XXXXXX") || { echo "git clone failed"; exit 3; }`,
+		`    ${clone} "$tmp" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
+		// Made meanwhile by someone else: moving into it would leave a clone inside their folder.
+		`    [ ! -e "$dir" ] || { rm -rf "$tmp"; echo "checkout path already exists: $dir"; exit 3; }`,
+		`    mv "$tmp" "$dir" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
+		`  fi`,
+		`  fresh=1`,
+		`fi`,
+	];
+}
+
+/**
  * Prepare a session's checkout in `dir` (docs/coding-sessions.md §3), idempotent: a partial clone unless there is one,
  * a fetch, then the branch: a local one is kept as it is (it may hold commits not pushed yet), else the remote one,
  * tracked, else a new one from `origin/<base>`. When `direct` is true (using a project's configured local folder),
  * accepts both HTTPS and SSH GitHub `origin` URLs and skips switching if already on `$branch`. Its last line is
  * `ready <branch> <commit> <ahead> <behind> <changed>`; it exits 3 when the clone/origin failed and 4 when the branch
- * could not be checked out.
+ * could not be checked out. `from`: the user's folder this session worked in before, whose commits on the branch come
+ * along, pushed or not; it is only read, and the script fails rather than leave them out.
  */
-export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "base">, dir: string, direct = false): string {
+export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "base">, dir: string, direct = false, from?: string): string {
 	const url = `https://github.com/${record.repo}.git`;
 	const expectedOrigin = `https://github.com/${record.repo.toLowerCase()}`;
 	const base = record.base === "HEAD" ? "origin/HEAD" : `origin/${record.base}`;
@@ -339,23 +369,12 @@ export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "b
 	const dirtyGuard = direct
 		? `if [ "$(git rev-parse --abbrev-ref HEAD)" != "$branch" ] && [ -n "$(git status --porcelain -uno 2>/dev/null)" ]; then echo "refusing to switch branches in $dir: working tree has uncommitted changes (on $(git rev-parse --abbrev-ref HEAD), session wants $branch)"; exit 4; fi`
 		: undefined;
+	// A folder of the user's holds files git ignores (.env, build output): never written over.
+	const keep = direct ? " --no-overwrite-ignore" : "";
 	return [
 		`dir=${quote(dir)}; branch=${quote(record.branch)}`,
 		`fresh=`,
-		`if [ ! -e "$dir/.git" ]; then`,
-		`  echo "${STAGE}clone"`,
-		`  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo "refusing to clone inside an existing git repository ($(pwd)): grant a folder outside git repos (e.g. ~/pi-term-sessions)"; exit 3; fi`,
-		`  if [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then echo "checkout path already exists and is not a git repo: $dir"; exit 3; fi`,
-		`  if [ -d "$dir" ]; then`,
-		`    git clone --quiet --filter=blob:none ${quote(url)} "$dir" || { find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true; echo "git clone failed"; exit 3; }`,
-		`  else`,
-		`    mkdir -p "$(dirname "$dir")" || { echo "git clone failed"; exit 3; }`,
-		`    tmp=$(mktemp -d "$(dirname "$dir")/.pi-term-clone.XXXXXX") || { echo "git clone failed"; exit 3; }`,
-		`    git clone --quiet --filter=blob:none ${quote(url)} "$tmp" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
-		`    mv "$tmp" "$dir" || { rm -rf "$tmp"; echo "git clone failed"; exit 3; }`,
-		`  fi`,
-		`  fresh=1`,
-		`fi`,
+		...cloneLines(url),
 		`cd "$dir" || exit 3`,
 		originNorm,
 		`[ "$origin" = ${quote(expectedOrigin)} ] || { echo "existing checkout at $dir has a different or missing origin remote (expected ${url})"; exit 3; }`,
@@ -363,10 +382,22 @@ export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "b
 		`[ -n "$fresh" ] || { echo "${STAGE}fetch"; git fetch --quiet origin 2>&1 | tail -1; }`,
 		`echo "${STAGE}branch"`,
 		...(dirtyGuard ? [dirtyGuard] : []),
+		...(from === undefined
+			? []
+			: [
+					`from=${quote(from)}; want=; [ ! -e "$from/.git" ] || want=$(git -C "$from" rev-parse -q --verify "refs/heads/$branch^{commit}" 2>/dev/null)`,
+					`if [ -z "$want" ]; then echo "nothing brought"`,
+					`elif [ "$(git rev-parse -q --verify "refs/heads/$branch")" != "$want" ]; then`,
+					// Git won't fetch into the branch checked out (a session on the default branch, in a clone made just now).
+					`  [ "$(git symbolic-ref -q HEAD)" != "refs/heads/$branch" ] || git checkout --quiet --detach`,
+					`  git fetch --quiet --no-tags "$from" "refs/heads/$branch:refs/heads/$branch" 2>&1 | tail -1`,
+					`  [ "$(git rev-parse -q --verify "refs/heads/$branch")" = "$want" ] || { echo "the commits of $branch in $from could not be brought here"; exit 4; }`,
+					`fi`,
+				]),
 		`if [ "$(git rev-parse --abbrev-ref HEAD)" = "$branch" ]; then :`,
-		`elif git show-ref --verify --quiet "refs/heads/$branch"; then git checkout --quiet "$branch"`,
-		`elif git show-ref --verify --quiet "refs/remotes/origin/$branch"; then git checkout --quiet -b "$branch" --track "origin/$branch"`,
-		`else git checkout --quiet -b "$branch" ${quote(base)}; fi 2>&1 | tail -1`,
+		`elif git show-ref --verify --quiet "refs/heads/$branch"; then git checkout --quiet${keep} "$branch"`,
+		`elif git show-ref --verify --quiet "refs/remotes/origin/$branch"; then git checkout --quiet${keep} -b "$branch" --track "origin/$branch"`,
+		`else git checkout --quiet${keep} -b "$branch" ${quote(base)}; fi 2>&1 | tail -1`,
 		`[ "$(git rev-parse --abbrev-ref HEAD)" = "$branch" ] || { echo "could not check out $branch"; exit 4; }`,
 		`counts=$(git rev-list --left-right --count "origin/$branch...HEAD" 2>/dev/null || echo "- -")`,
 		`set -- $counts; echo "ready $branch $(git rev-parse --short HEAD) \${2:--} \${1:--} $(git status --porcelain | wc -l | tr -d ' ')"`,
@@ -374,7 +405,7 @@ export function prepareScript(record: Pick<SessionRecord, "repo" | "branch" | "b
 }
 
 /** Before each stage of the script's output, for its timing (src/cloud/timing.ts). */
-const STAGE = "pi-term-stage ";
+export const STAGE = "pi-term-stage ";
 
 /** Hears a checkout script's output as it comes, in whatever pieces: `on` is called with each stage as it begins. */
 export function stageReader(on: (stage: "clone" | "fetch" | "branch") => void): (text: string) => void {
@@ -418,6 +449,10 @@ export function sessionHeader(
 		readonly machines?: readonly { readonly name: string; readonly dir: string }[];
 		readonly macUnfit?: boolean;
 		readonly unfitMachines?: readonly string[];
+		/** The user's own clone, when the session works in one (docs/folder-access.md). */
+		readonly own?: string;
+		/** Its origin has an SSH alias, which agents can't push by. */
+		readonly aliased?: boolean;
 	},
 ): string {
 	const where = [
@@ -443,6 +478,11 @@ export function sessionHeader(
 			: `Its pull request is #${record.pr}${pr === undefined ? "" : ` (${pr.state}, ${pr.url})`}: push to ${record.branch} to update it.`,
 		checkoutLine,
 		`${paths.machines !== undefined ? "A session stays on the machine its first run used. While that machine sleeps its tools fail, unless the user approves another of their machines or the cloud machine on a card; it then stays there after its own wakes, until it is moved back (use_machine)" : "A session stays on the machine its first run used. Started on the computer, its tools fail while the computer sleeps unless the user approves the cloud machine on a card; it then stays there after the computer wakes, until the user moves it back. Started on the cloud machine, it stays there until the user moves it"}; each machine has its own checkout: commit and push your branch before your turn ends, or the work stays on the machine it was done on. The first tool result on a machine says where its checkout stands.`,
+		...(paths.own === undefined
+			? []
+			: [
+					`${paths.own} is the user's own clone, not a copy: stay on ${record.branch} there, leave changes and files you didn't make alone (the ones git ignores too), and don't tidy up. The user may edit there while you work: stage your files by name, never git add -A, git add . or git commit -a. PiTerm switches it back to the user's branch once this session is finished and pushed. Git can't save settings in it, so push with \`${paths.aliased ? `git push https://github.com/${record.repo}.git HEAD` : "git push origin HEAD"}\` (no -u${paths.aliased ? "; its origin is an SSH alias, which doesn't work for you" : ""}); git remote add, git submodule init and git lfs install fail. If the task needs one of them, ask the user to turn on "Always use a copy" on the project's page: this session then moves to a copy at its next message.`,
+				]),
 	];
 	return lines.join(" ");
 }

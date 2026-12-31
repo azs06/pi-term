@@ -174,11 +174,15 @@ export function parseBranchChanges(text: string): BranchChanges {
 	return { files, more };
 }
 
-/** The files a session's checkout (`dir`) changed in `scope`, read-only; undefined when it can't be read there. */
-export async function branchChanges(env: Pick<RemoteExecutionEnv, "exec">, dir: string, base: string, scope: ChangeScope): Promise<BranchChanges | undefined> {
+/** The user's own folder may be on a branch of theirs: its changes aren't the session's then. A rebase has none checked out. */
+const onlyOn = (branch: string | undefined): string[] => (branch === undefined ? [] : [`h=$(git symbolic-ref -q HEAD); [ -z "$h" ] || [ "$h" = ${quote(`refs/heads/${branch}`)} ] || exit 3`]);
+
+/** The files a session's checkout (`dir`) changed in `scope`, read-only; undefined when it can't be read there, or isn't on `only`. */
+export async function branchChanges(env: Pick<RemoteExecutionEnv, "exec">, dir: string, base: string, scope: ChangeScope, only?: string): Promise<BranchChanges | undefined> {
 	const git = "git -c core.quotePath=false --no-optional-locks";
 	const lines = MAX_CHANGES + 20;
 	const command = [
+		...onlyOn(only),
 		fromCommit(scope, base),
 		`${git} diff --no-color --no-ext-diff --no-renames --numstat "$from" | head -n ${lines} | sed 's/^/N\t/'`,
 		`${git} diff --no-color --no-ext-diff --no-renames --name-status "$from" | head -n ${lines} | sed 's/^/S\t/'`,
@@ -201,11 +205,12 @@ export async function branchChanges(env: Pick<RemoteExecutionEnv, "exec">, dir: 
 }
 
 /** One file's diff in a session's checkout, in `scope` (an untracked file shows as all added); undefined when it can't be read. */
-export async function branchDiff(env: Pick<RemoteExecutionEnv, "exec">, dir: string, base: string, scope: ChangeScope, file: string): Promise<{ diff: string; cut: boolean } | undefined> {
+export async function branchDiff(env: Pick<RemoteExecutionEnv, "exec">, dir: string, base: string, scope: ChangeScope, file: string, only?: string): Promise<{ diff: string; cut: boolean } | undefined> {
 	if (file === "" || file.startsWith("/") || file.split("/").includes("..")) return undefined;
 	const f = quote(file);
 	const git = "git --no-optional-locks";
 	const command = [
+		...onlyOn(only),
 		fromCommit(scope, base),
 		`if [ -e ${f} ] && ! git ls-files --error-unmatch -- ${f} >/dev/null 2>&1; then ${git} diff --no-color --no-ext-diff --no-index -- /dev/null ${f}; else ${git} diff --no-color --no-ext-diff --no-renames "$from" -- ${f}; fi | head -c ${MAX_DIFF_BYTES + 1}; true`,
 	].join("\n");

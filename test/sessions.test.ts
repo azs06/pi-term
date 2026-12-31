@@ -747,6 +747,11 @@ describe("session helpers", () => {
 		expect(checkoutPath({ ...record, conversationId: 10, branch: "pi/a-b" }, CLOUD, true)?.dir).not.toBe(checkoutPath({ ...record, conversationId: 11, branch: "pi/a/b" }, CLOUD, true)?.dir);
 		// Home granted whole holds ~/workspace, but the checkout goes beside it, not in it.
 		expect(checkoutPath(record, { ...MAC, workspace: "/Users/test/workspace", defaultCwd: undefined, access: { folders: [{ path: "~", access: "read-write" }] } }, false)?.dir).toBe("/Users/test/pi-term-sessions/me/app/9-pi-x");
+		// ~/pi-term-sessions wherever it is open, though the tools start elsewhere or another folder has that name.
+		for (const path of ["~", "~/pi-term-sessions"]) {
+			const opened = { folders: [{ path: "~/old/pi-term-sessions", access: "read-write" as const }, { path: "~/code", access: "read-write" as const }, { path, access: "read-write" as const }] };
+			expect(checkoutPath(record, { ...MAC, defaultCwd: "/Users/test/code", access: opened }, false)?.dir).toBe("/Users/test/pi-term-sessions/me/app/9-pi-x");
+		}
 		expect(checkoutPath(record, { ...MAC, access: { folders: [{ path: "~/notes", access: "read" }] } }, false)).toBeUndefined();
 		// Never the synced notes folder, even listed first; the folder the tools start in is preferred.
 		const synced = { ...MAC, workspace: "/Users/test/workspace", defaultCwd: "/Users/test/src/app", access: { folders: [{ path: "~/workspace", access: "read-write" as const }, { path: "~/code", access: "read-write" as const }, { path: "~/src", access: "read-write" as const }] } };
@@ -1329,7 +1334,7 @@ describe("session checkout preconditions and unfit machines", () => {
 		const id = started.body.session.conversationId as number;
 		const moved = await call(stub, `/conversations/${id}/machine`, "POST", { machine: "mac" });
 		expect(moved.status).toBe(409);
-		expect(moved.body.error).toContain("writable folder outside ~/workspace");
+		expect(moved.body.error).toBe("Mac has no writable folder for coding sessions: run pt update on it.");
 	});
 
 	it("prefers a dedicated ~/pi-term-sessions grant over ~/code, and hardens prepareScript against git repos and occupied destinations", () => {
@@ -1447,7 +1452,7 @@ describe("session checkout preconditions and unfit machines", () => {
 		expect(seenOther.result?.isError).toBe(false);
 	});
 
-	it("manages machine folders via POST/DELETE /machines/:id/folders and enforces same-origin and online checks", async () => {
+	it("closes an opened folder from the web, but opens none: not by POST, nor by lifting a read-only rule", async () => {
 		const stub = agent("sessions-machine-folders-route");
 		const jsonCall = async (path: string, method: string, body: unknown) => {
 			const response = await stub.fetch(`https://agent${path}`, {
@@ -1457,47 +1462,47 @@ describe("session checkout preconditions and unfit machines", () => {
 			});
 			return { status: response.status, body: (await response.json()) as any };
 		};
-		const offlineRes = await jsonCall("/machines/mac/folders", "POST", { path: "~/pi-term-sessions", access: "read-write" });
-		expect(offlineRes.status).toBe(409);
-
-		const cloudRes = await jsonCall("/machines/cloud/folders", "POST", { path: "~/extra", access: "read-write" });
-		expect(cloudRes.status).toBe(400);
+		// Whatever the runner is: folders are opened on the device.
+		for (const machine of ["mac", "cloud"]) {
+			expect(await jsonCall(`/machines/${machine}/folders`, "POST", { path: "~/extra", access: "read-write" })).toEqual({ status: 410, body: { error: "Open folders on the device: pt grant <folder>" } });
+		}
+		expect((await jsonCall("/machines/mac/folders", "DELETE", { path: "~/extra" })).status).toBe(409);
+		expect((await jsonCall("/machines/cloud/folders", "DELETE", { path: "~/extra" })).status).toBe(400);
 
 		// Connect a fake runner that handles `access-grant` frames.
 		const socket = await openRunnerSocket(stub, UNFIT_MAC.runnerId);
-		const currentFolders: { path: string; access: "read" | "read-write"; note?: string }[] = [...UNFIT_MAC.access!.folders];
+		const currentFolders: { path: string; access: "read" | "read-write"; note?: string }[] = [...UNFIT_MAC.access!.folders, { path: "~/pi-term-sessions", access: "read-write" }, { path: "~/pi-term-sessions/keep", access: "read" }];
+		const hello: RunnerHello = { ...UNFIT_MAC, access: { folders: [...currentFolders] } };
 		socket.addEventListener("message", (event) => {
 			if (event.data === "pong") return;
 			const frame = JSON.parse(event.data as string);
 			if (frame.type === "access-grant") {
-				if (frame.action === "add") {
-					currentFolders.push({ path: frame.path, access: frame.access ?? "read-write", ...(frame.note ? { note: frame.note } : {}) });
-				} else if (frame.action === "remove") {
+				if (frame.action === "remove") {
 					const idx = currentFolders.findIndex((f) => f.path === frame.path);
 					if (idx >= 0) currentFolders.splice(idx, 1);
 				}
 				socket.send(JSON.stringify({ type: "result", id: frame.id, ok: true, value: { warnings: [], access: { folders: [...currentFolders] } } }));
 			}
 		});
-		socket.send(JSON.stringify(UNFIT_MAC));
+		socket.send(JSON.stringify(hello));
 		await waitForRunner(stub, UNFIT_MAC.hostname);
 
 		const crossSite = await stub.fetch("https://agent/machines/mac/folders", {
-			method: "POST",
+			method: "DELETE",
 			headers: { origin: "https://evil.example", "content-type": "application/json" },
-			body: JSON.stringify({ path: "~/pi-term-sessions", access: "read-write" }),
+			body: JSON.stringify({ path: "~/pi-term-sessions" }),
 		});
 		expect(crossSite.status).toBe(403);
 
-		const added = await jsonCall("/machines/mac/folders", "POST", { path: "~/pi-term-sessions", access: "read-write" });
-		expect(added.status).toBe(200);
-		expect(added.body.runners.find((r: { runnerId: string }) => r.runnerId === "mac")?.canHostSessions).toBe(true);
+		// Without its rule it would be writable, as the folder around it is.
+		expect((await jsonCall("/machines/mac/folders", "DELETE", { path: "~/pi-term-sessions/keep" })).status).toBe(409);
+		expect((await jsonCall("/machines/mac/folders", "DELETE", { path: "~/pi-term-sessions/other" })).status).toBe(404);
 
 		const removed = await jsonCall("/machines/mac/folders", "DELETE", { path: "~/pi-term-sessions" });
 		expect(removed.status).toBe(200);
 		expect(removed.body.runners.find((r: { runnerId: string }) => r.runnerId === "mac")?.canHostSessions).toBe(false);
 
-		// Older runner returning `{ thrown: "unknown method: undefined" }` yields 409 with restart hint.
+		// Older runner returning `{ thrown: "unknown method: undefined" }` yields 409 and says what to do.
 		const oldStub = agent("sessions-machine-folders-older-runner");
 		const oldSocket = await openRunnerSocket(oldStub, UNFIT_MAC.runnerId);
 		oldSocket.addEventListener("message", (event) => {
@@ -1507,15 +1512,15 @@ describe("session checkout preconditions and unfit machines", () => {
 				oldSocket.send(JSON.stringify({ type: "result", id: frame.id, thrown: "unknown method: undefined" }));
 			}
 		});
-		oldSocket.send(JSON.stringify(UNFIT_MAC));
+		oldSocket.send(JSON.stringify(hello));
 		await waitForRunner(oldStub, UNFIT_MAC.hostname);
 		const oldRes = await oldStub.fetch("https://agent/machines/mac/folders", {
-			method: "POST",
+			method: "DELETE",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ path: "~/pi-term-sessions", access: "read-write" }),
+			body: JSON.stringify({ path: "~/pi-term-sessions" }),
 		});
 		expect(oldRes.status).toBe(409);
-		expect(((await oldRes.json()) as { error: string }).error).toContain("older runner");
+		expect(((await oldRes.json()) as { error: string }).error).toContain("pt update");
 	});
 
 	it("keeps a live session's prepared checkout sticky when a new ~/pi-term-sessions folder is granted later, and reports unfit: [] for project-local sessions", async () => {

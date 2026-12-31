@@ -265,7 +265,7 @@
 }
 
 /* No machine to have a folder on: no card */
-#project-local-folder:empty {
+#project-folders:empty {
 	display: none;
 }
 

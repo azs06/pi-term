@@ -93,10 +93,27 @@ export type RunnerHello = {
 	readonly signIns?: SignInReports;
 	/** The folders this runner lets the agent use, from its access config. Informational: the runner enforces it. */
 	readonly access?: {
-		/** `note` says what the folder is (e.g. "your own source code"), from the config; the agent reads it. */
-		readonly folders: readonly { readonly path: string; readonly access: "read" | "read-write"; readonly note?: string }[];
+		/**
+		 * `note` says what the folder is (e.g. "your own source code"), from the config; the agent reads it. `projects` is
+		 * how many repos are in a folder opened to change, and `use` what PiTerm's own folders are for: the workspace, or
+		 * the copies that tasks work in. Older runners say neither.
+		 */
+		readonly folders: readonly { readonly path: string; readonly access: "read" | "read-write"; readonly note?: string; readonly projects?: number; readonly use?: "notes" | "copies" }[];
 		readonly error?: string;
 	};
+	/**
+	 * In the repos of the opened folders, but for those in `gitGuard`, it keeps what git runs from `.git` (hooks, config) from commands and file
+	 * methods (docs/folder-access.md). Without it, a session never works in the user's own clone by itself.
+	 */
+	readonly guardsGit?: true;
+	/**
+	 * What isn't guarded, and why. With `repos` (as `~/code/app`) only those, and `guardsGit` is there; without, nothing is.
+	 * `many`: more than the sandbox takes. `windows`: on a Windows drive. `sandbox`: there is none that works. `planted`: a
+	 * repo that runs something appeared in it while a command ran. Several reasons: the first of planted,
+	 * windows, many. Repos are named under the opened folder's path as the config has it, symlink or not. `planted`: the
+	 * repos that appeared, each itself: one inside another is in `repos` as that other.
+	 */
+	readonly gitGuard?: { readonly off: "many" | "windows" | "sandbox" | "planted"; readonly repos?: readonly string[]; readonly planted?: readonly string[] };
 	/** Where tools start when a conversation has no cwd of its own: inside a granted folder. */
 	readonly defaultCwd?: string;
 	/** The folder this runner keeps in sync (absolute): `~/workspace` unless set otherwise (PI_TERM_NOTES). */

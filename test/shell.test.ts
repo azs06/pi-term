@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gitPushes, onlyMentionsPush, plainPush, pushProbe, simpleCommands, splittablePush } from "../src/approvals/shell.ts";
+import { destructiveGit, stagesAll, gitPushes, onlyMentionsPush, plainPush, pushProbe, simpleCommands, splittablePush } from "../src/approvals/shell.ts";
 
 describe("reading a command line for git pushes", () => {
 	it("splits commands and words the way a shell would, quotes and all", () => {
@@ -237,5 +237,89 @@ describe("pushProbe", () => {
 	it("can't tell for a push that names no remote, or a call that isn't a plain push", () => {
 		expect(pushProbe("git push")).toBeUndefined();
 		expect(pushProbe("git push --force origin main")).toBeUndefined();
+	});
+});
+
+describe("destructiveGit", () => {
+	const branches = ["pi/fix", "main"];
+	it("finds git that throws work away, however it is run", () => {
+		for (const line of [
+			"git clean -fd",
+			"cd x && git reset --hard",
+			"git reset --hard HEAD~1",
+			"git checkout -- a.ts",
+			"git checkout .",
+			"git checkout HEAD a.ts",
+			"git checkout HEAD -- a.ts",
+			"git checkout -f main",
+			"git checkout -B main",
+			"git checkout -p",
+			"git restore a.ts",
+			"git restore --staged --worktree a.ts",
+			"git switch --discard-changes main",
+			"git switch -C main",
+			"git stash drop",
+			"git stash clear",
+			"git branch -D old",
+			"git branch -rD old",
+			"git branch -d --force old",
+			"git branch -f main HEAD~3",
+			"git rm -f a.ts",
+			"git worktree remove --force ../x",
+			"git update-ref -d refs/heads/x",
+			"git reflog expire --expire=now --all",
+			"git -C '/a b/c' clean -xdf",
+			"/usr/bin/git clean -f",
+			"timeout 5 git clean -f",
+			"git ls-files -o | xargs git checkout --  a",
+			"find . -name '*.ts' -exec git checkout -- {} \\;",
+			"bash -c 'git status; git clean -f'",
+			"echo $(git clean -f)",
+			"echo `git clean -f`",
+			"git checkout a.ts 2>/dev/null",
+		]) expect(destructiveGit(line, branches), line).toBe(true);
+	});
+
+	it("lets everyday git through", () => {
+		for (const line of [
+			"git status",
+			"git add a.ts && git commit -m 'git clean up'",
+			"git push origin HEAD",
+			"git checkout pi/fix",
+			"git checkout main 2>&1 | tail -1",
+			"git checkout -b pi/other",
+			"git checkout -",
+			"git switch main",
+			"git restore --staged a.ts",
+			"git reset a.ts",
+			"git reset --soft HEAD~1",
+			"git stash",
+			"git stash pop",
+			"git stash list",
+			"git branch -d merged",
+			"git branch --list",
+			"git clean -nd",
+			"git rm a.ts",
+			"git log -- a.ts",
+			"git diff main -- a.ts",
+			"rg 'reset --hard' docs",
+		]) expect(destructiveGit(line, branches), line).toBe(false);
+	});
+
+	it("reads a long line in linear time", () => {
+		const started = Date.now();
+		for (const line of ["git -C ".repeat(50_000), "git ".repeat(100_000), "git checkout -b ".repeat(30_000)]) destructiveGit(line);
+		expect(Date.now() - started).toBeLessThan(3_000);
+	});
+});
+
+describe("stagesAll", () => {
+	it("finds what stages or commits whatever is changed", () => {
+		for (const line of ["git add -A", "git add --all", "git add .", "git add -u", "git add ./", "git add src/", "git add '*.ts'", "git add :/", "git add -fA", "git stage .", "cd x && git add . && git commit -m y", "git commit -a", "git commit -am 'x'", "git commit --all -m x", "git commit -m x .", "git commit -m x -a", "bash -c 'git add -A'"])
+			expect(stagesAll(line), line).toBe(true);
+	});
+	it("lets files named through", () => {
+		for (const line of ["git add a.ts src/b.ts", "git add -- a.ts", "git add -p a.ts", "git commit -m 'add all .'", "git commit -m '-a'", "git commit -mall", "git commit --amend --no-edit", "git commit -F msg.txt", "git commit a.ts -m x", "git add -n .", "git status -uall", "git log --all", "echo 'git add -A'"])
+			expect(stagesAll(line), line).toBe(false);
 	});
 });

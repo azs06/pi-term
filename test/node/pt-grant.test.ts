@@ -42,7 +42,7 @@ describe("pt grant", () => {
 			{ path: "~/docs", access: "read", note: "the manuals" },
 		]);
 		expect(statSync(file()).mode & 0o777).toBe(0o600);
-		expect(pt(["list"]).out).toBe("~/workspace  read-write\n~/code/app   read-write\n~/docs       read  the manuals\n");
+		expect(pt(["list"]).out).toBe("~/workspace  notes\n~/code/app   read-write\n~/docs       read  the manuals\n");
 		const before = text();
 		expect(pt(["~/docs", "--read"]).out).toBe("~/docs is granted already (read).\n");
 		expect(text()).toBe(before);
@@ -58,6 +58,29 @@ describe("pt grant", () => {
 		expect(text()).toContain("/* mine */");
 	});
 
+	it("grants several at once, or none, and says how many projects each holds", () => {
+		for (const path of ["code/a/.git", "code/group/b/.git", "work/c/.git", "docs", "pi-term-sessions/x/.git"]) folder(path);
+		writeFileSync(join(home, "a.txt"), "");
+		for (const [bad, why] of [["~/a.txt", "~/a.txt is not a folder"], ["~/.ssh", "inside protected path"], ["~", "--yes"], ["wrok", "no folder wrok here"], ["~/a.txt/x", "could not make"]]) {
+			expect(pt(["~/code", "~/new", bad])).toMatchObject({ code: 1, out: "", err: expect.stringContaining(why) });
+			expect([existsSync(file()), existsSync(join(home, "new"))]).toEqual([false, false]);
+		}
+		expect(pt(["~/code", "work", "~/code/", "~/pi-term-sessions"])).toEqual({ code: 0, out: "Granted ~/workspace (read-write).\nGranted ~/code (read-write, 2 projects).\nGranted ~/work (read-write, 1 project).\nGranted ~/pi-term-sessions (read-write).\n", err: "" });
+		expect(pt(["~/docs", "~/code/a", "--read"]).out).toBe("Granted ~/docs (read).\nGranted ~/code/a (read).\n");
+		expect(pt([]).out).toBe("~/workspace         notes\n~/code              read-write, 1 project\n~/work              read-write, 1 project\n~/pi-term-sessions  task copies\n~/docs              read\n~/code/a            read\n");
+		expect(pt(["~/code", "~/more"]).out).toBe("~/code is granted already (read-write, 1 project).\nGranted ~/more (read-write).\n");
+	});
+
+	it.runIf(process.platform === "darwin")("says which projects tasks copy", () => {
+		for (const path of ["code/a/.git/worktrees/wt", "code/b/.git"]) folder(path);
+		const deep = join(home, "code", ...Array.from({ length: 4 }, () => "d".repeat(230)));
+		mkdirSync(deep, { recursive: true });
+		writeFileSync(join(deep, ".git"), `gitdir: ${join(home, "code/a/.git/worktrees/wt")}\n`);
+		writeFileSync(join(home, "code/a/.git/worktrees/wt/gitdir"), `${join(deep, ".git")}\n`);
+		pt(["~/code"]);
+		expect(pt([]).out).toBe("~/workspace  notes\n~/code       read-write, 2 projects\nTasks work in copies of 1 project, as git's settings can't be protected there: ~/code/a\n");
+	});
+
 	it("follows symlinks, and shows what it saves", () => {
 		folder("real/place");
 		symlinkSync(join(home, "real/place"), join(home, "link"));
@@ -69,14 +92,14 @@ describe("pt grant", () => {
 	it("takes a command's name as the command, and ./ or add for the folder", () => {
 		for (const name of ["list", "remove", "rm", "add"]) {
 			folder(name);
-			expect(parseGrant([`./${name}`])).toMatchObject({ kind: "add", path: `./${name}` });
-			expect(parseGrant(["add", name])).toMatchObject({ kind: "add", path: name });
+			expect(parseGrant([`./${name}`])).toMatchObject({ kind: "add", paths: [`./${name}`] });
+			expect(parseGrant(["add", name])).toMatchObject({ kind: "add", paths: [name] });
 		}
 		expect(pt(["list"]).out).toBe("No folders granted.\n");
 		expect(pt(["./list"]).out).toContain("Granted ~/list");
 		expect(pt(["add", "add"]).out).toContain("Granted ~/add");
 		expect(pt(["remove", "list"]).out).toBe("Removed ~/list.\n");
-		for (const bad of [["add"], ["remove"], ["a", "b"], ["list", "x"], ["list", "--read"], ["rm", "x", "--yes"], ["x", "--write"], ["x", "--note"], ["x", "--note", "n".repeat(201)]]) expect(() => parseGrant(bad), bad.join(" ")).toThrow();
+		for (const bad of [["add"], ["remove"], ["a", "b", "--note", "x"], ["list", "x"], ["list", "--read"], ["rm", "x", "--yes"], ["x", "--write"], ["x", "--note"], ["x", "--note", "n".repeat(201)]]) expect(() => parseGrant(bad), bad.join(" ")).toThrow();
 	});
 
 	it("doesn't make a folder of a mistyped command, nor take a file", () => {

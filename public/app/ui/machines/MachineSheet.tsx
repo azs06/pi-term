@@ -9,6 +9,7 @@ import { machineLabel } from "../../state.js";
 import { useConv, useShallow } from "../../store/hooks.ts";
 import { Dialog } from "../common/Dialog.tsx";
 import { StatusIcon } from "../common/Icon.tsx";
+import { checkoutWords } from "./folders.ts";
 import { AUTO, canMove, currentPlace, runsOn, SANDBOX, type SandboxStart, sandboxStart, wherePlaces } from "./machines.ts";
 import { PlacePicker } from "./PlacePicker.tsx";
 import { closeMachineSheet, machineSheet, submitMove } from "./sheet.ts";
@@ -43,6 +44,7 @@ export function MachineSheet() {
 	const current = asked ? SANDBOX : machine ? currentPlace(machine) : undefined;
 	const now = machine ? runsOn(runners, machine) : undefined;
 	const elsewhere = machine && !start && now && machine.machine !== machine.work ? now : undefined;
+	const checkout = checkoutWords(machine);
 	const leaving = machine?.handoff === true && picked !== undefined && picked !== SANDBOX && !(picked === AUTO && machine.place === "cloud");
 	const offered = (id: string) => options.some((o) => o.id === id && o.disabled === undefined);
 	const move = () =>
@@ -96,6 +98,7 @@ export function MachineSheet() {
 							{elsewhere.why ? ` (${elsewhere.why})` : ""}.
 						</p>
 					)}
+					{checkout && <p className="machine-sheet-now machine-sheet-checkout">{machine?.checkout?.own ? <code>{checkout}</code> : checkout}</p>}
 					{machine?.locked === "project" && <p className="machine-sheet-note">Close the open project to move this chat.</p>}
 					<div role="status">{start && <Start start={start} />}</div>
 					{start?.state === "failed" && offered(SANDBOX) && (

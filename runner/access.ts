@@ -18,8 +18,10 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
-import { RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
+import { type RunnerHello, RUNNER_BROWSER_DIR } from "../src/runner/protocol.ts";
 import { CHECKOUT, CODE_READS, CODE_ROOT, SANDBOX_SETUP, sandboxChoice } from "./root.ts";
+import { findGuards, folderUse, type GitGuards, gitOwned, guardedPaths, guardRules, type Unguarded } from "./git-guard.ts";
+import { Planted } from "./git-planted.ts";
 import { detectPlatform, type HostPlatform, hostFacts, letterFolders, onWindowsDrive, windowsDriveOf, windowsDrives, type WslInfo } from "./platform.ts";
 import {
 	type BundledTool,
@@ -62,7 +64,9 @@ import { vsockFilter } from "./seccomp.ts";
  */
 
 export type FolderAccess = "read" | "read-write";
-export type AccessSummary = { readonly folders: readonly { path: string; access: FolderAccess; note?: string }[]; readonly error?: string };
+/** `projects`: how many repos are in a folder opened to change; `use`: what PiTerm's own folders are for. */
+export type AccessFolder = { path: string; access: FolderAccess; note?: string; projects?: number; use?: "notes" | "copies" };
+export type AccessSummary = { readonly folders: readonly AccessFolder[]; readonly error?: string };
 
 type Root = { readonly path: string; readonly write: boolean };
 
@@ -78,6 +82,8 @@ export type AccessPolicy = {
 	 * names the entry even if it is a symlink.
 	 */
 	readonly readOnly: readonly string[];
+	/** Git's own files in the folders the user opened, as last looked for (`AccessControl.guard`): never written either. */
+	readonly git?: GitGuards;
 	/** Read-only paths shell commands need (toolchains, git config), canonical. Not open to the file methods. */
 	readonly toolPaths: readonly string[];
 	/** Read-write paths shell commands need (agent CLIs' sessions and sign-ins), canonical. Not open to the file methods. */
@@ -682,6 +688,7 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
 	if (policy.deny.some((root) => within(real, root))) return `${shown} is protected; the agent cannot access it`;
 	// Before the temp folders, which these may be in.
 	if (mode === "write" && policy.readOnly.some((root) => within(real, root))) return `${shown} is read-only for the agent (the runner's own files, or programs the user's session starts outside its sandbox)`;
+	if (mode === "write" && policy.git !== undefined && gitOwned(policy.git, real)) return `${shown} is one of git's own files, read-only for the agent in the user's folders: git would run what is in it outside the sandbox`;
 	if (policy.scratch.some((root) => within(real, root))) return undefined;
 	const drives = driveRoots(policy.wsl);
 	const grants = policy.grants.filter((grant) => within(real, grant.path) && reaches(grant.path, real, drives));
@@ -710,7 +717,7 @@ export function denial(policy: AccessPolicy, path: string, mode: "read" | "write
  */
 export function protectedInside(policy: AccessPolicy, path: string): string | undefined {
 	const real = canonical(path);
-	const inside = [...policy.deny, ...policy.readOnly, ...policy.grants.map((grant) => grant.path), ...policy.toolWritePaths].find((root) => root !== real && within(root, real));
+	const inside = [...policy.deny, ...policy.readOnly, ...(policy.git ? guardedPaths(policy.git) : []), ...policy.grants.map((grant) => grant.path), ...policy.toolWritePaths].find((root) => root !== real && within(root, real));
 	// A granted file may go: programs save one by replacing it.
 	return inside ?? (policy.grants.some((grant) => grant.path === real) && pathKind(real) === "dir" ? real : undefined);
 }
@@ -805,6 +812,7 @@ export function seatbeltProfile(policy: AccessPolicy, extraReads: readonly strin
 	}
 	if (holders.size > 0) lines.push(`(deny file-write* ${[...holders].map((dir) => `(literal ${sb(dir)})`).join(" ")})`);
 	if (policy.readOnly.length > 0) lines.push(`(deny file-write* ${policy.readOnly.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
+	if (policy.git !== undefined) lines.push(...guardRules(policy.git));
 	// Only the keychains' own entry matches: the policy refuses the keychain when another protected path overlaps it.
 	const denied = policy.deny.filter((path) => path !== policy.keychain);
 	if (denied.length > 0) lines.push(`(deny file-read* file-write* ${denied.map((path) => `(subpath ${sb(path)})`).join(" ")})`);
@@ -935,7 +943,7 @@ const depth = (path: string) => (path === "/" ? 0 : path.split("/").length - 1);
  * /dev/null over a file. A missing one inside a read-write mount is masked too (bubblewrap leaves an empty folder on the
  * user's disk for it), or commands could create it; one only under read-only mounts cannot be created, and the runner
  * reloads when it appears. The runner's read-only paths inside a read-write mount are bound read-only over themselves,
- * before the masks. A folder holding a protected, read-only or read-write granted path is mounted over itself: a mount
+ * before the masks; so are git's own files (`AccessPolicy.git`). A folder holding a protected, read-only or read-write granted path is mounted over itself: a mount
  * point cannot be renamed or removed, which keeps the path where its rule names it.
  *
  * Every namespace is the sandbox's own, the network's too: pasta's (`options.pasta`), or one with only loopback. The
@@ -1039,6 +1047,9 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 			if (dir === "/") break;
 		}
 	}
+	const git = policy.git ?? { dirs: [], files: [], pins: [] };
+	// Only here, past what compares each mount with every other: there may be hundreds.
+	for (const pin of git.pins) add(pin, true);
 	// Drives a mount above would show, each a folder (a file or link at a letter is no drive's mount point) not already
 	// under a mask, which hides it with everything else there.
 	const hidden = drives.filter(
@@ -1077,6 +1088,8 @@ export function bwrapArgs(policy: AccessPolicy, options: BwrapOptions): string[]
 	// After the binds, so a grant of `/` cannot replace them; before the masks, which may cover parts of them.
 	args.push("--proc", "/proc", "--dev", "/dev");
 	for (const path of kept) args.push("--ro-bind", path, path);
+	// Tried only: the user may have deleted a repo since it was found.
+	for (const path of guardedPaths(git)) args.push("--ro-bind-try", path, path);
 	for (const denied of masks) {
 		const found = kind(denied);
 		if (found === "dir" || found === "missing") args.push("--tmpfs", denied, "--remount-ro", denied);
@@ -1140,6 +1153,59 @@ export function denyPlaceholders(
 		)
 		.map((path) => ({ path, file: false }));
 	return [...denied, ...kept, ...nested];
+}
+
+/**
+ * On Linux, an empty `hooks` in the repos that have none, for bubblewrap to hold: it changes nothing for git. Never a
+ * `config`: without one it is no repo. Returns why one could not be made.
+ */
+export function gitPlaceholders(git: Pick<GitGuards, "dirs"> | undefined): string | undefined {
+	for (const dir of git?.dirs ?? []) {
+		try {
+			if (pathKind(dir) === "dir" && pathKind(join(dir, "hooks")) === "missing") mkdirSync(join(dir, "hooks"));
+		} catch (error) {
+			// What the runner may not create, commands may not either, and the user may have made or deleted it by now.
+			if (["EEXIST", "ENOENT", "EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
+			return `cannot hold git's own files in ${dir}: ${error instanceof Error ? error.message : error}`;
+		}
+	}
+	return undefined;
+}
+
+/**
+ * On Linux, files that say what is so without them, in the repos that have none, while commands run: bubblewrap can't
+ * keep a missing file from being made. A `commondir` that names its own folder (an empty one breaks git), and an empty
+ * `config.worktree`, which git reads once `git sparse-checkout` was used. Gone again after (`releaseGitFiles`), as they
+ * are the user's repos, and the first makes one look like a linked worktree to some tools.
+ */
+const heldFiles = (git: Pick<GitGuards, "dirs" | "files"> | undefined): [string, string][] => [
+	...(git?.dirs ?? []).flatMap((dir): [string, string][] => [
+		[join(dir, "commondir"), ".\n"],
+		[join(dir, "config.worktree"), ""],
+	]),
+	// A linked worktree's.
+	...(git?.files ?? []).filter((path) => basename(path) === "config.worktree").map((path): [string, string] => [path, ""]),
+];
+
+export function holdGitFiles(git: Pick<GitGuards, "dirs" | "files"> | undefined): void {
+	for (const [path, text] of heldFiles(git)) {
+		try {
+			writeFileSync(path, text, { flag: "wx" });
+		} catch {
+			// There already, or not for commands to make either.
+		}
+	}
+}
+
+export function releaseGitFiles(git: Pick<GitGuards, "dirs" | "files"> | undefined): void {
+	for (const [path, text] of heldFiles(git)) {
+		try {
+			const stat = lstatSync(path, { throwIfNoEntry: false });
+			if (stat?.isFile() && stat.size === text.length && readFileSync(path, "utf8") === text) rmSync(path);
+		} catch {
+			// In a folder that is closed now: the next look finds it (`AccessControl.guard`).
+		}
+	}
 }
 
 /** The runner's working directory, canonical, or nothing if it is gone. */
@@ -1878,6 +1944,16 @@ export function wslDriveStamp(
 	return windowsDrives(mountinfo, automountRoot, directory).join("\0");
 }
 
+/** A real path as the hello and the log show it. */
+const tilded = (path: string) => (within(path, canonical(home)) ? `~${path.slice(canonical(home).length)}` : path);
+
+/** How often repos are looked through for others inside them. */
+const WHOLE_LOOK_MS = 30_000;
+/** How often, while commands run, what they put in the user's repos is looked at. */
+const PLANTED_MS = 2_000;
+/** How many repos that aren't guarded the hello names. */
+const MOST_NAMED = 100;
+
 /** The policy for this machine, reloaded when the config file changes, with the sandbox files kept in step. */
 export class AccessControl {
 	private current: AccessPolicy;
@@ -1904,7 +1980,14 @@ export class AccessControl {
 	/** On Linux, what commands' bubblewrap mounts from the host, and those of it that some policy let commands move. */
 	private bound: readonly string[] = [];
 	private movable: readonly string[] = [];
-	private readonly running = new Set<{ readonly reach: Reach; readonly bound: readonly string[] }>();
+	private readonly planted = new Planted();
+	private watch: ReturnType<typeof setInterval> | undefined;
+	/** A command ended since the last whole look. */
+	private ranSince = false;
+	/** `found`: the repos that appeared while it ran and would run something. */
+	private readonly running = new Set<{ readonly reach: Reach; readonly bound: ReadonlySet<string>; readonly cwd: string; readonly since: number; readonly found: string[] }>();
+	/** When repos were last looked for, and how long that holds. */
+	private looked = { at: 0, lasts: 0, whole: 0 };
 	onChange: (summary: AccessSummary) => void = () => {};
 	readonly file: string;
 	private readonly stateDir: string;
@@ -1945,19 +2028,141 @@ export class AccessControl {
 	}
 
 	check(path: string, mode: "read" | "write"): string | undefined {
-		return denial(this.policy(), path, mode, this.file);
+		return denial(mode === "write" ? this.guard() : this.policy(), path, mode, this.file);
 	}
 
 	/** A protected path inside `path`, which therefore may not be moved or deleted. */
 	protectedInside(path: string): string | undefined {
-		return protectedInside(this.policy(), path);
+		return protectedInside(this.guard(true), path);
 	}
 
-	/** Notes that a command runs under the current policy; call what it returns once that has ended. */
-	commandStarted(): () => void {
-		const command = { reach: reachOf(this.current), bound: this.bound };
+	/**
+	 * The current policy with git's own files as they are now: before a command, a write or a move. Repos are looked for
+	 * again once the last look has lasted (`look`), or `now`; when what is guarded changed, the sandbox is written anew.
+	 */
+	guard(now = false): AccessPolicy {
+		const policy = this.policy();
+		if (!now && performance.now() < this.looked.at + this.looked.lasts) return policy;
+		const looked = this.look(policy, now);
+		const paths = (git: GitGuards | undefined) => JSON.stringify(git && [git.dirs, git.files, git.pins]);
+		if (paths(looked.git) !== paths(policy.git)) {
+			// The file helper keeps the profile it started with.
+			this.generation++;
+			this.writeSandbox(looked);
+		}
+		this.current = looked;
+		// Left in a folder that was closed, or by a runner that was killed.
+		if (process.platform === "linux" && this.running.size === 0) releaseGitFiles(looked.git);
+		this.lookForPlanted();
+		if (JSON.stringify(looked.summary) !== JSON.stringify(policy.summary) || JSON.stringify([...(looked.git?.unguarded ?? [])]) !== JSON.stringify([...(policy.git?.unguarded ?? [])])) this.onChange(looked.summary);
+		return this.current;
+	}
+
+	/**
+	 * Whether git's own files are kept from the agent in the user's folders, and what isn't, for the hello: some repos, or
+	 * without `repos` none at all. Nothing where commands have a container of their own.
+	 */
+	get gitGuard(): Partial<Pick<RunnerHello, "guardsGit" | "gitGuard">> {
+		const { git, shell } = this.policy();
+		if (shell !== "sandbox") return {};
+		if (git === undefined || this.sandboxUnavailable() !== undefined) return { gitGuard: { off: "sandbox" } };
+		const left = new Map<string, Unguarded | "planted">([...git.unguarded, ...[...this.planted.left].map((at) => [git.trees.find((tree) => tree.at !== at && within(at, tree.at))?.at ?? at, "planted"] as const)]);
+		if (left.size === 0) return { guardsGit: true };
+		const off = (["planted", "windows", "many"] as const).find((why) => [...left.values()].includes(why))!;
+		// Too many to name: then none is said to be guarded.
+		const repos = [...left.keys()].flatMap((path) => this.asOpened(path));
+		const planted = [...this.planted.left].map((path) => this.asOpened(path)[0]!).slice(0, MOST_NAMED);
+		const named = { off, ...(planted.length > 0 && { planted }) };
+		return repos.length > MOST_NAMED ? { gitGuard: named } : { guardsGit: true, gitGuard: { ...named, repos } };
+	}
+
+	/** A real path as the server knows it: under each opened folder it is in, as the config names that, symlink or not. */
+	private asOpened(path: string): string[] {
+		const names = this.current.summary.folders.flatMap(({ path: name }) => {
+			const real = canonical(expandHome(name));
+			return within(path, real) ? [`${name.replace(/\/+$/, "")}${path.slice(real === "/" ? 0 : real.length)}`] : [];
+		});
+		return names.length > 0 ? [...new Set(names)] : [tilded(path)];
+	}
+
+	/**
+	 * Notes the repos commands put in the user's own that would run something (runner/git-planted.ts), for each command
+	 * that ran as one appeared: which of them made it can't be told.
+	 */
+	private lookForPlanted(): void {
+		const git = this.current?.git;
+		if (git === undefined) return;
+		const left = this.planted.left.size;
+		const found = this.running.size > 0 ? this.planted.check(git, [...this.running]) : this.planted.settle(git);
+		for (const { at, since } of found) {
+			for (const command of this.running) if (command.since <= since) command.found.push(tilded(at));
+			console.log(`${new Date().toISOString()} warning: a git repo appeared in ${at} while a command ran, and its settings or hooks run something. Look at it before you use git there`);
+		}
+		if (found.length > 0 || left !== this.planted.left.size) this.onChange(this.current.summary);
+	}
+
+	/** Whether `path` is in a folder the user opened, PiTerm's own left out. */
+	inOpened(path: string): boolean {
+		return this.policy().git?.opened(canonical(path)) ?? false;
+	}
+
+	/** `policy` with the repos there are now. */
+	private look(policy: AccessPolicy, whole = true): AccessPolicy {
+		const began = performance.now();
+		whole ||= began > this.looked.whole + WHOLE_LOOK_MS;
+		const notes = process.env.PI_TERM_NOTES;
+		// On Linux a new command mounts by name, which one that runs since before could turn into a symlink meanwhile. It
+		// can write in that repo anyway, so the repo waits until it has ended.
+		const held = (paths: readonly string[]) => process.platform === "linux" && [...this.running].some(({ reach, bound }) => paths.some((path) => !bound.has(path) && plantable(path, [reach])));
+		const git = findGuards(policy, { notes, known: this.current?.git?.repos, found: whole ? undefined : policy.git?.found, links: this.planted?.links, held });
+		const now = performance.now();
+		// So that looking takes a twentieth of the time at most.
+		if (whole) this.ranSince = false;
+		this.looked = { at: now, lasts: Math.min(5_000, 20 * (now - began)), whole: whole ? now : this.looked.whole };
+		const folders = policy.summary.folders.map(({ path, access, note }): AccessFolder => {
+			const use = folderUse(path, notes);
+			const projects = git?.projects.get(canonical(expandHome(path)));
+			return { path, access, ...(note !== undefined && { note }), ...(use !== undefined ? { use } : projects !== undefined && access === "read-write" && { projects }) };
+		});
+		return { ...policy, git, summary: { ...policy.summary, folders } };
+	}
+
+	/** For a timer: looks for repos in all of the opened folders soon after a command, and else now and then. */
+	keepLooking(): void {
+		this.guard(this.ranSince);
+	}
+
+	/**
+	 * Notes that a command runs under the current policy, in `cwd`; call what it returns once that has ended, for the
+	 * folders of the repos that appeared meanwhile and would run something from the user's git.
+	 */
+	commandStarted(cwd: string): () => string[] {
+		// File times come from a coarser clock, which is behind.
+		const command = { reach: reachOf(this.current), bound: new Set(this.bound), cwd: canonical(cwd), since: Date.now() - 20, found: [] };
+		if (this.running.size === 0) {
+			this.lookForPlanted();
+			this.planted.started();
+		}
 		this.running.add(command);
-		return () => this.running.delete(command);
+		this.watch ??= setInterval(() => this.lookForPlanted(), PLANTED_MS).unref();
+		const { git } = this.current;
+		if (process.platform === "linux") holdGitFiles(git);
+		return () => {
+			try {
+				this.lookForPlanted();
+			} finally {
+				this.running.delete(command);
+				this.ranSince = true;
+				if (this.running.size === 0) {
+					clearInterval(this.watch);
+					this.watch = undefined;
+					this.planted.ended();
+				}
+			}
+			if (git?.waiting || this.current.git?.waiting) this.looked.lasts = 0;
+			if (process.platform === "linux" && this.running.size === 0) for (const each of new Set([git, this.current.git])) releaseGitFiles(each);
+			return command.found;
+		};
 	}
 
 	/**
@@ -1967,14 +2172,22 @@ export class AccessControl {
 	 */
 	unsettled(): string | undefined {
 		this.policy();
-		const loose = this.bound.find((path) => [...this.running].some(({ reach, bound }) => !bound.includes(path) && plantable(path, [reach])));
+		const loose = this.bound.find((path) => [...this.running].some(({ reach, bound }) => !bound.has(path) && plantable(path, [reach])));
 		return loose && `the access config changed, and a command from before it is still running that could redirect ${loose}. Wait for it to end, or stop it`;
 	}
 
 	/** What the policy leaves out, and on WSL, the runner's code or granted folders that are on a Windows drive. */
 	warnings(): string[] {
 		const policy = this.policy();
-		return [...(policy.skipped ?? []), ...windowsDriveWarnings(policy)];
+		const unguarded = [...(policy.git?.unguarded ?? [])];
+		const many = unguarded.filter(([, why]) => why === "many").map(([path]) => tilded(path));
+		const drives = unguarded.length - many.length;
+		return [
+			...(policy.skipped ?? []),
+			...windowsDriveWarnings(policy),
+			...(many.length > 0 ? [`too many repos to keep git's settings and hooks from commands in ${many.length} of them, so tasks work in copies of those: ${many.slice(0, 5).join(", ")}${many.length > 5 ? ", ..." : ""}`] : []),
+			...(drives > 0 ? [`git's settings and hooks can't be kept from commands on a Windows drive, so tasks work in copies of the ${drives} repo${drives === 1 ? "" : "s"} there`] : []),
+		];
 	}
 
 	/** Why commands and the file helper cannot be confined here, or undefined when they can. */
@@ -2042,7 +2255,7 @@ export class AccessControl {
 	 * instead: the program does not run.
 	 */
 	nodeConfinement(): Confinement | { readonly unavailable: string } {
-		const policy = this.policy();
+		const policy = this.guard();
 		if (process.platform === "darwin") return { command: "/usr/bin/sandbox-exec", args: ["-f", this.helperProfilePath, process.execPath] };
 		if (policy.shell === "container") {
 			const user = policy.shellUser;
@@ -2088,7 +2301,7 @@ export class AccessControl {
 			text = undefined;
 		}
 		const host = this.detect();
-		const policy = policyFrom(text, this.file, this.stateDir, host);
+		const policy = this.look(policyFrom(text, this.file, this.stateDir, host));
 		this.writeSandbox(policy);
 		this.denied = this.denyStamp(policy, host.wsl?.drives.join("\0"));
 		return policy;
@@ -2119,7 +2332,7 @@ export class AccessControl {
 				return `cannot create ${path} to keep it hidden from commands: ${error instanceof Error ? error.message : error}`;
 			}
 		}
-		return undefined;
+		return gitPlaceholders(policy.git);
 	}
 
 	private writeSandbox(policy: AccessPolicy): void {
@@ -2139,6 +2352,7 @@ export class AccessControl {
 		const quoted = quote(this.profilePath);
 		const user = policy.shellUser;
 		let command: string;
+		let lasting: readonly string[] = [];
 		// Before the access config's variables: on Linux with pasta, the loader's are unset first (`LOADER_SCRUB`).
 		let scrub = "";
 		if (process.platform === "darwin") command = `exec /usr/bin/sandbox-exec -f ${quoted} /bin/bash "$@"`;
@@ -2174,14 +2388,18 @@ export class AccessControl {
 				}
 				const args = bwrapArgs(policy, { tmp, uncreatable, pasta, ...(seccomp !== undefined && { seccomp: SECCOMP_FD }) });
 				this.bound = boundBy(args);
+				// Those for git's own files are looked at again before each command anyway.
+				lasting = policy.git === undefined ? this.bound : boundBy(bwrapArgs({ ...policy, git: undefined }, { tmp, uncreatable, pasta }));
 				command = `${policy.wsl !== undefined ? sandboxPathFilter(policy.wsl) : ""}${shellCommand(probed.bwrap, args, probed.network, this.hostPorts, seccomp)}`;
 			}
 		}
 		// A policy that couldn't read them denies everything.
-		const reaches = this.bound.length > 0 && policy.summary.error === undefined ? pastReaches(this.stateDir) : [];
-		this.movable = this.bound.filter((path) => plantable(path, reaches));
+		const reaches = lasting.length > 0 && policy.summary.error === undefined ? pastReaches(this.stateDir) : [];
+		this.movable = lasting.filter((path) => plantable(path, reaches));
 		const exports = Object.entries(policy.shellEnv).map(([name, value]) => `export ${name}=${quote(value)}\n`);
-		writeFileSync(this.shellPath, `#!/bin/sh\n${scrub}${exports.join("")}${command}\n`, { mode: 0o700 });
-		chmodSync(this.shellPath, 0o700);
+		// Put in place whole: a command may be starting from it.
+		writeFileSync(temp, `#!/bin/sh\n${scrub}${exports.join("")}${command}\n`, { mode: 0o700 });
+		chmodSync(temp, 0o700);
+		renameSync(temp, this.shellPath);
 	}
 }

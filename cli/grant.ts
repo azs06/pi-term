@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { canonical, follow, policyFrom, within } from "../runner/access.ts";
+import { findGuards, folderUse } from "../runner/git-guard.ts";
 import { applyGrants, expandWithHome, normalizeGrantPath, removeGrant, tildePath } from "../runner/grant.ts";
 import { hostPlatform } from "../runner/platform.ts";
 import { CHECKOUT } from "../runner/root.ts";
@@ -13,12 +14,12 @@ import { askHere, saidYes } from "./ask.ts";
 import { DATA, readService, runtimeHome } from "./service.ts";
 
 export const GRANT_USAGE = `usage: pt grant [list]
-       pt grant [add] <path> [--read] [--note <text>] [--yes]
+       pt grant [add] <path>... [--read] [--note <text>] [--yes]
        pt grant remove <path>`;
 
 export type GrantCommand =
 	| { readonly kind: "list" }
-	| { readonly kind: "add"; readonly path: string; readonly read: boolean; readonly note?: string; readonly yes: boolean; readonly short: boolean }
+	| { readonly kind: "add"; readonly paths: readonly string[]; readonly read: boolean; readonly note?: string; readonly yes: boolean; readonly short: boolean }
 	| { readonly kind: "remove"; readonly path: string };
 
 /** The first word is a command when it is one, even beside a folder of that name: `./list` is the folder. */
@@ -49,8 +50,9 @@ export function parseGrant(args: readonly string[]): GrantCommand {
 	}
 	const short = verb !== "add";
 	const paths = short ? words : rest;
-	if (paths.length !== 1) throw new Error(GRANT_USAGE);
-	return { kind: "add", path: paths[0], read, yes, short, ...(note !== undefined && { note }) };
+	if (paths.length === 0) throw new Error(GRANT_USAGE);
+	if (paths.length > 1 && note !== undefined) throw new Error("--note is for one folder");
+	return { kind: "add", paths, read, yes, short, ...(note !== undefined && { note }) };
 }
 
 /** What the user's shells run as they start, outside the sandbox. */
@@ -82,6 +84,8 @@ export type GrantIo = {
 	readonly env: Readonly<Record<string, string | undefined>>;
 	/** The code the runner runs from, when that is a checkout: never the agent's to write. */
 	readonly checkout?: string;
+	/** The folder the runner syncs as the workspace, when it isn't the usual one. */
+	readonly notes?: string;
 	readonly say: (line: string) => void;
 	readonly warn: (line: string) => void;
 	readonly ask?: (question: string) => Promise<string>;
@@ -113,7 +117,16 @@ export async function grant(command: GrantCommand, io: GrantIo): Promise<void> {
 		const folders = policy?.summary.folders ?? [];
 		if (folders.length === 0) return say("No folders granted.");
 		const width = Math.max(...folders.map(({ path }) => path.length));
-		for (const { path, access, note } of folders) say(`${path.padEnd(width)}  ${access}${note === undefined ? "" : `  ${note}`}`);
+		const projects = countProjects(io);
+		for (const { path, access, note } of folders) {
+			const use = folderUse(path, io.notes);
+			const only = access === "read" ? " (read)" : "";
+			const what = use === "notes" ? `notes${only}` : use === "copies" ? `task copies${only}` : `${access}${access === "read" ? "" : projects(path)}`;
+			say(`${path.padEnd(width)}  ${what}${note === undefined ? "" : `  ${note}`}`);
+		}
+		// Those of a folder that is opened: tasks don't change them, and why should not be a riddle.
+		const left = [...(findGuards(policy!, { notes: io.notes })?.unguarded.keys() ?? [])];
+		if (left.length > 0) say(`Tasks work in copies of ${left.length} project${left.length === 1 ? "" : "s"}, as git's settings can't be protected there: ${left.slice(0, 3).map((path) => tildePath(path, home)).join(", ")}${left.length > 3 ? ", ..." : ""}`);
 		return;
 	}
 	const { path } = named(command.path, home);
@@ -123,19 +136,35 @@ export async function grant(command: GrantCommand, io: GrantIo): Promise<void> {
 	say(`Removed ${removed}.`);
 }
 
-/** Everything about a new grant that can fail or needs an answer. Returns what makes it. */
-export async function planGrant(command: Extract<GrantCommand, { kind: "add" }>, { stateDir, home, env, checkout, say, warn, ask }: GrantIo): Promise<() => void> {
+/** Says how many projects an opened folder holds, as `, 12 projects`; nothing where it holds none, or isn't opened to change. */
+function countProjects({ stateDir, home, notes }: GrantIo): (path: string) => string {
+	const file = join(stateDir, "access.jsonc");
+	const found = findGuards(policyFrom(readFileSync(file, "utf8"), file, stateDir), { notes })?.projects;
+	return (path) => {
+		const count = found?.get(canonical(expandWithHome(path, home))) ?? 0;
+		return count === 0 ? "" : `, ${count} project${count === 1 ? "" : "s"}`;
+	};
+}
+
+/** Everything about new grants that can fail or needs an answer, for all of them. Returns what makes them, all at once. */
+export async function planGrant(command: Extract<GrantCommand, { kind: "add" }>, io: GrantIo): Promise<() => void> {
+	const { stateDir, home, env, checkout, say, warn, ask } = io;
 	const file = join(stateDir, "access.jsonc");
 	const text = existsSync(file) ? readFileSync(file, "utf8") : undefined;
 	const policy = text === undefined ? undefined : policyFrom(text, file, stateDir);
 	if (policy?.summary.error !== undefined) throw new Error(`the agent can use nothing here until this is fixed: ${policy.summary.error}`);
-	const { target, path } = named(command.path, home);
-	const there = statSync(target, { throwIfNoEntry: false });
-	if (there !== undefined && !there.isDirectory()) throw new Error(`${path} is not a folder`);
-	// A mistyped command would else make a folder of that name, and hand it to the agent.
-	if (there === undefined && command.short && !/^~|\//.test(command.path)) throw new Error(`no folder ${command.path} here. To make it and grant it: pt grant add ${command.path}`);
 	const access = command.read ? "read" : "read-write";
-	if (access === "read-write" && !policy?.grants.some((each) => each.write && each.path === target)) {
+	const folders = new Map<string, string>();
+	for (const given of command.paths) {
+		const { target, path } = named(given, home);
+		const there = statSync(target, { throwIfNoEntry: false });
+		if (there !== undefined && !there.isDirectory()) throw new Error(`${path} is not a folder`);
+		// A mistyped command would else make a folder of that name, and hand it to the agent.
+		if (there === undefined && command.short && !/^~|\//.test(given)) throw new Error(`no folder ${given} here. To make it and grant it: pt grant add ${given}`);
+		folders.set(target, path);
+	}
+	for (const [target, path] of folders) {
+		if (access === "read" || policy?.grants.some((each) => each.write && each.path === target)) continue;
 		const startup = startupFiles(home, env).filter((path) => holds(target, path));
 		const programs = programFolders(home, env).find((path) => holds(target, path));
 		const example = startup.find((path) => existsSync(path)) ?? startup[0];
@@ -147,27 +176,31 @@ export async function planGrant(command: Extract<GrantCommand, { kind: "add" }>,
 					: within(canonical(join(home, DATA)), target)
 						? "change what you run outside it"
 						: undefined;
-		if (could !== undefined) {
-			warn(`With ${path} read-write the sandbox no longer protects you: a command the agent runs could ${could}. Grant the folders you work in instead.`);
-			if (!command.yes) {
-				if (ask === undefined) throw new Error("nothing granted: pass --yes to grant it anyway");
-				if (!saidYes(await ask("Grant it anyway? [y/N] "))) throw new Error("nothing granted");
-			}
-		}
+		if (could === undefined) continue;
+		warn(`With ${path} read-write the sandbox no longer protects you: a command the agent runs could ${could}. Grant the folders you work in instead.`);
+		if (command.yes) continue;
+		if (ask === undefined) throw new Error("nothing granted: pass --yes to grant it anyway");
+		if (!saidYes(await ask("Grant it anyway? [y/N] "))) throw new Error("nothing granted");
 	}
-	const apply = (dryRun: boolean) => applyGrants(file, [{ path, access, ...(command.note !== undefined && { note: command.note }) }], stateDir, home, checkout, { dryRun });
+	const specs = [...folders.values()].map((path) => ({ path, access, ...(command.note !== undefined && { note: command.note }) }) as const);
+	const apply = (dryRun: boolean) => applyGrants(file, specs, stateDir, home, checkout, { dryRun });
 	apply(true);
 	return () => {
 		const fresh = !existsSync(file);
 		const { added, updated, warnings } = apply(false);
 		for (const each of warnings) warn(each);
+		const workspace = canonical(join(home, "workspace"));
 		if (fresh) {
 			// The new file grants the workspace too.
-			mkdirSync(join(home, "workspace"), { recursive: true });
-			if (target !== canonical(join(home, "workspace"))) say("Granted ~/workspace (read-write).");
-			else if (added.length === 0) return say(`Granted ${path} (${access}).`);
+			mkdirSync(workspace, { recursive: true });
+			if (!folders.has(workspace)) say("Granted ~/workspace (read-write).");
 		}
-		say(added.length + updated.length === 0 ? `${path} is granted already (${access}).` : `Granted ${path} (${access}).`);
+		const projects = access === "read" ? () => "" : countProjects(io);
+		for (const [target, path] of folders) {
+			const now = [...added, ...updated].some((each) => each.path === path) || (fresh && target === workspace);
+			const how = `(${access}${projects(path)})`;
+			say(now ? `Granted ${path} ${how}.` : `${path} is granted already ${how}.`);
+		}
 	};
 }
 
@@ -176,7 +209,7 @@ export async function run(args: readonly string[]): Promise<void> {
 		const host = { platform: hostPlatform(), home: homedir(), env: process.env };
 		const service = readService(host);
 		// The runner keeps the checkout it runs from read-only, whichever pt is asked.
-		const io: GrantIo = { stateDir: runtimeHome(host, service), home: host.home, env: process.env, checkout: service?.checkout ?? CHECKOUT, say: (line) => console.log(line), warn: (line) => console.error(line), ...(process.stdin.isTTY && { ask: askHere }) };
+		const io: GrantIo = { stateDir: runtimeHome(host, service), home: host.home, env: process.env, checkout: service?.checkout ?? CHECKOUT, ...(service?.env.PI_TERM_NOTES && { notes: service.env.PI_TERM_NOTES }), say: (line) => console.log(line), warn: (line) => console.error(line), ...(process.stdin.isTTY && { ask: askHere }) };
 		await grant(parseGrant(args), io);
 	} catch (error) {
 		console.error((error as Error).message);

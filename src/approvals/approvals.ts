@@ -6,7 +6,7 @@ import { type CiRequest, type CiReview, covers } from "../github/git-proxy.ts";
 import { addressList, ME, onlyOwner } from "../email/recipients.ts";
 import { sharedFileId } from "../files/meta.ts";
 import type { CardLead, PluginCall } from "../plugins/types.ts";
-import { gitPushes, onlyMentionsPush, OUTWARD_COMMANDS, plainPush, plainPushTarget, pushProbe, splittablePush } from "./shell.ts";
+import { destructiveGit, STAGE_BY_NAME, stagesAll, gitPushes, onlyMentionsPush, OUTWARD_COMMANDS, plainPush, plainPushTarget, pushProbe, splittablePush } from "./shell.ts";
 import { harnessWrote } from "../harness-results.ts";
 
 /**
@@ -550,6 +550,12 @@ export type ApprovalDeps = {
 	readonly skipsApproval?: (server: string, tool: string, scope: string) => boolean;
 	/** Another call this conversation asks the user before (a project's chat's coding_session, src/projects/chats.ts): its card's words. */
 	readonly proposal?: (call: Pick<ToolCall, "name" | "arguments">, conversationId: string) => Promise<{ readonly what: string; readonly detail: string } | undefined>;
+	/**
+	 * For a conversation working in the user's own folder (docs/folder-access.md), the branches `git checkout` may name
+	 * there: git that throws work away always asks (`destructiveGit`), as it could be the user's and in no commit, and
+	 * staging all that is changed is refused (`stagesAll`).
+	 */
+	readonly ownFolder?: (conversationId: string) => Promise<readonly string[] | undefined>;
 	/** Connector tools their server marks destructive, which their card says. */
 	readonly destructive?: (server: string, tool: string) => boolean;
 	/**
@@ -1171,7 +1177,7 @@ export class Approvals {
 		const before = this.sentBack.get(conversationId);
 		if (before !== undefined && before.digest === digest && before.taskId !== taskId) return undefined;
 		this.sentBack.set(conversationId, { digest, taskId });
-		const how = "`git push -u origin <branch>` (the remote and branch written out; only cd joined by &&, git reads, grep, head and tail may be in the command). A plain push like that to GitHub runs without asking the user.";
+		const how = "`git push origin <branch>` (the remote and branch written out; only cd joined by &&, git reads, grep, head and tail may be in the command). A plain push like that to GitHub runs without asking the user.";
 		return unnamed
 			? `This push names no remote, so where it goes can't be checked, and it didn't run. Write it as ${how}`
 			: `Nothing in this call ran, not even the steps before the push: a push has to be a call of its own. Run the other steps first, without the push, then push in a separate call: ${how}`;
@@ -1187,13 +1193,30 @@ export class Approvals {
 		return call.name === "mcp" && args.action === "call" ? this.deps.apiCall?.(String(args.server ?? ""), String(args.tool ?? ""), (args.arguments ?? {}) as Record<string, unknown>) : undefined;
 	}
 
+	/** Before what the command does outward, so no grant or plain push beside it lets it run unasked. */
+	private async losesFiles(call: Pick<ToolCall, "name" | "arguments">, conversationId: string): Promise<{ what: string; detail: string } | undefined> {
+		const command = (call.arguments as { command?: unknown } | undefined)?.command;
+		// The folder is looked up only for a command that may, so everyday work doesn't pay for it.
+		if (call.name !== "bash" || typeof command !== "string" || !destructiveGit(command)) return undefined;
+		const branches = await this.deps.ownFolder?.(conversationId);
+		return branches !== undefined && destructiveGit(command, branches) ? { what: "Discard work in your folder", detail: command } : undefined;
+	}
+
+	/** Whether the call would stage or commit the user's own changes with the agent's, in the user's folder. */
+	private async takesTheirs(call: Pick<ToolCall, "name" | "arguments">, conversationId: string): Promise<boolean> {
+		const command = (call.arguments as { command?: unknown } | undefined)?.command;
+		return call.name === "bash" && typeof command === "string" && stagesAll(command) && (await this.deps.ownFolder?.(conversationId)) !== undefined;
+	}
+
 	/** What the `beforeTool` hook decides for a call: undefined lets it run, `block` tells the agent why it didn't. */
 	async check(call: Pick<ToolCall, "name" | "arguments">, api: { readonly conversationId: ConversationId; readonly taskId: unknown }, context: Context): Promise<{ block: string } | undefined> {
 		const conversationId = String(api.conversationId);
 		// Main's grants for Main's chats; an agent's own for it and its helpers (never another's, never Main's).
 		const scope = this.scopeOf(conversationId);
 		const skips = this.deps.skipsApproval;
+		if (await this.takesTheirs(call, conversationId)) return { block: `Nothing in this call ran. ${STAGE_BY_NAME}` };
 		const asked: ReturnType<typeof outwardCall> =
+			(await this.losesFiles(call, conversationId)) ??
 			outwardCall(call, skips && ((server, tool) => skips(server, tool, scope)), this.deps.browserElement, this.deps.ownerEmail, this.deps.destructive, this.deps.plugin) ?? (await this.deps.proposal?.(call, conversationId));
 		// In an untrusted run, what would otherwise run unasked asks too. Only a call that would is looked
 		// up, so everyday work doesn't read the run's inputs.

@@ -125,6 +125,8 @@ Thin CLI over `runner/grant.ts` (preserving JSONC comments, `policyFrom` validat
 - `DEFAULT_URL` is gone, and `test/node/no-default-address.test.ts` fails if this deployment's address is in shipped code again. `install.sh` finds the address in the service it replaces; the cloud machine gets it from the Worker (`src/cloud/box.ts`).
 - `install.sh` stays, for checkouts. To delete it and `uninstall.sh`: a published release with its installer (PR 2.4), the Macs and Linux machines that run from a checkout moved to it, and Settings → Machines → Add machine telling new ones to use it.
 
+**Changed by [folder access](../folder-access.md):** `pt grant` takes several folders, and its list says what each is for; `pt onboard` asks where the code is, and opens `~/pi-term-sessions` by itself, as `pt update` does once.
+
 ### `pt doctor`
 Read-only checks (exit 0 healthy, 1 on blocking errors): (1) install layout & `folders_are_real`; (2) `PATH` & `pt` shadowing (flags `/opt/homebrew/bin/pt`); (3) `cli.json`/`cli-token` perms, `/cli/whoami`, Access `/cli` bypass check, token expiry, info note if obsolete `access-service-token.json` still sits alongside `cli-token`; (4) `runner.json`/`runner-token` perms, service unit pointing at `current/pt`, `runner.sock` live, `loginctl` linger (Linux), WSL 2 systemd/idle warnings; (5) `access.jsonc` parse, `~/workspace` grant, WSL `windowsDriveWarnings`, real sandbox probe (`sandbox-exec` / `bwrap`+`pasta`+AppArmor); (6) optional screenshot browser, `pi` relay & `claude_code` status.
 

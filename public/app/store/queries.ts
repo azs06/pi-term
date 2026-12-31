@@ -52,7 +52,7 @@ export const qk = {
 	changes: (session: number) => ["changes", session] as const,
 	/** GET /projects, and a project's files, trash, sessions and live pull requests. */
 	projects: ["projects"] as const,
-	project: (id: string, part: "files" | "trash" | "sessions" | "chats" | "prs") => ["projects", id, part] as const,
+	project: (id: string, part: "files" | "trash" | "sessions" | "chats" | "prs" | "folders") => ["projects", id, part] as const,
 	/** GET /projects/github-repos, asked once per sheet opening. */
 	githubRepos: ["github-repos"] as const,
 	/** GET /helpers: the background runs. */

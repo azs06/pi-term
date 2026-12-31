@@ -519,6 +519,7 @@ textarea.project-notes-field {
 		border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 		border-bottom-width: 0;
 	}
+	#project-folders,
 	#project-files {
 		border-radius: 0;
 		border-top-width: 0;
@@ -537,11 +538,13 @@ textarea.project-notes-field {
 	#project-notes:has(+ .project-trash-row:not([hidden])) {
 		border-bottom-width: 0;
 	}
+	#project-folders,
 	#project-files,
 	#project-notes,
 	.project-trash-row {
 		position: relative;
 	}
+	#project-folders::before,
 	#project-files::before,
 	#project-notes::before,
 	.project-trash-row::before {

@@ -1492,6 +1492,10 @@
 	-webkit-line-clamp: 2;
 	-webkit-box-orient: vertical;
 }
+/* What to do about it is never cut off */
+.today-attention .today-text small {
+	-webkit-line-clamp: none;
+}
 .today-link {
 	display: inline-flex;
 	align-items: center;
@@ -1646,6 +1650,10 @@
 	.today-attention .today-actions {
 		grid-area: 2 / 2 / auto / -1;
 		margin-left: calc(-1 * var(--space-3));
+	}
+	.today-attention .today-actions:not(:has(> :nth-child(2))) {
+		grid-area: 1 / 3;
+		margin-left: 0;
 	}
 	.today-attention .today-link {
 		margin-left: var(--space-3);

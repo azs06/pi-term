@@ -105,7 +105,7 @@ import { appsExtension } from "./apps/extension.ts";
 import { artifactsExtension, NOTES_REPO } from "./artifacts/repos.ts";
 import { lendArtifactsRemote, type LentRemote } from "./artifacts/git-proxy.ts";
 import { machineFilePath, markdownPath, screenshotExtension } from "./screenshot.ts";
-import { CLAUDE_SESSION_ID, claudeCodeExtension, type MachineAccess } from "./claude-code/extension.ts";
+import { CLAUDE_SESSION_ID, claudeCodeExtension, grantedFolder, type MachineAccess } from "./claude-code/extension.ts";
 import { geminiMaker, type ImageMaker, imagesExtension, openAiMaker, openRouterMaker, providerImageModel, workersAiMakers } from "./images/extension.ts";
 import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
@@ -189,7 +189,8 @@ import { currentMd5, deleteFile, readFile, sweepProjects } from "./projects/file
 import { fetchRepoContext } from "./projects/github.ts";
 import { MAX_PROJECT_NOTES, pendingNotesAsk, type Project, projectFolder, type ProjectKind, projectPath, Projects, SKIPPED_PREFIX } from "./projects/projects.ts";
 import { codingSessionExtension } from "./sessions/extension.ts";
-import { branchWords, checkoutPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, stageReader, validBranch, withoutStages } from "./sessions/sessions.ts";
+import { chooseFolder, cloneRoots, type CopyWhy, findScript, folderExtras, type Found, GUARD_OFF, guardFields, guardOff, guardsGit, hasRule, isAliased, leftAt, noteScript, notedAt, type OwnFolder, ownScript, parseFound, readFiles, refusal, REFUSED, removalWidens, returned, returnScript, shownFolder, userChanges, wasBranch, writable } from "./sessions/own-folder.ts";
+import { branchWords, checkoutPath, expandHelloPath, hasCheckoutFolder, matchingWritableRoot, prepareScript, readyText, type SessionRecord, Sessions, sessionHeader, stageReader, validBranch, withoutStages } from "./sessions/sessions.ts";
 import { Activity, noticeOutcome } from "./activity/activity.ts";
 import { activityExtension } from "./activity/extension.ts";
 import { addGitHubProject, projectsRoute, receiveProjectFile, StartRefused } from "./projects/routes.ts";
@@ -511,6 +512,7 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		...(CLAUDE_CODE_STATES.includes(hello.claudeCode as never) && { claudeCode: hello.claudeCode as ClaudeCodeState }),
 		...(sanitizeAccounts(hello.relayAccounts) !== undefined && { relayAccounts: sanitizeAccounts(hello.relayAccounts) }),
 		readers: hello.readers === true ? true : undefined,
+		...guardFields(hello),
 		...(typeof hello.bundleFallback === "string" && plain(hello.bundleFallback, 120) !== "" && { bundleFallback: plain(hello.bundleFallback, 120) }),
 	};
 }
@@ -631,7 +633,7 @@ function sanitizeAccess(access: unknown, plain: (value: unknown, max: number) =>
 			if (access !== "read" && access !== "read-write") return [];
 			// A note is prose from the user's config: punctuation is kept, but never quotes, angle brackets, or line breaks.
 			const prose = typeof note === "string" ? note.replace(/[^\p{L}\p{N} .,:;()'@~/+-]/gu, "").slice(0, 200) : "";
-			return [{ path: plain(path, 256), access, ...(prose !== "" && { note: prose }) }];
+			return [{ path: plain(path, 256), access, ...(prose !== "" && { note: prose }), ...folderExtras(folder) }];
 		}),
 		error: typeof error === "string" ? plain(error, 200) : undefined,
 	};
@@ -812,7 +814,7 @@ function machineText(machines: readonly ListedMachine[], macHello: RunnerHello |
 	const rule = `Other paths fail with "permission_denied": do not try to work around it; tell the user, who can grant a folder in the runner's access config.`;
 	const lines = [
 		`Your tools (read, write, edit, bash) run on one machine per task: ${where} when it is awake, otherwise a cloud machine. Once a chat's work goes to the cloud machine, its later runs stay there even after the computer wakes, until the user moves it (or a day passes without using it), and even while the cloud machine can't start (its tools then fail). Both machines use the same home path, so a path from the other machine looks valid but isn't there. Each tool result notes where it ran.`,
-		`On the user's computer: ${accessText(mac?.access)}`,
+		`On the user's computer: ${accessText(mac?.access, mac)}`,
 		...(machines[0]?.needsUpdate ? [`The user's computer ${NEEDS_UPDATE}: until then it counts as asleep, awake or not.`] : []),
 		...(mac?.platform === "darwin" ? [bsdText("The user's computer is a Mac, so its shell tools are BSD's")] : []),
 		...toolUseText(),
@@ -865,7 +867,7 @@ function borrowedText(machine: string): string {
 function severalMachinesText(machines: readonly ListedMachine[], cloud: RunnerHello | undefined, host: CloudHost, cloudHome: string | undefined, keepsCloud: boolean, hasCloud: boolean, unavailable: { at: number; reason: string } | undefined): string {
 	const listed = machines.map(({ id, name, primary, restricted, needsUpdate, hello }) => {
 		const about = [`id "${id}"`, platformText(hello), hello?.home === undefined ? undefined : `home ${hello.home}`, primary ? "primary" : undefined, restricted ? "Restricted: only the file and shell tools work there (no GitHub, workspace sync, Artifacts or standing-instruction changes)" : undefined].filter((part) => part !== undefined);
-		return `- "${name}" (${about.join("; ")}): ${accessText(hello?.access)}${needsUpdate ? ` It ${NEEDS_UPDATE}: until then it counts as asleep, awake or not.` : ""}`;
+		return `- "${name}" (${about.join("; ")}): ${accessText(hello?.access, hello)}${needsUpdate ? ` It ${NEEDS_UPDATE}: until then it counts as asleep, awake or not.` : ""}`;
 	});
 	const macs = machines.filter((m) => (m.hello?.os ?? m.hello?.platform) === "darwin").map((m) => `"${m.name}"`);
 	const primary = machines.find((m) => m.primary);
@@ -915,16 +917,19 @@ function embedText(machine: RunnerHello | undefined): string {
 }
 
 /** What a runner lets the agent touch; the runner enforces it, this only saves the model from guessing. */
-function accessText(access: RunnerHello["access"]): string {
+function accessText(access: RunnerHello["access"], hello?: RunnerHello): string {
 	if (access === undefined) return "folder access not reported yet.";
 	if (access.error) return `no folders are accessible right now (${access.error}).`;
 	if (access.folders.length === 0) return "no folders are granted.";
-	return `you may use only ${access.folders.map((f) => `${f.path} (${f.access}${f.note ? `: ${f.note}` : ""})`).join(", ")}.`;
+	return `you may use only ${access.folders.map((f) => `${f.path} (${f.access}${f.note ? `: ${f.note}` : ""})`).join(", ")}.${guardsGit(hello) && cloneRoots(hello!).length > 0 ? " Git's config and remotes can't be changed there (but in PiTerm's own ~/workspace and ~/pi-term-sessions): push with `git push origin HEAD`, without -u." : ""}`;
 }
 
 type CheckoutResult =
-	| { readonly ok: true; readonly dir: string }
+	/** `ready`: where it stands, in words. `alone`: nothing came along from the user's folder it was to bring commits from. */
+	| { readonly ok: true; readonly dir: string; readonly ready?: string; readonly alone?: true }
 	| { readonly ok: false; readonly reason: string; readonly code: "permission_denied" | "spawn_error" };
+
+type CheckoutRun = { readonly ok: true; readonly value: { readonly exitCode: number } } | { readonly ok: false; readonly error: { readonly message: string } };
 
 /**
  * The machine a run's tools use and the run (its first input) it was chosen for. For the cloud machine: `up`, it came
@@ -1049,7 +1054,36 @@ type DirectCheckoutOwner = { readonly conversationId: number; readonly branch: s
 const CHECKOUTS_KEPT_KEY = "cloud-checkouts-kept";
 /** Sticky prepared checkout for a session on a personal machine so unrelated grant or PR changes don't relocate it mid-flight. */
 const sessionCheckoutKey = (conversationId: number, runnerId: string) => `session-checkout:${conversationId}:${runnerId}`;
-type StickyCheckout = { readonly dir: string; readonly direct?: true; readonly localPath?: string };
+type StickyCheckout = {
+	readonly dir: string;
+	/** The user's own folder, not a copy. */
+	readonly direct?: true;
+	readonly localPath?: string;
+	/** PiTerm chose the folder itself (docs/folder-access.md), so it is used only while the runner guards git. */
+	readonly found?: true;
+	/** Why it is a copy, for the app. */
+	readonly why?: CopyWhy;
+	/** The clone's origin has an SSH alias, which agents can't push by. */
+	readonly aliased?: true;
+};
+/** A session's state in the user's own folder, until the folder is switched back (src/sessions/own-folder.ts). */
+const OWN_FOLDER_PREFIX = "own-folder:";
+const ownFolderKey = (runnerId: string, conversationId: number) => `${OWN_FOLDER_PREFIX}${runnerId}:${conversationId}`;
+/** Repos that appeared in the user's folders on a runner while a command ran, by path, and when: for Needs attention. */
+type PlantedRepos = Record<string, { readonly at: number; readonly cleared?: true }>;
+const plantedReposKey = (runnerId: string) => `planted-repos:${runnerId}`;
+/** What a session's agent must read before anything more of its turn runs, with that turn's calls (heldTurn): a restart must not lose it. */
+type HeldTurn = { /** Its first words, which the app shows under the step: to the user. */ readonly said: string; readonly text: string; readonly calls: readonly string[] };
+const heldTurnKey = (conversationId: number) => `session-held:${conversationId}`;
+/** The clone a project's sessions last used on a runner. */
+const lastCloneKey = (projectId: string, runnerId: string) => `project-clone:${projectId}:${runnerId}`;
+/** A project's clones on a runner as last looked for, for its page while the runner sleeps. */
+const projectFoldersKey = (projectId: string, runnerId: string) => `project-folders:${projectId}:${runnerId}`;
+/** Looking for a project's clones: for a session's start, and for the project's page. */
+const FIND_TIMEOUT_S = 20;
+const FOLDERS_ROUTE_S = 3;
+/** The note at a run's end and the switch back: git on one folder, with no network. */
+const FOLDER_TIMEOUT_S = 60;
 
 /** Where a conversation's pin is kept; the root's key predates other conversations. */
 const PIN_PREFIX = "pinned-runner";
@@ -1468,7 +1502,9 @@ export class AgentDO extends DurableObject<Env> {
 	/** What codemode scripts fetched, kept for a while to resume them (src/codemode/journal.ts). */
 	private readonly scripts: ScriptJournal;
 	/** Each session's checkout prepared on a machine, by `<session>:<runner>`, for the connection, directory, and mode it was prepared on. */
-	private readonly checkouts = new Map<string, { readonly link: RunnerLink; readonly dir: string; readonly direct: boolean; readonly result: Promise<CheckoutResult> }>();
+	private readonly checkouts = new Map<string, { readonly link: RunnerLink; readonly dir: string; readonly direct: boolean; /** The run a user's own folder was checked for. */ readonly run?: number; readonly result: Promise<CheckoutResult> }>();
+	/** Scripts in one folder of the user's take turns, by `<runner>:<folder>`. */
+	private readonly folderTurns = new Map<string, Promise<unknown>>();
 	/** Automatic first-run session pins deferred until checkout preparation succeeds, so a failed setup never pins a session. */
 	private readonly pendingSessionPins = new Map<ConversationId, { readonly runnerId: string; readonly run: number | undefined }>();
 	/** Resolved envs whose session checkout failed, so the next tool call re-resolves and retries preparation instead of staying blocked. */
@@ -1760,6 +1796,7 @@ export class AgentDO extends DurableObject<Env> {
 					if (proposal !== undefined && call.arguments.action === "start" && (await this.onlyFirstMessage(Number(conversationId) as ConversationId))) return undefined;
 					return proposal;
 				},
+				ownFolder: (conversationId) => this.ownFolderBranches(Number(conversationId) as ConversationId),
 				destructive: (server, tool) => mcpDestructive(ctx.storage.kv, server, tool),
 				apiCall: (server, tool, args) => this.apiCall(server, tool, args),
 				ownerEmail: () => this.ownerEmail(),
@@ -2576,6 +2613,12 @@ export class AgentDO extends DurableObject<Env> {
 								this.failedCheckouts.add(blocked);
 								return blocked;
 							}
+							const held = isSession ? await this.heldTurn(conversationId) : undefined;
+							if (held !== undefined) {
+								const waits = new RemoteExecutionEnv(runnerId, checkout?.ok ? checkout.dir : guess, () => this.link(runnerId), undefined, () => Promise.resolve({ ok: false, error: { kind: "exec", code: "shell_unavailable", message: held } } satisfies Settled));
+								this.failedCheckouts.add(waits);
+								return waits;
+							}
 							// What the user waited for it; a machine that was ready is no news.
 							const waited = waiting.end(true);
 							if (isSession && runnerId === CLOUD_RUNNER && waited.totalMs >= 1_000) recordTiming(ctx.storage.kv, waited);
@@ -2603,6 +2646,8 @@ export class AgentDO extends DurableObject<Env> {
 								const live = this.link(resolved.runnerId);
 								const prepared = this.checkouts.get(`${conversationId}:${resolved.runnerId}`);
 								if (live === undefined || !live.alive || prepared?.link !== live) return true;
+								// The user's own folder is looked at again before each run (docs/folder-access.md).
+								if (prepared.direct && this.watchesFolder(conversationId, resolved.runnerId, live.hello) && prepared.run !== (await this.currentRun(conversationId))) return true;
 								const session = this.sessions.get(conversationId as unknown as number);
 								if (session !== undefined) {
 									const wanted = this.resolvedCheckoutPath(conversationId, resolved.runnerId, session, live.hello ?? this.helloOf(resolved.runnerId));
@@ -2744,6 +2789,9 @@ export class AgentDO extends DurableObject<Env> {
 					void this.agentCaps.onEvents(conversationId, events).catch((error: unknown) => console.warn(`agent caps: ${String(error)}`));
 					if (events.some((event) => event.type === "run_end" || event.type === "snapshot")) {
 						void this.pruneToolImages(conversationId).catch((error: unknown) => console.warn(`tool images prune: ${String(error)}`));
+					}
+					if (this.conversations.isSession(conversationId) && events.some((event) => event.type === "run_end" || (event.type === "snapshot" && event.run === undefined))) {
+						void this.sessionRunEnded(conversationId).catch((error: unknown) => console.warn(`session ${conversationId}'s folder not noted: ${String(error)}`));
 					}
 					// A scheduled check's run (docs/threads.md §18.6): its spend counted from its start, its outcome from its end.
 					if (this.conversations.agentOf(conversationId) === undefined) return;
@@ -3047,8 +3095,9 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			// Clears one of Needs attention, or a job's failed last run, by its id there, until it goes wrong again.
 			if (request.method === "DELETE" && url.pathname === "/activity") {
+				const planted = /^repo:([^:]+):(.+)$/s.exec(url.searchParams.get("id") ?? "");
 				const [, kind, id = "", number] = url.searchParams.get("id")?.match(/^(job|pr):([^#]+)(?:#(\d+))?$/) ?? [];
-				const cleared = kind === "job" ? this.jobs.clear(id) : kind === "pr" && this.prs.clear(id, Number(number));
+				const cleared = planted !== null ? this.clearPlanted(planted[1]!, planted[2]!) : kind === "job" ? this.jobs.clear(id) : kind === "pr" && this.prs.clear(id, Number(number));
 				if (!cleared) return Response.json({ error: "nothing to clear" }, { status: 404 });
 				this.clients.broadcastActivity();
 				return Response.json({ cleared });
@@ -5938,9 +5987,9 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * User-only routes to add, update, or remove granted folders on a connected machine (`POST`/`DELETE /machines/:id/folders`).
-	 * Behind Cloudflare Access / client auth and same-origin check; never exposed as an agent tool. The runner itself
-	 * enforces its local protections (protected paths, runner checkout, ~/workspace sync) before modifying access.jsonc.
+	 * Take an opened folder away on a connected machine (`DELETE /machines/:id/folders`), for the user only: behind sign-in
+	 * and the same-origin check, never an agent's tool. Folders are opened on the device alone (docs/folder-access.md), so
+	 * `POST` is gone, and so is any removal that would open more: a read-only folder's rule inside a read-write one.
 	 */
 	private async machineFoldersRoute(request: Request, rest: string): Promise<Response> {
 		const [rawId, part, extra] = rest.split("/");
@@ -5948,6 +5997,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (request.method !== "POST" && request.method !== "DELETE") return Response.json({ error: "method not allowed" }, { status: 405 });
 		const refusal = crossSiteRefusal(request);
 		if (refusal !== undefined) return Response.json({ error: refusal }, { status: 403 });
+		if (request.method === "POST") return Response.json({ error: "Open folders on the device: pt grant <folder>" }, { status: 410 });
 		const runnerId = decodeURIComponent(rawId);
 		if (runnerId === CLOUD_RUNNER) return Response.json({ error: "The sandbox's folders can't be changed." }, { status: 400 });
 		const link = this.link(runnerId);
@@ -5956,24 +6006,21 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		const read = await smallJson(request);
 		if (read === undefined) return Response.json({ error: "send a small JSON body" }, { status: 413 });
-		const body = read as { path?: unknown; access?: unknown; note?: unknown };
+		const body = read as { path?: unknown };
 		const path = typeof body.path === "string" ? body.path.trim() : "";
 		if (path === "" || path.length > 500 || /[\u0000-\u001f\u007f]/.test(path) || !(path === "~" || path.startsWith("~/") || path.startsWith("/")) || path.split("/").includes("..")) {
 			return Response.json({ error: 'path must be absolute or start with ~/ (no "..").' }, { status: 400 });
 		}
-		let settled;
-		if (request.method === "POST") {
-			const access = body.access === undefined ? "read-write" : body.access;
-			if (access !== "read" && access !== "read-write") return Response.json({ error: 'access must be "read" or "read-write".' }, { status: 400 });
-			const note = typeof body.note === "string" && body.note.trim() !== "" ? body.note.trim().slice(0, 200) : undefined;
-			settled = await link.accessGrant({ action: "add", path, access, ...(note !== undefined && { note }) });
-		} else {
-			settled = await link.accessGrant({ action: "remove", path });
+		const known = link.hello ?? this.helloOf(runnerId);
+		if (known === undefined || !hasRule(path, known)) return Response.json({ error: `${path} isn't an opened folder there.` }, { status: 404 });
+		if (removalWidens(path, known)) {
+			return Response.json({ error: `${path} is read-only inside a folder agents can change. Removing it would let them change it too, so do that on the device.` }, { status: 409 });
 		}
+		const settled = await link.accessGrant({ action: "remove", path });
 		if ("thrown" in settled) {
 			const outdated = /unknown method|not supported/i.test(settled.thrown);
 			return Response.json(
-				{ error: outdated ? `${this.machineShown(runnerId)} is running an older runner; restart it with ./runner/install.sh to manage folders from the web.` : settled.thrown },
+				{ error: outdated ? `${this.machineShown(runnerId)} needs an update: run pt update on it.` : settled.thrown },
 				{ status: outdated ? 409 : 500 },
 			);
 		}
@@ -5981,7 +6028,7 @@ export class AgentDO extends DurableObject<Env> {
 			const msg = settled.error.message;
 			const outdated = /unknown method|not supported/i.test(msg);
 			return Response.json(
-				{ error: outdated ? `${this.machineShown(runnerId)} is running an older runner; restart it with ./runner/install.sh to manage folders from the web.` : msg },
+				{ error: outdated ? `${this.machineShown(runnerId)} needs an update: run pt update on it.` : msg },
 				{ status: outdated ? 409 : 400 },
 			);
 		}
@@ -6158,7 +6205,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private forgetRunner(runnerId: string): void {
 		const kv = this.ctx.storage.kv;
-		for (const key of [`runner-hello:${runnerId}`, `skills:${runnerId}`, `notes-skipped:${runnerId}`, runnerSeenKey(runnerId)]) kv.delete(key);
+		for (const key of [`runner-hello:${runnerId}`, `skills:${runnerId}`, `notes-skipped:${runnerId}`, runnerSeenKey(runnerId), plantedReposKey(runnerId)]) kv.delete(key);
 		if (kv.get<string>(PRIMARY_KEY) === runnerId) kv.delete(PRIMARY_KEY);
 		// Its clones no longer count among the user's GitHub projects (Main's list).
 		this.projects.sawRepos(runnerId, []);
@@ -6549,10 +6596,13 @@ export class AgentDO extends DurableObject<Env> {
 				if (link?.hello === undefined) continue;
 			}
 			const hello = link.hello;
+			const place = await this.claudeCodeFolder(conversationId, runnerId, hello, asked.folder);
+			if ("error" in place) return place;
 			return {
 				runnerId,
 				label: single ? "" : `"${this.machineLabel(runnerId)}"`,
 				hello,
+				...place,
 				exec: async (command, { cwd, timeout, onOutput }, context) => {
 					const env = new RemoteExecutionEnv(runnerId, cwd, () => this.link(runnerId));
 					const ran = await env.exec(command, { timeout, onOutput: (text) => onOutput(text) }, context);
@@ -6574,6 +6624,42 @@ export class AgentDO extends DurableObject<Env> {
 		return single
 			? { error: `The Mac ${this.away(primary ?? this.primaryRunner() ?? DEFAULT_RUNNER, "is offline (asleep or disconnected)")}. claude_code runs only there, with the user's Claude subscription; tell the user, or do the task another way.` }
 			: { error: "None of the user's machines that run Claude Code is online and signed in. claude_code runs only on their own machines, with their Claude subscription, never on the cloud machine; tell the user, or do the task another way." };
+	}
+
+	/**
+	 * Where a claude_code call works on `runnerId`. From a coding session there it waits for what the session's own calls
+	 * do (the checkout, the look at the user's folder before each run) and starts in its checkout. `own` when it works in,
+	 * or around, a clone of the user's that a session has: Claude Code's hook then refuses git that throws work away.
+	 */
+	private async claudeCodeFolder(conversationId: ConversationId, runnerId: string, hello: RunnerHello, asked: string | undefined): Promise<Pick<MachineAccess, "folder" | "own"> | { error: string }> {
+		const kv = this.ctx.storage.kv;
+		const here = (await this.machineOf(conversationId)) === runnerId;
+		let folder: string | undefined;
+		if (here && this.conversations.isSession(conversationId) && this.watchesFolder(conversationId, runnerId, hello)) {
+			const checkout = await this.sessionCheckout(conversationId, runnerId);
+			if (checkout?.ok === false) return { error: checkout.reason };
+			const held = await this.heldTurn(conversationId);
+			if (held !== undefined) return { error: held };
+			folder = checkout?.dir;
+		}
+		const at = grantedFolder(hello, asked ?? folder);
+		if ("error" in at) return {};
+		const within = (path: string, root: string) => path === root || path.startsWith(root === "/" ? "/" : `${root}/`);
+		const branches = new Set<string>();
+		const theirs = new Set<string>();
+		const prefix = directCheckoutKey(runnerId, "");
+		// On a Mac /Users/x/Code and /Users/x/code are one folder.
+		const plain = (path: string) => path.toLowerCase();
+		for (const [key, owner] of kv.list<DirectCheckoutOwner>({ prefix })) {
+			const dir = key.slice(prefix.length);
+			if (!within(plain(at.path), plain(dir)) && !within(plain(dir), plain(at.path))) continue;
+			branches.add(owner.branch);
+			for (const path of kv.get<OwnFolder>(ownFolderKey(runnerId, owner.conversationId))?.theirs ?? []) theirs.add(path);
+		}
+		// The session's own, also where it isn't decided yet (a folder set by hand, on an older runner).
+		const own = here ? await this.ownFolderBranches(conversationId) : undefined;
+		for (const branch of own ?? []) branches.add(branch);
+		return { ...(folder !== undefined && { folder }), ...(branches.size > 0 && { own: { branches: [...branches], theirs: [...theirs] } }) };
 	}
 
 	/**
@@ -6744,6 +6830,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (runnerId === CLOUD_RUNNER && !supported(hello)) return this.cloudTooOld(attachment.credential, hello.bundleFallback);
 			this.ctx.storage.kv.put(`runner-hello:${runnerId}`, hello);
+			this.notePlanted(runnerId, hello, attachment.hello);
 			this.ctx.storage.kv.put(runnerSeenKey(runnerId), Date.now());
 			socket.serializeAttachment({ ...attachment, hello, helloAt: Date.now() } satisfies RunnerAttachment);
 			if (!supported(hello)) {
@@ -6773,6 +6860,8 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			for (const wake of this.helloWaiters.get(runnerId) ?? []) wake();
 			if (runnerId !== CLOUD_RUNNER) {
+				// Folders of sessions finished while it was away.
+				void this.returnFolders(runnerId).catch((error: unknown) => console.warn(`folders not switched back: ${String(error)}`));
 				await this.jobs.runnerConnected(runnerId).catch((error: unknown) => console.error(`scheduled jobs: ${String(error)}`));
 				// Work held for a relayed model: any machine of the user's may relay it now.
 				if (this.tokens.caps(runnerId).relay) await this.agentCaps.machineConnected().catch((error: unknown) => console.error(`agent caps: ${String(error)}`));
@@ -7401,6 +7490,8 @@ export class AgentDO extends DurableObject<Env> {
 		if (conversationId === undefined || runnerId === CLOUD_RUNNER) return undefined;
 		const session = this.sessions.get(conversationId as unknown as number);
 		if (session === undefined) return undefined;
+		// A repo there could run programs, and the runner can't say which: no folder of the user's, though set by hand.
+		if (guardOff(this.helloOf(runnerId)) === "planted") return undefined;
 		return this.projects.get(session.projectId)?.localPaths?.[runnerId];
 	}
 
@@ -7744,7 +7835,10 @@ export class AgentDO extends DurableObject<Env> {
 		const hello = link?.alive ? link.hello : undefined;
 		if (hello === undefined) return undefined;
 		let out = "";
-		const env = new RemoteExecutionEnv(runnerId, hello.defaultCwd ?? hello.home ?? "/", () => this.link(runnerId));
+		// Where the command itself starts: a coding session's in its checkout, once that is decided.
+		const session = this.conversations.isSession(conversationId) ? this.sessions.get(conversationId as unknown as number) : undefined;
+		const at = session === undefined ? undefined : this.resolvedCheckoutPath(conversationId, runnerId, session, hello);
+		const env = new RemoteExecutionEnv(runnerId, (at?.undecided ? undefined : at?.path?.dir) ?? hello.defaultCwd ?? hello.home ?? "/", () => this.link(runnerId));
 		const result = await env.exec(probe, { timeout: 15, onOutput: (text) => (out += text) }, context).catch(() => undefined);
 		return result?.ok && result.value.exitCode === 0 && out.trim() !== "" ? out.trim() : undefined;
 	}
@@ -7986,7 +8080,7 @@ export class AgentDO extends DurableObject<Env> {
 			return { text: `${this.machineLabel(target)} is Restricted (no GitHub), and a coding session pushes its branch through GitHub, so it can't move there. Nothing changed.`, isError: true };
 		}
 		if (this.conversations.isSession(conversationId) && !this.canHostSession(target, conversationId)) {
-			return { text: `${this.machineLabel(target)} has no writable folder outside ~/${WORKSPACE_FOLDER} for a coding session checkout. Grant one in Settings → Machines (or set a local folder on the project page) first. Nothing changed.`, isError: true };
+			return { text: `${this.machineLabel(target)} has no writable folder for coding sessions: ${this.openFolderHint(target)}. Nothing changed.`, isError: true };
 		}
 		// Off the cloud machine: the user's move, with the hand-off (one card, which names the machine). The user's own move
 		// comes here off the cloud machine only for a run there that keeps nothing (moveChat: an agent's scheduled check, a
@@ -8363,7 +8457,7 @@ export class AgentDO extends DurableObject<Env> {
 			...(stage !== undefined && { stage }),
 			pref: pref === undefined ? "primary" : pref.kind,
 			...(owner !== conversationId ? { locked: "helper" as const } : this.noMachineTools(conversationId) ? { locked: "tools" as const } : project ? { locked: "project" as const } : {}),
-			...(isSession && { session: true as const, unfit }),
+			...(isSession && { session: true as const, unfit, ...this.checkoutShown(conversationId, decision.machine) }),
 			...(this.hasCloudWork(conversationId) && { handoff: true as const }),
 			relay: this.relayPaths(conversationId),
 		};
@@ -8524,7 +8618,7 @@ export class AgentDO extends DurableObject<Env> {
 			return refuse(409, `${label} is Restricted (no GitHub), and a coding session pushes its branch through GitHub, so it can't move there.`);
 		}
 		if (view.session === true && target !== CLOUD_RUNNER && !this.canHostSession(target, conversationId)) {
-			return refuse(409, `${label} has no writable folder outside ~/${WORKSPACE_FOLDER} for a coding session checkout. Grant one in Settings → Runners (or set a local folder on the project page) first.`);
+			return refuse(409, `${label} has no writable folder for coding sessions: ${this.openFolderHint(target)}.`);
 		}
 		// Off the sandbox, the move goes by whether the chat's work is kept there, as choose() keeps it: only then is
 		// there any to hand off (what chatMachine's `handoff` says). A run there that keeps nothing (an agent's scheduled
@@ -8941,6 +9035,7 @@ export class AgentDO extends DurableObject<Env> {
 		forgetPublished(this.ctx.storage.kv, id);
 		this.previews.delete(id);
 		for (const helper of await this.background.cancelFor(id)) this.conversations.queuePurge(helper as unknown as number);
+		this.folderDone();
 		// The purge's restart check is due in half a day: an idle object with no alarm set must still get to it.
 		await this.alarmForDeadlines();
 	}
@@ -9116,7 +9211,7 @@ export class AgentDO extends DurableObject<Env> {
 					// What a race wrote after its delete.
 					draftKey(id),
 				],
-				prefixesFor: (id) => [`approval-resume:${id}:`],
+				prefixesFor: (id) => [`approval-resume:${id}:`, `session-checkout:${id}:`, heldTurnKey(id)],
 				records: [
 					{ prefix: "session-request:", conversationOf: (id) => (typeof id === "number" ? id : undefined) },
 					{ prefix: ASK_REQUEST_PREFIX, conversationOf: (ask) => (ask as { id?: number } | undefined)?.id },
@@ -11254,6 +11349,7 @@ export class AgentDO extends DurableObject<Env> {
 			ask: (project, body) => this.askProject(project, body),
 			askNotes: (project, requestId) => this.requestProjectNotes(project, requestId),
 			prs: (repo) => this.prs.list().filter((pr) => pr.repo.toLowerCase() === repo.toLowerCase()),
+			folders: (project) => this.projectFolders(project),
 			onLocalPathChanged: () => this.clients.broadcastMachines(),
 		});
 	}
@@ -11321,8 +11417,9 @@ export class AgentDO extends DurableObject<Env> {
 	 * What needs the user now, from the state of things rather than from news (so it clears when they are fixed): an
 	 * open PR of the agent's with checks failing or changes asked for, and a job that paused itself after its runs went
 	 * wrong. Each PR or job once, however many checks fail on it. One the user cleared is left out until it goes wrong again.
+	 * And a git repo that would run something, which appeared in a folder of the user's while a task ran.
 	 */
-	private attention(): { kind: "pr" | "job"; id: string; title: string; text: string; url?: string; repo?: string; pr?: number; session?: number; jobId?: string; at: number }[] {
+	private attention(): { kind: "pr" | "job" | "repo"; id: string; title: string; text: string; url?: string; repo?: string; pr?: number; session?: number; jobId?: string; at: number }[] {
 		const prs = this.prs
 			.list()
 			.filter((pr) => pr.state === "open" && !pr.cleared && (pr.failing.length > 0 || pr.review === "changes_requested"))
@@ -11335,7 +11432,49 @@ export class AgentDO extends DurableObject<Env> {
 			.plain()
 			.filter((job) => job.status === "paused" && job.failures >= MAX_FAILURES && !job.last?.cleared)
 			.map((job) => ({ kind: "job" as const, id: `job:${job.id}`, title: job.title, text: `Paused after ${MAX_FAILURES} runs in a row went wrong${job.pausedReason ? ` (last: ${job.pausedReason})` : ""}.`, jobId: job.id, at: job.last?.at ?? job.createdAt }));
-		return [...prs, ...jobs].sort((a, b) => b.at - a.at);
+		const repos = this.machines().flatMap(({ runnerId }) =>
+			Object.entries(this.ctx.storage.kv.get<PlantedRepos>(plantedReposKey(runnerId)) ?? {})
+				.filter(([, { cleared }]) => cleared !== true)
+				.map(([path, { at }]) => ({ kind: "repo" as const, id: `repo:${runnerId}:${path}`, ...this.plantedNotice(runnerId, path), at })),
+		);
+		return [...prs, ...jobs, ...repos].sort((a, b) => b.at - a.at);
+	}
+
+	private plantedNotice(runnerId: string, path: string): { title: string; text: string } {
+		// A command may have named the folder.
+		const shown = path.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ").slice(0, 300);
+		return { title: `New git repo on ${this.machineShown(runnerId)}`, text: `If you didn't make ${shown}, remove it before you use git there. It appeared while a task ran, and has its own hooks or git settings.` };
+	}
+
+	/**
+	 * Tell the user, once each, of the repos a runner names as planted. One leaves Needs attention when the runner stops
+	 * naming it, but not by a restart, after which the runner no longer knows it: then it stays until it is cleared.
+	 * `before`: the last hello on this connection.
+	 */
+	private notePlanted(runnerId: string, hello: RunnerHello, before: RunnerHello | undefined): void {
+		const kv = this.ctx.storage.kv;
+		const key = plantedReposKey(runnerId);
+		const kept = kv.get<PlantedRepos>(key) ?? {};
+		const now = hello.gitGuard?.planted ?? [];
+		// Without a sandbox that works nothing is looked at, so nothing is known to be gone.
+		const gone = (path: string) => !now.includes(path) && guardsGit(hello) && (kept[path]!.cleared === true || before?.gitGuard?.planted?.includes(path) === true);
+		const fresh = [...new Set(now)].filter((path) => !Object.hasOwn(kept, path));
+		const left = Object.entries(kept).filter(([path]) => !gone(path));
+		if (fresh.length === 0 && left.length === Object.keys(kept).length) return;
+		kv.put(key, Object.fromEntries([...left, ...fresh.map((path) => [path, { at: Date.now() }] as const)]) satisfies PlantedRepos);
+		this.clients.broadcastActivity();
+		if (fresh.length === 0) return;
+		const { title, text } = this.plantedNotice(runnerId, fresh[0]!);
+		const body = fresh.length === 1 ? text : `${text} And ${fresh.length - 1} more: see Today.`;
+		void this.notify({ title, body, tag: `planted-${runnerId}`, url: "/#today" }).catch((error: unknown) => console.warn(`planted repo not told: ${String(error)}`));
+	}
+
+	/** Cleared by the user: not told again until it is gone and there anew. */
+	private clearPlanted(runnerId: string, path: string): boolean {
+		const kept = this.ctx.storage.kv.get<PlantedRepos>(plantedReposKey(runnerId));
+		if (kept === undefined || !Object.hasOwn(kept, path) || kept[path]!.cleared === true) return false;
+		this.ctx.storage.kv.put(plantedReposKey(runnerId), { ...kept, [path]: { ...kept[path]!, cleared: true } } satisfies PlantedRepos);
+		return true;
 	}
 
 	/** The tracked pull request a session opened, if pi-term still tracks it (src/github/prs.ts). */
@@ -11360,6 +11499,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.clients.broadcastSummaries();
 		}
 		this.sessions.setPrState(notice.repo, number, notice.reopened ? undefined : notice.merged ? "merged" : "closed");
+		if (!notice.reopened) this.folderDone();
 	}
 
 	/**
@@ -11610,7 +11750,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (!isPersonal(listed.caps)) throw new StartRefused(`${name} is Restricted (no GitHub), and a coding session needs GitHub.`, 409);
 			const hello = this.helloOf(id);
 			if (hello !== undefined && !hasCheckoutFolder(hello, project.localPaths?.[id])) {
-				throw new StartRefused(`${name} has no writable folder for coding sessions. Add one in Settings → Runners, or set a local folder on the project page.`, 409);
+				throw new StartRefused(`${name} has no writable folder for coding sessions: ${this.openFolderHint(id)}.`, 409);
 			}
 			// Asked now: one that looks connected may be asleep.
 			if ((await this.link(id)?.check()) !== true) throw new StartRefused(`${name} ${this.needsUpdate(id) ? "needs an update: run pt update on it" : "is asleep"}.`, 409);
@@ -11743,10 +11883,20 @@ export class AgentDO extends DurableObject<Env> {
 		const pr = tracked && { ...tracked, state: this.sessionPrState(session) ?? tracked.state };
 		// With several machines, each Personal one is named (a Restricted one has no GitHub, which a session needs).
 		const single = this.single();
+		const placed = (runnerId: string) => {
+			const { path, undecided } = this.resolvedCheckoutPath(conversationId, runnerId, session, this.helloOf(runnerId));
+			return undecided && path !== undefined ? "a folder the first tool result names (the user's own clone when it is free, else a copy)" : path?.dir;
+		};
+		const own = this.machines().flatMap((t) => {
+			const hello = this.helloOf(t.runnerId);
+			const { path, undecided } = this.watchesFolder(conversationId, t.runnerId, hello) ? this.resolvedCheckoutPath(conversationId, t.runnerId, session, hello) : {};
+			return path?.direct === true && !undecided ? [path.dir] : [];
+		});
+		const aliased = this.machines().some((t) => this.ctx.storage.kv.get<StickyCheckout>(sessionCheckoutKey(conversationId as unknown as number, t.runnerId))?.aliased);
 		const machines = single
 			? undefined
 			: this.machines().flatMap((t) => {
-					const dir = isPersonal(t.caps) ? this.resolvedCheckoutPath(conversationId, t.runnerId, session, this.helloOf(t.runnerId)).path?.dir : undefined;
+					const dir = isPersonal(t.caps) ? placed(t.runnerId) : undefined;
 					return dir === undefined ? [] : [{ name: this.machineLabel(t.runnerId), dir }];
 				});
 		const unfitMachines = single
@@ -11760,7 +11910,8 @@ export class AgentDO extends DurableObject<Env> {
 		const macLocalPath = project.localPaths?.[DEFAULT_RUNNER];
 		const macUnfit = single && macHello !== undefined && !hasCheckoutFolder(macHello, macLocalPath);
 		const paths = {
-			mac: this.resolvedCheckoutPath(conversationId, DEFAULT_RUNNER, session, macHello).path?.dir,
+			mac: placed(DEFAULT_RUNNER),
+			...(own.length > 0 && { own: own.join(" or "), aliased }),
 			cloud: this.cloud === undefined ? undefined : checkoutPath(session, this.helloOf(CLOUD_RUNNER), true)?.dir,
 			...(machines !== undefined && { machines }),
 			...(macUnfit && { macUnfit: true }),
@@ -11783,19 +11934,23 @@ export class AgentDO extends DurableObject<Env> {
 		const current = await this.machineOf(id as unknown as ConversationId);
 		const last = this.ctx.storage.kv.get<string>(lastMachineKey(id));
 		const runners = [...new Set([current, ...(last === undefined ? [] : [last]), DEFAULT_RUNNER, ...this.machines().map((t) => t.runnerId), ...(this.cloud === undefined ? [] : [CLOUD_RUNNER])])].filter((runnerId) => runnerId !== CLOUD_RUNNER || this.cloud !== undefined);
+		let own = false;
 		for (const runnerId of runners) {
 			const link = this.link(runnerId);
 			const hello = link?.alive ? link.hello : undefined;
-			const dir = hello === undefined ? undefined : this.resolvedCheckoutPath(id as unknown as ConversationId, runnerId, session, hello).path?.dir;
-			if (hello === undefined || dir === undefined) continue;
+			const at = hello === undefined ? undefined : this.resolvedCheckoutPath(id as unknown as ConversationId, runnerId, session, hello).path;
+			if (hello === undefined || at === undefined) continue;
+			const { dir } = at;
+			const only = at.direct === true ? session.branch : undefined;
+			own ||= at.direct === true;
 			const env = new RemoteExecutionEnv(runnerId, hello.home ?? "/", () => this.link(runnerId));
 			// A machine without the checkout (the session never ran there) can't answer: the next one may.
-			const found = path === undefined ? await branchChanges(env, dir, session.base, scope) : await branchDiff(env, dir, session.base, scope, path);
+			const found = path === undefined ? await branchChanges(env, dir, session.base, scope, only) : await branchDiff(env, dir, session.base, scope, path, only);
 			if (found === undefined) continue;
 			const source = runnerId === CLOUD_RUNNER ? "cloud" : "mac";
 			return { status: 200, body: { ...about, scope, source, runnerId, machine: runnerId === CLOUD_RUNNER ? "cloud machine" : this.single() ? hello.hostname : this.machineLabel(runnerId), ...found } };
 		}
-		if (scope === "uncommitted") return { status: 503, body: { ...about, error: "Uncommitted changes are where the session works, which is asleep." } };
+		if (scope === "uncommitted") return { status: 503, body: { ...about, error: own ? "The session's folder is on another branch, or can't be read." : "Uncommitted changes are where the session works, which is asleep." } };
 		if (this.github === undefined) return { status: 503, body: { ...about, error: "Nothing the session ran on is awake, and the GitHub App isn't set up to read the pushed branch." } };
 		try {
 			const found = path === undefined ? await compareChanges(this.github, session.repo, session.base, session.branch) : await compareDiff(this.github, session.repo, session.base, session.branch, path);
@@ -11889,9 +12044,16 @@ export class AgentDO extends DurableObject<Env> {
 		runnerId: string,
 		session: SessionRecord,
 		hello: RunnerHello | undefined,
-	): { readonly path?: { readonly dir: string; readonly root: string; readonly direct?: true }; readonly conflict?: { readonly dir: string; readonly owner: DirectCheckoutOwner } } {
+	): { readonly path?: { readonly dir: string; readonly root: string; readonly direct?: true }; readonly conflict?: { readonly dir: string; readonly owner: DirectCheckoutOwner }; readonly undecided?: true } {
 		const isCloud = runnerId === CLOUD_RUNNER;
 		const localPath = isCloud ? undefined : this.sessionLocalPath(conversationId, runnerId);
+		if (!isCloud && guardsGit(hello)) {
+			// Decided on the runner itself, at the session's first call there (placeSession), and kept.
+			const kept = this.ctx.storage.kv.get<StickyCheckout>(sessionCheckoutKey(conversationId as unknown as number, runnerId));
+			const root = kept === undefined ? undefined : matchingWritableRoot(kept.dir, hello);
+			if (kept !== undefined && root !== undefined) return { path: { dir: kept.dir, root, ...(kept.direct ? { direct: true as const } : {}) } };
+			return { path: checkoutPath(session, hello, false), undecided: true };
+		}
 		if (!isCloud && hello !== undefined) {
 			const sticky = this.ctx.storage.kv.get<StickyCheckout>(sessionCheckoutKey(conversationId as unknown as number, runnerId));
 			if (sticky !== undefined && sticky.localPath === localPath) {
@@ -11924,13 +12086,17 @@ export class AgentDO extends DurableObject<Env> {
 		const link = this.link(runnerId);
 		if (link === undefined || !link.alive) return undefined;
 		const where = this.machineName(runnerId);
-		const resolved = this.resolvedCheckoutPath(conversationId, runnerId, session, link.hello ?? this.helloOf(runnerId));
+		const hello = link.hello ?? this.helloOf(runnerId);
+		if (hello !== undefined && this.watchesFolder(conversationId, runnerId, hello)) {
+			return this.guardedCheckout(conversationId, runnerId, session, link, hello);
+		}
+		const resolved = this.resolvedCheckoutPath(conversationId, runnerId, session, hello);
 		if (resolved.conflict !== undefined) {
 			const moveHint = this.cloud !== undefined && this.keepsWorkspace ? ", or move this session to the sandbox (the chip above the composer)" : "";
 			return {
 				ok: false,
 				code: "permission_denied",
-				reason: `${resolved.conflict.dir} on ${where} is already in use by another coding session (${resolved.conflict.owner.branch}). Finish or delete that session, grant a working folder (e.g. ~/pi-term-sessions) for parallel sessions${moveHint}.`,
+				reason: `${resolved.conflict.dir} on ${where} is already in use by another coding session (${resolved.conflict.owner.branch}). Finish or delete that session, open a folder for copies (${this.openFolderHint(runnerId)})${moveHint}.`,
 			};
 		}
 		const path = resolved.path;
@@ -11939,7 +12105,7 @@ export class AgentDO extends DurableObject<Env> {
 			return {
 				ok: false,
 				code: "permission_denied",
-				reason: `This session's checkout cannot be prepared on ${where}: its runner grants no read-write folder outside ~/${WORKSPACE_FOLDER}. Tell the user to grant one in ~/.config/pi-term/access.jsonc (for example by running ./runner/install.sh --grant ~/pi-term-sessions on that machine)${moveHint}.`,
+				reason: `This session's checkout cannot be prepared on ${where}: its runner grants no read-write folder outside ~/${WORKSPACE_FOLDER}. Tell the user to ${this.openFolderHint(runnerId)}${moveHint}.`,
 			};
 		}
 		// Tool calls side by side in the session's first turn share one preparation: two scripts in one folder would undo
@@ -11967,6 +12133,7 @@ export class AgentDO extends DurableObject<Env> {
 				dir: path.dir,
 				...(isDirect ? { direct: true as const } : {}),
 				...(localPath !== undefined ? { localPath } : {}),
+				...(isDirect ? {} : { why: guardOff(hello) ?? ("outdated" as const) }),
 			} satisfies StickyCheckout);
 			if (isDirect) {
 				this.ctx.storage.kv.put(directCheckoutKey(runnerId, path.dir), { conversationId: conversationId as unknown as number, branch: session.branch } satisfies DirectCheckoutOwner);
@@ -12056,8 +12223,19 @@ export class AgentDO extends DurableObject<Env> {
 		session: SessionRecord,
 		path: { dir: string; root: string; direct?: true },
 		where: string,
+		/** For a copy: why it is one, and the user's folder whose commits come along. */
+		copy?: { readonly because?: string; readonly from?: string },
 	): Promise<CheckoutResult> {
-		const tell = (text: string) => this.noticeFor(conversationId, text);
+		const { ran, out } = await this.runCheckout(conversationId, runnerId, path.root, prepareScript(session, path.dir, path.direct === true, copy?.from));
+		if (!ran.ok || ran.value.exitCode !== 0) return this.checkoutFailed(ran, out, path.dir, where);
+		await this.commitSessionPin(conversationId, runnerId);
+		const ready = readyText(out) ?? `on ${session.branch}`;
+		this.noticeFor(conversationId, `This session's checkout on ${where} is ${path.dir}, ${ready}.${copy?.because === undefined ? "" : ` It is a copy, not the user's own folder: ${copy.because}.`}`);
+		return { ok: true, dir: path.dir, ready, ...(/^nothing brought$/m.test(out) && { alone: true as const }) };
+	}
+
+	/** Run a script that makes or checks a session's checkout, from `root`, a folder the runner opens; the app shows it at work. */
+	private async runCheckout(conversationId: ConversationId, runnerId: string, root: string, script: string): Promise<{ ran: CheckoutRun; out: string }> {
 		let out = "";
 		const clock = new StageClock("checkout", { chat: conversationId as unknown as number });
 		clock.stage("queue");
@@ -12069,26 +12247,477 @@ export class AgentDO extends DurableObject<Env> {
 		this.preparing.add(conversationId);
 		if (runnerId === CLOUD_RUNNER) this.preparingCloud.add(conversationId);
 		this.clients.broadcastMachines();
-		const env = new RemoteExecutionEnv(runnerId, path.root, () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call).catch(notReady) : undefined, () => this.gitRunEnv(conversationId, runnerId));
-		const ran = await env.exec(prepareScript(session, path.dir, path.direct === true), { timeout: CLONE_TIMEOUT_S, onOutput }, context).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
+		const env = new RemoteExecutionEnv(runnerId, root, () => this.link(runnerId), undefined, runnerId === CLOUD_RUNNER ? (call) => this.gateCloudCall(call).catch(notReady) : undefined, () => this.gitRunEnv(conversationId, runnerId));
+		const ran = await env.exec(script, { timeout: CLONE_TIMEOUT_S, onOutput }, context).catch((error: unknown) => ({ ok: false as const, error: { message: String(error) } }));
 		this.preparing.delete(conversationId);
 		if (runnerId === CLOUD_RUNNER) this.preparingCloud.delete(conversationId);
 		this.clients.broadcastMachines();
 		if (runnerId === CLOUD_RUNNER) recordTiming(this.ctx.storage.kv, clock.end(ran.ok && ran.value.exitCode === 0));
-		out = withoutStages(out);
-		if (!ran.ok || ran.value.exitCode !== 0) {
-			// It passes by itself: the next call prepares it again.
-			if (!ran.ok && ran.error.message.includes(RESTARTING)) return { ok: false, code: "spawn_error", reason: `This session's checkout isn't ready yet. ${ran.error.message}` };
-			const why = ran.ok ? out.trim().split("\n").at(-1)?.slice(0, 300) || `exit ${ran.value.exitCode}` : ran.error.message;
-			return {
-				ok: false,
-				code: "spawn_error",
-				reason: `This session's checkout at ${path.dir} on ${where} could not be prepared (${why}). Every file and shell call in this chat fails until it can be, so don't try others: tell the user the reason and what would fix it.`,
-			};
+		return { ran, out: withoutStages(out) };
+	}
+
+	private checkoutFailed(ran: CheckoutRun, out: string, dir: string, where: string): CheckoutResult {
+		// It passes by itself: the next call prepares it again.
+		if (!ran.ok && ran.error.message.includes(RESTARTING)) return { ok: false, code: "spawn_error", reason: `This session's checkout isn't ready yet. ${ran.error.message}` };
+		const why = ran.ok ? out.trim().split("\n").at(-1)?.slice(0, 300) || `exit ${ran.value.exitCode}` : ran.error.message;
+		return {
+			ok: false,
+			code: "spawn_error",
+			reason: `This session's checkout at ${dir} on ${where} could not be prepared (${why}). Every file and shell call in this chat fails until it can be, so don't try others: tell the user the reason and what would fix it.`,
+		};
+	}
+
+	/** The runner has folder access as docs/folder-access.md has it, whether or not it can guard git now. */
+	private guardKnown(hello: RunnerHello | undefined): boolean {
+		return guardsGit(hello) || guardOff(hello) !== undefined;
+	}
+
+	/**
+	 * Whether a session's folder there is placeSession's to decide and to look at before each run: on a runner that guards
+	 * git, and for a session already in the user's folder on one that can't now, which leaves it only if the runner is old.
+	 */
+	private watchesFolder(conversationId: ConversationId, runnerId: string, hello: RunnerHello | undefined): boolean {
+		if (runnerId === CLOUD_RUNNER) return false;
+		if (guardsGit(hello)) return true;
+		const sticky = this.ctx.storage.kv.get<StickyCheckout>(sessionCheckoutKey(conversationId as unknown as number, runnerId));
+		return sticky?.found === true || (sticky?.direct === true && guardOff(hello) !== undefined);
+	}
+
+	/** How the user gives coding sessions a folder on a runner, in words that follow "to" or a colon. */
+	private openFolderHint(runnerId: string): string {
+		return `run ${this.guardKnown(this.helloOf(runnerId)) ? "pt grant ~/pi-term-sessions" : "pt update"} on it`;
+	}
+
+	/** Scripts in one of the user's folders, one after another: a check, a note at a run's end, a switch back. */
+	private async folderTurn<T>(runnerId: string, dir: string, work: () => Promise<T>): Promise<T> {
+		const key = `${runnerId}:${dir}`;
+		const before = this.folderTurns.get(key);
+		const turn = (async () => {
+			await before?.catch(() => undefined);
+			return work();
+		})();
+		this.folderTurns.set(key, turn);
+		try {
+			return await turn;
+		} finally {
+			if (this.folderTurns.get(key) === turn) this.folderTurns.delete(key);
 		}
-		await this.commitSessionPin(conversationId, runnerId);
-		tell(`This session's checkout on ${where} is ${path.dir}, ${readyText(out) ?? `on ${session.branch}`}.`);
-		return { ok: true, dir: path.dir };
+	}
+
+	/**
+	 * A coding session's checkout on a runner that guards git (docs/folder-access.md): decided once (placeSession). A copy
+	 * is then prepared once per connection, as anywhere; the user's own folder is checked before each run's first call.
+	 */
+	private async guardedCheckout(conversationId: ConversationId, runnerId: string, session: SessionRecord, link: RunnerLink, hello: RunnerHello): Promise<CheckoutResult> {
+		const id = conversationId as unknown as number;
+		const key = `${id}:${runnerId}`;
+		const run = await this.currentRun(conversationId);
+		const known = this.checkouts.get(key);
+		const open = known !== undefined && (known.dir === "" || matchingWritableRoot(known.dir, hello) !== undefined);
+		if (known?.link === link && !link.closed && open && (!known.direct || known.run === run)) {
+			const cached = await known.result;
+			if (cached.ok) await this.commitSessionPin(conversationId, runnerId);
+			return cached;
+		}
+		const placing = this.placeSession(conversationId, runnerId, session, hello, run, known?.link !== link);
+		// Calls beside this one wait for the same answer; where it is isn't known yet.
+		const entry = { link, dir: "", direct: true, ...(run !== undefined && { run }), result: placing.then((placed) => placed.result) };
+		entry.result.catch(() => undefined);
+		this.checkouts.set(key, entry);
+		try {
+			const { result, dir, direct } = await placing;
+			if (this.checkouts.get(key) === entry) {
+				if (result.ok) this.checkouts.set(key, { ...entry, dir, direct });
+				else this.checkouts.delete(key);
+			}
+			return result;
+		} catch (error) {
+			if (this.checkouts.get(key) === entry) this.checkouts.delete(key);
+			throw error;
+		} finally {
+			this.clients.broadcastMachines();
+		}
+	}
+
+	/** `connected`: the runner connected since it was last looked at, so origin is asked for news. */
+	private async placeSession(conversationId: ConversationId, runnerId: string, session: SessionRecord, hello: RunnerHello, run: number | undefined, connected: boolean): Promise<{ result: CheckoutResult; dir: string; direct: boolean }> {
+		const kv = this.ctx.storage.kv;
+		const id = conversationId as unknown as number;
+		const where = this.machineName(runnerId);
+		const stickyKey = sessionCheckoutKey(id, runnerId);
+		const stateKey = ownFolderKey(runnerId, id);
+		const sticky = kv.get<StickyCheckout>(stickyKey);
+		const project = this.projects.get(session.projectId);
+		const copies = project?.copyOn?.includes(runnerId) === true;
+		const set = project?.localPaths?.[runnerId];
+
+		const prepare = async (path: { dir: string; root: string }, copy?: { because?: string; from?: string }) => ({ result: await this.prepareCheckout(conversationId, runnerId, session, path, where, copy), dir: path.dir, direct: false });
+		const copy = async (why?: CopyWhy, because?: string, from?: string): Promise<{ result: CheckoutResult; dir: string; direct: boolean }> => {
+			const path = checkoutPath(session, hello, false);
+			if (path === undefined) {
+				const reason = `This session needs a copy of the repo on ${where}${because === undefined ? "" : ` (${because})`}, and no folder there is open for one. Tell the user to ${this.openFolderHint(runnerId)}.`;
+				return { result: { ok: false, code: "permission_denied", reason }, dir: "", direct: false };
+			}
+			const placed = await prepare(path, { ...(because !== undefined && { because }), ...(from !== undefined && { from }) });
+			if (placed.result.ok) kv.put(stickyKey, { dir: path.dir, ...(why !== undefined && { why }), ...(set !== undefined && { localPath: set }) } satisfies StickyCheckout);
+			return placed;
+		};
+
+		if (sticky !== undefined && sticky.direct !== true) {
+			const root = matchingWritableRoot(sticky.dir, hello);
+			return root === undefined ? copy(sticky.why) : prepare({ dir: sticky.dir, root });
+		}
+
+		if (sticky !== undefined) {
+			const { dir } = sticky;
+			// Read first, so a hold is written together with what it tells of.
+			const calls = await this.turnCalls(conversationId);
+			/** Go on in a copy, with the branch's commits; the folder stays as it is but for the switch back. */
+			const leave = async (why: CopyWhy, because: string, bring: boolean) => {
+				const placed = await copy(why, because, bring ? dir : undefined);
+				if (!placed.result.ok) return placed;
+				const state = kv.get<OwnFolder>(stateKey);
+				if (state !== undefined) {
+					// Kept until the folder is off this session's branch: nothing else knows the user's.
+					const at = notedAt(state);
+					kv.put(stateKey, { dir: state.dir, branch: state.branch, ...(at !== undefined && { at }), ...(state.was !== undefined && { was: state.was }) } satisfies OwnFolder);
+					void this.returnFolder(runnerId, id, state).catch((error: unknown) => console.warn(`folder not switched back: ${String(error)}`));
+				}
+				this.releaseDirectCheckout(conversationId, runnerId, dir);
+				const came = bring && placed.result.alone !== true ? `The commits on ${session.branch} came along.` : `Only what was pushed of ${session.branch} is in it: the branch couldn't be brought from there.`;
+				this.holdTurn(conversationId, calls, `Moved to a copy: ${because.replace(/\bit\b/, "your folder").replace("the user's", "your")}.`, `This session no longer works in ${dir}, the user's own folder: ${because}. It now works in a copy, ${placed.dir}, ${placed.result.ready}. ${came} Anything not committed is still in ${dir}: leave that folder alone, and tell the user if work of yours was left there.`);
+				return placed;
+			};
+			const root = matchingWritableRoot(dir, hello);
+			if (root === undefined) return leave("moved", `it is no longer open to agents on ${where}`, false);
+			if (guardOff(hello, dir) === "planted") return leave("planted", GUARD_OFF.planted, true);
+			// One that has only too many repos now keeps the sessions already there: moving them is no safer than going on.
+			if (!this.guardKnown(hello)) return leave("outdated", "its runner went back to a version that doesn't protect git's settings there", true);
+			if (copies) return leave("chosen", "the project always uses a copy there now", true);
+			// The note of the last run's end may still be on its way: it says what was the agent's.
+			for (let i = 0; i < 15; i++) {
+				const last = kv.get<OwnFolder>(stateKey)?.run;
+				if (last === undefined || last === run) break;
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+			if (!(await this.claimFolder(conversationId, runnerId, dir, session.branch))) return leave("busy", "another coding session works in it now", true);
+			const { ran, out, was } = await this.folderTurn(runnerId, dir, async () => {
+				const tried = await this.runCheckout(conversationId, runnerId, root, ownScript(session, dir, { again: true, fetch: connected }));
+				if (!tried.ran.ok || tried.ran.value.exitCode !== 0) return { ...tried, was: undefined };
+				const before = kv.get<OwnFolder>(stateKey) ?? ({ dir, branch: session.branch } satisfies OwnFolder as OwnFolder);
+				const was = wasBranch(tried.out);
+				const users = was === undefined ? undefined : this.usersBranch(runnerId, session, dir, was);
+				// Looked at again within a run (the runner reconnected): the changes there are the run's.
+				const changes = before.run !== undefined && before.run === run ? undefined : userChanges(before, readFiles(tried.out));
+				const theirs = changes?.theirs ?? before.theirs ?? [];
+				const from = users ?? before.was;
+				kv.put(stateKey, { dir, branch: session.branch, ...(from !== undefined && { was: from }), ...(run !== undefined && { run }), ...(theirs.length > 0 && { theirs }) } satisfies OwnFolder);
+				this.dropOtherStates(runnerId, id, dir);
+				if (changes?.text !== undefined) {
+					if (changes.news === true) this.holdTurn(conversationId, calls, "The folder may have changed since the last run, so the agent looks at that first.", changes.text);
+					else this.noticeFor(conversationId, changes.text);
+				}
+				return { ...tried, was };
+			});
+			if (ran.ok && ran.value.exitCode === REFUSED) {
+				const no = refusal(out);
+				return leave("moved", no?.text ?? "it can't be used now", no?.why === "dirty" || no?.why === "branch");
+			}
+			if (!ran.ok || ran.value.exitCode !== 0) return { result: this.checkoutFailed(ran, out, dir, where), dir, direct: true };
+			await this.commitSessionPin(conversationId, runnerId);
+			if (was !== undefined) this.noticeFor(conversationId, `The user had ${dir} on ${was}, with nothing uncommitted, so it was switched back to ${session.branch}.`);
+			return { result: { ok: true, dir }, dir, direct: true };
+		}
+
+		if (copies) return copy("chosen", "the project always uses a copy there");
+		// Without cards, nothing would ask before git throws the user's work away.
+		if (!this.approvalsOn || project === undefined) return copy();
+		// A finished session's folder first: it may be this project's clone, still on that session's branch.
+		await this.returnFolders(runnerId);
+		const looked = await this.findClones(runnerId, session.repo, hello, FIND_TIMEOUT_S, set, checkoutPath(session, hello, false)?.dir);
+		if (looked === "gone") return { result: { ok: false, code: "spawn_error", reason: `${where} went away while this session's folder was looked for. Nothing ran: call it again.` }, dir: "", direct: false };
+		// A copy made already (its answer never came, say) holds this session's work.
+		const choice = looked === undefined || looked.kept === true ? undefined : chooseFolder(session.repo, hello, looked, set, kv.get<string>(lastCloneKey(project.id, runnerId)));
+		const root = choice === undefined ? undefined : matchingWritableRoot(choice.dir, hello);
+		if (choice === undefined || root === undefined) return copy();
+		const { dir } = choice;
+		if (choice.off !== undefined) return copy(choice.off, `in ${dir}, ${GUARD_OFF[choice.off]}`);
+		if (!(await this.claimFolder(conversationId, runnerId, dir, session.branch))) return copy("busy", `another coding session works in ${dir}`);
+		const chosen = set !== undefined && expandHelloPath(set, hello.home) === dir;
+		const made = choice.make === true ? ("new" as const) : chosen ? ("empty" as const) : undefined;
+		// The branch to go back to is kept before the switch: if the runner goes away after it, nothing else knows it.
+		const earlier = kv.get<OwnFolder>(stateKey);
+		const on = choice.make === true ? (session.base === "HEAD" ? undefined : session.base) : looked?.clones.find((each) => each.path === dir)?.branch;
+		const back = earlier?.dir === dir && earlier.was !== undefined ? earlier.was : on === undefined ? undefined : this.usersBranch(runnerId, session, dir, on);
+		const { ran, out } = await this.folderTurn(runnerId, dir, async () => {
+			kv.put(stateKey, { dir, branch: session.branch, ...(back !== undefined && { was: back }) } satisfies OwnFolder);
+			const tried = await this.runCheckout(conversationId, runnerId, root, ownScript(session, dir, { fetch: true, ...(made !== undefined && { make: made }) }));
+			if (tried.ran.ok && tried.ran.value.exitCode === 0) {
+				const on = wasBranch(tried.out);
+				const was = (on === undefined ? undefined : this.usersBranch(runnerId, session, dir, on)) ?? back;
+				kv.put(stateKey, { dir, branch: session.branch, ...(was !== undefined && { was }), ...(run !== undefined && { run }) } satisfies OwnFolder);
+				this.dropOtherStates(runnerId, id, dir);
+				kv.put(stickyKey, { dir, direct: true, ...(chosen ? { localPath: set } : { found: true as const }), ...(isAliased(tried.out) && { aliased: true as const }) } satisfies StickyCheckout);
+				kv.put(lastCloneKey(project.id, runnerId), dir);
+			} else if (tried.ran.ok) {
+				// It said no, and changed nothing. One from an earlier try may have switched it.
+				if (earlier === undefined) kv.delete(stateKey);
+				else kv.put(stateKey, earlier);
+			}
+			return tried;
+		});
+		if (ran.ok && ran.value.exitCode === 0) {
+			await this.commitSessionPin(conversationId, runnerId);
+			this.noticeFor(conversationId, `This session's checkout on ${where} is ${dir}, the user's own clone, ${readyText(out) ?? `on ${session.branch}`}. Push from it with ${isAliased(out) ? `git push https://github.com/${session.repo}.git HEAD` : "git push origin HEAD"}.`);
+			return { result: { ok: true, dir }, dir, direct: true };
+		}
+		this.releaseDirectCheckout(conversationId, runnerId, dir);
+		// The runner went away or restarts: the next call decides anew, rather than a copy being made for that.
+		if (!ran.ok) return { result: this.checkoutFailed(ran, out, dir, where), dir, direct: true };
+		const no = refusal(out);
+		return copy(no?.why === "dirty" && /uncommitted|merge or rebase/.test(no.text) ? "dirty" : undefined, no === undefined ? `${dir} couldn't be used` : `in ${dir}, ${no.text}`);
+	}
+
+	/**
+	 * Take a folder of the user's for a session, unless another live one has it, or a finished one is at work in it (its
+	 * user wrote to it again).
+	 */
+	private async claimFolder(conversationId: ConversationId, runnerId: string, dir: string, branch: string): Promise<boolean> {
+		const kv = this.ctx.storage.kv;
+		const id = conversationId as unknown as number;
+		const owner = kv.get<DirectCheckoutOwner>(directCheckoutKey(runnerId, dir))?.conversationId;
+		if (owner !== undefined && owner !== id && kv.get<string>(lastMachineKey(owner)) === runnerId && (await this.currentRun(owner as unknown as ConversationId)) !== undefined) return false;
+		// Nothing awaited between the look and the claim: two sessions starting at once can't both have it.
+		if (this.directCheckoutConflict(conversationId, runnerId, dir) !== undefined) return false;
+		kv.put(directCheckoutKey(runnerId, dir), { conversationId: id, branch } satisfies DirectCheckoutOwner);
+		return true;
+	}
+
+	/** The project's clones on a runner. "gone": the runner went away; undefined: it couldn't look to the end. */
+	private async findClones(runnerId: string, repo: string, hello: RunnerHello, timeout: number, set?: string, copy?: string): Promise<Found | "gone" | undefined> {
+		const roots = cloneRoots(hello);
+		const also = set === undefined ? undefined : expandHelloPath(set, hello.home);
+		const start = roots[0] ?? (copy === undefined ? undefined : matchingWritableRoot(copy, hello));
+		if (start === undefined) return { clones: [], holders: [] };
+		let out = "";
+		const env = new RemoteExecutionEnv(runnerId, start, () => this.link(runnerId));
+		const ran = await env.exec(findScript(repo, roots, also, copy), { timeout, onOutput: (text) => (out += text) }, context).catch(() => undefined);
+		if (this.link(runnerId)?.alive !== true || (ran?.ok === false && ran.error.message.includes(RESTARTING))) return "gone";
+		return parseFound(out, hello);
+	}
+
+	/** Hold the rest of this turn's calls: they were written before the agent knew `text` (heldTurn). `said`: that for the user, in a line. */
+	private holdTurn(conversationId: ConversationId, calls: readonly string[], said: string, text: string): void {
+		// Not in a turn: said with the next result.
+		if (calls.length === 0) return this.noticeFor(conversationId, text);
+		this.ctx.storage.kv.put(heldTurnKey(conversationId as unknown as number), { said, text, calls } satisfies HeldTurn);
+	}
+
+	/**
+	 * Why a call isn't run: its turn was written before the agent knew that the user changed files in the folder, or that
+	 * the session moved, so a `git commit -a` in it could take the user's edits. Its next turn's calls run.
+	 */
+	private async heldTurn(conversationId: ConversationId): Promise<string | undefined> {
+		const key = heldTurnKey(conversationId as unknown as number);
+		const held = this.ctx.storage.kv.get<HeldTurn>(key);
+		if (held === undefined) return undefined;
+		if ((await this.turnCalls(conversationId)).some((call) => held.calls.includes(call))) return `${held.said} Not run yet, as you should know this first. ${held.text} Then call it again if it still fits.`;
+		this.ctx.storage.kv.delete(key);
+		return undefined;
+	}
+
+	/** The calls of the turn under way. */
+	private async turnCalls(conversationId: ConversationId): Promise<string[]> {
+		return ((await this.harness.snapshot(LiveDoc, conversationId, context))?.tools ?? []).map((slot) => slot.callId);
+	}
+
+	/** A session's run ended: note the user's folder as it leaves it, so the next run can tell the user's changes from its own. */
+	private async sessionRunEnded(conversationId: ConversationId): Promise<void> {
+		const id = conversationId as unknown as number;
+		const kv = this.ctx.storage.kv;
+		for (const [key, state] of [...kv.list<OwnFolder>({ prefix: OWN_FOLDER_PREFIX })]) {
+			if (!key.endsWith(`:${id}`)) continue;
+			const runnerId = key.slice(OWN_FOLDER_PREFIX.length, key.lastIndexOf(":"));
+			await this.folderTurn(runnerId, state.dir, async () => {
+				const now = kv.get<OwnFolder>(key);
+				// Only a run that worked there: another says nothing of whose the changes since are.
+				if (now?.run === undefined || (await this.currentRun(conversationId)) === now.run) return;
+				const out = await this.inFolder(runnerId, now.dir, noteScript(now.dir));
+				const files = out === undefined || !/^noted$/m.test(out) ? undefined : readFiles(out);
+				if (files === undefined) return;
+				const { run: _run, ...rest } = now;
+				kv.put(key, { ...rest, files } satisfies OwnFolder);
+			});
+			await this.returnFolders(runnerId);
+		}
+	}
+
+	/** A short script in one of the user's folders; its output, or nothing when it couldn't run there. */
+	private async inFolder(runnerId: string, dir: string, script: string): Promise<string | undefined> {
+		const link = this.link(runnerId);
+		const root = link?.alive === true ? matchingWritableRoot(dir, link.hello) : undefined;
+		if (root === undefined) return undefined;
+		let out = "";
+		const ran = await new RemoteExecutionEnv(runnerId, root, () => this.link(runnerId)).exec(script, { timeout: FOLDER_TIMEOUT_S, onOutput: (text) => (out += text) }, context).catch(() => undefined);
+		return ran?.ok === true && ran.value.exitCode === 0 ? out : undefined;
+	}
+
+	/** A session was finished: its folder goes back to the user's branch, on each runner awake now, and on the others as they connect. */
+	private folderDone(): void {
+		const runners = new Set([...this.ctx.storage.kv.list<OwnFolder>({ prefix: OWN_FOLDER_PREFIX })].map(([key]) => key.slice(OWN_FOLDER_PREFIX.length, key.lastIndexOf(":"))));
+		for (const runnerId of runners) void this.returnFolders(runnerId).catch((error: unknown) => console.warn(`folders not switched back: ${String(error)}`));
+	}
+
+	private sessionFinished(id: number): boolean {
+		const session = this.sessions.listing(id);
+		const state = session === undefined ? undefined : this.sessionPrState(session);
+		return session === undefined || state === "merged" || state === "closed";
+	}
+
+	/** The session works in another folder than this one of the user's now. */
+	private leftFolder(runnerId: string, id: number, dir: string): boolean {
+		const sticky = this.ctx.storage.kv.get<StickyCheckout>(sessionCheckoutKey(id, runnerId));
+		return sticky !== undefined && (sticky.direct !== true || sticky.dir !== dir);
+	}
+
+	/** What is kept of other sessions in this folder. */
+	private otherStates(runnerId: string, id: number, dir: string): [string, OwnFolder][] {
+		return [...this.ctx.storage.kv.list<OwnFolder>({ prefix: `${OWN_FOLDER_PREFIX}${runnerId}:` })].filter(([key, state]) => state.dir === dir && key !== ownFolderKey(runnerId, id));
+	}
+
+	/** This session has the folder now, and with it the branch to go back to (usersBranch). */
+	private dropOtherStates(runnerId: string, id: number, dir: string): void {
+		for (const [key] of this.otherStates(runnerId, id, dir)) this.ctx.storage.kv.delete(key);
+	}
+
+	/**
+	 * The branch to go back to from a folder a session finds on `on`. One another session left it on stands for the
+	 * user's before that; a branch of PiTerm's that nothing is known of, for the one the session starts from. The name
+	 * alone doesn't make it PiTerm's: the user may be on a `pi/` branch of their own.
+	 */
+	private usersBranch(runnerId: string, session: SessionRecord, dir: string, on: string): string | undefined {
+		const before = this.otherStates(runnerId, session.conversationId, dir).find(([, state]) => state.branch === on && state.was !== undefined)?.[1].was;
+		const was = before ?? (on === session.branch ? undefined : on);
+		const ours = was?.startsWith("pi/") === true && (this.branches.pushedBranch(session.repo, was) || this.sessions.byBranch(session.repo, was) !== undefined);
+		return ours ? (session.base === "HEAD" ? undefined : session.base) : was;
+	}
+
+	/** Switch back the folders on this runner that sessions are finished with, or left for a copy (docs/folder-access.md); one still at work waits for its run's end. */
+	private async returnFolders(runnerId: string): Promise<void> {
+		for (const [key, state] of [...this.ctx.storage.kv.list<OwnFolder>({ prefix: `${OWN_FOLDER_PREFIX}${runnerId}:` })]) {
+			const id = Number(key.slice(key.lastIndexOf(":") + 1));
+			if (this.sessionFinished(id) || this.leftFolder(runnerId, id, state.dir)) await this.returnFolder(runnerId, id, state);
+		}
+	}
+
+	/**
+	 * Whether the session is done with the folder is asked again once it is this script's turn. One that can't be switched
+	 * back yet (uncommitted changes, say) is tried again at the next occasion, while it is on the session's branch, at the
+	 * commit the session left: a user who commits there goes on with that branch, and it is theirs.
+	 */
+	private async returnFolder(runnerId: string, id: number, { dir, branch }: OwnFolder): Promise<void> {
+		const kv = this.ctx.storage.kv;
+		const key = ownFolderKey(runnerId, id);
+		await this.folderTurn(runnerId, dir, async () => {
+			const state = kv.get<OwnFolder>(key);
+			if (state === undefined) return;
+			if (!this.leftFolder(runnerId, id, dir)) {
+				// A deleted chat's run is stopping: its end isn't heard, so this looks again.
+				if ((await this.currentRun(id as unknown as ConversationId)) !== undefined) {
+					if (this.sessions.listing(id) === undefined) setTimeout(() => void this.returnFolders(runnerId).catch(() => undefined), 10_000);
+					return;
+				}
+				if (!this.sessionFinished(id)) return;
+			}
+			const owner = kv.get<DirectCheckoutOwner>(directCheckoutKey(runnerId, dir))?.conversationId;
+			// Another session has it: that one takes this state over, or leaves the folder as it was.
+			if (owner !== undefined && owner !== id) return;
+			if (state.was !== undefined && state.was !== branch) {
+				const at = state.at ?? notedAt(state);
+				const out = (await this.inFolder(runnerId, dir, returnScript(dir, branch, state.was, at))) ?? "";
+				const answer = returned(out);
+				const now = at ?? leftAt(out);
+				if (answer === "stays" && now !== undefined) kv.put(key, { ...state, at: now } satisfies OwnFolder);
+				// No answer: asleep, or the folder is closed to agents now.
+				if (answer === undefined || answer === "stays") return;
+			}
+			kv.delete(key);
+			this.releaseDirectCheckout(id as unknown as ConversationId, runnerId, dir);
+		});
+	}
+
+	/**
+	 * For a conversation whose shell is in the user's own folder (a coding session's, or its helper's): the branches
+	 * `git checkout` may name there. Where the session's folder isn't decided yet it may become one, so it counts.
+	 */
+	private async ownFolderBranches(conversationId: ConversationId): Promise<readonly string[] | undefined> {
+		const owner = this.machineOwner(conversationId);
+		const session = owner === undefined || !this.conversations.isSession(owner) ? undefined : this.sessions.get(owner as unknown as number);
+		if (owner === undefined || session === undefined) return undefined;
+		const runnerId = await this.machineOf(conversationId);
+		if (runnerId === CLOUD_RUNNER || runnerId === WORKSPACE) return undefined;
+		const sticky = this.ctx.storage.kv.get<StickyCheckout>(sessionCheckoutKey(owner as unknown as number, runnerId));
+		const own = sticky === undefined ? guardsGit(this.helloOf(runnerId)) || this.sessionLocalPath(owner, runnerId) !== undefined : sticky.direct === true;
+		return own ? [session.branch, session.base, "main", "master"] : undefined;
+	}
+
+	/** A session's folder on its machine, for the app (ChatMachine `checkout`). */
+	private checkoutShown(conversationId: ConversationId, runnerId: string): Pick<ChatMachine, "checkout"> {
+		const sticky = runnerId === CLOUD_RUNNER ? undefined : this.ctx.storage.kv.get<StickyCheckout>(sessionCheckoutKey(conversationId as unknown as number, runnerId));
+		const hello = this.helloOf(runnerId);
+		if (sticky === undefined || hello === undefined) return {};
+		return { checkout: { dir: shownFolder(sticky.dir, hello), own: sticky.direct === true, ...(sticky.why !== undefined && { why: sticky.why }) } };
+	}
+
+	/**
+	 * `GET /projects/<id>/folders`: per runner, the project's clones and which folder a new session would use. An awake
+	 * runner is asked now; one asleep is shown as last asked, and left out if it never was.
+	 */
+	private async projectFolders(project: Project): Promise<{ runners: unknown[] }> {
+		const kv = this.ctx.storage.kv;
+		const repo = project.repo!;
+		const listed = await Promise.all(
+			this.machines().map(async ({ runnerId, caps }) => {
+				const hello = this.helloOf(runnerId);
+				if (!isPersonal(caps) || hello === undefined) return [];
+				const online = this.link(runnerId)?.alive === true;
+				const copy = project.copyOn?.includes(runnerId) === true;
+				const set = project.localPaths?.[runnerId];
+				const key = projectFoldersKey(project.id, runnerId);
+				let found = kv.get<Found>(key);
+				if (online) {
+					let timer: ReturnType<typeof setTimeout> | undefined;
+					const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), FOLDERS_ROUTE_S * 1000)));
+					const now = await Promise.race([this.findClones(runnerId, repo, hello, FOLDERS_ROUTE_S, set), late]).finally(() => clearTimeout(timer));
+					if (now !== undefined && now !== "gone") {
+						found = now;
+						kv.put(key, now);
+					}
+				} else if (found === undefined) return [];
+				// A folder closed since isn't offered.
+				const clones = (found?.clones ?? []).filter((each) => writable(each.path, hello));
+				const fixed = set !== undefined && guardOff(hello) !== "planted" && writable(expandHelloPath(set, hello.home), hello) ? { dir: expandHelloPath(set, hello.home) } : undefined;
+				const choice = guardsGit(hello) ? chooseFolder(repo, hello, { clones, holders: found?.holders ?? [] }, set, kv.get<string>(lastCloneKey(project.id, runnerId))) : fixed;
+				const busy = choice !== undefined && this.directCheckoutConflict(-1 as unknown as ConversationId, runnerId, choice.dir) !== undefined;
+				const dirty = guardsGit(hello) && clones.find((each) => each.path === choice?.dir)?.dirty === true;
+				return [
+					{
+						runnerId,
+						name: this.machineShown(runnerId),
+						online,
+						guardsGit: guardsGit(hello),
+						...(!guardsGit(hello) && { why: guardOff(hello) ?? "outdated" }),
+						...(choice !== undefined && !("off" in choice) && !copy && !busy && !dirty && { folder: shownFolder(choice.dir, hello) }),
+						clones: clones.map((each) => {
+							const why = guardOff(hello, each.path) ?? (this.directCheckoutConflict(-1 as unknown as ConversationId, runnerId, each.path) !== undefined ? "busy" : each.dirty ? "dirty" : undefined);
+							return { ...each, path: shownFolder(each.path, hello), ...(why !== undefined && { why }) };
+						}),
+						copy,
+					},
+				];
+			}),
+		);
+		return { runners: listed.flat() };
 	}
 
 	/**

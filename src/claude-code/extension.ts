@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
-import { OUTWARD_COMMANDS } from "../approvals/shell.ts";
+import { ownFolderGitScript, OUTWARD_COMMANDS, STAGE_BY_NAME } from "../approvals/shell.ts";
 import type { RunnerHello } from "../runner/protocol.ts";
 
 /**
@@ -28,9 +28,16 @@ export type MachineAccess = {
 	readonly runnerId: string;
 	readonly label: string;
 	readonly hello: RunnerHello;
+	/** Where it works when the call names no folder: a coding session's checkout. */
+	readonly folder?: string;
+	/** The folder is the user's own clone, where a coding session works (docs/folder-access.md). */
+	readonly own?: OwnClone;
 	/** Run a command on the machine, starting in `cwd` (the runner refuses a folder its access config doesn't grant). */
 	readonly exec: (command: string, options: { cwd: string; timeout: number; onOutput: (text: string) => void }, context: Context) => Promise<{ ok: true; exitCode: number } | { ok: false; message: string }>;
 };
+
+/** `branches`: those `git checkout` may name there. `theirs`: files the user changed. */
+export type OwnClone = { readonly branches: readonly string[]; readonly theirs: readonly string[] };
 
 /** `MachineAccess`'s name from when Claude Code ran only on the Mac. */
 export type MacAccess = MachineAccess;
@@ -67,8 +74,9 @@ export const APPENDED_PROMPT =
 /**
  * The script the Mac runs beside Claude Code: `hook` is the PreToolUse hook (refuse outward commands), `filter`
  * condenses Claude Code's stream-json into short marked lines, `auth` checks `claude auth status` is a claude.ai login.
+ * `own`: in the user's own clone, the hook also refuses git that throws work away, by the function the approvals use.
  */
-export function piScript(): string {
+export function piScript(own?: OwnClone): string {
 	const patterns = JSON.stringify(OUTWARD_COMMANDS.map(([pattern, what]) => [pattern.source, pattern.flags, what]));
 	return `
 import { createReadStream, writeSync } from "node:fs";
@@ -85,6 +93,7 @@ const say = (text) => writeSync(2, text + "\\n");
 const clip = (text, n) => { const flat = String(text ?? "").replace(/\\s+/g, " ").trim(); return flat.length > n ? flat.slice(0, n) + "…" : flat; };
 async function stdin() { let text = ""; for await (const chunk of input()) text += chunk; return text; }
 
+${own === undefined ? "" : ownFolderGitScript()}
 if (mode === "hook") {
 	let call;
 	try { call = JSON.parse(await stdin()); } catch { say("PiTerm: unreadable tool call, refused"); process.exit(2); }
@@ -97,6 +106,16 @@ if (mode === "hook") {
 		const bare = command.replace(/['"\\\\]/g, "");
 		const hit = patterns.find(([pattern]) => pattern.test(command) || pattern.test(bare));
 		if (hit) refuse(hit[1], clip(command, 300));
+${
+	own === undefined
+		? ""
+		: `		let all = false;
+		try { all = stagesAll(command); } catch {}
+		if (all) { say("Refused by PiTerm: " + clip(command, 300) + ". " + ${JSON.stringify(STAGE_BY_NAME)}); process.exit(2); }
+		let loses = true;
+		try { loses = destructiveGit(command, ${JSON.stringify(own.branches)}); } catch {}
+		if (loses) { say("Refused by PiTerm: this is the user's own folder, and the command could throw their work away: " + clip(command, 300) + ". Don't work around it. Leave it, and end with the command in your final message, so the user can be asked, or the work done in a copy of the repo."); process.exit(2); }`
+}
 	}
 	const path = String(input.file_path ?? input.notebook_path ?? "");
 	if (/(?:^|\\/)\\.git\\/(?:config$|hooks\\/)/.test(path)) refuse("Change where git pushes", path);
@@ -170,13 +189,19 @@ export type ClaudeCodeRun = {
 	readonly maxTurns: number;
 	readonly resume?: string;
 	readonly model?: string;
+	readonly own?: OwnClone;
 };
+
+/** Added to the prompt in the user's own clone. */
+const ownPrompt = ({ theirs }: OwnClone) =>
+	` This folder is the user's own clone, not a copy: stay on the branch checked out, and leave files and changes you didn't make alone, the ones git ignores too. Stage files by name, never git add -A, git add . or commit -a. Git that throws work away (clean, reset --hard, checkout or restore of files, stash drop, branch -D) is refused; undo your own edits by editing.${theirs.length === 0 ? "" : ` The user changed these files, so don't change or commit them: ${theirs.slice(0, 50).join(", ")}${theirs.length > 50 ? ` and ${theirs.length - 50} more (see git status)` : ""}.`}`;
 
 /** The whole run as one shell command: write the helper files, check the login, run Claude Code, list what changed. */
 export function claudeCodeCommand(run: ClaudeCodeRun): string {
-	const script = piScript();
+	const script = piScript(run.own);
 	const end = delimiter([script, run.task]);
-	const settings = JSON.stringify({ disableAllHooks: false, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `node ${run.dir}/pi.mjs hook` }] }] } });
+	// Claude Code runs the call when a hook fails with anything but 2, so whatever goes wrong in it is a 2.
+	const settings = JSON.stringify({ disableAllHooks: false, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `node ${run.dir}/pi.mjs hook || exit 2` }] }] } });
 	const flags = [
 		"-p",
 		"--output-format stream-json",
@@ -187,7 +212,7 @@ export function claudeCodeCommand(run: ClaudeCodeRun): string {
 		"--permission-mode acceptEdits",
 		"--allowedTools Bash",
 		...(run.mode === "read" ? ["--disallowedTools 'Edit,MultiEdit,Write,NotebookEdit'"] : []),
-		`--append-system-prompt ${quote(APPENDED_PROMPT)}`,
+		`--append-system-prompt ${quote(`${APPENDED_PROMPT}${run.own === undefined ? "" : ownPrompt(run.own)}`)}`,
 		`--max-turns ${run.maxTurns}`,
 		...(run.resume ? [`--resume ${quote(run.resume)}`] : []),
 		...(run.model ? [`--model ${quote(run.model)}`] : []),
@@ -322,7 +347,7 @@ const Parameters = Type.Object({
 		description:
 			"The whole brief, as you'd give a capable engineer who hasn't seen this chat: the goal, the relevant files or links, constraints, how to check the work (tests to run), and what to report back. For a follow-up with resume, just the next instruction.",
 	}),
-	folder: Type.Optional(Type.String({ description: "Where it works on the machine: a repo or folder inside the granted folders (absolute or ~/…). Default: the machine's starting folder" })),
+	folder: Type.Optional(Type.String({ description: "Where it works on the machine: a repo or folder inside the granted folders (absolute or ~/…). Default: a coding session's checkout, else the machine's starting folder" })),
 	mode: Type.Optional(
 		Type.Union([Type.Literal("edit"), Type.Literal("read")], {
 			description: "edit (default): it may change files there and run commands; read: no file edits (reviews, investigations; its commands still run, inside the sandbox)",
@@ -351,7 +376,7 @@ export function claudeCodeExtension(host: ClaudeCodeHost) {
 			);
 			if ("error" in access) return out(access.error, true);
 			const on = access.label === "" ? "" : ` on ${access.label}`;
-			const folder = grantedFolder(access.hello, args.folder);
+			const folder = grantedFolder(access.hello, args.folder ?? access.folder);
 			if ("error" in folder) return out(folder.error, true);
 			const mode = args.mode ?? "edit";
 			if (mode === "edit" && folder.writable === false)
@@ -365,6 +390,7 @@ export function claudeCodeExtension(host: ClaudeCodeHost) {
 				maxTurns: args.max_turns ?? 60,
 				resume: args.resume,
 				model: args.model,
+				own: access.own,
 			});
 			const ran = await access.exec(command, { cwd: folder.path, timeout: (args.minutes ?? DEFAULT_MINUTES) * 60, onOutput: (text) => reader.push(text) }, context);
 			reader.end();

@@ -19,7 +19,7 @@ export type ActivityEvent = {
 	session?: number;
 };
 
-export type AttentionItem = { kind: "pr" | "job"; id: string; title: string; text: string; url?: string; repo?: string; pr?: number; session?: number; jobId?: string; at: number };
+export type AttentionItem = { kind: "pr" | "job" | "repo"; id: string; title: string; text: string; url?: string; repo?: string; pr?: number; session?: number; jobId?: string; at: number };
 
 export type ActivityAnswer = { events: ActivityEvent[]; attention: AttentionItem[]; timeZone?: string };
 
