@@ -140,6 +140,7 @@ import { MemoryStore } from "./memory/store.ts";
 import { deployExtension } from "./deploy/extension.ts";
 import { braveSearch, browserFetch, cloudflareSearch, deepseekSearch, evalWeb, searchWithFallback, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
+import { recordSchema, type SchemaState } from "./storage/schema.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
 import { type Gate, gateProblem, isPluginGate } from "./jobs/gate.ts";
@@ -1626,6 +1627,9 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly flushes = new Map<number, (result: FlushAnswer) => void>();
 	private nextFlush = 1;
 
+	/** The schema the database is at (src/storage/schema.ts). */
+	private schema!: SchemaState;
+
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.tokens = new RunnerTokens(ctx.storage.kv);
@@ -2684,6 +2688,9 @@ export class AgentDO extends DurableObject<Env> {
 			const compactorSessionId = ownSession(memoryOptions?.compactorSessionId);
 			const fallbackCompactors = memoryOptions?.compactorFallbacks?.map((each) => ({ ...each, sessionId: ownSession(each.sessionId) }));
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, compactorFallbacks: fallbackCompactors, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
+			// Memory's tables were the last to be made: every table is now as this code makes it.
+			this.schema = recordSchema(ctx.storage.sql, env.CF_VERSION_METADATA?.id ?? "dev", Date.now());
+			if (this.schema.newer) console.error(`This database is at schema ${this.schema.version} and this code writes ${this.schema.code}: a newer deploy changed it, and this one may not know its columns.`);
 			this.clients.cloudAlert = () => this.cloudAlert();
 			this.clients.memorySpend = () => this.memory.compactorSpend;
 			this.memory.onCall = (reply) => {
@@ -3242,7 +3249,7 @@ export class AgentDO extends DurableObject<Env> {
 				}
 			}
 			if (request.method === "GET" && url.pathname === "/inspect") {
-				return Response.json(await this.harness.inspect(context));
+				return Response.json({ ...(await this.harness.inspect(context)), schema: this.schema });
 			}
 			if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) return await this.jobsRoute(request, url);
 			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
