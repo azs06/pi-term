@@ -210,6 +210,29 @@ describe("the user's own turns", () => {
 		faux.setResponses([fauxAssistantMessage("Still here.")]);
 		expect((await ask(stub, conversationId, "once more")).status).toBe("done");
 	});
+
+	it("take a message sent again as the same one, spend a \"once\" only on a message that got in, and forget the setting with the agent", async () => {
+		const stub = agent("caps-user-replay");
+		const { id, conversationId } = await make(stub);
+		faux.setResponses([fauxAssistantMessage("Hello.")]);
+		const first = await call(stub, `/submit?conversation=${conversationId}`, "POST", { text: "hello", requestId: "r1" });
+		expect(first.status).toBe(200);
+		await spend(stub, id, 0.75);
+		await call(stub, `/agents/${id}/holds-user`, "PUT", { on: true });
+		// Its ack lost, the page sends it again: the server has it, so it isn't refused.
+		expect(await call(stub, `/submit?conversation=${conversationId}`, "POST", { text: "hello", requestId: "r1" })).toMatchObject({ status: 200, body: { submissionId: first.body.submissionId } });
+		expect((await call(stub, `/submit?conversation=${conversationId}`, "POST", { text: "new", requestId: "r2" })).status).toBe(409);
+		// Nor does it use up a "Continue once"; neither does a Retry with nothing to retry.
+		await call(stub, `/agents/${id}/continue-once`, "POST");
+		expect((await call(stub, `/submit?conversation=${conversationId}`, "POST", { text: "hello", requestId: "r1" })).status).toBe(200);
+		await expect(inside(stub, async (instance: any) => instance.retryRun(await instance.conversationFor(conversationId)))).rejects.toThrow();
+		expect((await record(stub, id)).today).toMatchObject({ once: true });
+		// A message steered at a chat with no run going would start one: held like any other.
+		await inside(stub, (_instance, state) => state.storage.kv.delete(`agent-once:${id}`));
+		expect((await call(stub, `/submit?conversation=${conversationId}`, "POST", { text: "steered", steer: true })).status).toBe(409);
+		expect((await call(stub, `/agents/${id}`, "DELETE")).status).toBeLessThan(300);
+		expect(await inside(stub, (_instance, state) => [...state.storage.kv.list({ prefix: "agent-holds-user:" })].length + [...state.storage.kv.list({ prefix: "agent-once:" })].length)).toBe(0);
+	});
 });
 
 describe("helpers", () => {

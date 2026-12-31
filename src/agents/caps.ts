@@ -267,14 +267,20 @@ export class AgentCaps {
 
 	/**
 	 * A message of the user's about to start a run in a chat: an agent over its day's spend limit takes none (an
-	 * `OverLimit`, which the app shows with its two ways on) until the user says "Continue once", which the next message
-	 * uses up, or raises the limit. The limit on runs is for what the agent starts on its own, and never holds the user.
+	 * `OverLimit`, which the app shows with its two ways on) until the user says "Continue once" or raises the limit.
+	 * Let through by a "once", it returns what uses that up, to call when the message is in (one that fails on its way
+	 * uses none). The limit on runs is for what the agent starts on its own, and never holds the user.
 	 */
-	userTurn(conversationId: ConversationId | number): void {
+	userTurn(conversationId: ConversationId | number): (() => void) | undefined {
 		const agentId = this.deps.agentOf(conversationId as ConversationId);
 		const record = agentId === undefined ? undefined : this.deps.agents.live(agentId);
-		if (record === undefined || !this.holdsUser(record.id) || !spentOver(record, this.deps.spent(record.id, this.dayStart()))) return;
-		if (this.deps.kv.get<string>(onceKey(record.id)) === this.day()) return void this.deps.kv.delete(onceKey(record.id));
+		if (record === undefined || !this.holdsUser(record.id) || !spentOver(record, this.deps.spent(record.id, this.dayStart()))) return undefined;
+		if (this.deps.kv.get<string>(onceKey(record.id)) === this.day()) {
+			return () => {
+				this.deps.kv.delete(onceKey(record.id));
+				this.deps.changed();
+			};
+		}
 		throw new OverLimit(`${record.name} reached its ${usd(record.dailyUsd)} daily limit.`, record.id);
 	}
 
@@ -625,8 +631,6 @@ export class AgentCaps {
 		if (failures < AGENT_MAX_FAILURES || record === undefined || (record.status === "paused" && record.pausedReason !== "cap")) return;
 		kv.delete(failuresKey(agentId));
 		kv.delete(capDayKey(agentId));
-		kv.delete(onceKey(agentId));
-		kv.delete(holdsUserKey(agentId));
 		const paused = this.deps.agents.setPause(agentId, "paused", "failures");
 		this.deps.changed();
 		if (paused !== undefined) await this.note(paused, `Paused: the last ${AGENT_MAX_FAILURES} runs ${paused.name} started on its own failed (${status.reason}). Resume it to try again.`, `agent-failures:${submission!.id}`);
@@ -709,6 +713,8 @@ export class AgentCaps {
 		for (const [key, held] of kv.list<Held>({ prefix: HELD_PREFIX })) if (held.agentId === agentId) kv.delete(key);
 		kv.delete(failuresKey(agentId));
 		kv.delete(capDayKey(agentId));
+		kv.delete(onceKey(agentId));
+		kv.delete(holdsUserKey(agentId));
 	}
 
 	/**

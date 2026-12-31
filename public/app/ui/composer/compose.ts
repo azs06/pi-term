@@ -14,6 +14,7 @@ import { draftSent, heardAt } from "../../store/drafts.ts";
 import { commit, current, notify } from "../../store/conversation.ts";
 import { authHeaders } from "../../store/queries.ts";
 import type { Attachment, Draft, Mention, Photo } from "../../store/types.ts";
+import { holdsNow } from "./LimitHold.tsx";
 import { keptMentions, sandboxTag } from "./mentions.ts";
 
 /**
@@ -68,6 +69,9 @@ export function submit(steer: boolean): void {
 	// A file still being added (Enter right after a paste) would miss this message and turn up in the next one.
 	if (draft.busy) return toast("info", "Still adding your file; send once it's in.");
 	if (isEmpty(draft)) return;
+	// Held at its agent's spend limit (the strip above the input has the ways on): kept here, as the server would refuse it.
+	const shown = current();
+	if (!steer && holdsNow(shown.summaries.find((row) => row.id === shown.focusId)?.agent as Parameters<typeof holdsNow>[0])) return toast("info", "Daily limit reached.");
 	const images = draft.photos.map(({ data, mimeType }) => ({ data, mimeType }));
 	// Tags whose "@name" is still in the text; the agents among them get it in their own chats too.
 	const mentions = keptMentions(typed, draft.mentions);

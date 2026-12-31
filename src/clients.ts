@@ -1108,12 +1108,13 @@ export class ClientHub {
 				// same socket sends after this message is kept after it is emptied.
 				const used = clears !== undefined ? this.draftUsed(socket, conversationId, clears) : undefined;
 				let into = await conversation();
-				if (message.steer !== true) this.admitInput(into.id);
+				const admitted = await this.admitInput(into, requestId, message.steer === true);
 				await this.beforeInput(into.id, message.text, photos);
 				const content = photos.length > 0 ? await this.prepareInput(message.text, photos, into) : message.text;
 				// The photos took a while: a thread deleted meanwhile takes no message (nothing comes between this and the submit).
 				if (photos.length > 0) into = await conversation();
 				const submission = await into.submit({ type: "input", content, requestId, whenBusy: message.steer ? "steer" : undefined }, context);
+				admitted();
 				if (used !== undefined) this.emptyDraft(socket, conversationId, used);
 				// A size tagged alone is this chat's; beside agents, theirs (onMentions). Before anything starts a machine for the message.
 				const { agents: tagged, over } = mentionedAgents(message.mentions);
@@ -1193,10 +1194,10 @@ export class ClientHub {
 	beforeInput: (conversationId: ConversationId, text: string, photos: readonly Photo[]) => Promise<void> = async () => {};
 
 	/**
-	 * Set by the AgentDO: whether a message of the user's that would start a run is taken (an agent over its day's spend
-	 * limit takes none until the user says so). Throws what the user is told. Not asked for one steered into a run.
+	 * Set by the AgentDO: whether a message of the user's is taken (an agent over its day's spend limit takes none until
+	 * the user says so). Throws what the user is told; else returns what to call once the message is in.
 	 */
-	admitInput: (conversationId: ConversationId) => void = () => {};
+	admitInput: (conversation: Conversation, requestId: string | undefined, steer: boolean) => Promise<() => void> = async () => () => {};
 
 	/**
 	 * Set by the AgentDO: the content of a message with photos for the conversation it goes to (described first for a
