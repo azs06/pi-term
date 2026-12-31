@@ -174,7 +174,7 @@ import { type ConversationRow, type ConversationSummary, Conversations, LAST_PRE
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
-import { AUTO_COMPACT, compactionByModel, compactsAt } from "./conversations/compaction.ts";
+import { AUTO_COMPACT, compactionByModel, compactsAt, MAX_STEPS } from "./conversations/compaction.ts";
 import { type AnsweredRun, ThreadWatchers } from "./conversations/watchers.ts";
 import { parseLocal, REMINDER_KIND, Reminders, REMINDERS_KEY } from "./reminders/reminders.ts";
 import { tickerExtension } from "./ticker/extension.ts";
@@ -2037,6 +2037,8 @@ export class AgentDO extends DurableObject<Env> {
 					// agent's allowlist (names of the agent's extensions, so the helper's web tools would all be filtered out).
 					tools: null,
 					compaction: AUTO_COMPACT,
+					// A background helper's and a job's chats are no chat's children, so they inherit none: each is given its own.
+					maxTurns: MAX_STEPS,
 					extensions: [
 						...(withMachine ? [CodingTools] : []),
 						webTools,
@@ -2453,6 +2455,7 @@ export class AgentDO extends DurableObject<Env> {
 						extensions,
 						tools: extensions.flatMap((extension) => ((extension as Extension).tools ?? []).filter((tool) => folder || !PROJECT_CHAT_WITHOUT.has(tool.name))),
 						compaction: AUTO_COMPACT,
+						maxTurns: MAX_STEPS,
 					};
 				}
 				// A scout (an agent with an integration, or held as one: `agentScout`) has no ask_main: its tools are listed, even
@@ -2489,6 +2492,7 @@ export class AgentDO extends DurableObject<Env> {
 					// An agent's change says it outright, so an edit that drops its allowlist clears the stored one.
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 					compaction: AUTO_COMPACT,
+					maxTurns: MAX_STEPS,
 				};
 			};
 			// A job's run gets no memory or scheduling, hosted apps (never sharing them), the user's agents to list and read, and
@@ -2500,6 +2504,7 @@ export class AgentDO extends DurableObject<Env> {
 				return readsOnly({
 					model: jobModel,
 					thinkingLevel: "low",
+					maxTurns: MAX_STEPS,
 					extensions: [
 						...(withMachine ? [CodingTools] : []),
 						webTools,
@@ -2684,9 +2689,11 @@ export class AgentDO extends DurableObject<Env> {
 				},
 				context,
 			);
-			this.root = await this.harness.root(context, { agent: { model, compaction: AUTO_COMPACT } });
+			this.root = await this.harness.root(context, { agent: { model, compaction: AUTO_COMPACT, maxTurns: MAX_STEPS } });
 			// One made before Main compacted its long runs (docs/threads.md §6).
-			if ((await this.harness.snapshot(AgentDoc, this.root.id, context))?.compaction?.enabled !== true) await this.root.configure({ compaction: AUTO_COMPACT }, context);
+			// One made before a run had a step limit, too.
+			const rootNow = await this.harness.snapshot(AgentDoc, this.root.id, context);
+			if (rootNow?.compaction?.enabled !== true || rootNow.maxTurns !== MAX_STEPS) await this.root.configure({ compaction: AUTO_COMPACT, maxTurns: MAX_STEPS }, context);
 			const compactorSessionId = ownSession(memoryOptions?.compactorSessionId);
 			const fallbackCompactors = memoryOptions?.compactorFallbacks?.map((each) => ({ ...each, sessionId: ownSession(each.sessionId) }));
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, compactorFallbacks: fallbackCompactors, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
@@ -5701,9 +5708,9 @@ export class AgentDO extends DurableObject<Env> {
 				// Only a project's chat lists its tools.
 				const tools = made.tools as readonly { readonly name: string }[] | undefined;
 				const same = (kept: unknown, names: readonly { readonly name: string }[]) => Array.isArray(kept) && kept.join("\n") === names.map((each) => each.name).join("\n");
-				if (same(stored.extensions, wanted) && (tools === undefined || same(stored.tools, tools)) && stored.compaction?.enabled === true) continue;
+				if (same(stored.extensions, wanted) && (tools === undefined || same(stored.tools, tools)) && stored.compaction?.enabled === true && stored.maxTurns === MAX_STEPS) continue;
 				const conversation = await this.harness.conversation(id, context);
-				await conversation?.configure({ extensions: wanted, ...(made.tools === undefined ? {} : { tools: made.tools }), compaction: AUTO_COMPACT }, context);
+				await conversation?.configure({ extensions: wanted, ...(made.tools === undefined ? {} : { tools: made.tools }), compaction: AUTO_COMPACT, maxTurns: MAX_STEPS }, context);
 			} catch (error) {
 				console.error(`chat ${chat.id} not configured: ${String(error)}`);
 			}
@@ -5797,7 +5804,8 @@ export class AgentDO extends DurableObject<Env> {
 					stored.model?.provider !== current.model.provider ||
 					stored.model?.modelId !== current.model.modelId ||
 					stored.thinkingLevel !== current.thinkingLevel ||
-					stored.compaction?.enabled !== true;
+					stored.compaction?.enabled !== true ||
+					stored.maxTurns !== MAX_STEPS;
 				if (current.appliedRev < current.rev || differs) await this.applyAgent(current);
 			} catch (error) {
 				console.error(`agent ${record.id} not configured: ${String(error)}`);
