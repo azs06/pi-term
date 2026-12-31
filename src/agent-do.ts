@@ -163,7 +163,7 @@ import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEA
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
-import { ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
+import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
@@ -2531,7 +2531,12 @@ export class AgentDO extends DurableObject<Env> {
 				get: (target, key) => {
 					if (key === "completeSimple") {
 						return async (...args: Parameters<typeof target.completeSimple>) => {
-							const reply = await (jobModels.covers(args[0], args[2]) ? jobModels : target).completeSimple(...args);
+							const [asked, request, given] = args;
+							const reply = await (jobModels.covers(asked, given)
+								? jobModels.completeSimple(...args)
+								: chatModels.covers(asked, given)
+									? chatModels.complete(asked, request, given, (model, options) => (model === asked ? answerStream(target.completeSimple(model, request, options)) : target.streamSimple(model, request, options)))
+									: target.completeSimple(...args));
 							await this.recordCompaction(reply, args[2]?.sessionId).catch((error: unknown) => console.warn(`usage: compaction not recorded: ${String(error)}`));
 							return reply;
 						};

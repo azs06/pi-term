@@ -218,6 +218,24 @@ function standInOptions(standIn: StandIn, model: Model<Api>, options: StreamOpti
 	};
 }
 
+/** One whole answer as a stream of it: a model asked for its answer at once (`completeSimple`), where a stream is read. */
+export function answerStream(answer: Promise<AssistantMessage>): AssistantMessageEventStream {
+	const out = createAssistantMessageEventStream();
+	void answer.then(
+		(message) => {
+			if (message.stopReason === "error" || message.stopReason === "aborted") out.push({ type: "error", reason: message.stopReason, error: message });
+			else out.push({ type: "done", reason: message.stopReason, message } as AssistantMessageEvent);
+			out.end(message);
+		},
+		(error: unknown) => {
+			const message = { role: "assistant", content: [], stopReason: "error", errorMessage: error instanceof Error ? error.message : String(error), timestamp: Date.now() } as unknown as AssistantMessage;
+			out.push({ type: "error", reason: "error", error: message });
+			out.end(message);
+		},
+	);
+	return out;
+}
+
 /** Stamped on a stand-in's answer in a chat (`message.fallback`, as src/runner/relay-provider.ts `FallbackStamp`): the app says who answered. */
 type Stamp = { readonly requested: string; readonly reasons: readonly string[]; readonly why: readonly { readonly model: string; readonly code: "failed"; readonly detail?: string }[] };
 
@@ -237,6 +255,9 @@ export class ChatModels {
 	private readonly standIns: () => readonly ModelRef[];
 	private readonly direct: (provider: string) => boolean;
 
+	/** A chosen model's last failure, kept while it is passed over: what the chat is told of it meanwhile. */
+	private readonly failures = new Map<string, Extract<AssistantMessageEvent, { type: "error" }>>();
+
 	/** Installed for every chat. */
 	readonly extension = defineExtension({
 		name: "chat-stand-ins",
@@ -244,13 +265,24 @@ export class ChatModels {
 			hook(GenerationTask, {
 				beforeRequest: async (_request, api, context) => {
 					const attempt = (await api.snapshot(LiveDoc, api.conversationId, context))?.generation?.attempt ?? 1;
-					const sessionId = (await api.snapshot(ProviderDoc, api.conversationId, context))?.sessionId;
-					if (sessionId !== undefined) this.sessions.set(sessionId, attempt > modelRetry.maxRetries);
+					await this.note(api, context, attempt > modelRetry.maxRetries);
+					return undefined;
+				},
+			}),
+			// A chat's compaction asks its own model too, once, and nothing retries it.
+			hook(CompactionTask, {
+				beforeCompact: async (_compaction, api, context) => {
+					await this.note(api, context, true);
 					return undefined;
 				},
 			}),
 		],
 	});
+
+	private async note(api: HookApi, context: RunContext, last: boolean): Promise<void> {
+		const sessionId = (await api.snapshot(ProviderDoc, api.conversationId, context))?.sessionId;
+		if (sessionId !== undefined) this.sessions.set(sessionId, last);
+	}
 
 	/** `direct`: whether a provider is called with the Worker's key (a relayed one has its own fallbacks). */
 	constructor(models: Pick<Models, "getModel" | "streamSimple">, standIns: () => readonly ModelRef[], direct: (provider: string) => boolean) {
@@ -272,23 +304,35 @@ export class ChatModels {
 		return options?.sessionId !== undefined && this.sessions.has(options.sessionId) && this.direct(model.provider);
 	}
 
-	/** `start`: how a model is asked (the chosen one as the harness asks it). */
+	/** One answer outside a run (a chat's compaction), which nothing retries: the next model is asked at once. */
+	complete(model: Model<Api>, request: Request, options: StreamOptions | undefined, start: (model: Model<Api>, options: StreamOptions | undefined) => AssistantMessageEventStream): Promise<AssistantMessage> {
+		return this.stream(model, request, options, start).result();
+	}
+
+	/**
+	 * `start`: how a model is asked (the chosen one as the harness asks it). A chosen model that just failed isn't asked
+	 * again while it is passed over: a run of many steps would wait out its retries at each one.
+	 */
 	stream(model: Model<Api>, request: Request, options: StreamOptions | undefined, start: (model: Model<Api>, options: StreamOptions | undefined) => AssistantMessageEventStream): AssistantMessageEventStream {
 		const out = createAssistantMessageEventStream();
 		const last = this.sessions.get(options?.sessionId ?? "") ?? true;
 		const asked = { provider: model.provider, modelId: model.id };
-		const up = new Set(this.passed.up(this.others(model, request).map((each) => ({ provider: each.provider, modelId: each.id }))).map(modelKey));
-		const others = this.others(model, request).filter((each) => up.has(modelKey({ provider: each.provider, modelId: each.id })));
+		const found = this.others(model, request);
+		const up = new Set(this.passed.up([asked, ...found.map((each) => ({ provider: each.provider, modelId: each.id }))]).map(modelKey));
+		const others = found.filter((each) => up.has(modelKey({ provider: each.provider, modelId: each.id })));
+		const kept = up.has(modelKey(asked)) ? undefined : this.failures.get(modelKey(asked));
 		void (async () => {
-			let own: AssistantMessageEvent | undefined;
-			const reasons: string[] = [];
-			for (const [index, answering] of [model, ...others].entries()) {
-				const first = index === 0;
+			// The chosen model's failure, and a stand-in's passing one: asked again, it may answer.
+			let own = kept;
+			let passing: Extract<AssistantMessageEvent, { type: "error" }> | undefined;
+			const reasons: string[] = kept === undefined ? [] : [`${modelKey(asked)}: ${kept.error.errorMessage || "failed"}`];
+			for (const answering of [...(kept === undefined ? [model] : []), ...others]) {
+				const first = answering === model;
 				const ref = first ? asked : { provider: answering.provider, modelId: answering.id };
 				const stamp: Stamp | undefined = first ? undefined : { requested: modelKey(asked), reasons: [...reasons], why: [{ model: modelKey(asked), code: "failed", ...(reasons[0] !== undefined && { detail: reasons[0].slice(reasons[0].indexOf(": ") + 2) }) }] };
 				const stamped = (event: AssistantMessageEvent): AssistantMessageEvent => {
 					if (stamp === undefined) return event;
-					for (const message of [(event as { partial?: AssistantMessage }).partial, (event as { message?: AssistantMessage }).message]) if (message !== undefined) (message as AssistantMessage & { fallback?: Stamp }).fallback = stamp;
+					for (const message of [(event as { partial?: AssistantMessage }).partial, (event as { message?: AssistantMessage }).message, (event as { error?: AssistantMessage }).error]) if (message !== undefined) (message as AssistantMessage & { fallback?: Stamp }).fallback = stamp;
 					return event;
 				};
 				const held: AssistantMessageEvent[] = [];
@@ -308,14 +352,21 @@ export class ChatModels {
 						// stand-in that fails in any way is passed by. A chat too long for the chosen model is for its compaction.
 						const next = first ? accountRefusal(error) || (last && isRetryableAssistantError(event.error)) : true;
 						if (next) {
-							this.passed.failed(ref, error);
+							// A chat too long for a stand-in says nothing of how it is for the next chat.
+							if (first || !isContextOverflow(event.error)) this.passed.failed(ref, error);
 							reasons.push(`${modelKey(ref)}: ${error || "failed"}`);
-							if (first) own = event;
+							if (first) {
+								own = event;
+								this.failures.set(modelKey(asked), event);
+							} else if (isRetryableAssistantError(event.error) && !accountRefusal(error)) passing ??= event;
 							moved = true;
 							break;
 						}
 					}
-					if (event.type === "done") this.passed.answered(ref);
+					if (event.type === "done") {
+						this.passed.answered(ref);
+						if (first) this.failures.delete(modelKey(asked));
+					}
 					passedOn = true;
 					for (const early of held.splice(0)) out.push(stamped(early));
 					out.push(stamped(event));
@@ -332,8 +383,9 @@ export class ChatModels {
 				out.end(message);
 				return;
 			}
-			// None stood in: the chosen model's failure is the one to put right.
-			const failure = own as Extract<AssistantMessageEvent, { type: "error" }>;
+			// None stood in. While the harness will ask again, a stand-in's passing failure is the one it gets, so it does;
+			// at the end, the chosen model's own failure is the one to put right.
+			const failure = (!last && passing !== undefined ? passing : (own ?? passing))!;
 			out.push(failure);
 			out.end(failure.error);
 		})().catch((error: unknown) => {
