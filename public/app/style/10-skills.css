@@ -302,7 +302,6 @@
 }
 .instructions-text {
 	width: 100%;
-	min-height: 9rem;
 	resize: vertical;
 	font: var(--type-code-sm);
 }

@@ -50,7 +50,10 @@ it("sends on change only, and again after a reconnect", () => {
 	const sent: InstructionsFrame[] = [];
 	const watch = new InstructionsWatch(notes, access);
 	watch.check((frame) => sent.push(frame));
-	expect(sent).toHaveLength(0); // missing: nothing sent
+	// Missing: said once, so the server can send its copy.
+	watch.check((frame) => sent.push(frame));
+	expect(sent).toMatchObject([{ text: "", missing: true }]);
+	sent.length = 0;
 	writeFileSync(file, "one");
 	watch.check((frame) => sent.push(frame));
 	watch.check((frame) => sent.push(frame));
