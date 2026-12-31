@@ -92,6 +92,8 @@ export const qk = {
 	approvalGrants: ["approval-grants"] as const,
 	/** GET /instructions (Settings' Standing instructions). */
 	instructions: ["instructions"] as const,
+	/** GET /provider-keys (Settings' API keys). */
+	providerKeys: ["provider-keys"] as const,
 	/** GET /devices (Settings' Devices). */
 	devices: ["devices"] as const,
 	/** GET /cli-logins (Settings' Devices). */

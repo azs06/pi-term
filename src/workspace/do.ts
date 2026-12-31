@@ -240,8 +240,16 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 	mkdir(path: string, recursive: boolean): Promise<Reply<void>> {
 		return this.change(() => this.store.mkdir(path, { recursive }));
 	}
+	/** A link at `path` to `target`, as written (a restored backup's, src/backup/restore.ts). */
+	symlink(target: string, path: string): Promise<Reply<void>> {
+		return this.change(() => this.store.symlink(target, path));
+	}
 	remove(path: string, writer: Writer, options?: { recursive?: boolean; force?: boolean }): Promise<Reply<void>> {
 		return this.change(() => this.store.remove(path, writer, options));
+	}
+	/** One file of several, which are then removed (a restored backup's long file). */
+	join(parts: readonly string[], path: string, writer: Writer): Promise<Reply<void>> {
+		return this.change(() => this.store.join(parts, path, writer));
 	}
 	/** Many small files in one call: each call is a round trip. */
 	writeMany(files: readonly { path: string; bytes: Uint8Array }[], writer: Writer): Promise<Reply<void>> {

@@ -459,6 +459,17 @@ export class FileStore {
 		return this.write(row.path, streamOf(this.pieces(row.blob!, row.size), new Blob([bytes as Uint8Array<ArrayBuffer>]).stream()), writer);
 	}
 
+	/** One file at `path` of the files `parts`, in their order, which are then removed (a restored backup's long file, src/backup/restore.ts). */
+	async join(parts: readonly string[], path: string, writer: Writer): Promise<void> {
+		const rows = parts.map((part) => this.needFile(part));
+		const pieces = this.pieces.bind(this);
+		const all = (async function* () {
+			for (const row of rows) yield* pieces(row.blob!, row.size);
+		})();
+		await this.write(path, streamOf(all), writer, { parents: true });
+		for (const part of parts) this.remove(part, writer, { force: true });
+	}
+
 	async truncate(path: string, size: number, writer: Writer): Promise<void> {
 		if (!Number.isInteger(size) || size < 0) throw new StoreError("invalid", `Not a file size: ${size}`, path);
 		const row = this.needFile(path);

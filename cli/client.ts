@@ -21,6 +21,7 @@
  *                          --replace to re-pair a machine that is connected, --restricted for tools only
  *   pt revoke-runner <id>  revoke a runner credential and disconnect it
  *   pt backup [file]       download a backup of the install (src/backup/export.ts)
+ *   pt restore <file>      put a backup into a new install (src/backup/restore.ts)
  *   pt rules [push | pull]  show the standing instructions; make this machine's file, or the server's copy, the one that stands
  *
  * While attached: a plain line sends (or steers, while the agent is working); /queue <text> sends after the current
@@ -32,7 +33,7 @@
  * stops with a message until there is one.
  *
  * Where it connects and how it signs in: cli/auth.ts. A CLI login reaches only /cli, so `pair`, `runner-token`,
- * `revoke-runner`, `backup`, `rules` and `machines primary` need another sign-in.
+ * `revoke-runner`, `backup`, `restore`, `rules` and `machines primary` need another sign-in.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -44,6 +45,7 @@ import { VERSION } from "../runner/version.ts";
 import { UPDATE_REQUIRED } from "../src/runner/protocol.ts";
 import { saveBackup } from "./backup.ts";
 import { fileToPush, type InstructionsView, instructionsPath, pairedId, pullInto } from "./instructions.ts";
+import { sendRestore } from "./restore.ts";
 import { askCli, authFor, deviceId, endedText, LOGIN_CLOSED, readLogin, savedAddress, stateDirOf } from "./auth.ts";
 import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
 import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, placeNamed, moveText, parseMachines, StatusLines } from "./machines.ts";
@@ -622,13 +624,37 @@ async function main(): Promise<void> {
 		for (const conflict of view.conflicts) console.error(`${conflict.name} has another version, changed while the server's changed too. On that machine: pt rules push (its file stands) or pt rules pull (the server's does)`);
 		return;
 	}
+	if (command === "restore") {
+		if (!args[0]) throw new Error("usage: pt restore <backup file>");
+		beyondLogin("restore a backup");
+		const post = async (path: string, body?: string): Promise<unknown> => {
+			const response = await fetch(`${baseUrl}${path}`, { method: "POST", headers, redirect: "manual", ...(body !== undefined && { body }) });
+			if (response.status === 401 || response.status === 403 || response.status === 302) throw new Error(refused);
+			const text = await response.text();
+			if (!response.ok) throw new Error((JSON.parse(text.startsWith("{") ? text : "{}") as { error?: string }).error ?? text);
+			return JSON.parse(text);
+		};
+		const counts = await sendRestore(resolve(args[0]), post, (lines) => process.stderr.write(`\rsent ${lines} lines`));
+		process.stderr.write("\n");
+		// The install starts again over the backup; it says so once it has.
+		for (let tries = 0; tries < 30; tries++) {
+			await new Promise((wait) => setTimeout(wait, 1_000));
+			const state = await fetch(`${baseUrl}/restore`, { headers, redirect: "manual" }).then((response) => (response.ok ? (response.json() as Promise<{ pending: boolean; done: unknown }>) : undefined)).catch(() => undefined);
+			if (state !== undefined && !state.pending && state.done !== null) {
+				console.log(`restored ${counts.rows} rows, ${counts.keys} settings and ${counts.files} files into ${baseUrl}`);
+				console.log("pair your machines and sign in to connectors and integrations again: a backup holds no keys");
+				return;
+			}
+		}
+		throw new Error(`the backup was sent, but ${baseUrl} hasn't said it started again over it. Look at it in the app`);
+	}
 	if (command === "revoke-runner") {
 		if (!args[0]) throw new Error("usage: pt revoke-runner <id>");
 		beyondLogin("revoke a machine's credential");
 		console.log(JSON.stringify(await api(`/runner-tokens?runner=${encodeURIComponent(args[0])}`, { method: "DELETE" })));
 		return;
 	}
-	throw new Error(`unknown command "${command}" (attach, send, status, machines, login, logout, grant, runtime, pair, runner-token, revoke-runner, backup, rules)`);
+	throw new Error(`unknown command "${command}" (attach, send, status, machines, login, logout, grant, runtime, pair, runner-token, revoke-runner, backup, restore, rules)`);
 }
 
 main().catch((error) => {

@@ -1,4 +1,5 @@
 import { type ChangeEvent, type FormEvent, type KeyboardEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { holdsNow, LimitHold } from "./LimitHold.tsx";
 import { agentComposerHint, answerPath, MAIN_CONVERSATION, modelLabel, money, pathNote, sizeLabel, tokens } from "../../state.js";
 import { composerInput } from "../../lib/focus.ts";
 import { MEDIA, useMediaQuery } from "../../lib/media.ts";
@@ -43,6 +44,7 @@ export function Composer() {
 			<input type="file" id="camera-input" className="attach-input" accept="image/*" capture="environment" hidden ref={pickers.camera} onChange={picked} />
 			<input type="file" id="files-input" className="attach-input" multiple hidden ref={pickers.files} onChange={picked} />
 			<ProjectFilesInput />
+			<LimitHold />
 			<Hint />
 			<label className="visually-hidden" htmlFor="input">Message</label>
 			<Input tab={tab} />
@@ -190,7 +192,8 @@ const Hint = memo(function Hint() {
 	const path = usePath();
 	// An agent's chat: over today's limit or paused, it runs only when the user sends (docs/threads.md §18.3), said above the input.
 	const agent = useShownAgent();
-	const agentHint = agent && !busy ? agentComposerHint(agent.agent as Parameters<typeof agentComposerHint>[0], agent.title) : "";
+	// Held at its spend limit: the strip above says so, with the ways on (LimitHold).
+	const agentHint = agent && !busy && !holdsNow(agent.agent as Parameters<typeof holdsNow>[0]) ? agentComposerHint(agent.agent as Parameters<typeof agentComposerHint>[0], agent.title) : "";
 	// A broken sign-in on the Mac keeping the chosen model off it, and how to bring it back: the picker's tooltip says
 	// it too, but a phone can't hover.
 	const hint = [agentHint === `Message ${agent?.title}` ? "" : agentHint, connected ? pathNote(path) : ""].filter(Boolean).join(" ");

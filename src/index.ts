@@ -169,8 +169,14 @@ export { AgentDO } from "./agent-do.ts";
 export { Box } from "./cloud/box.ts";
 export { WorkspaceDO } from "./workspace/do.ts";
 
+/** Methods that only read: a page of another origin may send these (it can't read the answer, there being no CORS). */
+const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** An app's PDF (src/apps/pdf.ts). */
+const COSTLY_READ = /^\/apps\/[^/]+\/pdf$/;
+
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/sandbox", "/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/cli-logins", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/models", "/advisor-model", "/cloud-usage", "/backup", "/instructions"]);
+const AGENT_PATHS = new Set(["/sandbox", "/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/cli-logins", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/models", "/advisor-model", "/cloud-usage", "/backup", "/provider-keys", "/restore", "/instructions"]);
 
 /**
  * The agent name a request asks for with `?agent=` (default "root"). Before any credential check (`checked` false: the
@@ -367,8 +373,17 @@ export default {
 		const identity = await authorizeClient(request, env);
 		if (identity === undefined) return new Response("unauthorized", { status: 401 });
 		if (url.pathname === "/client" && otherOrigin(request)) return new Response("a page of another origin can't connect", { status: 403 });
-		// Making a backup is work for the object the agent runs in: no other site's page may start one, even unread.
-		if (url.pathname === "/backup" && (otherOrigin(request) || ["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site") ?? ""))) return new Response("a page of another site can't ask for a backup", { status: 403 });
+		// Nor change anything. No CORS check stops a "simple" POST (a form's, or a fetch with a text/plain body), and under
+		// Access the browser sends the user's cookie with one from any page of the same site, such as an app the agent
+		// published on the apps host. The app's own pages say this origin; `pt` and other programs say none.
+		if (!SAFE_METHODS.has(request.method) && otherOrigin(request)) return new Response("a page of another origin can't change anything here", { status: 403 });
+		// Two reads are work: a backup (for the object the agent runs in) and an app's PDF (a browser is started to draw
+		// it). No other site's page may start one, even unread; a link or an image there says no origin, only its site.
+		if ((url.pathname === "/backup" || COSTLY_READ.test(url.pathname)) && (otherOrigin(request) || ["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site") ?? ""))) return new Response("a page of another site can't ask for this", { status: 403 });
+		// Where each key is set is nobody else's to read either.
+		if (url.pathname === "/provider-keys" && otherOrigin(request)) return new Response("a page of another origin can't read or set keys", { status: 403 });
+		// Nor may one put a backup in its place.
+		if (url.pathname === "/restore" && (otherOrigin(request) || ["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site") ?? ""))) return new Response("a page of another site can't restore a backup", { status: 403 });
 		if (url.pathname === "/files/upload" && request.method === "POST") {
 			if (env.FILES === undefined) return Response.json({ error: "file storage is not configured" }, { status: 404 });
 			return receiveAttachment(request, env.FILES);

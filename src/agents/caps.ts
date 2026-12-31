@@ -91,6 +91,11 @@ export type Today = {
 	readonly runsLeft: number | null;
 	readonly resetAt: number;
 	readonly timeZone: string;
+	/** The spend limit holds the user's own messages too. */
+	readonly holdsUser: boolean;
+	/** Over the spend limit: the user's messages are held (`held`), or the next one runs (`once`, "Continue once" was said). */
+	readonly held?: true;
+	readonly once?: true;
 };
 
 /**
@@ -134,6 +139,21 @@ const OUTCOME_KEEP_MS = 7 * 24 * 3_600_000;
 type Outcome = { readonly text: string; readonly note: string; readonly at: number };
 const failuresKey = (agentId: string) => `agent-failures:${agentId}`;
 const capDayKey = (agentId: string) => `agent-cap-day:${agentId}`;
+/** The user said "Continue once" over the day's spend limit: the day it was said on. Their next message uses it up. */
+const onceKey = (agentId: string) => `agent-once:${agentId}`;
+
+/** The user set this agent's spend limit to hold their own messages too. Off until they do: its default limit isn't one they chose. */
+const holdsUserKey = (agentId: string) => `agent-holds-user:${agentId}`;
+
+/** A message of the user's not taken: the agent is over its day's spend limit, and the user hasn't said to go on. */
+export class OverLimit extends Error {
+	constructor(
+		message: string,
+		readonly agentId: string,
+	) {
+		super(message);
+	}
+}
 /** The agent a helper's conversation works for (its spend counts against that agent, §18.11), until the purge takes it. */
 export const conversationAgentKey = (conversationId: number) => `conversation-agent:${conversationId}`;
 /**
@@ -240,7 +260,43 @@ export class AgentCaps {
 			runsLeft: record.runsPerDay === null ? null : Math.max(0, record.runsPerDay - runs),
 			resetAt: this.nextMidnight(),
 			timeZone: this.deps.timeZone,
+			holdsUser: this.holdsUser(record.id),
+			...(budgetOver && this.holdsUser(record.id) && { [this.deps.kv.get<string>(onceKey(record.id)) === this.day() ? "once" : "held"]: true as const }),
 		};
+	}
+
+	/**
+	 * A message of the user's about to start a run in a chat: an agent over its day's spend limit takes none (an
+	 * `OverLimit`, which the app shows with its two ways on) until the user says "Continue once" or raises the limit.
+	 * Let through by a "once", it returns what uses that up, to call when the message is in (one that fails on its way
+	 * uses none). The limit on runs is for what the agent starts on its own, and never holds the user.
+	 */
+	userTurn(conversationId: ConversationId | number): (() => void) | undefined {
+		const agentId = this.deps.agentOf(conversationId as ConversationId);
+		const record = agentId === undefined ? undefined : this.deps.agents.live(agentId);
+		if (record === undefined || !this.holdsUser(record.id) || !spentOver(record, this.deps.spent(record.id, this.dayStart()))) return undefined;
+		if (this.deps.kv.get<string>(onceKey(record.id)) === this.day()) {
+			return () => {
+				this.deps.kv.delete(onceKey(record.id));
+				this.deps.changed();
+			};
+		}
+		throw new OverLimit(`${record.name} reached its ${usd(record.dailyUsd)} daily limit.`, record.id);
+	}
+
+	/** Whether the agent's spend limit holds the user's own messages too (their choice; off until made). */
+	holdsUser(agentId: string): boolean {
+		return this.deps.kv.get<boolean>(holdsUserKey(agentId)) === true;
+	}
+
+	setHoldsUser(agentId: string, on: boolean): void {
+		if (on) this.deps.kv.put(holdsUserKey(agentId), true);
+		else this.deps.kv.delete(holdsUserKey(agentId));
+	}
+
+	/** "Continue once": the user's next message to this agent today runs though it is over its spend limit. */
+	continueOnce(agentId: string): void {
+		this.deps.kv.put(onceKey(agentId), this.day());
 	}
 
 	/**
@@ -657,6 +713,8 @@ export class AgentCaps {
 		for (const [key, held] of kv.list<Held>({ prefix: HELD_PREFIX })) if (held.agentId === agentId) kv.delete(key);
 		kv.delete(failuresKey(agentId));
 		kv.delete(capDayKey(agentId));
+		kv.delete(onceKey(agentId));
+		kv.delete(holdsUserKey(agentId));
 	}
 
 	/**

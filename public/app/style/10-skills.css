@@ -317,3 +317,9 @@
 .instructions-conflict {
 	padding-inline: 0;
 }
+/* Settings → Models → API keys (ui/settings/ProviderKeys.tsx) */
+.provider-key-form input {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-code-sm);
+}
