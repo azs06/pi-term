@@ -183,7 +183,7 @@ describe("a new coding session's `where`", () => {
 			return [status, body.error];
 		};
 		for (const where of ["", "mac", "runner:", 7, {}, `runner:${"x".repeat(201)}`]) expect(await refused(where)).toEqual([400, expect.stringContaining("where must be")]);
-		expect(await refused("runner:gone")).toEqual([404, expect.stringContaining("no such runner")]);
+		expect(await refused("runner:gone")).toEqual([404, expect.stringContaining("no such machine")]);
 		// The sandbox's own id is not a runner's.
 		expect((await refused("runner:cloud"))[0]).toBe(404);
 		expect(await refused("runner:locked")).toEqual([409, expect.stringContaining("Locked is Restricted")]);
@@ -314,7 +314,7 @@ describe("a new chat's `where`", () => {
 			return (await app.next("error", requestId)).message;
 		};
 		expect(await refused("bad", { new: "thread", where: "nowhere" })).toContain("where must be");
-		expect(await refused("gone", { new: "thread", where: "runner:gone" })).toContain("no such runner");
+		expect(await refused("gone", { new: "thread", where: "runner:gone" })).toContain("no such machine");
 		expect(await refused("temp", { new: "temp", where: "runner:mac" })).toContain("temporary chat");
 		await inside(stub, (instance) => instance.projects.open(instance.projects.create({ kind: "folder", name: "Notes" }).id));
 		expect(await refused("project", { new: "thread", where: "runner:mac" })).toContain('"Notes" is open');

@@ -1,4 +1,4 @@
-# Where a chat or task runs: Auto, Runners, Sandbox
+# Where a chat or task runs: Auto, Machines, Sandbox
 
 Status: being built. Reviewed by Fable on 31 Dec 2026; the live timings were checked too.
 
@@ -6,24 +6,26 @@ Status: being built. Reviewed by Fable on 31 Dec 2026; the live timings were che
 
 | Shown | Means | Replaces |
 |---|---|---|
-| **Auto** | Works in the cloud. When a step needs git, npm or the network it borrows an awake runner, else uses the sandbox. First, and the default. | "Cloud workspace", "Automatic" |
-| **Runners** | The user's own devices, each by name (Mac, raspberrypi) | "Machines", "your computer" |
+| **Auto** | Works in the cloud. When a step needs git, npm or the network it borrows an awake machine, else uses the sandbox. First, and the default. | "Cloud workspace", "Automatic" |
+| **Machines** | The user's own devices, each by name (Mac, raspberrypi) | "Runners", "your computer" |
 | **Sandbox** | The one shared cloud sandbox | "Cloud machine" |
-| **Default runner** | The runner Auto borrows first; set in Settings only | "Primary" |
+| **Default machine** | The machine Auto borrows first; set in Settings only | "Default runner", "Primary" |
 
 Amp's words: "Orbs are cloud sandboxes", a "runner runs on a machine you already have", and its picker says "New Orb" and groups devices under "Runners". Amp documents no automatic choice: Auto is ours.
+
+Machines replaced Runners on 31 Dec 2026, at the owner's wish: a device isn't named as Amp names it. The sandbox is never called a machine. "Runner" is only the background program on a device (`pt runtime status`).
 
 Internal ids, stored keys, routes and tool names (`cloud`, `cloud.workspace`, `use_machine`, `runner-tokens`) do not change.
 
 ## The picker
 
-One component wherever a place is chosen, in this order: Auto; Runners (awake first); Sandbox.
+One component wherever a place is chosen, in this order: Auto; Machines (awake first); Sandbox.
 
-- Auto is the agent's own setting. Set to the cloud: "Cloud first. Uses a runner or the sandbox when needed." Set to a runner (or the default one): "Mac while it's awake, else the sandbox." The server's `ChatMachine.place` and `own` say which.
-- A runner: online / asleep / needs update. The version and "Make primary" move to Settings → Runners.
+- Auto is the agent's own setting. Set to the cloud: "Cloud first. Uses a machine or the sandbox when needed." Set to a machine (or the default one): "Mac while it's awake, else the sandbox." The server's `ChatMachine.place` and `own` say which.
+- A machine: online / asleep / needs update. The version and "Make primary" move to Settings → Machines.
 - Sandbox: ready / asleep / starting / restoring / last start failed. Pickable in every one of them. Not listed when the install has no sandbox, or one that keeps nothing.
-- A place that can't take a coding session stays listed, disabled, with the reason and a link to Settings → Runners.
-- An agent's "Where it works" has Auto (stored `"cloud"`), Default runner (stored none) and each runner. No Sandbox there: the server has no such setting, and nobody asked for one.
+- A place that can't take a coding session stays listed, disabled, with the reason and a link to Settings → Machines.
+- An agent's "Where it works" has Auto (stored `"cloud"`), Default machine (stored none) and each machine. No Sandbox there: the server has no such setting, and nobody asked for one.
 
 ## Contract
 
@@ -31,8 +33,8 @@ One component wherever a place is chosen, in this order: Auto; Runners (awake fi
 
 - `POST /projects/:id/sessions` and the socket's `open {new:"thread"}` take `where`, checked before anything is made. Left out: as today. It is part of the retry key, as the model is. `POST /projects/:id/chats` takes it too: the chat itself runs nothing on any machine, and keeps it for the coding sessions it starts.
 - `sandbox` and `runner:<id>` write a pin when the chat is made, always (today naming the only runner writes none). `auto` writes nothing.
-- A coding session on Auto goes as today: the default runner if it is awake and can hold a checkout, else the sandbox.
-- Refusals are `{error}` in the user's words. 400: `where` is malformed. 404: no such runner. 409: Restricted, no folder for sessions, asleep (sessions only), no sandbox. On the socket: the error frame a refused open already uses.
+- A coding session on Auto goes as today: the default machine if it is awake and can hold a checkout, else the sandbox.
+- Refusals are `{error}` in the user's words. 400: `where` is malformed. 404: no such machine. 409: Restricted, no folder for sessions, asleep (sessions only), no sandbox. On the socket: the error frame a refused open already uses.
 - `POST /conversations/:id/machine {machine}` also takes the three `where` words. Answers: 200 `{moved, machine}`; 202 `{moved, machine, starting: true}` when the sandbox is being started; 202 `{handoff: true, machine}` and 200 `{ask, machine}` as today.
 - `ChatMachine` gets `sandbox?: SandboxView`, sent to the app whenever it changes. "starting" is known in memory only: after a restart it reads asleep or failed.
 
@@ -68,9 +70,9 @@ Between steps the lead merges, runs every suite and tries the app locally. After
 
 ## Done when
 
-- The picker reads Auto, Runners, Sandbox everywhere, and no screen says "cloud machine", "cloud workspace" or "primary".
-- A new chat and a new coding session can each be started on Auto, a named runner or the sandbox, and run there.
+- The picker reads Auto, Machines, Sandbox everywhere, and no screen says "cloud machine", "cloud workspace" or "primary".
+- A new chat and a new coding session can each be started on Auto, a named machine or the sandbox, and run there.
 - Picking a sandbox that is asleep, or whose last start failed, starts it with a message, or says plainly why not.
 - Existing chats and agents keep the place they have.
-- With no runner paired, everything but the Runners group works.
+- With no machine paired, everything but the Machines group works.
 - Live, with the user's yes: one start of the real sandbox, and one session on each place.

@@ -58,7 +58,7 @@ export function PlacePicker({ options, value, onChange, disabled = false, label 
 			{runners.length > 0 && (
 				<div className="place-group" role="group" aria-labelledby={`${id}-runners`}>
 					<p id={`${id}-runners`} className="place-group-title">
-						Runners
+						Machines
 					</p>
 					{runners.map(row)}
 				</div>

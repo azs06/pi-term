@@ -4,17 +4,17 @@
 # switching Node versions (both pin the paths).
 # This is the way for a checkout. An installed pt has its own: pt onboard (docs/runner.md).
 #   PI_TERM_URL=<address> ./runner/install.sh [name] [--pair] [--grant <path>] [--grant-read <path>] [--browser | --no-browser] [--sandbox-tools=auto|system|bundled]
-#   name            the runner id (default PI_TERM_RUNNER, else the one runner.json names, else "mac" on macOS; on
+#   name            the machine id (default PI_TERM_RUNNER, else the one runner.json names, else "mac" on macOS; on
 #                   Linux one of them is required, or --pair)
 #   --pair          pair this machine through the web first (runner/pair.ts): prints a code to approve in PiTerm's
-#                   Settings → Runners → Add runner (or with `pt pair <code>`), saves its credential and runner.json, then installs.
+#                   Settings → Machines → Add machine (or with `pt pair <code>`), saves its credential and runner.json, then installs.
 #                   The approval names the machine, so it takes no name.
 #   --grant <path>       grant a read-write folder in ~/.config/pi-term/access.jsonc (repeatable; e.g. ~/pi-term-sessions)
 #   --grant-read <path>  grant a read-only folder in ~/.config/pi-term/access.jsonc (repeatable)
 #
 #   PI_TERM_URL     your PiTerm's address: needed the first time, then kept in runner.json (--pair) and the service.
 #
-# The runner id is the name given, else PI_TERM_RUNNER, else the one runner.json names (a machine paired with --pair),
+# The machine id is the name given, else PI_TERM_RUNNER, else the one runner.json names (a machine paired with --pair),
 # else "mac" on macOS (a Mac paired with `pt runner-token` before runner.json existed). Off macOS there is no "mac"
 # default: a second machine connecting as "mac" would evict the Mac's runner.
 #
@@ -73,7 +73,7 @@ while [ $# -gt 0 ]; do
 		--sandbox-tools*) echo "--sandbox-tools takes system, bundled or auto (got: $arg)" >&2; exit 2 ;;
 		-*) echo "unknown option: $arg (options: --pair, --grant <path>, --grant-read <path>, --browser, --no-browser, --sandbox-tools=system|bundled|auto)" >&2; exit 2 ;;
 		*)
-			[ -z "$NAME" ] || { echo "one runner name only (got \"$NAME\" and \"$arg\")" >&2; exit 2; }
+			[ -z "$NAME" ] || { echo "one machine name only (got \"$NAME\" and \"$arg\")" >&2; exit 2; }
 			NAME="$arg"
 			;;
 	esac
@@ -183,7 +183,7 @@ fi
 # that says mac.
 if [ -e "$HOME/.config/pi-term/runner.json" ]; then
 	"$NODE" -e 'const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.exit(v !== null && typeof v === "object" && typeof v.id === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(v.id) ? 0 : 1)' "$HOME/.config/pi-term/runner.json" 2>/dev/null \
-		|| { echo "$HOME/.config/pi-term/runner.json names no runner id: fix or remove it (and runner-token), then pair again with: PI_TERM_URL=<address> $0 --pair" >&2; exit 1; }
+		|| { echo "$HOME/.config/pi-term/runner.json names no machine id: fix or remove it (and runner-token), then pair again with: PI_TERM_URL=<address> $0 --pair" >&2; exit 1; }
 fi
 paired() {
 	"$NODE" -e 'try { const v = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]]; if (typeof v === "string") process.stdout.write(v); } catch {}' "$HOME/.config/pi-term/runner.json" "$1"
@@ -193,7 +193,7 @@ if [ -z "$RUNNER" ]; then
 	if [ "$OS" = Darwin ]; then
 		RUNNER=mac
 	else
-		echo "usage: $0 <name>, or set PI_TERM_RUNNER: this machine's runner id (mint its credential here with: npm run pt -- runner-token <name>), or pair it through the web with: PI_TERM_URL=<address> $0 --pair. The runner named \"mac\" is your computer: use that name only if this is it and no Mac runs one" >&2
+		echo "usage: $0 <name>, or set PI_TERM_RUNNER: this machine's id (mint its credential here with: npm run pt -- runner-token <name>), or pair it through the web with: PI_TERM_URL=<address> $0 --pair. The machine named \"mac\" is your computer: use that name only if this is it and no Mac runs a runner" >&2
 		exit 1
 	fi
 fi
@@ -213,7 +213,7 @@ if [ -z "$URL" ]; then
 	exit 1
 fi
 # Both go into the plist or the unit as they are.
-[[ "$RUNNER" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "runner id \"$RUNNER\": use lowercase letters, digits and '-'" >&2; exit 1; }
+[[ "$RUNNER" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "machine id \"$RUNNER\": use lowercase letters, digits and '-'" >&2; exit 1; }
 [[ "$URL" =~ ^https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._~/-]*)?$ ]] || { echo "PI_TERM_URL \"$URL\" is not a plain http(s) address" >&2; exit 1; }
 PAIRED_ID="$(paired id)"
 if [ -n "$PAIRED_ID" ] && [ "$RUNNER" != "$PAIRED_ID" ]; then
@@ -728,7 +728,7 @@ UNIT
 	systemctl --user daemon-reload
 	systemctl --user enable "$UNIT"
 	systemctl --user restart "$UNIT"
-	echo "installed $UNIT as runner \"$RUNNER\" (logs: journalctl --user -u pi-term-runner)"
+	echo "installed $UNIT as machine \"$RUNNER\" (logs: journalctl --user -u pi-term-runner)"
 	# Without lingering, systemd stops user services at logout and starts them only at the next login.
 	if loginctl enable-linger "${USER:-$(id -un)}" 2>/dev/null; then
 		echo "enabled lingering, so the runner keeps running after you log out and starts at boot"

@@ -73,8 +73,8 @@ export async function submitMove(name: (id: string) => string, once: (id: string
 	}
 }
 
-/** Make a runner the default one: what Auto borrows first, and where the workspace's identity comes from. For Settings → Runners. */
+/** Make a runner the default one: what Auto borrows first, and where the workspace's identity comes from. For Settings → Machines. */
 export async function makePrimary(runnerId: string, name: string): Promise<void> {
 	await api("/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId, primary: true }) });
-	toast("info", `${name} is the default runner now.`);
+	toast("info", `${name} is the default machine now.`);
 }

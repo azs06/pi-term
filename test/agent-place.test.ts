@@ -563,7 +563,7 @@ describe("Main, and a machine by name", () => {
 			card = (await call(stub, "/approvals")).body.pending[0];
 			await new Promise((resolve) => setTimeout(resolve, 10));
 		}
-		expect(card?.what).toBe("Have this chat follow your default runner?");
+		expect(card?.what).toBe("Have this chat follow your default machine?");
 		await inside(stub, (instance) => instance.agents.update(id, { ...instance.agents.live(id), place: "pi", notes: undefined }));
 		await call(stub, `/approvals/${encodeURIComponent(card!.id)}`, "POST", { approve: true });
 		expect((await running).prompt).toContain("so the chat was not moved");

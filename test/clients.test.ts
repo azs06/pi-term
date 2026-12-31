@@ -273,8 +273,8 @@ it("predicts who answers next: the Mac, or a fallback while the Mac is asleep or
 	expect(answerPath(state([{ ...mac(false, []), needsUpdate: true }]))).toMatchObject({ why: "your Mac needs an update", state: "Mac needs update" });
 	const two = (first: object, second: object) => state([{ ...mac(false, []), name: "Studio", primary: true, ...first }, { ...mac(false, []), runnerId: "linux", name: "Linux", ...second }]);
 	expect(answerPath(two({ needsUpdate: true }, { restricted: true }))).toMatchObject({ why: "your Studio needs an update", state: "Studio needs update" });
-	expect(answerPath(two({ needsUpdate: true }, { needsUpdate: true }))).toMatchObject({ why: "your runners need an update" });
-	expect(answerPath(two({ needsUpdate: true }, {}))).toMatchObject({ why: "your runners are asleep" });
+	expect(answerPath(two({ needsUpdate: true }, { needsUpdate: true }))).toMatchObject({ why: "your machines need an update" });
+	expect(answerPath(two({ needsUpdate: true }, {}))).toMatchObject({ why: "your machines are asleep" });
 	expect(answerPath(state([mac(true, [])]))).toMatchObject({ kind: "fallback", why: expect.stringContaining("isn't relaying it"), state: "not on Mac" });
 	expect(answerPath(state([{ runnerId: "cloud", hostname: "c", online: true, models: ["openai/gpt-6.1-sol"] }]))).toMatchObject({ kind: "fallback" });
 	expect(answerPath(state([], { provider: "anthropic", modelId: "claude-sonnet-5-5" }))).toEqual({ kind: "direct", label: "Claude Sonnet 5.5" });

@@ -56,7 +56,7 @@ it("shows a failed call's own output opened, its notes to the model only behind 
 it("labels where a call ran from pi-term's note, by the machine's name with several, and lists the rest as notes", () => {
 	const block = (where: string) => `ok\n<harness>\n[warn] This chat's tools now run elsewhere.\n[info] Ran on ${where}.\n</harness>`;
 	expect(ranOnLabel(outputParts(block('the user\'s machine "Work laptop"')))).toBe("Ran on Work laptop");
-	expect(ranOnLabel(outputParts(block("the user's computer")))).toBe("Ran on your runner");
+	expect(ranOnLabel(outputParts(block("the user's computer")))).toBe("Ran on your machine");
 	expect(ranOnLabel(outputParts(block("the cloud machine")))).toBe("Ran in the sandbox");
 	expect(ranOnLabel(outputParts("ok"))).toBeUndefined();
 	expect(withoutRanOn(outputParts(block("the cloud machine"))!)).toEqual([

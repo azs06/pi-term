@@ -47,7 +47,7 @@ function MachinesMenu() {
 	const machines = useMachines();
 	return (
 		<div className="sidebar-flyout" role="presentation">
-			{machines[0]!.id !== "cloud" && <div className="sidebar-flyout-head">Runners</div>}
+			{machines[0]!.id !== "cloud" && <div className="sidebar-flyout-head">Machines</div>}
 			{machines.map((machine) => {
 				const meta = machineMetaLine(machine);
 				return (
@@ -93,20 +93,20 @@ export const Devices = memo(function Devices() {
 	const onlineCount = machines.filter((d) => d.state === "online").length;
 	const overallState = !connected ? "unknown" : onlineCount > 0 ? "online" : "offline";
 	const railIcon = machines.length === 1 && primary.id === "cloud" ? DEVICE_ICONS.cloud : DEVICE_ICONS.mac;
-	// The sandbox beside them is no runner: it isn't counted.
+	// The sandbox beside them is no machine: it isn't counted.
 	const runners = machines.filter((d) => d.id !== "cloud");
 	const awake = runners.filter((d) => d.state === "online").length;
-	const multiLabel = !connected ? "Runners" : awake === runners.length ? `${runners.length} runner${runners.length === 1 ? "" : "s"}` : `${awake}/${runners.length} runners`;
+	const multiLabel = !connected ? "Machines" : awake === runners.length ? `${runners.length} machine${runners.length === 1 ? "" : "s"}` : `${awake}/${runners.length} machines`;
 	return (
 		<button
 			type="button"
 			id="devices"
 			className="devices-pill"
-			aria-label={`Runners and sandbox: ${summary}`}
+			aria-label={`Machines and sandbox: ${summary}`}
 			aria-haspopup="menu"
 			data-state={overallState}
 			title={summary}
-			data-tip={machines.length === 1 ? primary.name : "Runners"}
+			data-tip={machines.length === 1 ? primary.name : "Machines"}
 			data-tip-sub={machines.length === 1 ? primary.label : summary}
 			onClick={(event) => openMachinesMenu(event.currentTarget.getBoundingClientRect())}
 		>

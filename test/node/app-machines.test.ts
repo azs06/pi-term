@@ -79,7 +79,7 @@ describe("the machine chip and sheet", () => {
 		const there = { ...VIEW, machine: "cloud.workspace", home: "cloud.workspace", work: "cloud.workspace", place: "cloud" as const };
 		expect(chipText([MAC, LINUX], there)).toEqual({ name: "Auto", state: "online" });
 		expect(currentPlace(there)).toBe("auto");
-		expect(places([MAC, LINUX, CLOUD], there)[0]).toMatchObject({ id: "auto", name: "Auto", detail: "Cloud first. Uses a runner or the sandbox when needed." });
+		expect(places([MAC, LINUX, CLOUD], there)[0]).toMatchObject({ id: "auto", name: "Auto", detail: "Cloud first. Uses a machine or the sandbox when needed." });
 		expect(places([], { ...there, cloud: undefined })[0]!.detail).toBe("Works in the cloud.");
 		const moved = { ...VIEW, pref: "pin" as const, place: "cloud" as const };
 		expect(currentPlace(moved)).toBe("runner:mac");
@@ -96,7 +96,7 @@ describe("the machine chip and sheet", () => {
 			["runner:box", "runner", "Linux box", "Asleep", ""],
 			["sandbox", "sandbox", "Sandbox", "Ready", ""],
 		]);
-		// A chat with no machine of its own is on Auto: the default runner's own row can be picked, to put the chat on it.
+		// A chat with no machine of its own is on Auto: the default machine's own row can be picked, to put the chat on it.
 		expect(currentPlace(VIEW)).toBe("auto");
 		expect(movable([MAC, LINUX, CLOUD], VIEW, "runner:mac")).toBe(true);
 		const pinned = { ...VIEW, pref: "pin" as const };
@@ -141,8 +141,8 @@ describe("the places of something not made yet", () => {
 	it("offers a new chat Auto as its agent is set, and any runner", () => {
 		const auto = (place?: string) => wherePlaces([MAC, LINUX], undefined, { session: false, ...(place !== undefined && { place }) })[0]!.detail;
 		expect([auto(), auto("cloud"), auto(""), auto("box")]).toEqual([
-			"Cloud first. Uses a runner or the sandbox when needed.",
-			"Cloud first. Uses a runner or the sandbox when needed.",
+			"Cloud first. Uses a machine or the sandbox when needed.",
+			"Cloud first. Uses a machine or the sandbox when needed.",
 			"Mac while it's awake, else the sandbox.",
 			"Linux box while it's awake, else the sandbox.",
 		]);
@@ -189,11 +189,11 @@ describe("the relay path", () => {
 	it("names the relaying machine in the picker's words once several are paired, never the Mac for another", () => {
 		stateWith([MAC, LINUX, CLOUD]);
 		expect(viaWords("box", [MAC, LINUX])).toBe("via Linux box");
-		expect(viaWords(null, [MAC, LINUX])).toBe("via your runners");
-		expect(loginTitle(undefined, [MAC, LINUX], "Claude Sonnet 5.5")).toBe("your ChatGPT login on your runners; while none can, Claude Sonnet 5.5 answers");
+		expect(viaWords(null, [MAC, LINUX])).toBe("via your machines");
+		expect(loginTitle(undefined, [MAC, LINUX], "Claude Sonnet 5.5")).toBe("your ChatGPT login on your machines; while none can, Claude Sonnet 5.5 answers");
 		const broken = stateWith([MAC, LINUX, CLOUD], { ...VIEW, relay: { "openai/gpt-6.1-sol": null } });
 		broken.choices = [{ ...CHOICES[0], signIn: { state: "signed-out" } }, CHOICES[1]];
-		expect(answerPath(broken)).toMatchObject({ why: "you're signed out of ChatGPT in pi on your runners", until: "until you sign in to ChatGPT again on one of your runners (run `pi` and log in)" });
+		expect(answerPath(broken)).toMatchObject({ why: "you're signed out of ChatGPT in pi on your machines", until: "until you sign in to ChatGPT again on one of your machines (run `pi` and log in)" });
 		stateWith([MAC, CLOUD]);
 	});
 
@@ -226,16 +226,16 @@ describe("Usage by machine", () => {
 		const lead = document.createElement("div");
 		const rail = document.createElement("div");
 		renderUsage(lead, rail, report, { days: 30, metric: "cost", day: "2026-12-01" }, undefined, usageMachineNamer([MAC, LINUX]));
-		const section = [...rail.querySelectorAll("section")].find((s) => s.textContent?.includes("By runner"));
+		const section = [...rail.querySelectorAll("section")].find((s) => s.textContent?.includes("By machine"));
 		expect([...(section?.querySelectorAll("tbody tr") ?? [])].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent))).toEqual([
 			["Linux box", "2", "3.3k", "", "≈ $0.20", ""],
 			["Mac", "1", "3.3k", "", "≈ $0.10", ""],
 		]);
-		expect(lead.querySelector(".usage-note")?.textContent).toContain("your runners' own logins");
+		expect(lead.querySelector(".usage-note")?.textContent).toContain("your machines' own logins");
 		const alone = document.createElement("div");
 		const aloneRail = document.createElement("div");
 		renderUsage(alone, aloneRail, report, { days: 30, metric: "cost", day: "2026-12-01" }, undefined, usageMachineNamer([MAC, CLOUD]));
-		expect(aloneRail.textContent).not.toContain("By runner");
+		expect(aloneRail.textContent).not.toContain("By machine");
 		expect(alone.querySelector(".usage-note")?.textContent).toContain("your Mac's own login");
 	});
 });
@@ -272,7 +272,7 @@ describe("pt machines", () => {
 		expect([placeNamed("Cloud", true), placeNamed("auto", true), placeNamed("auto", false), placeNamed("mac", true)]).toEqual([
 			{ runnerId: "cloud", name: "the sandbox" },
 			{ runnerId: "cloud.workspace", name: "the cloud" },
-			{ runnerId: "auto", name: "the default runner" },
+			{ runnerId: "auto", name: "the default machine" },
 			undefined,
 		]);
 		expect(placeNamed("auto", false, "Raspberry")).toEqual({ runnerId: "auto", name: "Raspberry" });
@@ -307,7 +307,7 @@ describe("review fixes (PR #318)", () => {
 		const options = places([{ ...MAC, primary: false, restricted: true }, OFFICE, CLOUD], { ...VIEW, machine: "office", home: "office", work: "office", pref: "pin" });
 		// Auto has none to follow, so it isn't a way around the question a named one asks.
 		expect(options.map((o) => [o.id, o.disabled ?? ""])).toEqual([
-			["auto", "No runner to follow"],
+			["auto", "No machine to follow"],
 			["runner:mac", ""],
 			["runner:office", ""],
 			["sandbox", ""],
@@ -354,7 +354,7 @@ describe("review fixes (PR #318)", () => {
 	it("prints a chat's status line in pt once its machine is known, and again when its machine frame changes it", () => {
 		const lines = new StatusLines();
 		// Several machines: the snapshot's line waits for the machine frame.
-		expect(lines.shown("2 of your runners online · GPT", false)).toBeUndefined();
+		expect(lines.shown("2 of your machines online · GPT", false)).toBeUndefined();
 		expect(lines.machine("on Mac · GPT via Mac")).toBe("on Mac · GPT via Mac");
 		// The same frame again prints nothing; one that moves the chat does, after runners printed the old place.
 		expect(lines.machine("on Mac · GPT via Mac")).toBeUndefined();
@@ -386,7 +386,7 @@ describe("review fixes, round 2 (PR #318)", () => {
 	it("says a relayed model isn't relayed, not that the machines sleep, when every machine is Restricted", () => {
 		const restricted = [{ ...MAC, restricted: true, models: [] }, OFFICE, CLOUD];
 		const unrelayed = { ...VIEW, relay: { "openai/gpt-6.1-sol": null } };
-		expect(answerPath(stateWith(restricted, unrelayed))).toMatchObject({ kind: "fallback", state: "not relayed", why: "your runners are all Restricted, and a Restricted runner doesn't relay" });
+		expect(answerPath(stateWith(restricted, unrelayed))).toMatchObject({ kind: "fallback", state: "not relayed", why: "your machines are all Restricted, and a Restricted machine doesn't relay" });
 		// Asleep too: waking one wouldn't help.
 		expect(answerPath(stateWith([{ ...MAC, restricted: true, online: false, models: [] }, { ...OFFICE, online: false }, CLOUD], unrelayed))).toMatchObject({ state: "not relayed" });
 		stateWith([MAC, CLOUD]);
@@ -463,11 +463,11 @@ describe("a machine's version", () => {
 
 describe("where an agent works", () => {
 	it("offers the cloud, the primary, and each machine by name once there are several", () => {
-		expect(placeOptions([CLOUD], "")).toEqual([["cloud", "Auto"], ["", "Default runner (none paired)"]]);
+		expect(placeOptions([CLOUD], "")).toEqual([["cloud", "Auto"], ["", "Default machine (none paired)"]]);
 		expect(placeOptions([MAC, CLOUD], "").map(([id]) => id)).toEqual(["cloud", ""]);
 		const several = placeOptions([MAC, LINUX, CLOUD], LINUX.runnerId);
 		expect(several.map(([id]) => id)).toEqual(["cloud", "", MAC.runnerId, LINUX.runnerId]);
-		expect(placeOptions([MAC, CLOUD], "gone").at(-1)).toEqual(["gone", "A runner that is gone"]);
+		expect(placeOptions([MAC, CLOUD], "gone").at(-1)).toEqual(["gone", "A machine that is gone"]);
 	});
 
 	it("has Auto follow the machine its agent is set to", () => {

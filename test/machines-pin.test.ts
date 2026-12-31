@@ -362,7 +362,7 @@ describe("use_machine", () => {
 		expect(await kvGet(stub, "machine-pref")).toMatchObject({ kind: "pin", machine: "mac" });
 		const auto = script([useMachine("auto")]);
 		const second = submit(stub, "wherever");
-		expect((await approveMove(stub)).what).toBe("Have this chat follow your default runner?");
+		expect((await approveMove(stub)).what).toBe("Have this chat follow your default machine?");
 		expect((await wait(stub, await second)).status).toBe("done");
 		expect(text(auto[0])).toContain("It follows the primary again, and goes to the cloud machine while that sleeps.");
 		expect(await kvGet(stub, "machine-pref")).toBeUndefined();

@@ -46,7 +46,7 @@ async function render(git: Git) {
 
 it("lists a clone on another machine without saying no machine has one", async () => {
 	const text = await render({ machine: "MacBook-Pro", runnerId: "mac", name: "Mac", repos: [], github: [], others: [{ runnerId: "work", name: "Work laptop", repos: [{ path: "~/src/app", github: "me/app", branch: "main", changes: [] }] }] });
-	expect(text).toContain("On your other runners");
+	expect(text).toContain("On your other machines");
 	expect(text).toContain("Work laptop · ~/src/app");
 	expect(text).not.toContain("No open pull requests");
 });
@@ -54,5 +54,5 @@ it("lists a clone on another machine without saying no machine has one", async (
 it("says there are no open pull requests when no runner has a clone", async () => {
 	const text = await render({ machine: "MacBook-Pro", runnerId: "mac", name: "Mac", repos: [], github: [], others: [{ runnerId: "work", name: "Work laptop", repos: [] }] });
 	expect(text).toContain("No open pull requests.");
-	expect(text).not.toContain("On your other runners");
+	expect(text).not.toContain("On your other machines");
 });

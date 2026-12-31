@@ -131,7 +131,7 @@ it("derives live device states across Mac, sandbox, and connection transitions",
 });
 
 it("hides never-connected machines, marks previously-connected offline ones as asleep, and drops redundant hostnames", () => {
-	// A pre-provisioned or newly paired machine that has never connected is hidden from the sidebar (stays in Settings → Runners).
+	// A pre-provisioned or newly paired machine that has never connected is hidden from the sidebar (stays in Settings → Machines).
 	const neverMac = [{ runnerId: "mac", hostname: "mac", online: false, models: [], primary: true, state: "never" as const }];
 	expect(deriveDevices(neverMac, true)).toEqual([{ id: "cloud", name: "Sandbox", state: "offline", label: "asleep" }]);
 

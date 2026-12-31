@@ -216,7 +216,7 @@ export function ranOnLabel(parts: readonly OutputPart[] | undefined): string | u
 	const note = parts?.findLast((part) => part.kind === "note" && part.level === "info" && RAN_ON.test(part.text));
 	const where = note === undefined ? undefined : RAN_ON.exec(note.text)![1]!;
 	if (where === undefined) return undefined;
-	if (where === "the user's computer") return "Ran on your runner";
+	if (where === "the user's computer") return "Ran on your machine";
 	if (where === "the cloud machine") return "Ran in the sandbox";
 	if (where === "the cloud workspace") return "Ran in the cloud";
 	const named = /^the user's machine "(.+)"$/.exec(where);

@@ -286,7 +286,7 @@ export class Jobs {
 		// An agent's checks have no prompt: the agent knows what it is for.
 		if (draft.agentId === undefined && (typeof draft.prompt !== "string" || draft.prompt.trim() === "")) return `prompt must be 1-${JOB_PROMPT_CHARS} characters`;
 		if (draft.agentId === undefined && draft.prompt.length > JOB_PROMPT_CHARS) return `prompt must be 1-${JOB_PROMPT_CHARS} characters and this is ${draft.prompt.length}: cut at least ${draft.prompt.length - JOB_PROMPT_CHARS}`;
-		if (draft.machine !== undefined && !this.machineOk(draft.machine)) return 'machine must be "none", "any", or the id of a runner (such as "mac")';
+		if (draft.machine !== undefined && !this.machineOk(draft.machine)) return 'machine must be "none", "any", or the id of a machine (such as "mac")';
 		if (draft.gate !== undefined) {
 			const problem = gateProblem(draft.gate, github(), { plugins: this.deps.gate.plugins?.(), schedule: draft.schedule });
 			if (problem !== undefined) return problem;
@@ -311,7 +311,7 @@ export class Jobs {
 					? "may use the Mac's or the sandbox's files and shell"
 					: machine === "mac"
 						? "may use the Mac's files and shell"
-						: `may use the files and shell of the runner "${machine}"`;
+						: `may use the files and shell of the machine "${machine}"`;
 		return `"${draft.title}", ${describeSchedule(draft.schedule)}, ${describeGate(draft.gate)}; ${where}`;
 	}
 
@@ -538,8 +538,8 @@ export class Jobs {
 	}
 
 	private waitingFor(machine: string): { waiting: string; skipped: string } {
-		if (this.removed(machine)) return { waiting: `waiting: the runner "${machine}" was removed; change where the job runs`, skipped: `the runner "${machine}" was removed` };
-		const name = machine === "mac" ? "the Mac" : `the runner "${machine}"`;
+		if (this.removed(machine)) return { waiting: `waiting: the machine "${machine}" was removed; change where the job runs`, skipped: `the machine "${machine}" was removed` };
+		const name = machine === "mac" ? "the Mac" : `the machine "${machine}"`;
 		if (this.deps.needsUpdate(machine)) return { waiting: `waiting for ${name}: it needs an update`, skipped: `${name} needs an update (run \`pt update\` on it)` };
 		return { waiting: `waiting for ${name}`, skipped: `${name} stayed asleep` };
 	}

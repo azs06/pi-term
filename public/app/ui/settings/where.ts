@@ -11,7 +11,7 @@ import { pluginsQuery } from "./types.ts";
 /** The route's sections, with Runners (state.js SETTINGS_SECTIONS). */
 export type Section = SettingsSection | "runners";
 
-export const SECTION_NAMES: Record<Section, string> = { general: "General", models: "Models", skills: "Skills", connectors: "Connectors", runners: "Runners", sandbox: "Sandbox", approvals: "Git", token: "Access token", integration: "Connectors" };
+export const SECTION_NAMES: Record<Section, string> = { general: "General", models: "Models", skills: "Skills", connectors: "Connectors", runners: "Machines", sandbox: "Sandbox", approvals: "Git", token: "Access token", integration: "Connectors" };
 
 /** The section Settings last showed: kept while a page is drawn over it (a diff), which comes back to it on closing. */
 let last: { section: Section; plugin?: string } = { section: "general" };

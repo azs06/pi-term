@@ -388,7 +388,7 @@ describe("pt onboard --re-pair", () => {
 		const { run, said } = machine();
 		await run([other.url, "--no-service", "--re-pair"], { ask: (question) => (question.includes("again") ? "y" : "") });
 		expect(pairing()).toEqual(["ptr_other\n", "other", other.url]);
-		expect(said()).toContain(`"Studio" stays listed at ${piTerm.url}, in Settings → Runners.`);
+		expect(said()).toContain(`"Studio" stays listed at ${piTerm.url}, in Settings → Machines.`);
 		expect(readdirSync(state()).filter((file) => file.startsWith("pairing"))).toEqual([]);
 	});
 

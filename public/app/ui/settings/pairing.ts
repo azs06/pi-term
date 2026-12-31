@@ -1,5 +1,5 @@
 /*
- * Settings → Runners → Add runner (docs/multi-device.md, PR5): the words and checks of web pairing, kept pure so the
+ * Settings → Machines → Add machine (docs/multi-device.md, PR5): the words and checks of web pairing, kept pure so the
  * node tests read them. The server's side is src/runner/pairing.ts (written out here rather than imported: src/ is the
  * Worker's program): POST /pairing/check shows what a waiting machine said of itself, /pairing/approve names it and
  * gives it a preset, /pairing/refuse ends its claim. The browser never sees the machine's credential.

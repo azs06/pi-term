@@ -1401,17 +1401,17 @@ export function machineLabel(runners, runnerId) {
 
 /**
  * Whether several machines of the user's were paired when the server last listed them: the words of a model's
- * options say "your runners" then, not "the Mac" (modelOptions and signInNote have no state of their own to ask).
+ * options say "your machines" then, not "the Mac" (modelOptions and signInNote have no state of their own to ask).
  */
 let severalNow = false;
 
 /**
- * Where a relayed model's login is, in words: "the Mac" with one machine of the user's, else theirs, or "your runners".
+ * Where a relayed model's login is, in words: "the Mac" with one machine of the user's, else theirs, or "your machines".
  * `several`: whether several are paired, from the runners the caller reads, else as last listed.
  */
 function loginsWhere(runnerId, runners, several = severalNow) {
 	if (!several) return "the Mac";
-	return runnerId ? machineLabel(runners ?? [], runnerId) : "your runners";
+	return runnerId ? machineLabel(runners ?? [], runnerId) : "your machines";
 }
 
 /** A provider as the user knows it: what a relayed one is signed in to with `pi` on the Mac, or whose key the server has. */
@@ -1471,7 +1471,7 @@ function signInNote(signIn, provider, several = severalNow) {
 	const name = PROVIDER_NAMES[provider] ?? provider;
 	const where = loginsWhere(undefined, undefined, several);
 	const why = signIn.state === "signed-out" ? `you're signed out of ${name} in pi on ${where}` : `your ${name} sign-in on ${where} has expired`;
-	return { why, until: `until you sign in to ${name} again on ${several ? "one of your runners" : "the Mac"} (run \`pi\` and log in)`, ...(signIn.reason && { reason: signIn.reason }), ...(several && { said: "Your runner" }) };
+	return { why, until: `until you sign in to ${name} again on ${several ? "one of your machines" : "the Mac"} (run \`pi\` and log in)`, ...(signIn.reason && { reason: signIn.reason }), ...(several && { said: "Your machine" }) };
 }
 
 /**
@@ -1676,13 +1676,13 @@ export function pathNote(path) {
  */
 export function viaWords(runnerId = undefined, runners = undefined) {
 	if (!(runners === undefined ? severalNow : severalMachines(runners))) return "via Mac";
-	return `via ${runnerId ? machineLabel(runners ?? [], runnerId) : "your runners"}`;
+	return `via ${runnerId ? machineLabel(runners ?? [], runnerId) : "your machines"}`;
 }
 
 /** A relayed model's tooltip: whose login answers it, and who stands in while that can't. */
 export function loginTitle(runnerId, runners, standIns) {
 	if (!(runners === undefined ? severalNow : severalMachines(runners))) return `your ChatGPT login on the Mac; while the Mac can't, ${standIns} answers`;
-	return runnerId ? `your ChatGPT login on ${machineLabel(runners ?? [], runnerId)}; while it can't, ${standIns} answers` : `your ChatGPT login on your runners; while none can, ${standIns} answers`;
+	return runnerId ? `your ChatGPT login on ${machineLabel(runners ?? [], runnerId)}; while it can't, ${standIns} answers` : `your ChatGPT login on your machines; while none can, ${standIns} answers`;
 }
 
 /**
@@ -1721,15 +1721,15 @@ export function answerPath(state) {
 	if (several) {
 		// Only a Personal machine may relay: a Restricted one awake changes nothing.
 		const personal = ownMachines(runners).filter((runner) => !runner.restricted);
-		if (personal.some((runner) => runner.online)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "none of your runners is relaying it (are their logins current?)", state: "not relayed" };
+		if (personal.some((runner) => runner.online)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "none of your machines is relaying it (are their logins current?)", state: "not relayed" };
 		// Every machine Restricted: none relays, awake or not, so waking one wouldn't help.
-		if (personal.length === 0) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your runners are all Restricted, and a Restricted runner doesn't relay", state: "not relayed" };
+		if (personal.length === 0) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your machines are all Restricted, and a Restricted machine doesn't relay", state: "not relayed" };
 		if (personal.length === 1) {
 			const name = machineLabel(runners, personal[0].runnerId);
 			return { kind: "fallback", label, standIn: choice.fallbacks?.[0], ...(personal[0].needsUpdate ? { why: `your ${name} needs an update`, state: `${name} needs update` } : { why: `your ${name} is asleep`, state: `${name} asleep` }) };
 		}
-		if (personal.every((runner) => runner.needsUpdate)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your runners need an update", state: "runners need update" };
-		return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your runners are asleep", state: "runners asleep" };
+		if (personal.every((runner) => runner.needsUpdate)) return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your machines need an update", state: "machines need update" };
+		return { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your machines are asleep", state: "machines asleep" };
 	}
 	return mac?.online
 		? { kind: "fallback", label, standIn: choice.fallbacks?.[0], why: "your Mac isn't relaying it (is its login current?)", state: "not on Mac" }
@@ -1756,7 +1756,7 @@ function fallbackWhy(reasons, why, state) {
 	if (reason) {
 		const name = relayName(state, reason.machine);
 		const several = state.runners.filter((runner) => runner.runnerId !== "cloud").length > 1;
-		if (reason.code === "no-relay") return several ? "none of your runners was relaying it" : "the Mac was asleep or not relaying it";
+		if (reason.code === "no-relay") return several ? "none of your machines was relaying it" : "the Mac was asleep or not relaying it";
 		if (reason.code === "asleep" || reason.code === "timeout") return `${name ?? "the Mac"} didn't answer (asleep?)`;
 		if (reason.code === "failed" && reason.detail) {
 			const detail = reason.detail.split(" (also tried")[0];
@@ -3584,7 +3584,7 @@ export function agentProposalRows(agent, choices = []) {
 		{ label: "Runs", text: scheduleWords(agent.schedule ?? null, agent.gate ?? null) },
 		chips.length === 0 ? { label: "Tools", text: "None" } : { label: "Tools", chips },
 		{ label: "Limits", text: agent.whenMacSleeps === "wait" ? `${limits} · waits for the Mac` : limits },
-		...((agent.extensions ?? []).some((each) => SHELL_EXTENSIONS.includes(each)) ? [{ label: "Works on", text: agent.place === "cloud" ? "Auto" : "Default runner" }] : []),
+		...((agent.extensions ?? []).some((each) => SHELL_EXTENSIONS.includes(each)) ? [{ label: "Works on", text: agent.place === "cloud" ? "Auto" : "Default machine" }] : []),
 		...(agent.sandboxSize ? [{ label: "Sandbox size", text: sandboxSizeLabel(agent.sandboxSize) }] : []),
 		{ label: "Preferences", text: settingText("shareUserMd", agent.shareUserMd, choices) },
 	];
@@ -4188,7 +4188,7 @@ const SHELL_EXTENSIONS = ["coding-tools", "claude-code"];
 export function agentShellNote(extensions) {
 	if (!extensions.some((name) => SHELL_EXTENSIONS.includes(name))) return undefined;
 	const main = mainLabel();
-	return `With Files & shell or Claude Code it runs commands as you on your runner, beside ${main}, so it can read what ${main} can. Give them only to an agent you'd trust as you trust ${main}.`;
+	return `With Files & shell or Claude Code it runs commands as you on your machine, beside ${main}, so it can read what ${main} can. Give them only to an agent you'd trust as you trust ${main}.`;
 }
 
 /**

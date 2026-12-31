@@ -947,7 +947,7 @@ export function installContentHandlers(): void {
 			note.className = "image-missing";
 			const what = media instanceof HTMLVideoElement ? "Video" : media instanceof HTMLAudioElement ? "Audio" : "Image";
 			const machine = media.dataset.machine;
-			const who = machine === undefined ? "the runner" : machine === "cloud" ? "the sandbox" : machineLabel(app.getState().conv.runners, machine);
+			const who = machine === undefined ? "the machine" : machine === "cloud" ? "the sandbox" : machineLabel(app.getState().conv.runners, machine);
 			note.textContent = `${what} not available: ${media.dataset.machinePath} (${machine === "cloud.workspace" ? "it is not in the cloud" : `${who} may be asleep`})`;
 			media.replaceWith(note);
 		},

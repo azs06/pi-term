@@ -481,12 +481,12 @@ describe("scheduled jobs", () => {
 		const stub = agent("jobs-work");
 		await mintRunnerToken(stub, "work");
 		const bad = async (machine: string) => (await call(stub, "/jobs", { method: "POST", body: JSON.stringify({ title: "x", prompt: "x", schedule: { every: 60 }, machine }) })).body.error as string;
-		expect(await bad("nope")).toContain("the id of a runner");
-		expect(await bad("cloud")).toContain("the id of a runner");
+		expect(await bad("nope")).toContain("the id of a machine");
+		expect(await bad("cloud")).toContain("the id of a machine");
 
 		const { id } = await createJob(stub, { title: "On work", prompt: "Check work.", schedule: { every: 60 }, machine: "work" });
 		await until(() => job(stub, id), (j) => typeof j.waitingSince === "number");
-		expect((await job(stub, id)).summary).toContain('waiting for the runner "work"');
+		expect((await job(stub, id)).summary).toContain('waiting for the machine "work"');
 		cheap.setResponses([fauxAssistantMessage([fauxToolCall("bash", { command: "uptime" })], { stopReason: "toolUse" }), report(true, "Work is fine.")]);
 		const since = Date.now();
 		const work = await fakeRunner(stub, { runnerId: "work" });
@@ -496,7 +496,7 @@ describe("scheduled jobs", () => {
 		expect(starts).toHaveLength(0);
 
 		await stub.fetch("https://agent/runner-tokens?runner=work", { method: "DELETE" });
-		expect((await job(stub, id)).summary).toContain('the runner "work" was removed; change where the job runs');
+		expect((await job(stub, id)).summary).toContain('the machine "work" was removed; change where the job runs');
 	});
 
 	it("refuses drafts it can't run", async () => {

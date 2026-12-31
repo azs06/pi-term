@@ -36,9 +36,9 @@ export function guardOff(hello: RunnerHello | undefined, dir?: string): GuardOff
 
 /** The same, for the agent. */
 export const GUARD_OFF: Record<GuardOff, string> = {
-	many: "there are too many repos on the runner to protect this one",
+	many: "there are too many repos on the machine to protect this one",
 	planted: "a repo in it could run programs on the user's machine",
-	unguarded: "the runner can't protect git's settings there",
+	unguarded: "the machine can't protect git's settings there",
 };
 
 /** Most repos a hello may name; the runner names none when there are more. */

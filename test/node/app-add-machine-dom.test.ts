@@ -97,7 +97,7 @@ it("says what to run on the new machine: install and onboard, once there is a re
 	}
 });
 
-it("makes a runner the default one from its row, says why when the server refuses, and offers it to none that can't be", async () => {
+it("makes a machine the default one from its row, says why when the server refuses, and offers it to none that can't be", async () => {
 	const runner = (runnerId: string, more: object) => ({ runnerId, hostname: runnerId, name: runnerId, models: [], online: false, state: "asleep" as const, ...more });
 	patch("conv", { runners: [runner("studio", { online: true, state: "online", primary: true, version: "0.3.0" }), runner("box", {}), runner("office", { restricted: true }), runner("new", { state: "never" }), runner("cloud", {})] });
 	let refuse = true;
@@ -106,7 +106,7 @@ it("makes a runner the default one from its row, says why when the server refuse
 		"fetch",
 		vi.fn(async (url: string, init: RequestInit) => {
 			seen.push([url, init.method, JSON.parse(String(init.body))]);
-			return refuse ? json({ error: "no runner \"box\"" }, 404) : json({ runnerId: "box", primary: true });
+			return refuse ? json({ error: "no machine \"box\"" }, 404) : json({ runnerId: "box", primary: true });
 		}),
 	);
 	act(() => root.render(createElement(MachinesSection)));
@@ -115,10 +115,10 @@ it("makes a runner the default one from its row, says why when the server refuse
 	expect(row("cloud")).toBeNull();
 	expect(row("studio").textContent).toContain("online · 0.3.0");
 	const button = row("box").querySelector<HTMLButtonElement>(".runner-default button")!;
-	expect(button.getAttribute("aria-label")).toBe("Make box the default runner");
+	expect(button.getAttribute("aria-label")).toBe("Make box the default machine");
 	act(() => button.click());
 	await flush();
-	expect(row("box").querySelector("[role=alert]")!.textContent).toBe('no runner "box"');
+	expect(row("box").querySelector("[role=alert]")!.textContent).toBe('no machine "box"');
 	refuse = false;
 	act(() => button.click());
 	await flush();

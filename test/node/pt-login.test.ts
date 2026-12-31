@@ -127,7 +127,7 @@ describe("pt login", () => {
 		expect(readdirSync(state()).sort()).toEqual(["cli-token", "cli.json", "device-id"]);
 
 		const status = await pt(["status"]);
-		expect(status, status.out).toMatchObject({ code: 0, out: "no runners connected\n" });
+		expect(status, status.out).toMatchObject({ code: 0, out: "no machines connected\n" });
 		expect(fake.seen.at(-1)).toMatchObject({ path: "/cli/runners", headers: { authorization: `Bearer ${TOKEN(1)}` } });
 		// What the Worker refuses under /cli (src/cli-auth.ts cliRefusal).
 		for (const { headers } of fake.seen) expect([headers.origin, headers.cookie, headers["sec-fetch-site"]]).toEqual([undefined, undefined, undefined]);
@@ -455,7 +455,7 @@ describe("pt with a login", () => {
 		}
 		// The old token doesn't say whose it is, so it isn't sent to the login's address on a guess.
 		writeFileSync(state("token"), "old\n");
-		expect((await pt(commands[2]!)).out).toBe(`a CLI login can't revoke a runner's credential. Do it in the app: ${fake.url}/#settings/runners, or set PI_TERM_URL=${fake.url} to use the other sign-in pt has\n`);
+		expect((await pt(commands[2]!)).out).toBe(`a CLI login can't revoke a machine's credential. Do it in the app: ${fake.url}/#settings/runners, or set PI_TERM_URL=${fake.url} to use the other sign-in pt has\n`);
 		expect(fake.seen).toEqual([]);
 		for (const command of commands) await pt(command, { PI_TERM_URL: fake.url });
 		// The first ends there: this Worker's answer names no machine.
@@ -469,7 +469,7 @@ describe("pt with a login", () => {
 		loggedIn(fake);
 		writeFileSync(state("token"), "old\n");
 		const env = { PI_TERM_URL: fake.url };
-		expect(await pt(["revoke-runner", "box"], env)).toEqual({ code: 1, out: `a CLI login can't revoke a runner's credential, and ${fake.url} refused the other sign-in pt has. Do it in the app: ${fake.url}/#settings/runners\n` });
+		expect(await pt(["revoke-runner", "box"], env)).toEqual({ code: 1, out: `a CLI login can't revoke a machine's credential, and ${fake.url} refused the other sign-in pt has. Do it in the app: ${fake.url}/#settings/runners\n` });
 		expect((await pt(["status"], { ...env, CF_ACCESS_CLIENT_ID: "id", CF_ACCESS_CLIENT_SECRET: "bad" })).out).toMatch(/refused the service token in CF_ACCESS_CLIENT_ID .*unset them to use your CLI login\n$/);
 		rmSync(state("cli-token"));
 		expect((await pt(["status"], env)).out).toBe(`not signed in to ${fake.url}. Run: pt login ${fake.url}\n`);
@@ -481,7 +481,7 @@ describe("pt with a login", () => {
 		const env = { PI_TERM_URL: fake.url, CF_ACCESS_CLIENT_ID: "id", CF_ACCESS_CLIENT_SECRET: "wrong" };
 		expect((await pt(["status"], env)).out).toContain("Correct them, or unset them to use your CLI login");
 		const revoke = (await pt(["revoke-runner", "x"], env)).out;
-		expect(revoke).toContain("Correct them: a CLI login can't revoke a runner's credential. Do it in the app");
+		expect(revoke).toContain("Correct them: a CLI login can't revoke a machine's credential. Do it in the app");
 		expect(revoke).not.toContain("unset");
 		expect((await pt(["send", "hi"], env)).out).toContain("are CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET right?");
 	});
@@ -489,7 +489,7 @@ describe("pt with a login", () => {
 	it("still asks a PiTerm that needs no sign-in when the login is for another", async () => {
 		const [fake, open] = [await worker(), await worker()];
 		loggedIn(fake);
-		expect(await pt(["status"], { PI_TERM_URL: open.url })).toEqual({ code: 0, out: "no runners connected\n" });
+		expect(await pt(["status"], { PI_TERM_URL: open.url })).toEqual({ code: 0, out: "no machines connected\n" });
 		expect(open.seen[0]?.headers.authorization).toBeUndefined();
 	});
 

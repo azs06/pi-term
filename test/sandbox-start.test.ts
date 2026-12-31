@@ -211,7 +211,7 @@ describe("the user picks the sandbox", () => {
 		await mintRunnerToken(stub, "mac");
 		expect(await move(stub, "runner:mac")).toMatchObject({ status: 200, body: { moved: "mac", machine: { pref: "pin", home: "mac" } } });
 		expect(await move(stub, "auto")).toMatchObject({ status: 200, body: { moved: "auto", machine: { pref: "primary" } } });
-		expect(await move(stub, "runner:gone")).toEqual({ status: 404, body: { error: "That runner is no longer paired." } });
+		expect(await move(stub, "runner:gone")).toEqual({ status: 404, body: { error: "That machine is no longer paired." } });
 		await inside(stub, (instance) => (instance.cloud = undefined));
 		expect(await move(stub, "sandbox")).toEqual({ status: 409, body: { error: "There is no sandbox here." } });
 		expect((await view(stub)).sandbox).toBeUndefined();

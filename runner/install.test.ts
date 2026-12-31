@@ -476,7 +476,7 @@ describe("install.sh --pair", () => {
 			writeFileSync(join(home, ".config/pi-term/runner.json"), broken);
 			const ran = install(["--no-browser"]);
 			expect(ran.code, broken).toBe(1);
-			expect(ran.output, broken).toContain("runner.json names no runner id");
+			expect(ran.output, broken).toContain("runner.json names no machine id");
 			expect(existsSync(join(home, "Library/LaunchAgents/com.pi-term.runner.plist")), broken).toBe(false);
 		}
 	});
@@ -537,8 +537,8 @@ describe("install.sh --pair", () => {
 					const ran = await installAsync(["--pair"], { ...linux, PI_TERM_URL: worker.url }, script);
 					expect(ran.code, ran.output).toBe(0);
 					expect(ran.output).toContain("Pairing code:  ABCD-2345");
-					expect(ran.output).not.toContain("this machine's runner id");
-					expect(ran.output).toContain('installed pi-term-runner.service as runner "studio"');
+					expect(ran.output).not.toContain("this machine's id");
+					expect(ran.output).toContain('installed pi-term-runner.service as machine "studio"');
 					expect(readFileSync(join(home, ".config/pi-term/runner-token"), "utf8")).toBe("ptr_studio\n");
 					expect(unit()).toContain('Environment="PI_TERM_RUNNER=studio"');
 					expect(unit()).toContain(`Environment="PI_TERM_URL=${worker.url}"`);
@@ -569,7 +569,7 @@ describe("install.sh --pair", () => {
 			writeFileSync(join(home, ".config/pi-term/runner-token"), "token\n");
 			const bare = install([], linux, reporting(["os=linux"], { repo: "repo-bare" }));
 			expect(bare.code).toBe(1);
-			expect(bare.output).toContain("this machine's runner id");
+			expect(bare.output).toContain("this machine's id");
 			expect(bare.output).toContain("--pair");
 			expect(existsSync(join(home, ".config/systemd/user/pi-term-runner.service"))).toBe(false);
 		});
@@ -603,7 +603,7 @@ describe("install.sh on Linux", () => {
 	it("needs a runner name, as lowercase letters, digits and '-' (\"mac\" would evict the Mac's runner)", () => {
 		const none = install([], linux);
 		expect(none.code).toBe(1);
-		expect(none.output).toContain("this machine's runner id");
+		expect(none.output).toContain("this machine's id");
 		expect(install(["my laptop"], linux).code).toBe(1);
 		expect(install(["a", "b"], linux).code).toBe(2);
 		expect(existsSync(join(home, ".config/systemd/user/pi-term-runner.service"))).toBe(false);
@@ -612,7 +612,7 @@ describe("install.sh on Linux", () => {
 	it("installs a systemd user unit for the named runner, starts it, and turns on lingering; launchd is left alone", () => {
 		const ran = install(["laptop"], linux, plain);
 		expect(ran.code).toBe(0);
-		expect(ran.output).toContain('installed pi-term-runner.service as runner "laptop"');
+		expect(ran.output).toContain('installed pi-term-runner.service as machine "laptop"');
 		expect(unit()).toContain('Environment="PI_TERM_RUNNER=laptop"');
 		expect(unit()).toContain(`Environment="HOME=${home}"`);
 		expect(unit()).toContain("Restart=on-failure");

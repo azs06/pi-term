@@ -307,7 +307,7 @@ function SandboxOverview({
 			<h2 id="sandbox-overview-title" className="settings-head">
 				Sandbox
 			</h2>
-			<p className="sheet-note">For steps that need git, npm or the network while no runner is awake. Stops after 5m idle.</p>
+			<p className="sheet-note">For steps that need git, npm or the network while no machine is awake. Stops after 5m idle.</p>
 			<div className="settings-card sandbox-overview">
 				<div className="setting sandbox-overview-head">
 					<RowTile icon={CLOUD_ICON} online={isRunning} />

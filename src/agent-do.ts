@@ -900,7 +900,7 @@ function toolUseText(): string[] {
 	return [
 		`Read files with read (offset and limit for part of a long one; grep in bash to find where), not cat, head or sed: bash keeps only the end of long output. Change existing files with edit, which fails when its text doesn't match, where sed -i or a script can silently change nothing or too much; write is for new files. Use bash to run things, to search, and for git.`,
 		`Tool calls in one reply run at the same time: a call that needs another's result (a file it creates, say) goes in your next reply. If you have view_image, a reply with it runs its calls in order instead, so a command and view_image of the image it saves can share one.`,
-		`When you write to the user, use the app's names: "the sandbox" is the cloud machine; "runners" are their own machines, and the "default runner" the primary; "Auto" is the agent's own setting, for most the cloud workspace, borrowing a machine when a step needs one.`,
+		`When you write to the user, use the app's names: "the sandbox" is the cloud machine, never called a machine there; "machines" are their own, and the "default machine" the primary; "Auto" is the agent's own setting, for most the cloud workspace, borrowing a machine or the sandbox when a step needs one.`,
 	];
 }
 
@@ -3918,7 +3918,7 @@ export class AgentDO extends DurableObject<Env> {
 		for (const id of this.plugins?.ids() ?? []) {
 			if (record.extensions.includes(id) && !this.plugins!.ready(id)) found.push({ kind: "integration", text: `its integration ${id} isn't set up` });
 		}
-		if (record.whenMacSleeps === "wait" && viaMac(record.model.provider) && !this.relayServes(record.model)) found.push({ kind: "machine", text: "its model runs on your runner, which is offline, and it is set to wait for it" });
+		if (record.whenMacSleeps === "wait" && viaMac(record.model.provider) && !this.relayServes(record.model)) found.push({ kind: "machine", text: "its model runs on your machine, which is offline, and it is set to wait for it" });
 		return found;
 	}
 
@@ -5883,7 +5883,7 @@ export class AgentDO extends DurableObject<Env> {
 			const replace = body.replace === true || url.searchParams.get("replace") === "1";
 			if (!replace && this.connection(runnerId)?.alive) {
 				return Response.json(
-					{ error: `runner "${runnerId}" is connected now, and a new credential would cut it off; to re-pair it anyway, ask again with replace (its old credential stops working)` },
+					{ error: `machine "${runnerId}" is connected now, and a new credential would cut it off; to re-pair it anyway, ask again with replace (its old credential stops working)` },
 					{ status: 409 },
 				);
 			}
@@ -5900,14 +5900,14 @@ export class AgentDO extends DurableObject<Env> {
 		if (request.method === "PATCH") {
 			const body = (await request.json().catch(() => ({}))) as { runnerId?: unknown; name?: unknown; preset?: unknown; primary?: unknown };
 			const runnerId = typeof body.runnerId === "string" ? body.runnerId : (url.searchParams.get("runner") ?? "");
-			if (!mintableRunnerId(runnerId) || this.tokens.stamp(runnerId) === undefined) return Response.json({ error: `no runner "${runnerId}"` }, { status: 404 });
+			if (!mintableRunnerId(runnerId) || this.tokens.stamp(runnerId) === undefined) return Response.json({ error: `no machine "${runnerId}"` }, { status: 404 });
 			const caps = presetCaps(body.preset);
 			if (caps === null) return Response.json({ error: 'preset must be "personal" or "restricted"' }, { status: 400 });
 			if (body.name !== undefined && typeof body.name !== "string") return Response.json({ error: "name must be text" }, { status: 400 });
 			if (body.primary !== undefined && typeof body.primary !== "boolean") return Response.json({ error: "primary must be true or false" }, { status: 400 });
 			const before = this.tokens.caps(runnerId);
 			// The primary supplies the workspace path and the git identity: only a machine with every power may be it.
-			if (body.primary === true && !isPersonal(caps ?? before)) return Response.json({ error: "a Restricted runner can't be the default" }, { status: 400 });
+			if (body.primary === true && !isPersonal(caps ?? before)) return Response.json({ error: "a Restricted machine can't be the default" }, { status: 400 });
 			// A code approved to replace it and not yet collected would bring back the name and preset it was approved with.
 			this.pairings.forget(runnerId);
 			if (typeof body.name === "string") this.tokens.rename(runnerId, body.name);
@@ -6065,9 +6065,9 @@ export class AgentDO extends DurableObject<Env> {
 		if (claim === undefined) return gone();
 		if (action === "check") return Response.json({ ...claim, you: askedFrom(request) });
 		if (claim.approved) return Response.json({ error: "this code was approved already" }, { status: 409 });
-		if (body.preset !== "personal" && body.preset !== "restricted") return Response.json({ error: 'choose what the runner may do: preset "personal" or "restricted"' }, { status: 400 });
+		if (body.preset !== "personal" && body.preset !== "restricted") return Response.json({ error: 'choose what the machine may do: preset "personal" or "restricted"' }, { status: 400 });
 		const name = typeof body.name === "string" ? cleanRunnerName(body.name) : "";
-		if (name === "") return Response.json({ error: "give the runner a name" }, { status: 400 });
+		if (name === "") return Response.json({ error: "give the machine a name" }, { status: 400 });
 		const runnerId = body.runnerId === undefined ? runnerIdFor(name) : body.runnerId;
 		if (typeof runnerId !== "string" || !validRunnerId(runnerId)) return Response.json({ error: "its id must be lowercase letters, digits and dashes; choose another name" }, { status: 400 });
 		if (!mintableRunnerId(runnerId)) return Response.json({ error: `"${runnerId}" is the sandbox's name; choose another name` }, { status: 400 });
@@ -7262,7 +7262,7 @@ export class AgentDO extends DurableObject<Env> {
 			...(restricted ? [`${toName} is Restricted: only the agent's file and shell tools run there.`] : []),
 			stays
 				? `If you say no, or don't answer within ${Math.round(routingTiming.cardMs / 60_000)} minutes, the chat stays on ${fromName}: its tools fail until that is ${this.needsUpdate(ask.from) ? "updated" : "awake"}.`
-				: `If you don't answer within ${Math.round(routingTiming.cardMs / 60_000)} minutes, the chat uses the sandbox${this.cloud === undefined ? " (there is none here, so its tools fail until a runner is awake)" : ""}.`,
+				: `If you don't answer within ${Math.round(routingTiming.cardMs / 60_000)} minutes, the chat uses the sandbox${this.cloud === undefined ? " (there is none here, so its tools fail until a machine is awake)" : ""}.`,
 		].join("\n");
 		const ctx = signal === undefined ? context : withAbortSignal(signal, context);
 		// The preference still waits on this card (nothing moved the chat meanwhile).
@@ -8347,7 +8347,7 @@ export class AgentDO extends DurableObject<Env> {
 		const label = this.userPlace(target);
 		const was = this.userPlace(this.workMachine(conversationId));
 		const named = auto ? "auto" : target;
-		const followed = target === this.freePrimary() ? "your default runner" : "the runner this agent is set to";
+		const followed = target === this.freePrimary() ? "your default machine" : "the machine this agent is set to";
 		const detail = [
 			auto
 				? `This chat's later runs will follow ${followed} instead of ${was}: ${label} while it is awake${this.cloud === undefined ? "" : ", the sandbox while it is asleep"}.`
@@ -8567,7 +8567,7 @@ export class AgentDO extends DurableObject<Env> {
 			// Claude Code is an extension of its own: an agent with it runs that on one of the user's machines, which it names.
 			const agentId = this.conversations.agentOf(conversationId);
 			const claude = agentId !== undefined && this.agents.live(agentId)?.extensions.includes("claude-code") === true;
-			return refuse(409, `This agent has no files and shell tools, so there is nothing to move.${claude ? " Its Claude Code runs on the default runner, or the one it names: ask it in the chat." : ""}`);
+			return refuse(409, `This agent has no files and shell tools, so there is nothing to move.${claude ? " Its Claude Code runs on the default machine, or the one it names: ask it in the chat." : ""}`);
 		}
 		const auto = AgentDO.automatic(asked);
 		const target = auto ? this.freePrimaryFor(conversationId) : picked !== undefined ? this.machines().find((t) => t.runnerId === picked)?.runnerId : this.machineNamed(asked);
@@ -8594,8 +8594,8 @@ export class AgentDO extends DurableObject<Env> {
 			return (await move("auto")) ? moved("auto") : changed();
 		}
 		// Asked before its agent was set to the user's machines (a sheet left open).
-		if (asked === WORKSPACE) return refuse(409, "This agent works on your runners now, not in the cloud.");
-		if (target === undefined) return refuse(404, auto ? "There is no default runner for this chat to use." : picked !== undefined ? "That runner is no longer paired." : `There is no runner "${asked.slice(0, 80)}".`);
+		if (asked === WORKSPACE) return refuse(409, "This agent works on your machines now, not in the cloud.");
+		if (target === undefined) return refuse(404, auto ? "There is no default machine for this chat to use." : picked !== undefined ? "That machine is no longer paired." : `There is no machine "${asked.slice(0, 80)}".`);
 		const kv = this.ctx.storage.kv;
 		const pin = kv.get<Pin>(pinKey(conversationId));
 		const run = await this.currentRun(conversationId);
@@ -8607,7 +8607,7 @@ export class AgentDO extends DurableObject<Env> {
 		if (auto && view.session === true) {
 			// One put in a sandbox that never came up has no checkout anywhere: it starts over, as a new session on Auto does.
 			const fresh = this.cloudTask(conversationId) !== undefined && !this.hasCloudWork(conversationId) && kv.get(lastMachineKey(conversationId)) === undefined;
-			if (!fresh) return refuse(409, "A coding session stays where its checkout is: pick a runner or the sandbox.");
+			if (!fresh) return refuse(409, "A coding session stays where its checkout is: pick a machine or the sandbox.");
 			if (await starting()) return wait();
 			this.movePref(this.prefKeyOf(conversationId)!, undefined);
 			this.clients.broadcastMachines();
@@ -8717,12 +8717,12 @@ export class AgentDO extends DurableObject<Env> {
 			// What will be carried, when the machine is up to look (nothing is started just to ask).
 			const alive = this.link(CLOUD_RUNNER)?.alive === true;
 			const found = alive && !this.cloudUnrestored() ? await this.inventoryCloud() : undefined;
-			const lead = `Its later runs will use ${yours} instead of the sandbox.${this.tokens.caps(target).workspace ? "" : ` ${yours} is Restricted and doesn't sync the workspace: what is copied reaches your other runners, not it.`}`;
+			const lead = `Its later runs will use ${yours} instead of the sandbox.${this.tokens.caps(target).workspace ? "" : ` ${yours} is Restricted and doesn't sync the workspace: what is copied reaches your other machines, not it.`}`;
 			detail =
 				found === undefined
-					? `${lead} ${alive ? "What the sandbox holds couldn't be listed just now." : "The sandbox is asleep, so what it holds can't be listed now."} If you approve, PiTerm starts it if it is asleep (2 to 3 minutes) and copies all the work found only there into ${shown}/, synced to ${this.single() ? yours : "your runners"}: commits no remote has, uncommitted changes and untracked files in its repositories, and other files under ~/cloud. That is the whole sandbox's work, from every chat that used it, not only this one's. Nothing is pushed.\nIf anything can't be copied, the chat stays in the sandbox.`
+					? `${lead} ${alive ? "What the sandbox holds couldn't be listed just now." : "The sandbox is asleep, so what it holds can't be listed now."} If you approve, PiTerm starts it if it is asleep (2 to 3 minutes) and copies all the work found only there into ${shown}/, synced to ${this.single() ? yours : "your machines"}: commits no remote has, uncommitted changes and untracked files in its repositories, and other files under ~/cloud. That is the whole sandbox's work, from every chat that used it, not only this one's. Nothing is pushed.\nIf anything can't be copied, the chat stays in the sandbox.`
 					: toCarry(found)
-						? `${lead} First, PiTerm copies all the work found only in the sandbox, from every chat that used it, not only this one's, into ${shown}/, synced to ${this.single() ? yours : "your runners"}: ${handoffSummary(found, home)}. Nothing is pushed.\nProcesses running in the sandbox (dev servers) don't move.\nIf anything can't be copied, the chat stays in the sandbox.`
+						? `${lead} First, PiTerm copies all the work found only in the sandbox, from every chat that used it, not only this one's, into ${shown}/, synced to ${this.single() ? yours : "your machines"}: ${handoffSummary(found, home)}. Nothing is pushed.\nProcesses running in the sandbox (dev servers) don't move.\nIf anything can't be copied, the chat stays in the sandbox.`
 						: `${lead} Nothing in the sandbox needs copying: its repositories are pushed and clean.\nProcesses running there (dev servers) don't move.`;
 		}
 		// force's card is about the failure it names: a later one replaces it, and its old card can't approve that one.
@@ -10111,7 +10111,7 @@ export class AgentDO extends DurableObject<Env> {
 	/** The Mac's offline error while the cloud machine is marked unavailable: no machine is available, and why. */
 	private macOffline(standard: string, conversationId?: ConversationId, runnerId?: string): string {
 		const old = runnerId !== undefined && this.needsUpdate(runnerId);
-		if (old) standard = `The runner "${runnerId}" is offline: ${this.machineName(runnerId)} ${NEEDS_UPDATE}.`;
+		if (old) standard = `The machine "${runnerId}" is offline: ${this.machineName(runnerId)} ${NEEDS_UPDATE}.`;
 		// A chat put on this machine stays on it (staysHome): said, so the agent neither retries nor expects a move.
 		if (conversationId !== undefined && runnerId !== undefined && this.staysOnMachine(conversationId) && this.homeOf(conversationId) === runnerId) {
 			return `${standard} This chat was put on ${this.machineName(runnerId)} and stays there: PiTerm does not move it elsewhere by itself. Tell the user. They can ${old ? "update it" : "wait until it is awake"}, or move the chat (the app's machine sheet, or by asking you: use_machine then asks them on a card).`;
@@ -11740,7 +11740,7 @@ export class AgentDO extends DurableObject<Env> {
 		}
 		const { id } = where;
 		const listed = this.machines().find((t) => t.runnerId === id);
-		if (listed === undefined) throw new StartRefused("There is no such runner. It may have been removed.", 404);
+		if (listed === undefined) throw new StartRefused("There is no such machine. It may have been removed.", 404);
 		const name = this.machineShown(id);
 		if (project === undefined) {
 			// An open project keeps Main's chats in the sandbox whatever they are pinned to (decideMachine), as moveChat says.

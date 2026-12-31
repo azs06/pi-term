@@ -302,7 +302,7 @@ async function pairHere(host: Host, stateDir: string, url: string, again: boolea
 				}
 			},
 		});
-		if (before !== undefined && (before.id !== now.id || (before.url !== undefined && before.url !== now.url))) say(`"${before.name ?? before.id}" stays listed at ${before.url ?? "its PiTerm"}, in Settings → Runners. Remove it there.`);
+		if (before !== undefined && (before.id !== now.id || (before.url !== undefined && before.url !== now.url))) say(`"${before.name ?? before.id}" stays listed at ${before.url ?? "its PiTerm"}, in Settings → Machines. Remove it there.`);
 	} catch (cause) {
 		const { message } = cause as Error;
 		if (pairingWaits(stateDir)) throw cause;
