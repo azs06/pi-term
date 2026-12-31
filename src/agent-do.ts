@@ -40,7 +40,7 @@ import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
 import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, avatarOf, faceInput, isScout, nextAgentColor, placeInput, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { type Handoff as AgentHandoff, HANDOFF_WAIT_MS, Handoffs, forgetInHandoffs, handoffSettled, handoffWords } from "./agents/handoffs.ts";
-import { type DeliveryOutcome, AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
+import { type DeliveryOutcome, AgentCaps, conversationAgentKey, forgetInWork, OverLimit, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { ADVISOR_CAP_USD, ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens, fitsAdvisorCap } from "./advisor/extension.ts";
 import { REVIEWER_INSTRUCTIONS } from "./review/brief.ts";
@@ -166,6 +166,7 @@ import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
 import { applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
+import { providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
 import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
@@ -175,7 +176,7 @@ import { type ConversationRow, type ConversationSummary, Conversations, LAST_PRE
 import { applyPendingPurges, descendants, MAX_PURGE_TRIES, PURGE_CHECKED_KEY, PURGE_TRIES_KEY } from "./conversations/purge.ts";
 import { tempChatNoticeExtension } from "./conversations/temp.ts";
 import { type ChatKind, type ChatOf, deliverToOf } from "./conversations/deliver.ts";
-import { AUTO_COMPACT, compactionByModel, compactsAt } from "./conversations/compaction.ts";
+import { AUTO_COMPACT, compactionByModel, compactsAt, MAX_STEPS } from "./conversations/compaction.ts";
 import { type AnsweredRun, ThreadWatchers } from "./conversations/watchers.ts";
 import { parseLocal, REMINDER_KIND, Reminders, REMINDERS_KEY } from "./reminders/reminders.ts";
 import { tickerExtension } from "./ticker/extension.ts";
@@ -1632,11 +1633,17 @@ export class AgentDO extends DurableObject<Env> {
 	/** The schema the database is at (src/storage/schema.ts). */
 	private schema!: SchemaState;
 
-	constructor(ctx: DurableObjectState, env: Env) {
+	/** The Worker's own secrets, as deployed: what a provider key set in Settings is laid over. */
+	private readonly workerSecrets: Readonly<Record<string, unknown>>;
+
+	constructor(ctx: DurableObjectState, given: Env) {
+		// A copy, so the provider keys set in Settings can be laid over the Worker's own secrets (src/provider-keys.ts).
+		const env = { ...given };
 		super(ctx, env);
 		// A restored backup takes the tables' place before any store reads a row of them (src/backup/restore.ts).
 		const restored = applyPendingRestore(ctx.storage);
 		if (restored !== false) console.log(restored === true ? "restore: the backup's tables and settings are in place" : `restore: not done, the install is as it was (${restored.failed})`);
+		this.workerSecrets = given as unknown as Readonly<Record<string, unknown>>;
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.pairings = new Pairings(ctx.storage.kv);
 		this.cliClaims = new CliClaims(ctx.storage.kv);
@@ -1732,6 +1739,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.confirms = (text) => this.jobs.approves(text) || CONFIRM_FORGET.test(text.trim());
 		this.clients.onMentions = (mention) => this.handMentions(mention);
 		this.clients.onSandbox = (conversationId, submission, size, steer) => this.tagSandbox(conversationId, submission, size, steer);
+		this.clients.admitInput = (conversation, requestId, steer) => this.admitUser(conversation, requestId, steer);
 		this.clients.beforeInput = (conversationId, text, photos) => this.nameUnnamedSession(conversationId as unknown as number, text, photos);
 		this.clients.prepareInput = async (text, photos, conversation) => this.photoContent(text, photos, (await conversation.agent(context)).model as ModelRef);
 		this.clients.takeNotices = () => {
@@ -1745,6 +1753,8 @@ export class AgentDO extends DurableObject<Env> {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
 			this.migrateCloudTasks();
+			// Before anything asks which models there are.
+			Object.assign(env, await storedProviderKeys(ctx.storage.kv, providerVault(given)).catch(() => ({})));
 			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, jobStandIns = [], newPlace, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, cloudShots, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
@@ -2040,6 +2050,8 @@ export class AgentDO extends DurableObject<Env> {
 					// agent's allowlist (names of the agent's extensions, so the helper's web tools would all be filtered out).
 					tools: null,
 					compaction: AUTO_COMPACT,
+					// A background helper's and a job's chats are no chat's children, so they inherit none: each is given its own.
+					maxTurns: MAX_STEPS,
 					extensions: [
 						...(withMachine ? [CodingTools] : []),
 						webTools,
@@ -2456,6 +2468,7 @@ export class AgentDO extends DurableObject<Env> {
 						extensions,
 						tools: extensions.flatMap((extension) => ((extension as Extension).tools ?? []).filter((tool) => folder || !PROJECT_CHAT_WITHOUT.has(tool.name))),
 						compaction: AUTO_COMPACT,
+						maxTurns: MAX_STEPS,
 					};
 				}
 				// A scout (an agent with an integration, or held as one: `agentScout`) has no ask_main: its tools are listed, even
@@ -2492,6 +2505,7 @@ export class AgentDO extends DurableObject<Env> {
 					// An agent's change says it outright, so an edit that drops its allowlist clears the stored one.
 					...(spec.extensions === undefined ? {} : { tools: tools ?? null }),
 					compaction: AUTO_COMPACT,
+					maxTurns: MAX_STEPS,
 				};
 			};
 			// A job's run gets no memory or scheduling, hosted apps (never sharing them), the user's agents to list and read, and
@@ -2503,6 +2517,7 @@ export class AgentDO extends DurableObject<Env> {
 				return readsOnly({
 					model: jobModel,
 					thinkingLevel: "low",
+					maxTurns: MAX_STEPS,
 					extensions: [
 						...(withMachine ? [CodingTools] : []),
 						webTools,
@@ -2687,9 +2702,11 @@ export class AgentDO extends DurableObject<Env> {
 				},
 				context,
 			);
-			this.root = await this.harness.root(context, { agent: { model, compaction: AUTO_COMPACT } });
+			this.root = await this.harness.root(context, { agent: { model, compaction: AUTO_COMPACT, maxTurns: MAX_STEPS } });
 			// One made before Main compacted its long runs (docs/threads.md §6).
-			if ((await this.harness.snapshot(AgentDoc, this.root.id, context))?.compaction?.enabled !== true) await this.root.configure({ compaction: AUTO_COMPACT }, context);
+			// One made before a run had a step limit, too.
+			const rootNow = await this.harness.snapshot(AgentDoc, this.root.id, context);
+			if (rootNow?.compaction?.enabled !== true || rootNow.maxTurns !== MAX_STEPS) await this.root.configure({ compaction: AUTO_COMPACT, maxTurns: MAX_STEPS }, context);
 			const compactorSessionId = ownSession(memoryOptions?.compactorSessionId);
 			const fallbackCompactors = memoryOptions?.compactorFallbacks?.map((each) => ({ ...each, sessionId: ownSession(each.sessionId) }));
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, compactorFallbacks: fallbackCompactors, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
@@ -2998,6 +3015,12 @@ export class AgentDO extends DurableObject<Env> {
 			if (request.method === "POST" && url.pathname === "/submit") {
 				const body = (await request.json()) as { text: string; requestId?: string; steer?: boolean };
 				const into = await target();
+				let admitted: () => void;
+				try {
+					admitted = await this.admitUser(into, body.requestId, body.steer === true);
+				} catch (error) {
+					throw new BadRequest((error as Error).message, 409);
+				}
 				const submission = await into.submit(
 					{
 						type: "input",
@@ -3007,6 +3030,7 @@ export class AgentDO extends DurableObject<Env> {
 					},
 					context,
 				);
+				admitted();
 				await this.submitted(into.id);
 				// Proposals come from the main chat's tools, so only its messages confirm them.
 				if (into.id === ROOT_CONVERSATION_ID) await this.confirmProposals(body.text, body.requestId);
@@ -3109,6 +3133,7 @@ export class AgentDO extends DurableObject<Env> {
 				return Response.json({ ...stats, compactorSpend: this.memory.compactorSpend, view });
 			}
 			if (url.pathname === "/restore") return await this.restoreRoute(request, url);
+			if (url.pathname === "/provider-keys") return await this.providerKeysRoute(request, url);
 			if (request.method === "GET" && url.pathname === "/backup") {
 				const now = Date.now();
 				const zone = this.reminders.timeZone;
@@ -3598,6 +3623,22 @@ export class AgentDO extends DurableObject<Env> {
 				const record = this.agents.live(decodeURIComponent(rest.slice(1, -"/health".length)));
 				if (record === undefined || request.method !== "GET") return fail(record === undefined ? "unknown agent" : "not found", 404);
 				return Response.json(this.agentHealth(record));
+			}
+			// "Continue once": over its day's spend limit, the user's next message runs (src/agents/caps.ts `userTurn`).
+			if (rest.endsWith("/continue-once")) {
+				const record = this.agents.live(decodeURIComponent(rest.slice(1, -"/continue-once".length)));
+				if (record === undefined || request.method !== "POST") return fail(record === undefined ? "unknown agent" : "not found", 404);
+				this.agentCaps.continueOnce(record.id);
+				this.clients.broadcastSummaries();
+				return Response.json(this.withToday(record));
+			}
+			// Whether its spend limit holds the user's own messages too.
+			if (rest.endsWith("/holds-user")) {
+				const record = this.agents.live(decodeURIComponent(rest.slice(1, -"/holds-user".length)));
+				if (record === undefined || request.method !== "PUT") return fail(record === undefined ? "unknown agent" : "not found", 404);
+				this.agentCaps.setHoldsUser(record.id, ((await request.json().catch(() => ({}))) as { on?: unknown }).on === true);
+				this.clients.broadcastSummaries();
+				return Response.json(this.withToday(record));
 			}
 			const brief = rest.endsWith("/brief");
 			const grants = rest.endsWith("/grants");
@@ -4290,6 +4331,28 @@ export class AgentDO extends DurableObject<Env> {
 		return false;
 	}
 
+	/**
+	 * Whether a message of the user's is taken by a chat whose agent is over its spend limit (src/agents/caps.ts
+	 * `userTurn`): throws what they are told, else returns what to call once the message is in. One steered into a run
+	 * that is going adds to that run and is taken; one the server has already (sent again when its ack was lost) is the
+	 * same message, and neither is refused nor uses a "Continue once" up.
+	 */
+	private async admitUser(conversation: Conversation, requestId: string | undefined, steer: boolean): Promise<() => void> {
+		let once: (() => void) | undefined;
+		let held: OverLimit | undefined;
+		try {
+			once = this.agentCaps.userTurn(conversation.id);
+		} catch (error) {
+			if (!(error instanceof OverLimit)) throw error;
+			held = error;
+		}
+		if (once === undefined && held === undefined) return () => {};
+		if (steer && (await this.harness.snapshot(LiveDoc, conversation.id, context))?.run !== undefined) return () => {};
+		if (requestId !== undefined && (await conversation.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context)) !== undefined) return () => {};
+		if (held !== undefined) throw held;
+		return once!;
+	}
+
 	/** Chats with a retry being submitted: a second press waits for nothing and is told so. */
 	private readonly retrying = new Set<number>();
 
@@ -4302,9 +4365,11 @@ export class AgentDO extends DurableObject<Env> {
 	private async retryRun(conversation: Conversation): Promise<void> {
 		const id = conversation.id as unknown as number;
 		if (this.retrying.has(id)) throw new Error("This chat is already working.");
+		const once = this.agentCaps.userTurn(id);
 		this.retrying.add(id);
 		try {
 			await this.submitRetry(conversation);
+			once?.();
 		} finally {
 			this.retrying.delete(id);
 		}
@@ -5658,9 +5723,9 @@ export class AgentDO extends DurableObject<Env> {
 				// Only a project's chat lists its tools.
 				const tools = made.tools as readonly { readonly name: string }[] | undefined;
 				const same = (kept: unknown, names: readonly { readonly name: string }[]) => Array.isArray(kept) && kept.join("\n") === names.map((each) => each.name).join("\n");
-				if (same(stored.extensions, wanted) && (tools === undefined || same(stored.tools, tools)) && stored.compaction?.enabled === true) continue;
+				if (same(stored.extensions, wanted) && (tools === undefined || same(stored.tools, tools)) && stored.compaction?.enabled === true && stored.maxTurns === MAX_STEPS) continue;
 				const conversation = await this.harness.conversation(id, context);
-				await conversation?.configure({ extensions: wanted, ...(made.tools === undefined ? {} : { tools: made.tools }), compaction: AUTO_COMPACT }, context);
+				await conversation?.configure({ extensions: wanted, ...(made.tools === undefined ? {} : { tools: made.tools }), compaction: AUTO_COMPACT, maxTurns: MAX_STEPS }, context);
 			} catch (error) {
 				console.error(`chat ${chat.id} not configured: ${String(error)}`);
 			}
@@ -5754,7 +5819,8 @@ export class AgentDO extends DurableObject<Env> {
 					stored.model?.provider !== current.model.provider ||
 					stored.model?.modelId !== current.model.modelId ||
 					stored.thinkingLevel !== current.thinkingLevel ||
-					stored.compaction?.enabled !== true;
+					stored.compaction?.enabled !== true ||
+					stored.maxTurns !== MAX_STEPS;
 				if (current.appliedRev < current.rev || differs) await this.applyAgent(current);
 			} catch (error) {
 				console.error(`agent ${record.id} not configured: ${String(error)}`);
@@ -10196,10 +10262,6 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Restart once no work is in flight, so queued forgets are applied before pi-durable loads again. Idle means what
-	 * the startup checks (`workInFlight`): a message admitted while waiting is answered first.
-	 */
-	/**
 	 * A backup put into this install (src/backup/restore.ts), as `pt restore` sends it: `begin`, its lines in numbered
 	 * batches, then `finish`, after which the install starts again with the backup's tables in place.
 	 */
@@ -10249,6 +10311,40 @@ export class AgentDO extends DurableObject<Env> {
 		throw new BadRequest("step is begin, lines, finish or cancel");
 	}
 
+	/**
+	 * Model providers' API keys set in Settings (src/provider-keys.ts): where each is set, never a key; set one, or
+	 * remove one. A change is used from the agent's next start, asked for here once nothing is running.
+	 */
+	private async providerKeysRoute(request: Request, url: URL): Promise<Response> {
+		const kv = this.ctx.storage.kv;
+		const vault = providerVault(this.workerSecrets as { CONNECTORS_KEY?: string });
+		const view = async (restarting = false) => Response.json({ providers: await providerKeyViews(kv, vault, this.workerSecrets), canStore: vault.canSeal, restarting });
+		if (request.method === "GET") return view();
+		if (request.method === "PUT") {
+			// What couldn't be read is never said back: it may be the key itself.
+			const body = (await request.json().catch(() => {
+				throw new BadRequest("The request isn't JSON.");
+			})) as { id?: unknown; key?: unknown };
+			try {
+				await setProviderKey(kv, vault, String(body.id ?? ""), typeof body.key === "string" ? body.key : "");
+			} catch (error) {
+				throw new BadRequest(error instanceof Error ? error.message : String(error));
+			}
+			this.restartWhenIdle();
+			return view(true);
+		}
+		if (request.method === "DELETE") {
+			const removed = removeProviderKey(kv, url.searchParams.get("id") ?? "");
+			if (removed) this.restartWhenIdle();
+			return view(removed);
+		}
+		throw new BadRequest("GET, PUT or DELETE", 405);
+	}
+
+	/**
+	 * Restart once no work is in flight, so queued forgets are applied before pi-durable loads again. Idle means what
+	 * the startup checks (`workInFlight`): a message admitted while waiting is answered first.
+	 */
 	private restartWhenIdle(): void {
 		if (this.restarting) return;
 		this.restarting = true;

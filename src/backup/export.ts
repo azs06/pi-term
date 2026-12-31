@@ -72,6 +72,7 @@ const KEPT_KEYS: ReadonlySet<string> = new Set([
 const KEPT_PREFIXES: readonly string[] = [
 	"branch-rules:",
 	"agent-branch:",
+	"agent-holds-user:",
 	"job:",
 	"job-report:",
 	"job-excerpt:",
