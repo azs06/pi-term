@@ -33,16 +33,15 @@
  * Where it connects and how it signs in: cli/auth.ts. A CLI login reaches only /cli, so `pair`, `runner-token`,
  * `revoke-runner`, `backup` and `machines primary` need another sign-in.
  */
-import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { createInterface } from "node:readline";
 // @ts-expect-error plain JS module shared with the browser
 import { answerPath, emptyState, inFocus, machineLabel, macRunner, reduce, severalMachines, transcript } from "../public/app/state.js";
 import { VERSION } from "../runner/version.ts";
 import { UPDATE_REQUIRED } from "../src/runner/protocol.ts";
+import { saveBackup } from "./backup.ts";
 import { askCli, authFor, deviceId, endedText, LOGIN_CLOSED, readLogin, savedAddress, stateDirOf } from "./auth.ts";
 import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
 import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, placeNamed, moveText, parseMachines, StatusLines } from "./machines.ts";
@@ -594,9 +593,9 @@ async function main(): Promise<void> {
 		if (!response.ok || response.body === null) throw new Error(`/backup: ${response.status} ${await response.text()}`);
 		const named = /filename="([^"/\\]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "piterm-backup.jsonl.gz";
 		const path = resolve(args[0] ?? named);
-		// Everything the install knows is in it: readable by this user only, and never over a file that is there.
-		await pipeline(Readable.fromWeb(response.body as never), createWriteStream(path, { mode: 0o600, flags: "wx" }));
-		console.log(`saved ${path} (${statSync(path).size} bytes)`);
+		const saved = await saveBackup(response.body, path);
+		console.log(`saved ${path} (${saved.bytes} bytes: ${saved.rows} rows, ${saved.keys} settings, ${saved.files} files)`);
+		if (saved.skipped > 0) console.log(`${saved.skipped} file${saved.skipped === 1 ? "" : "s"} couldn't be read and ${saved.skipped === 1 ? "is" : "are"} not in it`);
 		return;
 	}
 	if (command === "revoke-runner") {

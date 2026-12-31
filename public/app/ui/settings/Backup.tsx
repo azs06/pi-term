@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { backupEnd } from "../../../../src/backup/end.ts";
 import { saveBlob } from "../../lib/save.ts";
 import { toast } from "../../lib/toast.ts";
 import { authHeaders } from "../../store/queries.ts";
@@ -11,10 +12,15 @@ export function backupFileName(disposition: string | null): string {
 }
 
 /** Fetched by the app (a plain link carries no token before Access), then saved as a file. */
-export async function downloadBackup(): Promise<void> {
+/** Resolves to how many workspace files couldn't be read and are not in it. */
+export async function downloadBackup(): Promise<number> {
 	const response = await fetch("/backup", { headers: authHeaders() });
 	if (!response.ok) throw new Error(`The backup couldn't be made (${response.status}).`);
-	saveBlob(await response.blob(), backupFileName(response.headers.get("content-disposition")));
+	const bytes = await response.arrayBuffer();
+	// The connection ends the same way for a backup that failed part way: only its last line says it is whole.
+	const end = await backupEnd(new Response(bytes).body!);
+	saveBlob(new Blob([bytes], { type: "application/gzip" }), backupFileName(response.headers.get("content-disposition")));
+	return end.skipped;
 }
 
 export function BackupSection() {
@@ -22,6 +28,7 @@ export function BackupSection() {
 	const download = () => {
 		setBusy(true);
 		downloadBackup()
+			.then((skipped) => skipped > 0 && toast("info", `${skipped} file${skipped === 1 ? "" : "s"} couldn't be read and ${skipped === 1 ? "is" : "are"} not in the backup.`))
 			.catch((error: unknown) => toast("error", error instanceof Error ? error.message : "The backup couldn't be made."))
 			.finally(() => setBusy(false));
 	};
@@ -35,7 +42,7 @@ export function BackupSection() {
 					<RowTile icon={DOWNLOAD_ICON} />
 					<span className="setting-text">
 						<span>Download backup</span>
-						<small>Chats, memory, settings and workspace files. No keys or sign-ins.</small>
+						<small>Chats, memory, settings and workspace files. No stored keys or sign-ins.</small>
 					</span>
 					<button type="button" id="backup-download" disabled={busy} onClick={download}>
 						{busy ? "Preparing…" : "Download"}

@@ -13,15 +13,23 @@
  * - `{ table, sql, indexes }` then `{ row }` for each of its rows (a BLOB as `{ $bytes: base64 }`);
  * - `{ key, value }` for each key kept;
  * - `{ file, kind, size, mtimeMs, mode, target? }` then `{ bytes }` (base64) for a file's content, in pieces;
- * - `{ end, tables, rows, keys, files }`: its last line. A backup without it was cut short.
+ * - `{ skipped, why }` for a file that went away or couldn't be read while the backup was made;
+ * - `{ end, tables, rows, keys, files, skipped }`: its last line. A backup without it was cut short, and one that
+ *   failed part way ends in `{ error }` instead. A client must look for `end` (`backupEnd`, src/backup/end.ts): the connection
+ *   closes the same way for a whole backup as for a broken one.
  *
- * It is read as the install runs, table by table: what is written meanwhile may be in or out.
+ * It is read as the install runs, table by table: what is written meanwhile may be in or out. The object is the one
+ * the agent runs in, so it reads only as fast as the download takes it, and lets other work in between.
  */
 
 export const BACKUP_FORMAT = 1;
 
-/** Rows read at once: an entry may be 2 MB, and the object has 128 MB for everything. */
-const ROWS_AT_ONCE = 16;
+/** Rows read at once, to begin with and at most; fewer while they are large (an entry may be 2 MB, of the object's 128). */
+const ROWS_AT_FIRST = 8;
+const ROWS_AT_MOST = 64;
+const BATCH_CHARS = 2_000_000;
+/** Text handed to the compressor at once. */
+const WRITE_CHARS = 256 * 1024;
 /** A file's bytes per line, before base64. */
 const FILE_PIECE = 256 * 1024;
 /** Folder entries asked of the workspace at once. */
@@ -56,6 +64,8 @@ const KEPT_KEYS: ReadonlySet<string> = new Set([
 	"usage-cursor",
 	"purge-pending",
 	"purge-pending-since",
+	// What the user asked to be forgotten and isn't yet: a restore must still forget it.
+	"forget-pending",
 ]);
 
 /** Keys kept whole, by what they start with. Each ends in ":", so `job:` takes no `job-run:`. */
@@ -85,8 +95,33 @@ const KEPT_PREFIXES: readonly string[] = [
 	"integration-use:",
 ];
 
-/** An integration's own settings; its sign-in, secrets, spend, audit and caches share the prefix and stay out. */
-const PLUGIN_SETTING = /^plugin:[^:]+:(added|settings|tools|asked)$/;
+/**
+ * An integration's own settings; its sign-in, secrets, spend, audit and caches share the prefix and stay out. So does
+ * `asked`, which holds a hash of its sign-in's client id: left out, the question is asked again.
+ */
+const PLUGIN_SETTING = /^plugin:[^:]+:(added|settings|tools)$/;
+
+/** A web address without what may be a key in it: its query, fragment and any user name. The path can't be told apart. */
+export function bareUrl(url: unknown): unknown {
+	if (typeof url !== "string") return url;
+	try {
+		const parsed = new URL(url);
+		parsed.search = "";
+		parsed.hash = "";
+		parsed.username = "";
+		parsed.password = "";
+		return parsed.toString();
+	} catch {
+		return url;
+	}
+}
+
+const connector = (value: unknown): unknown => {
+	const plain = without(value, "secret") as Record<string, unknown>;
+	if (plain === null || typeof plain !== "object") return plain;
+	const api = plain.api !== null && typeof plain.api === "object" ? { ...(plain.api as Record<string, unknown>), ...("docs" in plain.api && { docs: bareUrl((plain.api as Record<string, unknown>).docs) }) } : plain.api;
+	return { ...plain, ...("url" in plain && { url: bareUrl(plain.url) }), ...(api !== undefined && { api }) };
+};
 
 const without = (value: unknown, ...fields: string[]): unknown => {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
@@ -95,11 +130,11 @@ const without = (value: unknown, ...fields: string[]): unknown => {
 
 /**
  * What a key's value is in a backup, or nothing when the key stays out. Three values hold a setting beside a secret:
- * the setting is kept and the secret dropped (a connector's sealed credential, the sandbox providers' sealed keys, a
- * webhook source's secret and the private part of its URL).
+ * the setting is kept and the secret dropped (a connector's sealed credential and its address's query, where a key
+ * may be; the sandbox providers' sealed keys; a webhook source's secret and the private part of its URL).
  */
 export function kept(key: string, value: unknown): { readonly value: unknown } | undefined {
-	if (key === "connectors") return { value: Array.isArray(value) ? value.map((each) => without(each, "secret")) : [] };
+	if (key === "connectors") return { value: Array.isArray(value) ? value.map(connector) : [] };
 	if (key === "sandbox") return { value: without(value, "providers") };
 	if (key.startsWith("event-source:")) return { value: without(value, "secret", "urlKey") };
 	if (KEPT_KEYS.has(key) || KEPT_PREFIXES.some((prefix) => key.startsWith(prefix)) || PLUGIN_SETTING.test(key)) return { value };
@@ -109,7 +144,7 @@ export function kept(key: string, value: unknown): { readonly value: unknown } |
 /** The storage a backup reads: the object's SQL and its key-value store. */
 export type BackupStorage = {
 	readonly sql: { exec<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]): { toArray(): T[] } };
-	readonly kv: { list<T>(): Iterable<[string, T]> };
+	readonly kv: { list<T>(): Iterable<[string, T]>; get<T>(key: string): T | undefined };
 };
 
 /** A file or folder of the cloud workspace, as `WorkspaceDO.tree` gives it. */
@@ -119,7 +154,8 @@ export type BackupEntry = { readonly path: string; readonly kind: string; readon
 export type BackupFiles = {
 	/** Everything below the home folder after `after`, in path order, `most` at a time. */
 	entries(after: string | undefined, most: number): Promise<readonly BackupEntry[]>;
-	read(path: string): Promise<ReadableStream<Uint8Array>>;
+	/** A file as it is now, or why it can't be read (it may have gone since it was listed). */
+	read(path: string): Promise<{ readonly entry: BackupEntry; readonly body: ReadableStream<Uint8Array> } | { readonly gone: string }>;
 };
 
 export type BackupSource = {
@@ -139,12 +175,24 @@ const base64 = (bytes: Uint8Array): string => {
 const cell = (value: SqlStorageValue): unknown => (value instanceof ArrayBuffer ? { $bytes: base64(new Uint8Array(value)) } : value);
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
-/** The backup's lines, one object each. */
+const rowOf = (row: Record<string, SqlStorageValue>) => ({ row: Object.fromEntries(Object.entries(row).map(([column, value]) => [column, cell(value)])) });
+const sizeOf = (row: Record<string, SqlStorageValue>) => Object.values(row).reduce<number>((sum, value) => sum + (typeof value === "string" ? value.length : value instanceof ArrayBuffer ? value.byteLength : 8), 0);
+const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The backup's lines, one object each. One that fails part way ends in `{ error }`, never in `end`. */
 export async function* backupLines(source: BackupSource): AsyncGenerator<unknown> {
+	try {
+		yield* lines(source);
+	} catch (error) {
+		yield { error: said(error) };
+	}
+}
+
+async function* lines(source: BackupSource): AsyncGenerator<unknown> {
 	const { sql, kv } = source.storage;
 	yield { backup: BACKUP_FORMAT, at: source.now, app: source.app, zone: source.zone };
 
-	const counts = { tables: 0, rows: 0, keys: 0, files: 0 };
+	const counts = { tables: 0, rows: 0, keys: 0, files: 0, skipped: 0 };
 	const tables = sql.exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name").toArray().filter((table) => !skippedTable(table.name));
 	for (const table of tables) {
 		const indexes = sql.exec<{ sql: string | null }>("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? ORDER BY name", table.name).toArray().flatMap((index) => index.sql ?? []);
@@ -153,24 +201,31 @@ export async function* backupLines(source: BackupSource): AsyncGenerator<unknown
 		// A table without rowids is small here (per-day counters): read whole. The others by rowid, a few at a time.
 		if (/WITHOUT\s+ROWID/i.test(table.sql)) {
 			for (const row of sql.exec(`SELECT * FROM ${quoted(table.name)}`).toArray()) {
-				yield { row: Object.fromEntries(Object.entries(row).map(([column, value]) => [column, cell(value)])) };
+				yield rowOf(row);
 				counts.rows++;
 			}
 			continue;
 		}
-		for (let after = -Number.MAX_SAFE_INTEGER; ; ) {
-			const rows = sql.exec<Record<string, SqlStorageValue>>(`SELECT rowid AS "$rowid", * FROM ${quoted(table.name)} WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, ROWS_AT_ONCE).toArray();
+		for (let after = -Number.MAX_SAFE_INTEGER, most = ROWS_AT_FIRST; ; ) {
+			const rows = sql.exec<Record<string, SqlStorageValue>>(`SELECT rowid AS "$rowid", * FROM ${quoted(table.name)} WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, most).toArray();
+			let chars = 0;
 			for (const { $rowid, ...row } of rows) {
-				yield { row: Object.fromEntries(Object.entries(row).map(([column, value]) => [column, cell(value)])) };
+				chars += sizeOf(row);
+				yield rowOf(row);
 				counts.rows++;
 				after = Number($rowid);
 			}
-			if (rows.length < ROWS_AT_ONCE) break;
+			if (rows.length < most) break;
+			most = chars > BATCH_CHARS ? Math.max(1, Math.floor(most / 2)) : Math.min(ROWS_AT_MOST, most * 2);
 		}
 	}
 
-	for (const [key, value] of kv.list<unknown>()) {
-		const keep = kept(key, value);
+	// The names first, in one go: the store allows one listing at a time, and the agent lists too while this waits.
+	const keys: string[] = [];
+	for (const [key, value] of kv.list<unknown>()) if (kept(key, value) !== undefined) keys.push(key);
+	for (const key of keys) {
+		const value = kv.get<unknown>(key);
+		const keep = value === undefined ? undefined : kept(key, value);
 		if (keep === undefined) continue;
 		yield { key, value: keep.value };
 		counts.keys++;
@@ -179,14 +234,27 @@ export async function* backupLines(source: BackupSource): AsyncGenerator<unknown
 	if (source.files !== undefined) {
 		for (let after: string | undefined; ; ) {
 			const entries = await source.files.entries(after, ENTRIES_AT_ONCE);
-			for (const entry of entries) {
-				after = entry.path;
-				yield { file: entry.path, kind: entry.kind, size: entry.size, mtimeMs: entry.mtimeMs, mode: entry.mode, ...(entry.target !== undefined && { target: entry.target }) };
+			for (const listed of entries) {
+				after = listed.path;
+				const header = (entry: BackupEntry) => ({ file: entry.path, kind: entry.kind, size: entry.size, mtimeMs: entry.mtimeMs, mode: entry.mode, ...(entry.target !== undefined && { target: entry.target }) });
+				if (listed.kind !== "file") {
+					yield header(listed);
+					counts.files++;
+					continue;
+				}
+				// Opened before it is named: the agent may have deleted or replaced it since it was listed, and the size
+				// said is that of the bytes that follow. One file that can't be read doesn't end the backup.
+				const opened = await source.files.read(listed.path).catch((error: unknown) => ({ gone: said(error) }));
+				if ("gone" in opened) {
+					yield { skipped: listed.path, why: opened.gone };
+					counts.skipped++;
+					continue;
+				}
+				yield header({ ...opened.entry, path: listed.path });
 				counts.files++;
-				if (entry.kind !== "file" || entry.size === 0) continue;
 				// Pieces of one size whatever the stream's own chunks are, so a line stays small.
 				let held = new Uint8Array(0);
-				for await (const chunk of (await source.files.read(entry.path)) as unknown as AsyncIterable<Uint8Array>) {
+				for await (const chunk of opened.body as unknown as AsyncIterable<Uint8Array>) {
 					const joined = new Uint8Array(held.length + chunk.length);
 					joined.set(held);
 					joined.set(chunk, held.length);
@@ -203,19 +271,60 @@ export async function* backupLines(source: BackupSource): AsyncGenerator<unknown
 	yield { end: true, ...counts };
 }
 
-/** The backup as the bytes of its file: gzipped JSON lines, made as they are read. */
+/**
+ * The backup as the bytes of its file: gzipped JSON lines, made as they are read. Nothing is read ahead of the
+ * download: text goes to the compressor only when it has no bytes ready, one piece at a time, and other work of the
+ * object gets a turn between pieces.
+ */
 export function backupStream(source: BackupSource): ReadableStream<Uint8Array> {
-	const lines = backupLines(source);
+	const from = backupLines(source);
 	const encoder = new TextEncoder();
-	const text = new ReadableStream<Uint8Array>({
-		async pull(controller) {
-			const next = await lines.next();
-			if (next.done) controller.close();
-			else controller.enqueue(encoder.encode(`${JSON.stringify(next.value)}\n`));
+	const gzip = new CompressionStream("gzip");
+	const writer = gzip.writable.getWriter();
+	const reader = (gzip.readable as ReadableStream<Uint8Array>).getReader();
+	let ready: ReadableStreamReadResult<Uint8Array> | undefined;
+	let waiting: Promise<void>;
+	const arm = () => {
+		ready = undefined;
+		waiting = reader.read().then((result) => void (ready = result));
+	};
+	arm();
+	let writing: Promise<void> | undefined;
+	let finished = false;
+	/** The next piece of text, or nothing once the lines are over. */
+	const piece = async (): Promise<string | undefined> => {
+		let text = "";
+		while (text.length < WRITE_CHARS) {
+			const next = await from.next();
+			if (next.done) break;
+			text += `${JSON.stringify(next.value)}\n`;
+		}
+		return text === "" ? undefined : text;
+	};
+	return new ReadableStream<Uint8Array>(
+		{
+			async pull(controller) {
+				for (;;) {
+					if (ready !== undefined) {
+						if (ready.done) return controller.close();
+						controller.enqueue(ready.value);
+						return arm();
+					}
+					if (writing !== undefined) await Promise.race([writing, waiting!]);
+					else if (finished) await waiting!;
+					else {
+						const text = await piece();
+						const written = text === undefined ? writer.close() : writer.write(encoder.encode(text));
+						finished = text === undefined;
+						writing = written.then(() => void (writing = undefined));
+						await new Promise((turn) => setTimeout(turn, 0));
+					}
+				}
+			},
+			cancel: () => void from.return(undefined),
 		},
-		cancel: () => void lines.return(undefined),
-	});
-	return text.pipeThrough(new CompressionStream("gzip")) as ReadableStream<Uint8Array>;
+		{ highWaterMark: 0 },
+	);
 }
 
 /** The file's name: the day it was made, in the install's time zone. */

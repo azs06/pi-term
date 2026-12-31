@@ -3096,7 +3096,10 @@ export class AgentDO extends DurableObject<Env> {
 				};
 				const files: BackupFiles | undefined = workspace && {
 					entries: async (after, most) => opened(await workspace.tree(WORKSPACE_HOME, most, after)),
-					read: async (path) => opened(await workspace.stream(path)).body,
+					read: async (path) => {
+						const reply = await workspace.stream(path);
+						return reply.ok ? reply.value : { gone: reply.error.message };
+					},
 				};
 				const body = backupStream({ storage: this.ctx.storage, files, app: this.env.CF_VERSION_METADATA?.id ?? "dev", zone, now });
 				return new Response(body, { headers: { "content-type": "application/gzip", "content-disposition": `attachment; filename="${backupName(now, zone)}"`, "cache-control": "no-store" } });

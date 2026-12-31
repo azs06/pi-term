@@ -367,6 +367,8 @@ export default {
 		const identity = await authorizeClient(request, env);
 		if (identity === undefined) return new Response("unauthorized", { status: 401 });
 		if (url.pathname === "/client" && otherOrigin(request)) return new Response("a page of another origin can't connect", { status: 403 });
+		// Making a backup is work for the object the agent runs in: no other site's page may start one, even unread.
+		if (url.pathname === "/backup" && (otherOrigin(request) || ["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site") ?? ""))) return new Response("a page of another site can't ask for a backup", { status: 403 });
 		if (url.pathname === "/files/upload" && request.method === "POST") {
 			if (env.FILES === undefined) return Response.json({ error: "file storage is not configured" }, { status: 404 });
 			return receiveAttachment(request, env.FILES);

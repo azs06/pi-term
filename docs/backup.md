@@ -10,10 +10,13 @@
 
 ## What is not
 
-- Keys, tokens and sign-ins of any kind: machines' credentials, CLI logins, connectors' and integrations' credentials, sandbox providers' keys, webhook secrets, push subscriptions. After a restore, machines are paired and sign-ins made again.
+- Keys, tokens and sign-ins that PiTerm stores: machines' credentials, CLI logins, connectors' and integrations' credentials, sandbox providers' keys, webhook secrets, push subscriptions. After a restore, machines are paired and sign-ins made again.
 - Shared files, generated images and hosted apps (R2). Links to them in old chats lead nowhere on another install.
 - Screenshots a tool took, and scripts' kept results.
+- A connector's address is kept without its query (`?apiKey=…`), where a key may be. Enter it again after a restore.
 - State that belongs to this deployment: which machine is online, what is running, the sandbox's disk, caches and day counters.
+
+Two things PiTerm can't tell from a secret are in it as they are: the workspace's files (a `.env` or key file you or an agent saved there is copied like any other file), and what you typed yourself, such as a web address in a job or a message that holds a key. Keep the file as you would keep those.
 
 Tables are found by reading the database, so a new table is in the next backup by itself. Keys are the other way round: only those `kept` names are written, so a new secret stays out until someone adds its key on purpose. A new setting kept under a new key must be added there.
 
@@ -29,10 +32,14 @@ One JSON object per line:
 | `{ key, value }` | One kept value. |
 | `{ file, kind, size, mtimeMs, mode, target? }` | A file, folder or link of the workspace. A file's content follows. |
 | `{ bytes }` | A piece of the file's content, base64. |
-| `{ end, tables, rows, keys, files }` | Last line. A file without it was cut short. |
+| `{ skipped, why }` | A workspace file that was deleted, or couldn't be read, while the backup was made. |
+| `{ end, tables, rows, keys, files, skipped }` | Last line of a whole backup. |
+| `{ error }` | Last line of one that failed part way. |
 
-It is read while the install runs, so a message written during the download may or may not be in it.
+A backup is whole only if its last line is the `end` line. The connection closes the same way when one fails part way, so the app and `pt backup` both check that line before they keep the file; `pt` writes to `<file>.part` until then. With another client, check it yourself.
+
+It is read while the install runs, so a message written during the download may or may not be in it. It reads only as fast as the download takes it, so a slow connection doesn't fill the server's memory. A page of another site can't start one.
 
 ## Restore
 
-Not built yet. It will be a `pt` command for a fresh install.
+Not built yet. It will be a `pt` command for a fresh install. It must give each webhook source a new secret: a source is kept here without one.
