@@ -1728,6 +1728,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.confirms = (text) => this.jobs.approves(text) || CONFIRM_FORGET.test(text.trim());
 		this.clients.onMentions = (mention) => this.handMentions(mention);
 		this.clients.onSandbox = (conversationId, submission, size, steer) => this.tagSandbox(conversationId, submission, size, steer);
+		this.clients.admitInput = (conversationId) => this.agentCaps?.userTurn(conversationId);
 		this.clients.beforeInput = (conversationId, text, photos) => this.nameUnnamedSession(conversationId as unknown as number, text, photos);
 		this.clients.prepareInput = async (text, photos, conversation) => this.photoContent(text, photos, (await conversation.agent(context)).model as ModelRef);
 		this.clients.takeNotices = () => {
@@ -2994,6 +2995,13 @@ export class AgentDO extends DurableObject<Env> {
 			if (request.method === "POST" && url.pathname === "/submit") {
 				const body = (await request.json()) as { text: string; requestId?: string; steer?: boolean };
 				const into = await target();
+				if (body.steer !== true) {
+					try {
+						this.agentCaps.userTurn(into.id);
+					} catch (error) {
+						throw new BadRequest((error as Error).message, 409);
+					}
+				}
 				const submission = await into.submit(
 					{
 						type: "input",
@@ -3593,6 +3601,20 @@ export class AgentDO extends DurableObject<Env> {
 				const record = this.agents.live(decodeURIComponent(rest.slice(1, -"/health".length)));
 				if (record === undefined || request.method !== "GET") return fail(record === undefined ? "unknown agent" : "not found", 404);
 				return Response.json(this.agentHealth(record));
+			}
+			// "Continue once": over its day's spend limit, the user's next message runs (src/agents/caps.ts `userTurn`).
+			if (rest.endsWith("/continue-once")) {
+				const record = this.agents.live(decodeURIComponent(rest.slice(1, -"/continue-once".length)));
+				if (record === undefined || request.method !== "POST") return fail(record === undefined ? "unknown agent" : "not found", 404);
+				this.agentCaps.continueOnce(record.id);
+				return Response.json(this.withToday(record));
+			}
+			// Whether its spend limit holds the user's own messages too.
+			if (rest.endsWith("/holds-user")) {
+				const record = this.agents.live(decodeURIComponent(rest.slice(1, -"/holds-user".length)));
+				if (record === undefined || request.method !== "PUT") return fail(record === undefined ? "unknown agent" : "not found", 404);
+				this.agentCaps.setHoldsUser(record.id, ((await request.json().catch(() => ({}))) as { on?: unknown }).on === true);
+				return Response.json(this.withToday(record));
 			}
 			const brief = rest.endsWith("/brief");
 			const grants = rest.endsWith("/grants");
@@ -4297,6 +4319,7 @@ export class AgentDO extends DurableObject<Env> {
 	private async retryRun(conversation: Conversation): Promise<void> {
 		const id = conversation.id as unknown as number;
 		if (this.retrying.has(id)) throw new Error("This chat is already working.");
+		this.agentCaps.userTurn(id);
 		this.retrying.add(id);
 		try {
 			await this.submitRetry(conversation);

@@ -1108,6 +1108,7 @@ export class ClientHub {
 				// same socket sends after this message is kept after it is emptied.
 				const used = clears !== undefined ? this.draftUsed(socket, conversationId, clears) : undefined;
 				let into = await conversation();
+				if (message.steer !== true) this.admitInput(into.id);
 				await this.beforeInput(into.id, message.text, photos);
 				const content = photos.length > 0 ? await this.prepareInput(message.text, photos, into) : message.text;
 				// The photos took a while: a thread deleted meanwhile takes no message (nothing comes between this and the submit).
@@ -1190,6 +1191,12 @@ export class ClientHub {
 	 * started with nothing to name its branch from is named from its first message). Never throws.
 	 */
 	beforeInput: (conversationId: ConversationId, text: string, photos: readonly Photo[]) => Promise<void> = async () => {};
+
+	/**
+	 * Set by the AgentDO: whether a message of the user's that would start a run is taken (an agent over its day's spend
+	 * limit takes none until the user says so). Throws what the user is told. Not asked for one steered into a run.
+	 */
+	admitInput: (conversationId: ConversationId) => void = () => {};
 
 	/**
 	 * Set by the AgentDO: the content of a message with photos for the conversation it goes to (described first for a

@@ -173,10 +173,21 @@ describe("during an unattended run", () => {
 });
 
 describe("the user's own turns", () => {
-	it("are never refused over the limit, and their tools run; the composer's state says it is over", async () => {
+	it("are held over the spend limit until the user says to go on once, or raises it; then their tools run", async () => {
 		const stub = agent("caps-user");
 		const { id, conversationId } = await make(stub);
 		await spend(stub, id, 0.75);
+		// Not until the user says the limit is for their own messages too: its default is not one they chose.
+		expect((await record(stub, id)).today).toMatchObject({ overLimit: true, holdsUser: false });
+		faux.setResponses([fauxAssistantMessage("Hello.")]);
+		expect((await ask(stub, conversationId, "hello")).status).toBe("done");
+		expect((await call(stub, `/agents/${id}/holds-user`, "PUT", { on: true })).body.today).toMatchObject({ holdsUser: true, held: true });
+		// Held: nothing is submitted, and the reason names the limit.
+		const held = await call(stub, `/submit?conversation=${conversationId}`, "POST", { text: "remind me in half an hour" });
+		expect(held).toMatchObject({ status: 409, body: { error: "Reddit scout reached its $0.50 daily limit." } });
+		expect((await record(stub, id)).today).toMatchObject({ overLimit: true, held: true });
+		// "Continue once" lets one message through, and only one.
+		expect((await call(stub, `/agents/${id}/continue-once`, "POST")).body.today).toMatchObject({ once: true });
 		faux.setResponses([fauxAssistantMessage([fauxToolCall("remind", { action: "set", text: "The user's own", in_minutes: 30 })], { stopReason: "toolUse" }), fauxAssistantMessage("Set.")]);
 		expect((await ask(stub, conversationId, "remind me in half an hour")).status).toBe("done");
 		expect((await inside(stub, (_instance, state) => state.storage.kv.get<any[]>(REMINDERS_KEY)))?.map((r) => r.text)).toEqual(["The user's own"]);
@@ -186,7 +197,18 @@ describe("the user's own turns", () => {
 		expect(shown.today.usd).toBeGreaterThanOrEqual(0.75);
 		const summary = (await inside(stub, (instance) => instance.summaries())).find((row: any) => row.agent?.id === id);
 		expect(summary.agent.today).toMatchObject({ runs: 0, overLimit: true });
-		expect((await call(stub, "/agents")).body.agents[0].today).toMatchObject({ overLimit: true });
+		expect((await call(stub, "/agents")).body.agents[0].today).toMatchObject({ overLimit: true, held: true });
+		expect((await call(stub, `/submit?conversation=${conversationId}`, "POST", { text: "and again" })).status).toBe(409);
+		// A higher limit takes them again; so does none.
+		const raised = await call(stub, `/agents/${id}`, "PATCH", { dailyUsd: 5 });
+		expect(raised.body, JSON.stringify(raised.body)).toHaveProperty("today");
+		expect(raised.body.today.held).toBeUndefined();
+		faux.setResponses([fauxAssistantMessage("Here.")]);
+		expect((await ask(stub, conversationId, "and again")).status).toBe("done");
+		// The limit on runs is for what the agent starts on its own: it never holds the user.
+		expect((await call(stub, `/agents/${id}`, "PATCH", { dailyUsd: null, runsPerDay: 1 })).status).toBe(200);
+		faux.setResponses([fauxAssistantMessage("Still here.")]);
+		expect((await ask(stub, conversationId, "once more")).status).toBe("done");
 	});
 });
 
