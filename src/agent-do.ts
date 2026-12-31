@@ -2036,6 +2036,8 @@ export class AgentDO extends DurableObject<Env> {
 					// agent's allowlist (names of the agent's extensions, so the helper's web tools would all be filtered out).
 					tools: null,
 					compaction: AUTO_COMPACT,
+					// A background helper's and a job's chats are no chat's children, so they inherit none: each is given its own.
+					maxTurns: MAX_STEPS,
 					extensions: [
 						...(withMachine ? [CodingTools] : []),
 						webTools,
@@ -2501,6 +2503,7 @@ export class AgentDO extends DurableObject<Env> {
 				return readsOnly({
 					model: jobModel,
 					thinkingLevel: "low",
+					maxTurns: MAX_STEPS,
 					extensions: [
 						...(withMachine ? [CodingTools] : []),
 						webTools,
