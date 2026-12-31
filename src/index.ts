@@ -170,7 +170,7 @@ export { Box } from "./cloud/box.ts";
 export { WorkspaceDO } from "./workspace/do.ts";
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/sandbox", "/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/cli-logins", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/models", "/advisor-model", "/cloud-usage", "/backup"]);
+const AGENT_PATHS = new Set(["/sandbox", "/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/cli-logins", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/models", "/advisor-model", "/cloud-usage", "/backup", "/provider-keys"]);
 
 /**
  * The agent name a request asks for with `?agent=` (default "root"). Before any credential check (`checked` false: the
@@ -368,6 +368,7 @@ export default {
 		if (identity === undefined) return new Response("unauthorized", { status: 401 });
 		if (url.pathname === "/client" && otherOrigin(request)) return new Response("a page of another origin can't connect", { status: 403 });
 		// Making a backup is work for the object the agent runs in: no other site's page may start one, even unread.
+		if (url.pathname === "/provider-keys" && otherOrigin(request)) return new Response("a page of another origin can't read or set keys", { status: 403 });
 		if (url.pathname === "/backup" && (otherOrigin(request) || ["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site") ?? ""))) return new Response("a page of another site can't ask for a backup", { status: 403 });
 		if (url.pathname === "/files/upload" && request.method === "POST") {
 			if (env.FILES === undefined) return Response.json({ error: "file storage is not configured" }, { status: 404 });

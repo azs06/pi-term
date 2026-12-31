@@ -20,6 +20,7 @@ import { ExperimentalRow } from "../sidebar/Experimental.tsx";
 import { AdvisorSection } from "./AdvisorSection.tsx";
 import { CloudStorageSection } from "./CloudStorage.tsx";
 import { ApprovalsSection } from "./Approvals.tsx";
+import { ProviderKeysSection } from "./ProviderKeys.tsx";
 import { BackupSection } from "./Backup.tsx";
 import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
@@ -339,6 +340,7 @@ export function SettingsPage() {
 						</section>
 					</aside>
 					<ModelsSection />
+					<ProviderKeysSection open={ready} />
 					{/* Shown once the list names one: a build with none looks as if there were no such group */}
 					<SkillsSection open={ready} />
 					<IntegrationsGroup />

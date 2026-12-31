@@ -165,6 +165,7 @@ import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
+import { providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
 import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
@@ -1631,8 +1632,14 @@ export class AgentDO extends DurableObject<Env> {
 	/** The schema the database is at (src/storage/schema.ts). */
 	private schema!: SchemaState;
 
-	constructor(ctx: DurableObjectState, env: Env) {
+	/** The Worker's own secrets, as deployed: what a provider key set in Settings is laid over. */
+	private readonly workerSecrets: Readonly<Record<string, unknown>>;
+
+	constructor(ctx: DurableObjectState, given: Env) {
+		// A copy, so the provider keys set in Settings can be laid over the Worker's own secrets (src/provider-keys.ts).
+		const env = { ...given };
 		super(ctx, env);
+		this.workerSecrets = given as unknown as Readonly<Record<string, unknown>>;
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.pairings = new Pairings(ctx.storage.kv);
 		this.cliClaims = new CliClaims(ctx.storage.kv);
@@ -1741,6 +1748,8 @@ export class AgentDO extends DurableObject<Env> {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
 			this.migrateCloudTasks();
+			// Before anything asks which models there are.
+			Object.assign(env, await storedProviderKeys(ctx.storage.kv, providerVault(given)).catch(() => ({})));
 			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, jobStandIns = [], newPlace, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, cloudShots, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
@@ -3104,6 +3113,7 @@ export class AgentDO extends DurableObject<Env> {
 				const view = url.searchParams.has("view") ? this.memory.renderView() : undefined;
 				return Response.json({ ...stats, compactorSpend: this.memory.compactorSpend, view });
 			}
+			if (url.pathname === "/provider-keys") return await this.providerKeysRoute(request, url);
 			if (request.method === "GET" && url.pathname === "/backup") {
 				const now = Date.now();
 				const zone = this.reminders.timeZone;
@@ -10194,6 +10204,33 @@ export class AgentDO extends DurableObject<Env> {
 	 * Restart once no work is in flight, so queued forgets are applied before pi-durable loads again. Idle means what
 	 * the startup checks (`workInFlight`): a message admitted while waiting is answered first.
 	 */
+	/**
+	 * Model providers' API keys set in Settings (src/provider-keys.ts): where each is set, never a key; set one, or
+	 * remove one. A change is used from the agent's next start, asked for here once nothing is running.
+	 */
+	private async providerKeysRoute(request: Request, url: URL): Promise<Response> {
+		const kv = this.ctx.storage.kv;
+		const vault = providerVault(this.workerSecrets as { CONNECTORS_KEY?: string });
+		const view = (restarting = false) => Response.json({ providers: providerKeyViews(kv, this.workerSecrets), canStore: vault.canSeal, restarting });
+		if (request.method === "GET") return view();
+		if (request.method === "PUT") {
+			const body = (await request.json()) as { id?: unknown; key?: unknown };
+			try {
+				await setProviderKey(kv, vault, String(body.id ?? ""), typeof body.key === "string" ? body.key : "");
+			} catch (error) {
+				throw new BadRequest(error instanceof Error ? error.message : String(error));
+			}
+			this.restartWhenIdle();
+			return view(true);
+		}
+		if (request.method === "DELETE") {
+			const removed = removeProviderKey(kv, url.searchParams.get("id") ?? "");
+			if (removed) this.restartWhenIdle();
+			return view(removed);
+		}
+		throw new BadRequest("GET, PUT or DELETE", 405);
+	}
+
 	private restartWhenIdle(): void {
 		if (this.restarting) return;
 		this.restarting = true;

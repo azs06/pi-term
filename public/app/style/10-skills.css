@@ -292,3 +292,10 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* Settings → Models → API keys (ui/settings/ProviderKeys.tsx) */
+.provider-key-form input {
+	flex: 1;
+	min-width: 0;
+	font: var(--type-code-sm);
+}
