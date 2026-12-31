@@ -15,6 +15,8 @@ describe("explainFailure", () => {
 		["400 Your credit balance is too low to access the API", "The provider account is out of credit"],
 		["prompt is too long: 213000 tokens > 200000 maximum", "This chat is too long for the model"],
 		["401 authentication_error: invalid x-api-key", "The provider refused the connection"],
+		["No API key for provider: deepseek", "The provider refused the connection"],
+		["Provider is not configured: deepseek", "The provider refused the connection"],
 		["Compaction failed: 529 Overloaded", "Couldn't shorten this chat"],
 		["OpenAI is unavailable: no connected runner relays it (the Mac may be asleep)", "The computer this model runs through is offline"],
 		["fetch failed", "The connection to the model dropped"],
@@ -32,6 +34,12 @@ describe("explainFailure", () => {
 		["529 Overloaded (also tried: openai/x: something new)", "The model is overloaded"],
 	])("says what %s means, keeping its words", (detail, title) => {
 		expect(explainFailure("model_error", detail)).toMatchObject({ title, text: detail });
+	});
+
+	it("doesn't blame the key for a refusal that may be the account's (a 403 with a good key)", () => {
+		for (const detail of ["403 permission_error: this model is not available on your plan", "Provider is not configured: deepseek"]) {
+			expect(explainFailure("model_error", detail).hint).toBe("Its key or sign-in may be missing or wrong, or the account can't use this model. Pick another model.");
+		}
 	});
 });
 
