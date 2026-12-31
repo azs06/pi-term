@@ -6,10 +6,14 @@
  * record: nothing said which of those changes a database had, so a backup couldn't say what it was a backup of, and a
  * deploy rolled back over a database the newer code had changed went unnoticed.
  *
- * `SCHEMA_VERSION` counts every change to PiTerm's own tables. `pt_schema` holds the versions this database reached
- * and when. A test (test/schema-version.test.ts) pins the whole schema of a new install to the version, so a table or
- * column can't be added without adding a line to `SCHEMA_CHANGES`. pi-durable's tables have their own version
- * (`durable_schema`) and are left to it.
+ * `SCHEMA_VERSION` counts every change to the agent's own tables (AgentDO's database). `pt_schema` holds the versions
+ * this database reached and when. Two tests (test/schema-version.test.ts) hold it to that: one pins the whole schema of
+ * a new install to the version, so a table or column can't be added without adding a line to `SCHEMA_CHANGES`; the
+ * other starts over a database as version 1 made it and requires the columns of a new install, so the change for
+ * databases that exist can't be forgotten.
+ *
+ * Not covered: pi-durable's tables, which have their own version (`durable_schema`), and the other objects'
+ * databases (the cloud workspace's files in src/workspace/store.ts, the sandbox's `awake` table in src/cloud/awake.ts).
  */
 
 /** Every change, newest last. Add a line for each new table, column or index, and for a change of what rows mean. */
@@ -33,7 +37,7 @@ export type SchemaState = {
 type Sql = { exec<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]): { toArray(): T[] } };
 
 /**
- * Records the version the stores just brought the database to. Call once they are all built. A database with no
+ * Records the version the stores just brought the database to. Call once they are all built, memory's included. A database with no
  * record is one from before the record existed, or a new one: both are at this code's version now.
  */
 export function recordSchema(sql: Sql, app: string, now: number): SchemaState {

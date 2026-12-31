@@ -1628,7 +1628,7 @@ export class AgentDO extends DurableObject<Env> {
 	private nextFlush = 1;
 
 	/** The schema the database is at (src/storage/schema.ts). */
-	private readonly schema: SchemaState;
+	private schema!: SchemaState;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -1736,9 +1736,6 @@ export class AgentDO extends DurableObject<Env> {
 		};
 		// Runner heartbeats are answered by the runtime without waking a hibernated object.
 		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
-		// Every store is built, so the tables are as this code makes them.
-		this.schema = recordSchema(ctx.storage.sql, env.CF_VERSION_METADATA?.id ?? "dev", Date.now());
-		if (this.schema.newer) console.error(`This database is at schema ${this.schema.version} and this code writes ${this.schema.code}: a newer deploy changed it, and this one may not know its columns.`);
 		void ctx.blockConcurrencyWhile(async () => {
 			this.applyPendingForgets();
 			this.applyPendingPurges();
@@ -2679,6 +2676,9 @@ export class AgentDO extends DurableObject<Env> {
 			const compactorSessionId = ownSession(memoryOptions?.compactorSessionId);
 			const fallbackCompactors = memoryOptions?.compactorFallbacks?.map((each) => ({ ...each, sessionId: ownSession(each.sessionId) }));
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, compactorFallbacks: fallbackCompactors, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
+			// Memory's tables were the last to be made: every table is now as this code makes it.
+			this.schema = recordSchema(ctx.storage.sql, env.CF_VERSION_METADATA?.id ?? "dev", Date.now());
+			if (this.schema.newer) console.error(`This database is at schema ${this.schema.version} and this code writes ${this.schema.code}: a newer deploy changed it, and this one may not know its columns.`);
 			this.clients.cloudAlert = () => this.cloudAlert();
 			this.clients.memorySpend = () => this.memory.compactorSpend;
 			this.memory.onCall = (reply) => {

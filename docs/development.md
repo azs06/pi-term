@@ -28,6 +28,9 @@ Each change also gets a number (`src/storage/schema.ts`):
 
 1. Add a line to `SCHEMA_CHANGES` saying what changed.
 2. Run `npx vitest run test/schema-version.test.ts`. It fails and prints the new schema's hash; put that hash and the new version in `PINNED` in the test.
+3. The same file starts a database as version 1 made it (`test/fixtures/schema-v1.json`, never edited) and compares its columns with a new install's. If it fails, the change for databases that already exist is missing.
+
+This covers the agent's own tables. The cloud workspace's database (`src/workspace/store.ts`) and the sandbox's (`src/cloud/awake.ts`) have no version yet.
 
 The database records the versions it reached in `pt_schema`, and `GET /inspect` returns `schema: { version, code, newer }`. `newer` is true when the database was changed by a later version than the code running: a deploy was rolled back. The server logs it and carries on, since most changes only add columns; if the newer version changed what rows mean, deploy it again and don't keep using the old one.
 
