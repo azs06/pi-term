@@ -10,7 +10,7 @@ import { type InstructionsFrame, INSTRUCTIONS_FILE, instructionsHash, MAX_INSTRU
  * - a file edited from the server's version is taken, and sent on to the other machines;
  * - a file that is only behind gets the server's;
  * - a file edited while the server's copy changed too is left as it is, and kept here as that machine's version until
- *   the user says which stands (`pt instructions push` on the machine, or Settings). Nothing is overwritten unasked.
+ *   the user says which stands (`pt rules push` on the machine, or Settings). Nothing is overwritten unasked.
  *
  * What a change replaces is kept (`replaced`, the last few), so none is lost for good.
  */
@@ -48,7 +48,7 @@ function put(kv: SyncKvStorage, text: string, by: string, now: number, partial =
 	kv.put(KEY, { text, mtime: now, runnerId: by, ...(partial && { partial }) } satisfies Instructions);
 }
 
-/** Sets them from the app, or from a machine told to win (`pt instructions push`). Whoever had that same text has no conflict left. */
+/** Sets them from the app, or from a machine told to win (`pt rules push`). Whoever had that same text has no conflict left. */
 export function setInstructions(kv: SyncKvStorage, text: string, by: string, now = Date.now()): void {
 	if (text.length > MAX_INSTRUCTIONS_CHARS) throw new Error(`Standing instructions can be ${MAX_INSTRUCTIONS_CHARS} characters at most; these are ${text.length}.`);
 	put(kv, text, by, now);

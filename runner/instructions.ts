@@ -90,7 +90,7 @@ export class InstructionsWatch {
 			return;
 		}
 		if (mine !== undefined && mine !== this.base && !(read!.text.trim() === "" && this.base === "")) {
-			this.log("instructions: the server's copy changed and so did this machine's file; the file is kept (pt instructions push or pull settles it)");
+			this.log("instructions: the server's copy changed and so did this machine's file; the file is kept (pt rules push or pull settles it)");
 			this.stamp = undefined;
 			return this.check(send);
 		}

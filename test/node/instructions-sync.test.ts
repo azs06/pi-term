@@ -115,7 +115,7 @@ it("overwrites neither side when both changed: the machine keeps its file, and t
 	expect(mac.read()).toBe("one, as Settings has it");
 	expect(instructionsConflicts(kv)).toMatchObject([{ machine: "pi", text: "one, as the pi has it" }]);
 
-	// `pt instructions push` on the pi: its file stands, everywhere, and what it replaced is kept.
+	// `pt rules push` on the pi: its file stands, everywhere, and what it replaced is kept.
 	setInstructions(kv, "one, as the pi has it", "pi");
 	sendDown();
 	expect(server()).toBe("one, as the pi has it");
@@ -129,7 +129,7 @@ it("overwrites neither side when both changed: the machine keeps its file, and t
 	expect(instructionsConflicts(kv)).toEqual([]);
 });
 
-it("settles a conflict for the server's copy when the machine's file is made the same (pt instructions pull)", () => {
+it("settles a conflict for the server's copy when the machine's file is made the same (pt rules pull)", () => {
 	const mac = machine("mac");
 	mac.edit("one");
 	mac.check();
@@ -213,7 +213,7 @@ it("goes on deciding by time for a machine whose runner is from before", () => {
 	expect(mac.read()).toBe("from Settings");
 });
 
-// ---- pt instructions (cli/instructions.ts)
+// ---- pt rules (cli/instructions.ts)
 
 it("pt finds this machine's file, refuses to push one that isn't there or is too long, and keeps what a pull replaces", async () => {
 	const { fileToPush, instructionsPath, pairedId, pullInto } = await import("../../cli/instructions.ts");

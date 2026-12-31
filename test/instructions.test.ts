@@ -65,7 +65,7 @@ it("go to a connected machine when they change, and a machine's edit goes to the
 	expect(view.conflicts).toMatchObject([{ machine: "pi", text: "one, as the pi has it" }]);
 	expect(toPi.length).toBe(before);
 
-	// `pt instructions push` on the Pi.
+	// `pt rules push` on the Pi.
 	await call(stub, "/instructions", "PUT", { text: "one, as the pi has it", machine: "pi" });
 	await sleep(50);
 	expect((await call(stub, "/instructions")).body).toMatchObject({ text: "one, as the pi has it", conflicts: [] });

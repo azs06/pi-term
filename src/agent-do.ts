@@ -6798,9 +6798,9 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * The standing instructions for Settings and `pt instructions`: read them (with each machine's version that differs,
+	 * The standing instructions for Settings and `pt rules`: read them (with each machine's version that differs,
 	 * both changed), set them (`base`, the version the editor began from: refused if they changed meanwhile; `machine`,
-	 * the one whose file this is, from `pt instructions push`), or drop a machine's differing version.
+	 * the one whose file this is, from `pt rules push`), or drop a machine's differing version.
 	 */
 	private async instructionsRoute(request: Request, url: URL): Promise<Response> {
 		const kv = this.ctx.storage.kv;

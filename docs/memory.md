@@ -39,7 +39,7 @@ Each machine that may change them (the Personal preset) keeps the same text as `
 | Not edited, only behind (the server's copy changed while it was off) | The server sends its copy and the runner writes it. |
 | Edited, and the server's copy changed too | Nothing is overwritten. The machine keeps its file; the server keeps its copy and holds the machine's version beside it. |
 
-The third case shows in Settings as "<machine> has another version", with **Use it** and **Dismiss**. On the machine, `pt instructions push` makes its file the one that stands everywhere, and `pt instructions pull` takes the server's copy (what the file held is kept beside it as `USER (before pull).md`). `pt instructions` alone prints the server's copy. The server keeps the last five versions a change replaced (`replaced` in `GET /instructions`).
+The third case shows in Settings as "<machine> has another version", with **Use it** and **Dismiss**. On the machine, `pt rules push` makes its file the one that stands everywhere, and `pt rules pull` takes the server's copy (what the file held is kept beside it as `USER (before pull).md`). `pt rules` alone prints the server's copy. The server keeps the last five versions a change replaced (`replaced` in `GET /instructions`).
 
 - A file that is deleted is put back from the server's copy. A file emptied on purpose is an edit like any other.
 - The runner reads only a plain file the agent may read itself (no symlinks or hard links), cut at 16,000 characters. The beginning of a longer file is used in chats, and is sent to no other machine.
