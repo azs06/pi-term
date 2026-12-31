@@ -53,3 +53,10 @@ it("predicts the relay from any of the user's machines that relays the model, ne
 	expect(answerPath(state([{ ...MAC, restricted: true }]))).toMatchObject({ kind: "fallback", state: "not on Mac" });
 	expect(answerPath(state([{ ...MAC, restricted: true }, { ...WORK, online: false }]))).toMatchObject({ kind: "fallback" });
 });
+
+it("says why another model answered for one called with the Worker's key, in plain words", () => {
+	const refused = { fallback: { requested: "anthropic/claude-sonnet-5-5", reasons: ["x"], why: [{ model: "anthropic/claude-sonnet-5-5", code: "failed", detail: "400 Your credit balance is too low to access the Anthropic API." }] } };
+	const odd = { fallback: { requested: "anthropic/claude-sonnet-5-5", reasons: ["x"], why: [{ model: "anthropic/claude-sonnet-5-5", code: "failed", detail: "something new" }] } };
+	expect(shown([MAC], [reply(1, "openai", "gpt-6.1-sol", refused)])[0]).toBe("GPT-6.1 Sol answered for Claude Sonnet 5.5: the provider account is out of credit");
+	expect(shown([MAC], [reply(1, "openai", "gpt-6.1-sol", odd)])[0]).toBe("GPT-6.1 Sol answered for Claude Sonnet 5.5: it failed: something new");
+});

@@ -114,6 +114,7 @@ export const PROJECT_CHAT_EXTENSIONS: ReadonlySet<string> = new Set([
 	"connectors",
 	"browser",
 	"usage",
+	"chat-stand-ins",
 	"result-limits",
 	"approvals",
 	"thread-reactions",
