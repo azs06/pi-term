@@ -20,6 +20,7 @@
  *   pt runner-token <id>   mint a runner credential (saved to ~/.config/pi-term/runner-token for this Mac);
  *                          --replace to re-pair a machine that is connected, --restricted for tools only
  *   pt revoke-runner <id>  revoke a runner credential and disconnect it
+ *   pt backup [file]       download a backup of the install (src/backup/export.ts)
  *
  * While attached: a plain line sends (or steers, while the agent is working); /queue <text> sends after the current
  * task; /stop aborts; /model <provider/id> switches model; /agents lists your agents; /agent <name> switches to one's
@@ -30,16 +31,17 @@
  * stops with a message until there is one.
  *
  * Where it connects and how it signs in: cli/auth.ts. A CLI login reaches only /cli, so `pair`, `runner-token`,
- * `revoke-runner` and `machines primary` need another sign-in.
+ * `revoke-runner`, `backup` and `machines primary` need another sign-in.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 // @ts-expect-error plain JS module shared with the browser
 import { answerPath, emptyState, inFocus, machineLabel, macRunner, reduce, severalMachines, transcript } from "../public/app/state.js";
 import { VERSION } from "../runner/version.ts";
 import { UPDATE_REQUIRED } from "../src/runner/protocol.ts";
+import { saveBackup } from "./backup.ts";
 import { askCli, authFor, deviceId, endedText, LOGIN_CLOSED, readLogin, savedAddress, stateDirOf } from "./auth.ts";
 import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
 import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, placeNamed, moveText, parseMachines, StatusLines } from "./machines.ts";
@@ -584,13 +586,25 @@ async function main(): Promise<void> {
 		console.log("restart the runner to use it: pt runtime restart");
 		return;
 	}
+	if (command === "backup") {
+		beyondLogin("download a backup");
+		const response = await fetch(`${baseUrl}/backup`, { headers, redirect: "manual" });
+		if (response.status === 401 || response.status === 403 || response.status === 302) throw new Error(refused);
+		if (!response.ok || response.body === null) throw new Error(`/backup: ${response.status} ${await response.text()}`);
+		const named = /filename="([^"/\\]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "piterm-backup.jsonl.gz";
+		const path = resolve(args[0] ?? named);
+		const saved = await saveBackup(response.body, path);
+		console.log(`saved ${path} (${saved.bytes} bytes: ${saved.rows} rows, ${saved.keys} settings, ${saved.files} files)`);
+		if (saved.skipped > 0) console.log(`${saved.skipped} file${saved.skipped === 1 ? "" : "s"} couldn't be read and ${saved.skipped === 1 ? "is" : "are"} not in it`);
+		return;
+	}
 	if (command === "revoke-runner") {
 		if (!args[0]) throw new Error("usage: pt revoke-runner <id>");
 		beyondLogin("revoke a machine's credential");
 		console.log(JSON.stringify(await api(`/runner-tokens?runner=${encodeURIComponent(args[0])}`, { method: "DELETE" })));
 		return;
 	}
-	throw new Error(`unknown command "${command}" (attach, send, status, machines, login, logout, grant, runtime, pair, runner-token, revoke-runner)`);
+	throw new Error(`unknown command "${command}" (attach, send, status, machines, login, logout, grant, runtime, pair, runner-token, revoke-runner, backup)`);
 }
 
 main().catch((error) => {

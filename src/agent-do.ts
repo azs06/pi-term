@@ -164,6 +164,7 @@ import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEA
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
+import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
 import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
@@ -3102,6 +3103,25 @@ export class AgentDO extends DurableObject<Env> {
 				const stats = this.memory.viewStats();
 				const view = url.searchParams.has("view") ? this.memory.renderView() : undefined;
 				return Response.json({ ...stats, compactorSpend: this.memory.compactorSpend, view });
+			}
+			if (request.method === "GET" && url.pathname === "/backup") {
+				const now = Date.now();
+				const zone = this.reminders.timeZone;
+				const workspaces = this.env.WORKSPACE;
+				const workspace = workspaces?.get(workspaces.idFromName(this.ctx.id.name ?? "root"));
+				const opened = <T>(reply: { ok: true; value: T } | { ok: false; error: { message: string } }): T => {
+					if (!reply.ok) throw new Error(reply.error.message);
+					return reply.value;
+				};
+				const files: BackupFiles | undefined = workspace && {
+					entries: async (after, most) => opened(await workspace.tree(WORKSPACE_HOME, most, after)),
+					read: async (path) => {
+						const reply = await workspace.stream(path);
+						return reply.ok ? reply.value : { gone: reply.error.message };
+					},
+				};
+				const body = backupStream({ storage: this.ctx.storage, files, app: this.env.CF_VERSION_METADATA?.id ?? "dev", zone, now });
+				return new Response(body, { headers: { "content-type": "application/gzip", "content-disposition": `attachment; filename="${backupName(now, zone)}"`, "cache-control": "no-store" } });
 			}
 			if (request.method === "GET" && url.pathname === "/usage") {
 				const days = Number(url.searchParams.get("days") ?? 30);
