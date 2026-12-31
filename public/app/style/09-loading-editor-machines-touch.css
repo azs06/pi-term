@@ -1446,6 +1446,75 @@ button[aria-busy="true"] {
 	}
 }
 
+/* What the server says in passing, over the chat (ui/transcript/Notices.tsx) */
+.notices {
+	padding: 0 var(--gutter);
+}
+
+/* As wide as its words, over the middle of the chat; only its icon carries the level's color. */
+.notice {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	box-sizing: border-box;
+	width: fit-content;
+	max-width: min(100%, var(--size-520));
+	margin: var(--space-2) auto 0;
+	padding: var(--space-1-5) var(--space-1-5) var(--space-1-5) var(--space-3);
+	border: 1px solid var(--color-border-subtle);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+	color: var(--color-text);
+	font: var(--type-small);
+	animation: notice-in var(--duration-moderate) var(--ease-decelerate);
+}
+.notice > .icon {
+	flex: none;
+	margin-top: var(--space-1-5);
+	color: var(--color-text-muted);
+}
+.notice[data-level="error"] > .icon {
+	color: var(--color-danger);
+}
+.notice-text {
+	min-width: 0;
+	padding: var(--space-1) 0;
+	overflow-wrap: anywhere;
+}
+.notice-close {
+	flex: none;
+	width: var(--size-28);
+	height: var(--size-28);
+	min-width: 0;
+	min-height: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--color-text-muted);
+}
+@media (pointer: coarse) {
+	.notice {
+		align-items: center;
+		padding-block: 0;
+	}
+	.notice > .icon {
+		margin-top: 0;
+	}
+	.notice-text {
+		padding: var(--space-2) 0;
+	}
+	.notice-close {
+		width: var(--touch-target);
+		height: var(--touch-target);
+	}
+}
+@keyframes notice-in {
+	from {
+		opacity: 0;
+		translate: 0 calc(-1 * var(--space-1));
+	}
+}
+
 /* The cloud machine's standing warning (ui/machines/CloudAlertBanner.tsx) */
 .cloud-alert {
 	display: flex;

@@ -25,6 +25,7 @@ export const PENCIL_ICON = "M13.5 4l2.5 2.5L7.5 15H5v-2.5Z";
 export const TRASH_ICON = "M4 6h12M8.5 6V4.5h3V6M5.5 6l.7 10a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9l.7-10M8.5 9v5M11.5 9v5";
 export const PIN_ICON = "M7.5 3.5h5l-.6 4.3 2.6 2.7h-9l2.6-2.7ZM10 10.5v6";
 export const COPY_ICON = "M7.5 7.5h8.5v8.5H7.5zM4 12.5V4h8.5";
+export const ALERT_ICON = "M10 2a8 8 0 1 0 0 16 8 8 0 1 0 0-16ZM10 6v5m0 3v.1";
 export const CHECK_ICON = "M4.5 10.5l3.5 3.5 7.5-8";
 export const SEARCH_ICON = "M13.5 13.5L17 17M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z";
 export const REFRESH_ICON = "M15.5 10a5.5 5.5 0 1 1-1.6-3.9M15.5 4v3h-3";
