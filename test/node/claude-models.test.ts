@@ -1,4 +1,4 @@
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { calculateCost, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { expect, it } from "vitest";
 import { cacheSettledView, claudeProvider } from "../../src/claude-models.ts";
 
@@ -50,12 +50,15 @@ it("puts it where Anthropic gets it: the request pi-ai builds for a folded view"
 	expect(JSON.stringify(body).match(/cache_control/g)).toHaveLength(4);
 });
 
-it("keeps pi-term's own Haiku 5.5 in place of pi-ai's: thinking as before, and one price", async () => {
+it("keeps pi-term's own Haiku 5.5 in place of pi-ai's: thinking as before, priced by the prompt's size", async () => {
 	const provider = claudeProvider();
 	const entries = provider.getModels().filter((m) => m.id === "claude-haiku-5-5");
 	expect(entries).toHaveLength(1);
 	const [model] = entries;
-	expect(model.cost).toEqual({ input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 });
+	expect(model.cost).toEqual({ input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, tiers: [{ inputTokensAbove: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 }] });
+	const usage = (input: number) => ({ input, output: 1_000_000, cacheRead: 0, cacheWrite: 0, totalTokens: input + 1_000_000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
+	expect(calculateCost(model, usage(100_000)).output).toBeCloseTo(0.5);
+	expect(calculateCost(model, usage(100_001)).output).toBeCloseTo(2.5);
 	expect(model.thinkingLevelMap).toEqual({ off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: null, max: null });
 	// What Anthropic is sent: nothing about thinking for "off" (the model thinks at its default), and high for xhigh.
 	const sent = async (reasoning: string | undefined) => {
