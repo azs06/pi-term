@@ -80,8 +80,8 @@ const hasImage = (request: Request) => (request.messages as TranscriptContext["m
  * The jobs' model (scheduled jobs, helpers, memory readers, names, notes tidies, photo descriptions), and what answers
  * a request in its place when its provider refuses the account, or is down after the usual retries. One request at a
  * time, never a run again, and never once part of an answer was passed on: no tool call is made twice. Only a
- * conversation with the `extension` below has stand-ins; the same model chosen for a chat or an agent has none. The
- * answer names the model that gave it, so its cost is that model's; nothing is said of the switch.
+ * conversation with the `extension` below has these stand-ins; a chat's own model has `ChatModels`'. The answer names
+ * the model that gave it, so its cost is that model's; nothing is said of the switch.
  */
 export class JobModels {
 	/** The conversations that may use stand-ins, by provider session; true: their request is the last retry. */
@@ -216,4 +216,141 @@ function standInOptions(standIn: StandIn, model: Model<Api>, options: StreamOpti
 		...(options.maxTokens !== undefined && { maxTokens: Math.min(model.maxTokens, options.maxTokens + room) }),
 		...unthinking(standIn, reasoning),
 	};
+}
+
+/** Stamped on a stand-in's answer in a chat (`message.fallback`, as src/runner/relay-provider.ts `FallbackStamp`): the app says who answered. */
+type Stamp = { readonly requested: string; readonly reasons: readonly string[]; readonly why: readonly { readonly model: string; readonly code: "failed"; readonly detail?: string }[] };
+
+/**
+ * The model a chat chose (Main, a thread, an agent, a coding session), when its provider is called with the Worker's
+ * own key, and what answers in its place: the models that answer for a relayed one (`standIns`, in their order, the
+ * chosen one left out). As for the jobs' model: at once when the provider refuses the account, after the usual retries
+ * when it is down, one request at a time and never once part of an answer was passed on. A stand-in's answer says so
+ * (`message.fallback`), and the app shows it as a line in the chat. When none answers, the chosen model's own failure
+ * is the run's.
+ */
+export class ChatModels {
+	/** The chats' provider sessions; true: their request is the last retry. */
+	private readonly sessions = new Map<string, boolean>();
+	private readonly passed = new PassedOver(PASS_OVER, (message) => console.log(`[chat model] ${message}`));
+	private readonly models: Pick<Models, "getModel" | "streamSimple">;
+	private readonly standIns: () => readonly ModelRef[];
+	private readonly direct: (provider: string) => boolean;
+
+	/** Installed for every chat. */
+	readonly extension = defineExtension({
+		name: "chat-stand-ins",
+		hooks: [
+			hook(GenerationTask, {
+				beforeRequest: async (_request, api, context) => {
+					const attempt = (await api.snapshot(LiveDoc, api.conversationId, context))?.generation?.attempt ?? 1;
+					const sessionId = (await api.snapshot(ProviderDoc, api.conversationId, context))?.sessionId;
+					if (sessionId !== undefined) this.sessions.set(sessionId, attempt > modelRetry.maxRetries);
+					return undefined;
+				},
+			}),
+		],
+	});
+
+	/** `direct`: whether a provider is called with the Worker's key (a relayed one has its own fallbacks). */
+	constructor(models: Pick<Models, "getModel" | "streamSimple">, standIns: () => readonly ModelRef[], direct: (provider: string) => boolean) {
+		this.models = models;
+		this.standIns = standIns;
+		this.direct = direct;
+	}
+
+	private others(model: Model<Api>, request: Request): Model<Api>[] {
+		const sees = hasImage(request);
+		return this.standIns()
+			.filter((each) => !(each.provider === model.provider && each.modelId === model.id))
+			.flatMap((each) => this.models.getModel(each.provider, each.modelId) ?? [])
+			.filter((found) => !sees || found.input.includes("image"));
+	}
+
+	/** Whether a request is a chat's, for a model that has another to stand in. */
+	covers(model: Model<Api>, options: StreamOptions | undefined): boolean {
+		return options?.sessionId !== undefined && this.sessions.has(options.sessionId) && this.direct(model.provider);
+	}
+
+	/** `start`: how a model is asked (the chosen one as the harness asks it). */
+	stream(model: Model<Api>, request: Request, options: StreamOptions | undefined, start: (model: Model<Api>, options: StreamOptions | undefined) => AssistantMessageEventStream): AssistantMessageEventStream {
+		const out = createAssistantMessageEventStream();
+		const last = this.sessions.get(options?.sessionId ?? "") ?? true;
+		const asked = { provider: model.provider, modelId: model.id };
+		const up = new Set(this.passed.up(this.others(model, request).map((each) => ({ provider: each.provider, modelId: each.id }))).map(modelKey));
+		const others = this.others(model, request).filter((each) => up.has(modelKey({ provider: each.provider, modelId: each.id })));
+		void (async () => {
+			let own: AssistantMessageEvent | undefined;
+			const reasons: string[] = [];
+			for (const [index, answering] of [model, ...others].entries()) {
+				const first = index === 0;
+				const ref = first ? asked : { provider: answering.provider, modelId: answering.id };
+				const stamp: Stamp | undefined = first ? undefined : { requested: modelKey(asked), reasons: [...reasons], why: [{ model: modelKey(asked), code: "failed", ...(reasons[0] !== undefined && { detail: reasons[0].slice(reasons[0].indexOf(": ") + 2) }) }] };
+				const stamped = (event: AssistantMessageEvent): AssistantMessageEvent => {
+					if (stamp === undefined) return event;
+					for (const message of [(event as { partial?: AssistantMessage }).partial, (event as { message?: AssistantMessage }).message]) if (message !== undefined) (message as AssistantMessage & { fallback?: Stamp }).fallback = stamp;
+					return event;
+				};
+				const held: AssistantMessageEvent[] = [];
+				let passedOn = false;
+				let moved = false;
+				// The chosen provider's key, should the request carry one, never reaches another provider.
+				const { apiKey: _own, ...rest } = options ?? {};
+				const started = first ? start(model, options) : start(answering, { ...rest, ...unthinking(ref, options?.reasoning) });
+				for await (const event of started) {
+					if (!passedOn && event.type === "start") {
+						held.push(event);
+						continue;
+					}
+					if (!passedOn && event.type === "error" && event.reason === "error" && !options?.signal?.aborted) {
+						const error = event.error.errorMessage ?? "";
+						// The chosen model hands over when its provider refuses the account, or is still down on the last retry; a
+						// stand-in that fails in any way is passed by. A chat too long for the chosen model is for its compaction.
+						const next = first ? accountRefusal(error) || (last && isRetryableAssistantError(event.error)) : true;
+						if (next) {
+							this.passed.failed(ref, error);
+							reasons.push(`${modelKey(ref)}: ${error || "failed"}`);
+							if (first) own = event;
+							moved = true;
+							break;
+						}
+					}
+					if (event.type === "done") this.passed.answered(ref);
+					passedOn = true;
+					for (const early of held.splice(0)) out.push(stamped(early));
+					out.push(stamped(event));
+					if (event.type === "done" || event.type === "error") {
+						out.end(event.type === "done" ? event.message : event.error);
+						return;
+					}
+				}
+				if (moved) continue;
+				// A stream may end with its message alone, no event for it: that message is the answer.
+				const message = await started.result();
+				if (stamp !== undefined) (message as AssistantMessage & { fallback?: Stamp }).fallback = stamp;
+				for (const early of held.splice(0)) out.push(stamped(early));
+				out.end(message);
+				return;
+			}
+			// None stood in: the chosen model's failure is the one to put right.
+			const failure = own as Extract<AssistantMessageEvent, { type: "error" }>;
+			out.push(failure);
+			out.end(failure.error);
+		})().catch((error: unknown) => {
+			const message: AssistantMessage = {
+				role: "assistant",
+				content: [],
+				api: model.api,
+				provider: model.provider,
+				model: model.id,
+				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				stopReason: "error",
+				errorMessage: error instanceof Error ? error.message : String(error),
+				timestamp: Date.now(),
+			};
+			out.push({ type: "error", reason: "error", error: message });
+			out.end(message);
+		});
+		return out;
+	}
 }

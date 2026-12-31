@@ -1760,6 +1760,9 @@ function fallbackWhy(reasons, why, state) {
 		if (reason.code === "asleep" || reason.code === "timeout") return `${name ?? "the Mac"} didn't answer (asleep?)`;
 		if (reason.code === "failed" && reason.detail) {
 			const detail = reason.detail.split(" (also tried")[0];
+			// A model called with the Worker's own key: the provider's error in plain words, as its card would say it.
+			const plain = reason.machine ? undefined : explainFailure("model_error", detail).title;
+			if (plain && plain !== explainFailure("model_error", "").title) return `${plain[0].toLowerCase()}${plain.slice(1)}`;
 			return `it failed${name ? ` on ${name}` : ""}: ${detail.length > 80 ? `${detail.slice(0, 80)}…` : detail}`;
 		}
 	}

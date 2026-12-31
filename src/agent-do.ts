@@ -163,7 +163,7 @@ import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEA
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
-import { JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
+import { ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
@@ -1781,6 +1781,8 @@ export class AgentDO extends DurableObject<Env> {
 			const ownSession = (id: string | undefined) => (id === undefined ? undefined : `${id}-${ctx.id.toString()}`);
 			const jobModels = new JobModels(models, jobModel, jobStandIns.map((each) => ({ ...each, sessionId: ownSession(each.sessionId) })));
 			this.jobModels = jobModels;
+			// A chat's own model, called with the Worker's key: the models that answer for a relayed one stand in for it too.
+			const chatModels = new ChatModels(models, () => this.fallbackModels, (provider) => !viaMac(provider));
 			const registry = createRegistry();
 			this.approvals = new Approvals({
 				kv: ctx.storage.kv,
@@ -2268,6 +2270,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(browserTools === undefined ? [] : [browserTools]),
 				screenshot,
 				usageTap,
+				chatModels.extension,
 				claudeCode,
 				...(imageTools === undefined ? [] : [imageTools]),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
@@ -2398,6 +2401,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(browserTools === undefined ? [] : [{ extension: browserTools }]),
 				{ extension: screenshot, with: CodingTools.name },
 				{ extension: usageTap, with: "" },
+				{ extension: chatModels.extension, with: "" },
 				{ extension: claudeCode },
 				...(imageTools === undefined ? [] : [{ extension: imageTools }]),
 				{ extension: files },
@@ -2535,8 +2539,11 @@ export class AgentDO extends DurableObject<Env> {
 					if (key === "streamSimple") {
 						return (model: Parameters<typeof target.streamSimple>[0], ctx: Parameters<typeof target.streamSimple>[1], options?: Parameters<typeof target.streamSimple>[2]) => {
 							if (jobModels.covers(model, options)) return jobModels.stream(model, ctx, options);
-							const capped = this.capAdvisorStream(model, options);
-							return target.streamSimple(capped.model, ctx, capped.options);
+							const ask = (asked: typeof model, given: typeof options) => {
+								const capped = this.capAdvisorStream(asked, given);
+								return target.streamSimple(capped.model, ctx, capped.options);
+							};
+							return chatModels.covers(model, options) ? chatModels.stream(model, ctx, options, ask) : ask(model, options);
 						};
 					}
 					const value = Reflect.get(target, key, target);
