@@ -15,6 +15,8 @@ describe("explainFailure", () => {
 		["400 Your credit balance is too low to access the API", "The provider account is out of credit"],
 		["prompt is too long: 213000 tokens > 200000 maximum", "This chat is too long for the model"],
 		["401 authentication_error: invalid x-api-key", "The provider refused the connection"],
+		["No API key for provider: deepseek", "The provider refused the connection"],
+		["Provider is not configured: deepseek", "The provider refused the connection"],
 		["Compaction failed: 529 Overloaded", "Couldn't shorten this chat"],
 		["OpenAI is unavailable: no connected runner relays it (the Mac may be asleep)", "The computer this model runs through is offline"],
 		["fetch failed", "The connection to the model dropped"],
