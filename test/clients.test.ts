@@ -605,6 +605,7 @@ describe("conversations", () => {
 		const runners = await client.next((m) => m.type === "runners");
 		const error = client.received.findIndex((m) => m.type === "error" && m.message.includes("deleted"));
 		expect(error).toBeGreaterThan(-1);
+		expect(client.received[error]).toMatchObject({ deleted: true });
 		expect(error).toBeLessThan(client.received.indexOf(runners));
 		expect(await client.next((m) => m.type === "opened" && m.conversationId === 1)).toMatchObject({ kind: "main" });
 		expect(await client.next((m) => m.type === "snapshot" && m.conversationId === 1 && client.received.indexOf(m) > client.received.findIndex((e) => e.type === "error"))).toBeTruthy();

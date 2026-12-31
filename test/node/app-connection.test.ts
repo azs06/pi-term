@@ -303,3 +303,21 @@ it("puts a draft back in the box when the message sent from it is refused, as th
 	socket?.receive(JSON.stringify({ type: "draft", conversationId: 1, at: 5, draft: { text: "call the bank", device: "phone-0001" } }));
 	expect(app.getState().composer.draft.text).toBe("call the bank");
 });
+
+it("says a chat deleted elsewhere in a toast, not as an error over the chat", async () => {
+	page({ visible: true, focused: true });
+	const { fetch, calls } = deferredFetch();
+	vi.stubGlobal("fetch", fetch);
+	const { start } = await import("../../public/app/store/connection.ts");
+	const { app } = await import("../../public/app/store/app.ts");
+	void start({ early: true });
+	calls[0]?.resolve(answer(200));
+	await settle();
+	const socket = FakeSocket.made[0];
+	socket?.open();
+	socket?.receive(JSON.stringify({ type: "error", deleted: true, message: "that chat was deleted; showing the main chat" }));
+	expect(app.getState().ui.toast).toMatchObject({ level: "info", text: "Chat deleted." });
+	// Any other error is still shown there, and it alone (frames are taken in together, so both are in by then).
+	socket?.receive(JSON.stringify({ type: "error", message: "unknown conversation" }));
+	await vi.waitFor(() => expect(app.getState().conv.notices).toMatchObject([{ level: "error", text: "unknown conversation" }]));
+});

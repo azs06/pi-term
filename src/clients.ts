@@ -247,8 +247,11 @@ export type ServerToClient =
 			readonly status?: string;
 			readonly entry?: number;
 	  }
-	/** `attach`: the conversation the socket couldn't be sent (its snapshot won't come; the app offers to try again). */
-	| { readonly type: "error"; readonly requestId?: string; readonly message: string; readonly attach?: number }
+	/**
+	 * `attach`: the conversation the socket couldn't be sent (its snapshot won't come; the app offers to try again). `deleted`: the chat it
+	 * showed was deleted, which is no failure: the app says so in a toast.
+	 */
+	| { readonly type: "error"; readonly requestId?: string; readonly message: string; readonly attach?: number; readonly deleted?: true }
 	/** Something the user should know that is not an error of theirs, e.g. a notes sync conflict. */
 	| { readonly type: "notice"; readonly message: string }
 	/** Outward actions waiting for the user's approval (src/approvals/), sent on attach and whenever the list changes. */
@@ -1267,7 +1270,7 @@ export class ClientHub {
 		for (const socket of this.ctx.getWebSockets(CLIENT_TAG)) {
 			if (focusOf(socket) !== id) continue;
 			const requestId = this.streams.has(socket) ? undefined : this.attaching.get(socket)?.requestId;
-			if (why !== null) send(socket, { type: "error", message: why });
+			if (why !== null) send(socket, { type: "error", message: why, deleted: true });
 			this.unwatch(socket);
 			setFocus(socket, undefined);
 			void this.attach(socket, { announce: true, requestId, globals: false }).catch((error: unknown) => console.warn(`attach after delete failed: ${String(error)}`));

@@ -2169,22 +2169,6 @@ span.pr-chip {
 	overflow-wrap: anywhere;
 }
 
-.notices {
-	padding: 0 var(--gutter);
-}
-
-.notice {
-	font: var(--type-small);
-	color: var(--color-text-muted);
-	margin: var(--space-2) auto 0;
-	max-width: var(--size-720);
-	padding: var(--space-2) var(--space-2);
-}
-
-.notice[data-level="error"] {
-	color: var(--color-danger);
-}
-
 .toast {
 	font: var(--type-body);
 	position: fixed;
@@ -2236,10 +2220,14 @@ span.pr-chip {
 	background: transparent;
 	color: var(--color-text-muted);
 }
-.toast:is([data-level="success"], [data-level="error"]):not([hidden]) {
+.toast:not([hidden]):not(.has-action, .update-notice) {
 	display: flex;
 	align-items: center;
 	gap: var(--space-1-5);
+}
+.toast[data-level] .icon {
+	flex: none;
+	color: var(--color-text-muted);
 }
 .toast[data-level="success"] .icon {
 	color: var(--color-success);
@@ -2261,9 +2249,8 @@ span.pr-chip {
 		from { opacity: 0; translate: 0 calc(-1 * var(--space-1)); }
 	}
 }
-.toast[data-level="error"] {
+.toast[data-level="error"] .icon {
 	color: var(--color-danger);
-	border-color: currentColor;
 }
 .toast.has-action {
 	display: flex;

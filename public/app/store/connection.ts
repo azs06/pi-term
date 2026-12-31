@@ -4,6 +4,8 @@
  * It connects as this device (store/device.ts), and tells the agent whether the page is on screen (`presence`), which
  * decides where notifications go. It hands drafts between devices (`drafts=1`, store/drafts.ts).
  */
+import { toast } from "../lib/toast.ts";
+import { TRASH_ICON } from "../ui/common/icons.ts";
 import { checkForUpdate } from "../lib/version.ts";
 import { acceptOpened, adoptPendingDraft, draftOnOpened, dropReaction, inFocus, keepAnswer, MAIN_CONVERSATION, resendOnOpen, resetConversation, settleEnd, urlFocus } from "../state.js";
 import { app, patch } from "./app.ts";
@@ -281,6 +283,8 @@ function onFrame(message: Frame): void {
 		console.warn(`PiTerm: ${message.message ?? "could not attach"}`);
 		return patch("session", { attachFailed: message.attach });
 	}
+	// The chat shown was deleted, here or on another device: said in passing, as its own delete says it, not as an error.
+	if (message.type === "error" && message.deleted === true) return toast("info", "Chat deleted.", undefined, TRASH_ICON);
 	// A model the server refused (an agent's is checked first): the picker goes back to the one the chat has.
 	if (message.type === "error") patch("session", { pickerReset: app.getState().session.pickerReset + 1 });
 	if (message.type === "error" && message.requestId) {

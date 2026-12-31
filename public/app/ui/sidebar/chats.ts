@@ -1,6 +1,7 @@
 /* #chat-delete is rendered by App apart from the sidebar, so the chat being deleted is kept here for it */
 import { createStore } from "zustand/vanilla";
 import { toast } from "../../lib/toast.ts";
+import { TRASH_ICON } from "../common/icons.ts";
 import { commit, current } from "../../store/conversation.ts";
 import { api, type ApiError, refreshSessionLists } from "../../store/queries.ts";
 import { applyRoute, here, replaceUrl } from "../../store/route.ts";
@@ -76,7 +77,7 @@ export async function deleteChat(chat: Pick<Chat, "id" | "title">): Promise<void
 	}
 	try {
 		await api(`/conversations/${chat.id}`, { method: "DELETE" });
-		toast("info", "Chat deleted.");
+		toast("info", "Chat deleted.", undefined, TRASH_ICON);
 	} catch (error) {
 		// Gone already counts as deleted.
 		if ((error as ApiError).status === 404) return;
