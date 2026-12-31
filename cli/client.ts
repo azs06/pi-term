@@ -21,6 +21,7 @@
  *                          --replace to re-pair a machine that is connected, --restricted for tools only
  *   pt revoke-runner <id>  revoke a runner credential and disconnect it
  *   pt backup [file]       download a backup of the install (src/backup/export.ts)
+ *   pt instructions [push | pull]  show the standing instructions; make this machine's file, or the server's copy, the one that stands
  *
  * While attached: a plain line sends (or steers, while the agent is working); /queue <text> sends after the current
  * task; /stop aborts; /model <provider/id> switches model; /agents lists your agents; /agent <name> switches to one's
@@ -31,7 +32,7 @@
  * stops with a message until there is one.
  *
  * Where it connects and how it signs in: cli/auth.ts. A CLI login reaches only /cli, so `pair`, `runner-token`,
- * `revoke-runner`, `backup` and `machines primary` need another sign-in.
+ * `revoke-runner`, `backup`, `instructions` and `machines primary` need another sign-in.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
@@ -42,6 +43,7 @@ import { answerPath, emptyState, inFocus, machineLabel, macRunner, reduce, sever
 import { VERSION } from "../runner/version.ts";
 import { UPDATE_REQUIRED } from "../src/runner/protocol.ts";
 import { saveBackup } from "./backup.ts";
+import { fileToPush, type InstructionsView, instructionsPath, pairedId, pullInto } from "./instructions.ts";
 import { askCli, authFor, deviceId, endedText, LOGIN_CLOSED, readLogin, savedAddress, stateDirOf } from "./auth.ts";
 import { type AgentRow, agentLines, agentState, ChatFocus, chatLabel, chatTarget, composing, connectPlan, gateFor, MAIN_CHAT, type OpenGate, parseArgs, promptFor, resolveAgent } from "./chat.ts";
 import { type ChatMachineView, chatMachineLine, findMachine, type MachineRow, machineLines, machineName, MACHINES_USAGE, type MoveAnswer, placeNamed, moveText, parseMachines, StatusLines } from "./machines.ts";
@@ -598,13 +600,35 @@ async function main(): Promise<void> {
 		if (saved.skipped > 0) console.log(`${saved.skipped} file${saved.skipped === 1 ? "" : "s"} couldn't be read and ${saved.skipped === 1 ? "is" : "are"} not in it`);
 		return;
 	}
+	if (command === "instructions") {
+		const [what] = args;
+		if (what !== undefined && what !== "push" && what !== "pull") throw new Error("usage: pt instructions [push | pull]");
+		beyondLogin("read or change the standing instructions");
+		const path = instructionsPath(process.env);
+		if (what === "push") {
+			// This machine's file over the server's copy, and from there to every machine. What it replaces is kept there.
+			const machine = pairedId(stateDir);
+			await api("/instructions", { method: "PUT", body: JSON.stringify({ text: fileToPush(path), ...(machine !== undefined && { machine }) }) });
+			console.log(`${path} is now the standing instructions everywhere`);
+			return;
+		}
+		const view = await api<InstructionsView>("/instructions");
+		if (what === "pull") {
+			const kept = pullInto(path, view.text);
+			console.log(`${path} is now the server's copy${kept === undefined ? "" : `; what it held is in ${kept}`}`);
+			return;
+		}
+		process.stdout.write(view.text.endsWith("\n") || view.text === "" ? view.text : `${view.text}\n`);
+		for (const conflict of view.conflicts) console.error(`${conflict.name} has another version, changed while the server's changed too. On that machine: pt instructions push (its file stands) or pt instructions pull (the server's does)`);
+		return;
+	}
 	if (command === "revoke-runner") {
 		if (!args[0]) throw new Error("usage: pt revoke-runner <id>");
 		beyondLogin("revoke a machine's credential");
 		console.log(JSON.stringify(await api(`/runner-tokens?runner=${encodeURIComponent(args[0])}`, { method: "DELETE" })));
 		return;
 	}
-	throw new Error(`unknown command "${command}" (attach, send, status, machines, login, logout, grant, runtime, pair, runner-token, revoke-runner, backup)`);
+	throw new Error(`unknown command "${command}" (attach, send, status, machines, login, logout, grant, runtime, pair, runner-token, revoke-runner, backup, instructions)`);
 }
 
 main().catch((error) => {

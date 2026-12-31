@@ -292,3 +292,29 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* Settings → Standing instructions (ui/settings/Instructions.tsx) */
+.instructions-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding: var(--space-3);
+}
+.instructions-text {
+	width: 100%;
+	min-height: 9rem;
+	resize: vertical;
+	font: var(--type-code-sm);
+}
+.instructions-actions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+}
+.instructions-actions small {
+	color: var(--color-text-muted);
+}
+.instructions-conflict {
+	padding-inline: 0;
+}

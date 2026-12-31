@@ -20,6 +20,7 @@ import { ExperimentalRow } from "../sidebar/Experimental.tsx";
 import { AdvisorSection } from "./AdvisorSection.tsx";
 import { CloudStorageSection } from "./CloudStorage.tsx";
 import { ApprovalsSection } from "./Approvals.tsx";
+import { InstructionsSection } from "./Instructions.tsx";
 import { BackupSection } from "./Backup.tsx";
 import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
@@ -216,6 +217,7 @@ export function SettingsPage() {
 								<ExperimentalRow />
 							</div>
 						</section>
+						<InstructionsSection open={ready} />
 						<AdvisorSection open={ready} />
 						<DevicesSection open={ready} />
 						{!twoPanes && (

@@ -29,7 +29,22 @@ The log is append-only, with one deliberate exception (`src/memory/erase.ts`):
 
 ### Standing instructions
 
-`~/workspace/pi-term/USER.md` holds rules and preferences the agent follows in every conversation (`src/instructions.ts`, `runner/instructions.ts`). You edit it like any file, and the agent adds to it when you ask it to remember something; the workspace repo keeps its history. Each runner sends the file on connect and within 15 s of a change (at once after the agent's own edits); the AgentDO keeps the newest copy, so it applies while every machine sleeps. The runner reads only a plain file the agent may read itself (no symlinks or hard links), cut at 16,000 characters.
+Rules and preferences the agent follows in every conversation (`src/instructions.ts`, `runner/instructions.ts`). The server's copy is the one of record: it applies with no machine awake, and with none at all. Edit it in **Settings → Standing instructions**.
+
+Each machine that may change them (the Personal preset) keeps the same text as `~/workspace/pi-term/USER.md`. You edit that file like any other, and the agent adds to it when you ask it to remember something. The runner reports the file on connect and within 15 s of a change (at once after the agent's own edits), and says which version of the server's copy the file was last the same as. From that the server tells three cases apart:
+
+| The machine's file | What happens |
+|---|---|
+| Edited from the server's current version | The server takes it and sends it to the other machines. |
+| Not edited, only behind (the server's copy changed while it was off) | The server sends its copy and the runner writes it. |
+| Edited, and the server's copy changed too | Nothing is overwritten. The machine keeps its file; the server keeps its copy and holds the machine's version beside it. |
+
+The third case shows in Settings as "<machine> has another version", with **Use it** and **Dismiss**. On the machine, `pt instructions push` makes its file the one that stands everywhere, and `pt instructions pull` takes the server's copy (what the file held is kept beside it as `USER (before pull).md`). `pt instructions` alone prints the server's copy. The server keeps the last five versions a change replaced (`replaced` in `GET /instructions`).
+
+- A file that is deleted is put back from the server's copy. A file emptied on purpose is an edit like any other.
+- The runner reads only a plain file the agent may read itself (no symlinks or hard links), cut at 16,000 characters. The beginning of a longer file is used in chats, and is sent to no other machine.
+- A runner from before this (it says no version) is handled as it was: of two machines' files, the newer wins, and it is never sent the server's copy. Its file still syncs with the other machines through the workspace repo.
+- A chat that works in the cloud workspace can't change them yet; the agent says so.
 
 ### Skills
 

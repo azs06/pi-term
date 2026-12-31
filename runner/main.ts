@@ -157,7 +157,7 @@ const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (fram
  * fixtures into a real notes repo.
  */
 if (process.env.PI_TERM_NOTES_SYNC === "off") notes.off = "workspace sync is off on this machine (PI_TERM_NOTES_SYNC=off)";
-const instructions = new InstructionsWatch(notesDir, access, log);
+const instructions = new InstructionsWatch(notesDir, access, log, join(stateDir, "instructions-base"));
 const skills = new SkillsWatch(notesDir, access, log);
 const skillsSync = new SkillsSync(
 	notesDir,
@@ -372,6 +372,7 @@ function connect(): void {
 				checks: true,
 				readers: true,
 				skillsSync: true,
+				instructionsSync: true,
 				...(bundleFallback !== undefined && { bundleFallback }),
 			};
 		};
@@ -405,6 +406,7 @@ function connect(): void {
 		if (frame.type === "notes") return notes.configure(frame);
 		if (frame.type === "notes-keep") return notes.keepNow(frame);
 		if (frame.type === "skills-sync") return void skillsSync.sync();
+		if (frame.type === "instructions-set") return instructions.apply(frame, send);
 		// Answered here, not by the server: a call waits for a notes sync first, and this must not.
 		if (frame.type === "check") return send({ type: "result", id: frame.id, ok: true, value: null });
 		if (frame.type === "reset-sessions") {

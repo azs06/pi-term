@@ -146,6 +146,8 @@ export type RunnerHello = {
 	readonly readers?: boolean;
 	/** Supports bidirectional `/runner/skills` sync and `skills-sync` frames (older runners only send legacy `SkillsFrame`). */
 	readonly skillsSync?: boolean;
+	/** Says which version of the standing instructions its file has (`InstructionsFrame.base`) and takes `instructions-set` frames. */
+	readonly instructionsSync?: boolean;
 	/** Set by cloud/entrypoint.sh when the live runner bundle could not be fetched/verified and the baked-in runner ran instead. */
 	readonly bundleFallback?: string;
 };
@@ -276,10 +278,36 @@ export const INSTRUCTIONS_FILE = "pi-term/USER.md";
 export const MAX_INSTRUCTIONS_CHARS = 16_000;
 
 /**
- * The user's standing instructions (INSTRUCTIONS_FILE), sent after the hello and whenever the file changes. `mtime` is
- * the file's modification time: of two machines' copies, the newer one wins.
+ * The user's standing instructions (INSTRUCTIONS_FILE), sent after the hello and whenever the file changes. The
+ * server's copy is the one of record (src/instructions.ts), and a machine says which version of it its file was last
+ * the same as (`base`, an `instructionsHash`; "" for none yet), so the server can tell a file edited by hand, which it
+ * takes, from one that is only behind, which it sends its own to, from one edited while the server's changed too,
+ * which it leaves alone. `missing`: there is no file, so the server sends its copy. `cut`: the file is longer than
+ * MAX_INSTRUCTIONS_CHARS and `text` isn't all of it, so it is never sent on to another machine.
+ *
+ * A runner from before this says no `base`: `mtime`, the file's modification time, then decides as it did (of two
+ * machines' copies, the newer one wins).
  */
-export type InstructionsFrame = { readonly type: "instructions"; readonly text: string; readonly mtime: number };
+export type InstructionsFrame = { readonly type: "instructions"; readonly text: string; readonly mtime: number; readonly base?: string; readonly missing?: boolean; readonly cut?: boolean };
+
+/**
+ * The server's copy of the standing instructions, for a machine to write to its file, unless that file was edited
+ * since the version the machine last had: then it keeps its own and reports it.
+ */
+export type InstructionsSetFrame = { readonly type: "instructions-set"; readonly text: string; readonly hash: string };
+
+/** A short name for a text, the same on the server and on a machine: which version of the instructions one has. */
+export function instructionsHash(text: string): string {
+	// Two 32-bit FNV-1a sums from different starts: told apart, not kept secret.
+	let a = 0x811c9dc5;
+	let b = 0x01000193;
+	for (let at = 0; at < text.length; at++) {
+		const code = text.charCodeAt(at);
+		a = Math.imul(a ^ code, 0x01000193) >>> 0;
+		b = Math.imul(b ^ code, 0x85ebca6b) >>> 0;
+	}
+	return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
+}
 
 /** Where the user's skills live, relative to the workspace folder: one folder per skill, each with a SKILL.md. */
 export const SKILLS_DIR = "pi-term/skills";
@@ -469,7 +497,7 @@ export type AccessGrantFrame = {
 	readonly note?: string;
 };
 
-export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame | AccessGrantFrame | SkillsSyncFrame;
+export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame | AccessGrantFrame | SkillsSyncFrame | InstructionsSetFrame;
 
 /** In what a runner says of a call it refuses because pt is about to restart it: it passes in a minute. */
 export const RESTARTING = "restarting for an update";

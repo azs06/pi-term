@@ -111,7 +111,7 @@ import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension, trimMainContext } from "./memory/extension.ts";
 import { type CompactorFallback, DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, protocolOf, RECOVERED_NOTES, RESTARTING, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, SKILLS_DIR, type SkillsSyncFrame, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
+import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, type InstructionsSetFrame, instructionsHash, MAX_INSTRUCTIONS_CHARS, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, protocolOf, RECOVERED_NOTES, RESTARTING, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, SKILLS_DIR, type SkillsSyncFrame, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { olderThan, supported, versions } from "./runner/versions.ts";
 import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
 import { type CodeMachine, claudeCodeOrder, type RelayMachine, relayOrder } from "./runner/relay-route.ts";
@@ -132,7 +132,7 @@ import { helpersExtension } from "./helpers/extension.ts";
 import { BackgroundHelpers, helpersOf, helperThreadKey } from "./helpers/background.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
 import { gitHubProjects, PullRequests } from "./github/prs.ts";
-import { instructionsExtension, storeInstructions } from "./instructions.ts";
+import { BY_APP, dropConflict, instructionsConflicts, instructionsExtension, instructionsReplaced, readInstructions, setInstructions, storeInstructions } from "./instructions.ts";
 import { buildSkillsExtension, type ConversationSkillAccess, parseGitHubSkillUrl, SkillsStore, storeSkills, unionSkills } from "./skills.ts";
 import { runnerSkillsRoute, skillsRoute } from "./skills/routes.ts";
 import { applyForget, FORGOTTEN, type ForgetRequest, planForget, threadConversations } from "./memory/erase.ts";
@@ -515,6 +515,7 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		...(sanitizeAccounts(hello.relayAccounts) !== undefined && { relayAccounts: sanitizeAccounts(hello.relayAccounts) }),
 		readers: hello.readers === true ? true : undefined,
 		...guardFields(hello),
+		...(hello.instructionsSync === true && { instructionsSync: true }),
 		...(typeof hello.bundleFallback === "string" && plain(hello.bundleFallback, 120) !== "" && { bundleFallback: plain(hello.bundleFallback, 120) }),
 	};
 }
@@ -3274,6 +3275,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) return await this.jobsRoute(request, url);
 			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
 			if (url.pathname === "/devices" || url.pathname.startsWith("/devices/")) return await this.devicesRoute(request, url);
+			if (url.pathname === "/instructions") return await this.instructionsRoute(request, url);
 			if (url.pathname === "/reminders" || url.pathname.startsWith("/reminders/")) return await this.remindersRoute(request, url);
 			if (url.pathname === "/connectors" || url.pathname.startsWith("/connectors/")) return await this.connectorsRoute(request, url);
 			if (url.pathname === "/handoffs" || url.pathname.startsWith("/handoffs/")) return await this.handoffsRoute(request, url);
@@ -6773,6 +6775,70 @@ export class AgentDO extends DurableObject<Env> {
 		return this.needsUpdate(runnerId) ? NEEDS_UPDATE : otherwise;
 	}
 
+	/**
+	 * The server's copy of the standing instructions, to the machines that keep it as a file (src/instructions.ts): the
+	 * connected ones that may change it and are new enough to say which version they have. One that is offline gets it
+	 * when it next reports its file. The beginning of a machine's too-long file goes to no other machine.
+	 */
+	private sendInstructions({ only, except }: { only?: string; except?: string } = {}): void {
+		const kept = readInstructions(this.ctx.storage.kv);
+		const text = kept?.text ?? "";
+		const frame = JSON.stringify({ type: "instructions-set", text, hash: instructionsHash(text) } satisfies InstructionsSetFrame);
+		for (const { runnerId } of this.tokens.list()) {
+			if ((only !== undefined && runnerId !== only) || runnerId === except || !this.tokens.caps(runnerId).instructions) continue;
+			if (kept?.partial === true && runnerId !== kept.runnerId) continue;
+			const link = this.link(runnerId);
+			if (!link?.alive || link.hello?.instructionsSync !== true) continue;
+			try {
+				link.socket.send(frame);
+			} catch {
+				// Closing: it reports its file when it is back, and is sent this then.
+			}
+		}
+	}
+
+	/**
+	 * The standing instructions for Settings and `pt instructions`: read them (with each machine's version that differs,
+	 * both changed), set them (`base`, the version the editor began from: refused if they changed meanwhile; `machine`,
+	 * the one whose file this is, from `pt instructions push`), or drop a machine's differing version.
+	 */
+	private async instructionsRoute(request: Request, url: URL): Promise<Response> {
+		const kv = this.ctx.storage.kv;
+		const view = () => {
+			const kept = readInstructions(kv);
+			const names = new Map(this.tokens.list().map((token) => [token.runnerId, token.name ?? token.runnerId]));
+			return {
+				text: kept?.text ?? "",
+				hash: instructionsHash(kept?.text ?? ""),
+				at: kept?.mtime ?? null,
+				by: kept === undefined ? null : kept.runnerId === BY_APP ? BY_APP : (names.get(kept.runnerId) ?? kept.runnerId),
+				partial: kept?.partial === true,
+				max: MAX_INSTRUCTIONS_CHARS,
+				conflicts: instructionsConflicts(kv).map((conflict) => ({ ...conflict, name: names.get(conflict.machine) ?? conflict.machine })),
+				replaced: instructionsReplaced(kv),
+			};
+		};
+		if (request.method === "GET") return Response.json(view());
+		if (request.method === "PUT") {
+			const body = (await request.json()) as { text?: unknown; base?: unknown; machine?: unknown };
+			if (typeof body.text !== "string") throw new BadRequest("text is needed");
+			if (typeof body.base === "string" && body.base !== view().hash) throw new BadRequest("The standing instructions changed meanwhile. Load them again.", 409);
+			const machine = typeof body.machine === "string" && this.tokens.caps(body.machine).instructions ? body.machine : undefined;
+			try {
+				setInstructions(kv, body.text, machine ?? BY_APP);
+			} catch (error) {
+				throw new BadRequest(error instanceof Error ? error.message : String(error));
+			}
+			this.sendInstructions();
+			return Response.json(view());
+		}
+		if (request.method === "DELETE") {
+			dropConflict(kv, url.searchParams.get("machine") ?? "");
+			return Response.json(view());
+		}
+		throw new BadRequest("GET, PUT or DELETE", 405);
+	}
+
 	/** The connection `runnerId` has, usable or not: to list it, or to cut it off. Rebuilt from its hibernated socket when needed. */
 	private connection(runnerId: string): RunnerLink | undefined {
 		const existing = this.links.get(runnerId);
@@ -6924,7 +6990,13 @@ export class AgentDO extends DurableObject<Env> {
 		if (frame.type === "notes-request") return void (await this.sendNotes(runnerId, socket, false));
 		if (frame.type === "notes-report") return this.notesReported(runnerId, frame);
 		// Only a machine allowed to change the standing instructions; a revoked one has no capabilities left.
-		if (frame.type === "instructions") return void (this.tokens.caps(runnerId).instructions && storeInstructions(this.ctx.storage.kv, runnerId, frame));
+		if (frame.type === "instructions") {
+			if (!this.tokens.caps(runnerId).instructions) return;
+			const { changed, send } = storeInstructions(this.ctx.storage.kv, runnerId, frame);
+			if (send) this.sendInstructions({ only: runnerId });
+			if (changed) this.sendInstructions({ except: runnerId });
+			return;
+		}
 		// Upgraded runners with `skillsSync: true` sync via `/runner/skills`; ignore their legacy metadata-only frames.
 		if (frame.type === "skills") return void (this.tokens.caps(runnerId).workspace && attachment.hello?.skillsSync !== true && storeSkills(this.ctx.storage.kv, runnerId, frame));
 		// Only the cloud machine answers for its own notes.
