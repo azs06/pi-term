@@ -33,6 +33,14 @@ const KEY = "instructions";
 const CONFLICT = "instructions-conflict:";
 const REPLACED = "instructions-replaced";
 const REPLACED_KEPT = 5;
+/** The server's version a machine is known to have had (its own, when taken): an edit sent before it heard so is still one from that version. */
+const SEEN = "instructions-seen:";
+/** A machine's differing version the user dismissed: not listed again while its file stays that. */
+const DISMISSED = "instructions-dismissed:";
+/** How a runner marks a file it cut (runner/instructions.ts); one from before `cut` says so only this way. */
+const CUT_NOTE = /\n\[cut: the file is longer than \d+ characters\]$/;
+/** Whether the text is a longer file's beginning: such a copy is written to no machine. */
+export const isPartial = (instructions: Instructions | undefined): boolean => instructions !== undefined && (instructions.partial === true || CUT_NOTE.test(instructions.text));
 /** Who changed them in Settings. */
 export const BY_APP = "app";
 
@@ -53,9 +61,14 @@ export function setInstructions(kv: SyncKvStorage, text: string, by: string, now
 	if (text.length > MAX_INSTRUCTIONS_CHARS) throw new Error(`Standing instructions can be ${MAX_INSTRUCTIONS_CHARS} characters at most; these are ${text.length}.`);
 	put(kv, text, by, now);
 	for (const conflict of instructionsConflicts(kv)) if (conflict.text === text || conflict.machine === by) kv.delete(CONFLICT + conflict.machine);
+	if (by !== BY_APP) kv.put(SEEN + by, instructionsHash(text));
 }
 
+/** The user dismissed a machine's differing version: it isn't listed again unless that file changes. */
 export function dropConflict(kv: SyncKvStorage, machine: string): void {
+	const conflict = kv.get<InstructionsConflict>(CONFLICT + machine);
+	if (conflict === undefined) return;
+	kv.put(DISMISSED + machine, instructionsHash(conflict.text));
 	kv.delete(CONFLICT + machine);
 }
 
@@ -83,7 +96,7 @@ export function storeInstructions(kv: SyncKvStorage, runnerId: string, frame: In
 		const changed = kept?.text !== text;
 		// As before, the time is the file's: the next report of an older file loses to it.
 		if (changed) put(kv, text, runnerId, now);
-		kv.put(KEY, { text, mtime, runnerId } satisfies Instructions);
+		kv.put(KEY, { text, mtime, runnerId, ...(CUT_NOTE.test(text) && { partial: true }) } satisfies Instructions);
 		return { changed, send: false };
 	}
 	const server = kept?.text ?? "";
@@ -91,17 +104,26 @@ export function storeInstructions(kv: SyncKvStorage, runnerId: string, frame: In
 	if (frame.missing === true) return { changed: false, send: server !== "" };
 	if (theirs === ours) {
 		kv.delete(CONFLICT + runnerId);
+		kv.put(SEEN + runnerId, ours);
 		// Told so, if it doesn't know: its next edit is then one from this version.
 		return { changed: false, send: base !== ours };
 	}
-	// Edited from the server's version, or the server has none yet: the machine's is taken.
-	if (base === ours || server.trim() === "") {
-		put(kv, text, runnerId, now, frame.cut === true);
+	const take = (): Received => {
+		put(kv, text, runnerId, now, frame.cut === true || CUT_NOTE.test(text));
 		kv.delete(CONFLICT + runnerId);
+		kv.delete(DISMISSED + runnerId);
+		kv.put(SEEN + runnerId, theirs);
 		return { changed: true, send: true };
-	}
-	// Not edited since the version it had: only behind.
+	};
+	// Edited from the server's version: the one it says, or the one it is known to have had (an edit made before it
+	// heard that its last was taken names an older one).
+	if (base === ours || kv.get<string>(SEEN + runnerId) === ours) return take();
+	// Not edited since the version it had: only behind. Before the next: instructions cleared in Settings stay cleared.
 	if (theirs === base) return { changed: false, send: true };
+	// The server has none: the machine's is taken.
+	if (server.trim() === "") return take();
+	if (kv.get<string>(DISMISSED + runnerId) === theirs) return nothing;
+	kv.delete(DISMISSED + runnerId);
 	kv.put(CONFLICT + runnerId, { machine: runnerId, text, at: now } satisfies InstructionsConflict);
 	return nothing;
 }

@@ -26,6 +26,8 @@ export const canSave = (draft: string, data: InstructionsAnswer | undefined): bo
 export function InstructionsSection({ open }: { open: boolean }) {
 	const { data, error } = useQuery(instructionsQuery(open));
 	const [draft, setDraft] = useState<string>();
+	// The server's version the typing began from: a save names it, so one that changed meanwhile isn't written over.
+	const [began, setBegan] = useState<string>();
 	const [busy, setBusy] = useState(false);
 	// What is typed stays while the server's copy is the one it began from; a change from elsewhere shows once nothing is typed.
 	useEffect(() => {
@@ -55,10 +57,14 @@ export function InstructionsSection({ open }: { open: boolean }) {
 				<p className="sheet-note">Couldn't load them.</p>
 			) : (
 				<div className="settings-card instructions-card">
-					<textarea id="instructions-text" className="instructions-text" rows={8} aria-labelledby="instructions-title" placeholder="What every chat should know or do." value={text} disabled={data === undefined || busy} onChange={(event) => setDraft(event.target.value)} />
+					<textarea id="instructions-text" className="instructions-text" rows={8} aria-labelledby="instructions-title" placeholder="What every chat should know or do." value={text} disabled={data === undefined || busy} onChange={(event) => {
+							if (draft === undefined) setBegan(data?.hash);
+							setDraft(event.target.value);
+						}}
+					/>
 					<div className="instructions-actions">
 						<small>{data && text.length > data.max ? `${text.length} of ${data.max} characters` : data?.partial ? "A machine's file is longer than fits; this is its beginning." : ""}</small>
-						<button type="button" id="instructions-save" className="primary" disabled={busy || !canSave(text, data)} onClick={() => put({ text, base: data!.hash }, () => setDraft(undefined))}>
+						<button type="button" id="instructions-save" className="primary" disabled={busy || !canSave(text, data)} onClick={() => put({ text, base: began ?? data!.hash }, () => setDraft(undefined))}>
 							Save
 						</button>
 					</div>

@@ -132,7 +132,7 @@ import { helpersExtension } from "./helpers/extension.ts";
 import { BackgroundHelpers, helpersOf, helperThreadKey } from "./helpers/background.ts";
 import { GITHUB_EVENT_KIND, type GitHubEventData, type GitHubNotice } from "./github/webhook.ts";
 import { gitHubProjects, PullRequests } from "./github/prs.ts";
-import { BY_APP, dropConflict, instructionsConflicts, instructionsExtension, instructionsReplaced, readInstructions, setInstructions, storeInstructions } from "./instructions.ts";
+import { BY_APP, dropConflict, instructionsConflicts, instructionsExtension, instructionsReplaced, isPartial, readInstructions, setInstructions, storeInstructions } from "./instructions.ts";
 import { buildSkillsExtension, type ConversationSkillAccess, parseGitHubSkillUrl, SkillsStore, storeSkills, unionSkills } from "./skills.ts";
 import { runnerSkillsRoute, skillsRoute } from "./skills/routes.ts";
 import { applyForget, FORGOTTEN, type ForgetRequest, planForget, threadConversations } from "./memory/erase.ts";
@@ -6786,7 +6786,8 @@ export class AgentDO extends DurableObject<Env> {
 		const frame = JSON.stringify({ type: "instructions-set", text, hash: instructionsHash(text) } satisfies InstructionsSetFrame);
 		for (const { runnerId } of this.tokens.list()) {
 			if ((only !== undefined && runnerId !== only) || runnerId === except || !this.tokens.caps(runnerId).instructions) continue;
-			if (kept?.partial === true && runnerId !== kept.runnerId) continue;
+			// A longer file's beginning goes to no other machine (its own hears it only to note the version).
+			if (isPartial(kept) && runnerId !== kept?.runnerId) continue;
 			const link = this.link(runnerId);
 			if (!link?.alive || link.hello?.instructionsSync !== true) continue;
 			try {
@@ -6812,7 +6813,7 @@ export class AgentDO extends DurableObject<Env> {
 				hash: instructionsHash(kept?.text ?? ""),
 				at: kept?.mtime ?? null,
 				by: kept === undefined ? null : kept.runnerId === BY_APP ? BY_APP : (names.get(kept.runnerId) ?? kept.runnerId),
-				partial: kept?.partial === true,
+				partial: isPartial(kept),
 				max: MAX_INSTRUCTIONS_CHARS,
 				conflicts: instructionsConflicts(kv).map((conflict) => ({ ...conflict, name: names.get(conflict.machine) ?? conflict.machine })),
 				replaced: instructionsReplaced(kv),

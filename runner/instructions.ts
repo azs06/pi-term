@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type InstructionsFrame, type InstructionsSetFrame, INSTRUCTIONS_FILE, instructionsHash, MAX_INSTRUCTIONS_CHARS } from "../src/runner/protocol.ts";
@@ -89,6 +90,8 @@ export class InstructionsWatch {
 			this.base = frame.hash;
 			return;
 		}
+		// Only its beginning was read: written over, the rest would be gone.
+		if (read?.cut === true) return this.log(`instructions not taken: ${this.path} is longer than ${MAX_INSTRUCTIONS_CHARS} characters; shorten it and it syncs again`);
 		if (mine !== undefined && mine !== this.base && !(read!.text.trim() === "" && this.base === "")) {
 			this.log("instructions: the server's copy changed and so did this machine's file; the file is kept (pt rules push or pull settles it)");
 			this.stamp = undefined;
@@ -103,8 +106,9 @@ export class InstructionsWatch {
 		if (denied !== undefined) return this.log(`instructions not taken: ${denied}`);
 		try {
 			mkdirSync(dirname(this.path), { recursive: true });
-			const part = `${this.path}.part`;
-			writeFileSync(part, frame.text);
+			// A name of its own, made anew ("wx"): a link the agent left at a name it could guess would be written through.
+			const part = `${this.path}.${randomBytes(8).toString("hex")}.part`;
+			writeFileSync(part, frame.text, { flag: "wx" });
 			renameSync(part, this.path);
 			this.base = frame.hash;
 			// The file is the server's now: nothing to report of it.

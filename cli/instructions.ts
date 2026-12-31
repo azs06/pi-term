@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -41,12 +42,20 @@ export function pullInto(path: string, text: string): string | undefined {
 		const mine = readFileSync(path, "utf8");
 		if (mine === text) return undefined;
 		if (mine.trim() !== "") {
-			kept = join(dirname(path), "USER (before pull).md");
-			writeFileSync(kept, mine);
+			// One of its own each time ("wx" makes it, or fails): an earlier pull's copy stays.
+			for (let n = 1; ; n++) {
+				kept = join(dirname(path), n === 1 ? "USER (before pull).md" : `USER (before pull ${n}).md`);
+				try {
+					writeFileSync(kept, mine, { flag: "wx" });
+					break;
+				} catch (error) {
+					if ((error as NodeJS.ErrnoException).code !== "EEXIST" || n > 99) throw error;
+				}
+			}
 		}
 	}
-	const part = `${path}.part`;
-	writeFileSync(part, text);
+	const part = `${path}.${randomBytes(8).toString("hex")}.part`;
+	writeFileSync(part, text, { flag: "wx" });
 	renameSync(part, path);
 	return kept;
 }

@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { InstructionsWatch } from "../../runner/instructions.ts";
-import { instructionsConflicts, instructionsReplaced, readInstructions, setInstructions, storeInstructions } from "../../src/instructions.ts";
+import { dropConflict, instructionsConflicts, instructionsReplaced, isPartial, readInstructions, setInstructions, storeInstructions } from "../../src/instructions.ts";
 import { type InstructionsFrame, INSTRUCTIONS_FILE, instructionsHash, MAX_INSTRUCTIONS_CHARS } from "../../src/runner/protocol.ts";
 
 // The standing instructions: the server's copy is the one of record (src/instructions.ts), each machine keeps it as a
@@ -35,7 +35,7 @@ function sendDown({ only, except }: { only?: string; except?: string } = {}) {
 	const text = kept?.text ?? "";
 	for (const [id, machine] of machines) {
 		if ((only !== undefined && id !== only) || id === except || !machine.online || machine.old) continue;
-		if (kept?.partial === true && id !== kept.runnerId) continue;
+		if (isPartial(kept) && id !== kept?.runnerId) continue;
 		machine.watch.apply({ type: "instructions-set", text, hash: instructionsHash(text) }, (frame) => report(id, frame));
 	}
 }
@@ -213,6 +213,89 @@ it("goes on deciding by time for a machine whose runner is from before", () => {
 	expect(mac.read()).toBe("from Settings");
 });
 
+it("keeps instructions cleared in Settings cleared when a machine comes back with the old file", () => {
+	const [mac, pi] = [machine("mac"), machine("pi")];
+	mac.edit("one");
+	mac.check();
+	pi.check();
+	pi.offline();
+	setInstructions(kv, "", "app");
+	sendDown();
+	pi.online();
+	expect(server()).toBe("");
+	expect(pi.read()).toBe("");
+	expect(mac.read()).toBe("");
+});
+
+it("takes a second edit made before the machine heard its first was taken, with no conflict", () => {
+	// The machine's reports as it sends them when the server's answer to the first hasn't arrived: both from "one".
+	storeInstructions(kv, "mac", { type: "instructions", text: "one", mtime: 1, base: "" });
+	const base = instructionsHash("one");
+	expect(storeInstructions(kv, "mac", { type: "instructions", text: "two", mtime: 2, base })).toMatchObject({ changed: true });
+	expect(storeInstructions(kv, "mac", { type: "instructions", text: "three", mtime: 3, base })).toMatchObject({ changed: true });
+	expect(server()).toBe("three");
+	expect(instructionsConflicts(kv)).toEqual([]);
+	// Not when the server's changed in between: that is both changed.
+	setInstructions(kv, "from the app", "app");
+	expect(storeInstructions(kv, "mac", { type: "instructions", text: "four", mtime: 4, base })).toEqual({ changed: false, send: false });
+	expect(instructionsConflicts(kv).map((c) => c.text)).toEqual(["four"]);
+});
+
+it("doesn't list a dismissed version again until that file changes", () => {
+	const mac = machine("mac");
+	mac.edit("one");
+	mac.check();
+	mac.offline();
+	setInstructions(kv, "two", "app");
+	mac.edit("one, mine");
+	mac.online();
+	expect(instructionsConflicts(kv)).toHaveLength(1);
+	dropConflict(kv, "mac");
+	mac.offline();
+	mac.online();
+	expect(instructionsConflicts(kv)).toEqual([]);
+	expect(mac.read()).toBe("one, mine");
+	mac.edit("one, mine, more");
+	mac.check();
+	expect(instructionsConflicts(kv).map((c) => c.text)).toEqual(["one, mine, more"]);
+});
+
+it("never writes over a too-long file, whose end the server doesn't have", () => {
+	const mac = machine("mac");
+	const long = "x".repeat(MAX_INSTRUCTIONS_CHARS + 50);
+	mac.edit(long);
+	mac.check();
+	setInstructions(kv, "short", "app");
+	sendDown();
+	expect(mac.read()).toBe(long);
+	mac.offline();
+	mac.online();
+	expect(mac.read()).toBe(long);
+});
+
+it("gives a cut file from a runner that doesn't say so to no other machine", () => {
+	const [old, pi] = [machine("old", { old: true }), machine("pi")];
+	pi.check();
+	old.edit("x".repeat(MAX_INSTRUCTIONS_CHARS + 50));
+	old.check();
+	expect(isPartial(readInstructions(kv))).toBe(true);
+	sendDown();
+	expect(pi.read()).toBeUndefined();
+});
+
+it("writes the server's copy through no link left where its temporary file might go", () => {
+	const mac = machine("mac");
+	mac.edit("one");
+	mac.check();
+	const victim = join(dir, "victim");
+	writeFileSync(victim, "untouched");
+	symlinkSync(victim, `${mac.file}.part`);
+	setInstructions(kv, "two", "app");
+	sendDown();
+	expect(mac.read()).toBe("two");
+	expect(readFileSync(victim, "utf8")).toBe("untouched");
+});
+
 // ---- pt rules (cli/instructions.ts)
 
 it("pt finds this machine's file, refuses to push one that isn't there or is too long, and keeps what a pull replaces", async () => {
@@ -229,6 +312,10 @@ it("pt finds this machine's file, refuses to push one that isn't there or is too
 	expect(readFileSync(kept, "utf8")).toBe("theirs");
 	expect(readFileSync(file, "utf8")).toBe("theirs, newer");
 	expect(pullInto(file, "theirs, newer")).toBeUndefined();
+	// A second pull's copy takes no earlier one's place.
+	const second = pullInto(file, "newest")!;
+	expect(second).not.toBe(kept);
+	expect([readFileSync(kept, "utf8"), readFileSync(second, "utf8")]).toEqual(["theirs", "theirs, newer"]);
 	writeFileSync(file, "x".repeat(MAX_INSTRUCTIONS_CHARS + 1));
 	expect(() => fileToPush(file)).toThrow("16000 at most");
 	expect(pairedId(dir)).toBeUndefined();
