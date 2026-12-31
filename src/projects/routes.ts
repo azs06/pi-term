@@ -201,7 +201,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 			const entry = body.localPath as { runnerId?: unknown; path?: unknown } | null;
 			if (entry === null || typeof entry !== "object") return fail("localPath must be { runnerId, path }.");
 			const runnerId = runnerName(entry.runnerId);
-			if (runnerId === undefined) return fail("localPath.runnerId must name one of your runners.");
+			if (runnerId === undefined) return fail("localPath.runnerId must name one of your machines.");
 			const next: Record<string, string> = { ...(project.localPaths ?? {}) };
 			if (entry.path === null || entry.path === "") {
 				delete next[runnerId];
@@ -214,11 +214,11 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		}
 		if (body.localPaths !== undefined) {
 			if (project.kind !== "github") return fail("Local paths are for GitHub projects.");
-			if (body.localPaths === null || typeof body.localPaths !== "object" || Array.isArray(body.localPaths)) return fail("localPaths must be {<runner id>: <path>}.");
+			if (body.localPaths === null || typeof body.localPaths !== "object" || Array.isArray(body.localPaths)) return fail("localPaths must be {<machine id>: <path>}.");
 			const next: Record<string, string> = {};
 			for (const [key, path] of Object.entries(body.localPaths)) {
 				const runnerId = runnerName(key);
-				if (runnerId === undefined) return fail("localPaths must name your runners.");
+				if (runnerId === undefined) return fail("localPaths must name your machines.");
 				const checked = validLocalPath(path);
 				if (typeof checked !== "string") return fail(checked.error);
 				next[runnerId] = checked;
@@ -228,7 +228,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 		if (body.copyOn !== undefined) {
 			if (project.kind !== "github") return fail("copyOn is for GitHub projects.");
 			const ids = Array.isArray(body.copyOn) ? body.copyOn.map(runnerName) : [undefined];
-			if (ids.length > 64 || !ids.every((each) => each !== undefined)) return fail("copyOn must be a list of your runners' ids.");
+			if (ids.length > 64 || !ids.every((each) => each !== undefined)) return fail("copyOn must be a list of your machines' ids.");
 			change.copyOn = [...new Set(ids)];
 		}
 		// The agent's notes, corrected by the user: against the revision the page read (notesRevision), so an edit made over
@@ -267,7 +267,7 @@ export async function projectsRoute(request: Request, url: URL, deps: ProjectsRo
 
 	if (part === "folders" && sub === undefined) {
 		if (request.method !== "GET") return fail("Use GET here.", 405);
-		if (project.kind !== "github") return fail("Only a GitHub project's coding sessions work in folders on your runners.");
+		if (project.kind !== "github") return fail("Only a GitHub project's coding sessions work in folders on your machines.");
 		return Response.json(await deps.folders(project));
 	}
 

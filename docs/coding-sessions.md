@@ -27,7 +27,7 @@ Defaults taken where the user didn't decide (each can be changed):
 - **Folder projects.** v1 sessions are for GitHub projects only. A folder project has no branches, so it keeps today's
   open/close mode until a follow-up. (Since 2026-12-26 it also has chats of its own, §8.)
 - **Merged or closed PRs.** Asking about one again starts a new session. The old session stays under the project as history.
-- **Checkouts.** On a runner a session works in the user's own clone when that is free, else in a copy (§3a). A copy goes
+- **Checkouts.** On a machine of the user's a session works in the user's own clone when that is free, else in a copy (§3a). A copy goes
   in `~/pi-term-sessions/<owner>/<repo>/<slug>` when that is open to agents, else in a `pi-term-sessions` in the opened
   folder the tools start in, else in the first opened one. In the sandbox it goes in `~/cloud/sessions/<owner>/<repo>/<slug>`, so it
   is saved when the machine stops. The synced notes folder
@@ -115,7 +115,7 @@ A deleted session's row goes with its conversation in the purge (`PurgeKv.rows`)
 What it does and why is in [folder-access.md](folder-access.md); this is how. The scripts are in
 `src/sessions/own-folder.ts`, the decisions in `AgentDO.placeSession`.
 
-- **Which runners.** Those whose hello says `guardsGit`. On an older one a session works in a copy, or in the folder set
+- **Which machines.** Those whose hello says `guardsGit`. On an older one a session works in a copy, or in the folder set
   by hand, as before.
 - **A runner that can't guard git now** (its hello's `gitGuard.off`, too many repos say) gives new sessions a copy. One
   already in the user's folder stays, and is looked at before each run as before. When the runner names the repos it

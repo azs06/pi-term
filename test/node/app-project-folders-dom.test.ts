@@ -97,7 +97,7 @@ it("asks for an update on a runner that doesn't guard git, and shows a refusal a
 
 it("says why a runner that is up to date can't guard git, without asking for an update", async () => {
 	await show({ body: { runners: [answer({ guardsGit: false, why: "many", clones: [{ path: "~/code/pi-term", dirty: true }] })] } });
-	expect(row().textContent).toBe("MacA copy (too many repos on the runner to protect them)");
+	expect(row().textContent).toBe("MacA copy (too many repos on the machine to protect them)");
 	expect(row().querySelector("input, select")).toBeNull();
 });
 

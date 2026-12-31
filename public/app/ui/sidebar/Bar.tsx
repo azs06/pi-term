@@ -38,7 +38,7 @@ export function SidebarToggle() {
 			aria-controls="sidebar"
 			aria-expanded={open}
 			aria-label="Menu"
-			title="Today, Files, Artifacts, Memory, Usage, agents, runners, projects and Settings"
+			title="Today, Files, Artifacts, Memory, Usage, agents, machines, projects and Settings"
 			ref={(el) => void (drawerEls.toggle = el)}
 			onClick={toggleSidebar}
 		>

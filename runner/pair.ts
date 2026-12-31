@@ -43,7 +43,7 @@ export function readPaired(stateDir: string): { paired?: Paired; error?: string 
 	if (!existsSync(path)) return {};
 	try {
 		const value = JSON.parse(readFileSync(path, "utf8")) as Partial<Paired>;
-		if (typeof value.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(value.id)) return { error: `${path} names no runner id` };
+		if (typeof value.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(value.id)) return { error: `${path} names no machine id` };
 		return {
 			paired: {
 				id: value.id,
@@ -276,7 +276,7 @@ export function finishPairing(stateDir: string): void {
 }
 
 /** For an approval whose answer may not have come through: PiTerm gives a credential out once. */
-export const LOST_PAIRING = "If you had approved it, PiTerm lists this machine, but its credential was lost on the way. Give that machine to the next code to replace it, or remove it in Settings → Runners";
+export const LOST_PAIRING = "If you had approved it, PiTerm lists this machine, but its credential was lost on the way. Give that machine to the next code to replace it, or remove it in Settings → Machines";
 
 type PollAnswer = { status: "gone" | "refused" | "approved"; runnerId?: string; name?: string; preset?: string; token?: string; error?: string };
 
@@ -306,7 +306,7 @@ export async function pair(options: PairOptions): Promise<Paired> {
 			"",
 			`  Pairing code:  ${code}`,
 			"",
-			`  Approve it in PiTerm: ${approveAt} → Runners → Add runner`,
+			`  Approve it in PiTerm: ${approveAt} → Machines → Add machine`,
 			`  or from a terminal signed in to PiTerm: pt pair ${code}`,
 			`  The code lasts until ${until}. Only approve a code this machine shows you.`,
 			"",

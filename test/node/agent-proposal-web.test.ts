@@ -41,7 +41,7 @@ describe("a proposed agent's card", () => {
 		const works = (agent: object) => agentProposalRows({ ...proposed, ...agent }, choices).find((row: { label: string }) => row.label === "Works on")?.text;
 		expect(works({ extensions: ["claude-code"], place: "cloud" })).toBe("Auto");
 		expect(works({ extensions: ["coding-tools"], place: "cloud" })).toBe("Auto");
-		expect(works({ extensions: ["coding-tools"] })).toBe("Default runner");
+		expect(works({ extensions: ["coding-tools"] })).toBe("Default machine");
 		expect(works({ place: "cloud" })).toBeUndefined();
 	});
 

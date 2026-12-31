@@ -48,7 +48,7 @@ describe("an agent with an integration", () => {
 		expect(scoutProblem(["web", "hn", "helpers", "reminders", "ticker", "images"], ["hn", "x"])).toBeUndefined();
 		expect(scoutProblem(["coding-tools", "github"], ["hn", "x"])).toBeUndefined();
 		expect(scoutProblem(["hn", "x", "coding-tools", "claude-code"], ["hn", "x"])).toBe(
-			"hn and x read what other people write and send searches out, so an agent with them can't also have coding-tools, claude-code, which reach your runners, notes, email, code or apps: give that work to another agent",
+			"hn and x read what other people write and send searches out, so an agent with them can't also have coding-tools, claude-code, which reach your machines, notes, email, code or apps: give that work to another agent",
 		);
 		for (const each of ["coding-tools", "claude-code", "files", "artifacts", "browser", "connectors", "github", "apps"]) expect(scoutProblem(["hn", each], ["hn"])).toContain(`can't also have ${each}`);
 	});

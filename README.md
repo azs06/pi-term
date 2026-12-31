@@ -33,7 +33,7 @@ If you want it to work on local files, pair a Mac, Linux, or WSL machine. While 
 
 - **Continuous memory**: The main chat doesn't reset. An [OptChat](docs/memory.md) summary tree keeps older history accessible, and you can edit or delete memories directly.
 - **Durable execution**: Runs resume after crashes or Durable Object evictions, so nothing depends on a laptop staying open ([architecture](docs/architecture.md)).
-- **Sandbox and runners**: Tools run in the cloud by default, with a persistent [sandbox](docs/cloud-machine.md) for steps that need one, or on [runners](docs/runner.md): your own machines, inside the folders you allow.
+- **Sandbox and machines**: Tools run in the cloud by default, with a persistent [sandbox](docs/cloud-machine.md) for steps that need one, or on your own [machines](docs/runner.md), inside the folders you allow.
 - **Agents, threads, and schedules**: Create dedicated agents and side threads, or set up scheduled jobs, reminders, and live tickers ([chats and agents](docs/chats-and-agents.md), [automation](docs/automation.md)).
 - **GitHub projects and small apps**: Works in your repos through a GitHub App and tracks the PRs it opens ([files and projects](docs/files-and-projects.md)). Can also build and host private or public pages, trackers, and dashboards ([apps](docs/apps.md)).
 - **Integrations**: Connects to remote MCP servers, built-in plugins, Telegram, and email ([integrations](docs/integrations.md)).
@@ -84,9 +84,9 @@ If you want it to work on local files, pair a Mac, Linux, or WSL machine. While 
   </picture>
 </p>
 
-A Cloudflare Worker routes requests to a single Durable Object, which stores the transcript, memory, jobs, and usage in SQLite and uses alarms to keep long runs going. The Worker calls [model providers](docs/models.md) directly with its own API keys, so the agent can reply even when none of your runners are online.
+A Cloudflare Worker routes requests to a single Durable Object, which stores the transcript, memory, jobs, and usage in SQLite and uses alarms to keep long runs going. The Worker calls [model providers](docs/models.md) directly with its own API keys, so the agent can reply even when none of your machines are online.
 
-Tools run either in a Cloudflare Container or on a paired [machine](docs/machines.md). Runners connect outbound over WebSocket, so you don't need to open any inbound ports. Shared files, hosted apps, and persistent container files live in R2. The web app and `pt` CLI speak the same protocol, with Telegram, email, and Web Push for notifications. See [docs/architecture.md](docs/architecture.md) for details.
+Tools run either in a Cloudflare Container or on a paired [machine](docs/machines.md). Machines connect outbound over WebSocket, so you don't need to open any inbound ports. Shared files, hosted apps, and persistent container files live in R2. The web app and `pt` CLI speak the same protocol, with Telegram, email, and Web Push for notifications. See [docs/architecture.md](docs/architecture.md) for details.
 
 ## Quick start
 
@@ -140,7 +140,7 @@ This script reads a Cloudflare API token from `~/.config/pi-term/cf-api-token` (
 Sign in with your email. On mobile, use **Add to Home Screen** to install it as a web app.
 
 <details>
-<summary><b>Optional: pair a runner</b></summary>
+<summary><b>Optional: pair a machine</b></summary>
 
 Run this on the Mac, Linux, or WSL machine you want the agent to use:
 
@@ -148,13 +148,13 @@ Run this on the Mac, Linux, or WSL machine you want the agent to use:
 PI_TERM_URL=https://<your domain> ./runner/install.sh --pair
 ```
 
-This needs a checkout of this repo there. Once `pt` has a release, **Add runner** shows two commands that need none.
+This needs a checkout of this repo there. Once `pt` has a release, **Add machine** shows two commands that need none.
 
-It prints a pairing code. Approve it in **Settings → Runners → Add runner**, give it a name, and choose Personal or Restricted. The runner starts automatically at login (`launchd` on macOS, a `systemd` user unit on Linux/WSL).
+It prints a pairing code. Approve it in **Settings → Machines → Add machine**, give it a name, and choose Personal or Restricted. The runner starts automatically at login (`launchd` on macOS, a `systemd` user unit on Linux/WSL).
 
 The agent can only access folders listed in `~/.config/pi-term/access.jsonc` on that machine.
 
-Guides: [Runner](docs/runner.md) · [Linux and WSL](docs/runner-linux-wsl.md) · [Several runners](docs/machines.md)
+Guides: [Runner](docs/runner.md) · [Linux and WSL](docs/runner-linux-wsl.md) · [Several machines](docs/machines.md)
 
 </details>
 
@@ -197,7 +197,7 @@ Neither `pt` nor the runner has a default Worker: `pt` goes to the one you logge
 | [Models](docs/models.md) | Which model answers, fallbacks, and subscription relay |
 | [Memory](docs/memory.md) | OptChat, forget and correct, standing instructions, skills |
 | [Runner](docs/runner.md) · [Linux and WSL](docs/runner-linux-wsl.md) | Installing a runner, folder access, the sandbox, Claude Code delegation |
-| [Sandbox](docs/cloud-machine.md) · [Runners](docs/machines.md) | The cloud sandbox and how chats move between places |
+| [Sandbox](docs/cloud-machine.md) · [Machines](docs/machines.md) | The cloud sandbox and how chats move between places |
 | [Chats and agents](docs/chats-and-agents.md) · [Automation](docs/automation.md) | Threads, helpers, the advisor, jobs, reminders, tickers |
 | [Integrations](docs/integrations.md) · [Tools](docs/tools.md) | MCP connectors, plugins, Telegram, email, web search, browser, images |
 | [Files and projects](docs/files-and-projects.md) · [Apps](docs/apps.md) | Shared files, projects, hosted apps, and demos |

@@ -40,7 +40,7 @@ const SECTIONS: [Section, string][] = [
 	["models", "Models"],
 	["skills", "Skills"],
 	["connectors", "Connectors"],
-	["runners", "Runners"],
+	["runners", "Machines"],
 	["sandbox", "Sandbox"],
 	["approvals", "Git"],
 ];
@@ -249,7 +249,7 @@ export function SettingsPage() {
 									</button>
 									<button type="button" className="setting setting-link" data-page="runners" onClick={() => goTo(settingsHash("runners"))}>
 										<RowTile icon={DEVICE_ICON} />
-										<span className="setting-text">Runners</span>
+										<span className="setting-text">Machines</span>
 										<span id="settings-runners-online" className="setting-value">
 											{runnersOnline}
 										</span>

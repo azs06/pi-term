@@ -757,7 +757,7 @@ describe("a runner that doesn't guard git", () => {
 		const seen = script(["pwd"]);
 		const copied = await start(stub, id, "Two");
 		expect(mac.calls.at(-1)?.cwd).toBe(copyOf(copied));
-		expect(seen.results[0]).toContain("too many repos on the runner to protect this one");
+		expect(seen.results[0]).toContain("too many repos on the machine to protect this one");
 		expect(await checkout(stub, copied.conversationId)).toMatchObject({ own: false, why: "many" });
 		expect(clones[SHOP]).toEqual({ branch: "dev", files: {} });
 	});

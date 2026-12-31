@@ -1,19 +1,19 @@
-# Folder access on runners, and projects that start by themselves
+# Folder access on machines, and projects that start by themselves
 
 The owner's decisions (31 December 2026):
 
 - Folders are opened on the device with `pt grant`, as Amp does with `amp runner dirs`. The web and phone show them and can take one away, never open one.
 - An opened folder gives the agent everything inside it, to read and change. Several folders may be opened, together or one at a time. Outside them the device stays closed.
-- A GitHub project on a runner uses the clone that is there, else is cloned, and work starts. No task stops to ask for a folder.
+- A GitHub project on a machine uses the clone that is there, else is cloned, and work starts. No task stops to ask for a folder.
 - The sandbox clones and starts; it has no folder question.
-- `pt update` makes and opens `~/pi-term-sessions` on runners without it.
+- `pt update` makes and opens `~/pi-term-sessions` on machines without it.
 
-## Where a session works on a runner
+## Where a session works on a machine
 
 Decided once, when its checkout is first made there, and kept (the sticky checkout as today):
 
-1. The project says "Always use a copy" for this runner: a copy.
-2. The folder set for the project on this runner (`localPaths`), else the clone found in an opened read-write folder outside `~/workspace` and `~/pi-term-sessions`. Found means its `origin` is the project's GitHub repo, up to 3 folders deep, no symlinks followed, hidden folders and `node_modules` skipped. Several: the one last used by this project, else the shortest path; the project page shows which, and lets the user pick another.
+1. The project says "Always use a copy" for this machine: a copy.
+2. The folder set for the project on this machine (`localPaths`), else the clone found in an opened read-write folder outside `~/workspace` and `~/pi-term-sessions`. Found means its `origin` is the project's GitHub repo, up to 3 folders deep, no symlinks followed, hidden folders and `node_modules` skipped. Several: the one last used by this project, else the shortest path; the project page shows which, and lets the user pick another.
    - Free (no uncommitted change, untracked files included; no merge or rebase under way; no other live session in it) and the runner guards git (below): the session works there, on its branch.
    - Else a copy, and the session's first tool result and its chat say why in one line.
 3. No clone found, and a folder of projects is opened (read-write, not itself a repo, holding at least one git repo, the first such one in the access file): cloned whole (no partial clone) to `<folder>/<repo name>` if nothing is there, and used as in 2.
@@ -59,8 +59,8 @@ A runner that does this says `guardsGit: true` in its hello. Without it a sessio
 ## Server and app
 
 - `POST /machines/<id>/folders` is gone (410, "Open folders on the device: pt grant <folder>"). `DELETE` stays, but refuses to take a read-only rule out of a read-write folder, which would widen access.
-- Settings → Runners: one row per folder: path, what for, ×. Below: "To open a folder, run `pt grant` on the device." No form.
-- Project page: per runner the folder used, and "Always use a copy". With several clones, a choice of them. No typed path.
+- Settings → Machines (called Runners until 31 Dec 2026): one row per folder: path, what for, ×. Below: "To open a folder, run `pt grant` on the device." No form.
+- Project page: per machine the folder used, and "Always use a copy". With several clones, a choice of them. No typed path.
 - A runner without any folder for copies no longer refuses a session once it is updated; one not updated refuses as today and says `pt update`.
 
 ## Old runners and rollback

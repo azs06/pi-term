@@ -71,7 +71,7 @@ function ChangesView({ session, back = false, onClose }: { session: number; back
 		});
 	// The checkout is the shown chat's: another session's changes say only the machine.
 	const checkout = useConv((c) => (c.focusId === session ? checkoutWords(c.machine, true) : undefined));
-	const where = data ? `${data.branch} → ${baseName(data.base)} · ${data.source === "github" ? "pushed, on GitHub" : data.source === "mac" ? `on ${data.machine ?? "your runner"}${checkout ? `, ${checkout}` : ""}` : "in the sandbox"}` : "";
+	const where = data ? `${data.branch} → ${baseName(data.base)} · ${data.source === "github" ? "pushed, on GitHub" : data.source === "mac" ? `on ${data.machine ?? "your machine"}${checkout ? `, ${checkout}` : ""}` : "in the sandbox"}` : "";
 	return (
 		<>
 			<header className="changes-head">

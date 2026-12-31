@@ -205,7 +205,7 @@ export function clock(elapsed: number): string {
 }
 
 /** What a capture waits for while no machine can write it: the Mac, or with several, any of them (src/capture.ts). */
-const wakes = (): string => (severalMachines(current().runners) ? "one of your runners wakes" : "your Mac wakes");
+const wakes = (): string => (severalMachines(current().runners) ? "one of your machines wakes" : "your Mac wakes");
 
 export async function saveVoice(blob: Blob): Promise<void> {
 	try {

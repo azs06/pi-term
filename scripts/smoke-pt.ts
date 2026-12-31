@@ -100,13 +100,13 @@ export async function smoke(release: string, home: string, say: (line: string) =
 		match(loggedIn.output, /ABCD-2345[^]*Logged in to/);
 		equal(loggedIn.code, 0, loggedIn.output);
 		const known = await client(["status"]);
-		match(known.output, /no runners connected/);
+		match(known.output, /no machines connected/);
 		const loggedOut = await client(["logout"]);
 		match(loggedOut.output, /Logged out of/);
 		ok(!existsSync(join(home, ".config/pi-term/cli-token")));
 		writeFileSync(join(home, ".config/pi-term/token"), "smoke-token", { mode: 0o600 });
 		const found = await client(["status"], { PI_TERM_URL: worker.url });
-		match(found.output, /no runners connected/);
+		match(found.output, /no machines connected/);
 		equal(found.code, 0, found.output);
 		say("pt logs in, asks the Worker and logs out, and still signs in with a token");
 

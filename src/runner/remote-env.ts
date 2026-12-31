@@ -331,7 +331,7 @@ export class RemoteExecutionEnv implements ExecutionEnv {
 		const standard =
 			this.runnerId === CLOUD_RUNNER
 				? "The cloud machine is offline: it did not start, or stopped and could not be restarted."
-				: `The runner "${this.runnerId}" is offline (${this.runnerId === "mac" ? "the Mac" : "the machine"} may be asleep or disconnected).`;
+				: `The machine "${this.runnerId}" is offline (${this.runnerId === "mac" ? "the Mac" : "the machine"} may be asleep or disconnected).`;
 		return Promise.resolve({ ok: false, error: { kind: "exec", code: "shell_unavailable", message: this.offlineText?.(standard) ?? standard } });
 	}
 

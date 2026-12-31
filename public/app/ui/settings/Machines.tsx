@@ -35,7 +35,7 @@ function DefaultRunner({ runner, name }: { runner: Runner; name: string }) {
 	};
 	return (
 		<span className="runner-default">
-			<button type="button" className="ghost" aria-label={`Make ${name} the default runner`} disabled={busy} onClick={() => void choose()}>
+			<button type="button" className="ghost" aria-label={`Make ${name} the default machine`} disabled={busy} onClick={() => void choose()}>
 				Make default
 			</button>
 			{error && (
@@ -56,7 +56,7 @@ export function MachinesSection() {
 	return (
 		<section data-page="runners" aria-labelledby="machines-title">
 			<h2 id="machines-title" className="settings-head">
-				Runners
+				Machines
 			</h2>
 			<p className="sheet-note">Your own machines. Auto uses the default one first.</p>
 			<div id="machines-list" className="settings-card">
@@ -81,7 +81,7 @@ export function MachinesSection() {
 				<button type="button" id="machine-add" className="setting setting-link" onClick={() => setAdding(true)}>
 					<RowTile icon={PLUS_ICON} add />
 					<span className="setting-text">
-						<span>Add runner</span>
+						<span>Add machine</span>
 						<small>Approve the code it shows</small>
 					</span>
 				</button>
@@ -168,7 +168,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 		event.preventDefault();
 		if (!claim || !preset) return;
 		const named = name.trim();
-		if (!named) return setFailure("Give the runner a name.");
+		if (!named) return setFailure("Give the machine a name.");
 		void run(async () => {
 			try {
 				await api("/pairing/approve", { method: "POST", body: JSON.stringify({ code: claim.code, name: named, preset, ...(replacing === named && { replace: true }) }) });
@@ -184,7 +184,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 		void run(async () => {
 			if (claim) await api("/pairing/refuse", { method: "POST", body: JSON.stringify({ code: claim.code }) });
 			onClose();
-			toast("info", "Refused. That code can't pair a runner now.");
+			toast("info", "Refused. That code can't pair a machine now.");
 		});
 
 	// Back to the code: the review's error, and its offer to replace a paired machine, were about that code's machine.
@@ -195,7 +195,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 		requestAnimationFrame(() => codeField.current?.focus());
 	};
 
-	const title = pane === "review" ? "Approve this runner?" : pane === "done" ? "Runner approved" : "Add runner";
+	const title = pane === "review" ? "Approve this machine?" : pane === "done" ? "Machine approved" : "Add machine";
 	return (
 		<Dialog open={open} onClose={onClose} closeOnBackdrop id="add-machine" className="sheet modal add-machine" aria-labelledby="add-machine-title">
 			<header className="panel-head">
@@ -263,7 +263,7 @@ export function AddMachineSheet({ open, onClose }: { open: boolean; onClose: () 
 					<div id="add-machine-done" className="settings-card pair-done">
 						<p>
 							<strong>{done.name}</strong> is approved as {done.preset === "personal" ? "Personal" : "Restricted"}
-							{done.replaced ? ", in place of the runner it replaces" : ""}. It connects within a few seconds.
+							{done.replaced ? ", in place of the machine it replaces" : ""}. It connects within a few seconds.
 						</p>
 						<button type="button" className="primary" onClick={onClose}>
 							Done

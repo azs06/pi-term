@@ -25,9 +25,9 @@ node scripts/release-sign.ts 0.2.0
 
 It builds in a clean copy, uploads a draft, waits for CI to try the files on macOS and Linux, checks that the draft is still what it built, asks, and only then signs and publishes. If it stops anywhere, or you stop it, run the same command again. When the workflows on `main` changed since your commit, GitHub answers 404 until the token has their scope: `gh auth refresh -s workflow`.
 
-Before it asks, it shows the keys the new `pt` trusts. Compare both with the ones you kept, every time, and answer no if one differs: whoever has it could sign for all your runners.
+Before it asks, it shows the keys the new `pt` trusts. Compare both with the ones you kept, every time, and answer no if one differs: whoever has it could sign for all your machines.
 
-Then commit `cli/release.json` and merge it. From then on **Add runner** gives this release's install command, Settings and `pt machines` say which machines have an older version, and every pull request is tried against this release (`.github/workflows/last-pt.yml`).
+Then commit `cli/release.json` and merge it. From then on **Add machine** gives this release's install command, Settings and `pt machines` say which machines have an older version, and every pull request is tried against this release (`.github/workflows/last-pt.yml`).
 
 Machines don't update by themselves. On each one that `pt` was installed on, run `pt update` once `cli/release.json` is merged: it reads that file from `main` on GitHub (which may lag 5 minutes), then takes the release if its signature is right. If a release turns out bad: `pt update --rollback` on the machines that have it, and publish a newer one. The sandbox and checkouts don't use releases.
 

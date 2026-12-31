@@ -172,7 +172,7 @@
   <section id="how">
     <div class="wrap">
       <h2>How it works</h2>
-      <p class="sub">A Cloudflare Worker routes requests to a single Durable Object, which keeps the transcript, memory, jobs and usage in SQLite and uses alarms to keep long runs going. The Worker calls model providers directly, so the agent can answer even when none of your runners are online. Runners connect outbound over WebSocket, so you open no inbound ports.</p>
+      <p class="sub">A Cloudflare Worker routes requests to a single Durable Object, which keeps the transcript, memory, jobs and usage in SQLite and uses alarms to keep long runs going. The Worker calls model providers directly, so the agent can answer even when none of your machines are online. Machines connect outbound over WebSocket, so you open no inbound ports.</p>
       <div class="shot">
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.png">
@@ -218,7 +218,7 @@ npx wrangler secret put ANTHROPIC_API_KEY   # optional: Claude models
 npx wrangler secret put OPENCODE_API_KEY    # optional: OpenCode Go models
 npx wrangler secret put GEMINI_API_KEY      # optional: Gemini models</code></pre></li>
         <li><strong>Put Cloudflare Access in front</strong> with <code>scripts/setup-access.ts</code>, then open your domain and sign in. On a phone, use Add to Home Screen.</li>
-        <li><strong>Optional: pair a runner</strong>, then sign in with <code>pi</code> on it to use that login's models
+        <li><strong>Optional: pair a machine</strong>, then sign in with <code>pi</code> on it to use that login's models
 <pre><code>PI_TERM_URL=https://&lt;your domain&gt; ./runner/install.sh --pair
 pi   # then log in, for example with ChatGPT</code></pre></li>
       </ol>

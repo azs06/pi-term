@@ -155,7 +155,7 @@ describe("the user's move of a chat", () => {
 		await machine(stub, "mac");
 		await mintRunnerToken(stub, "office", { preset: "restricted", name: "Office PC" });
 		await machine(stub, "office");
-		expect(await move(stub, { machine: "toaster" })).toEqual({ status: 404, body: { error: 'There is no runner "toaster".' } });
+		expect(await move(stub, { machine: "toaster" })).toEqual({ status: 404, body: { error: 'There is no machine "toaster".' } });
 		expect((await move(stub, {})).status).toBe(400);
 		await inside(stub, (instance) => {
 			instance.projects.openId = () => "p1";
@@ -356,7 +356,7 @@ describe("the user's move, against use_machine's rules and the chat's state", ()
 		const claude = await make(["claude-code"]);
 		expect(await move(stub, { machine: "work" }, claude)).toEqual({
 			status: 409,
-			body: { error: "This agent has no files and shell tools, so there is nothing to move. Its Claude Code runs on the default runner, or the one it names: ask it in the chat." },
+			body: { error: "This agent has no files and shell tools, so there is nothing to move. Its Claude Code runs on the default machine, or the one it names: ask it in the chat." },
 		});
 		const shell = await make(["coding-tools"]);
 		const { machine: its } = (await (await stub.fetch(`https://agent/conversations/${shell}/machine`)).json()) as { machine: ChatMachine };

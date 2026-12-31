@@ -600,8 +600,8 @@ function GlanceSection({ sheet, onOpenConfigure }: { sheet: Sheet; onOpenConfigu
 	const reasoning = thinkingLevelSummary(fields.thinkingLevel, choices, fields.model);
 	const sleepText = several
 		? fields.whenMacSleeps === "wait"
-			? "Waits for your runners when asleep"
-			: "Uses paid model when your runners sleep"
+			? "Waits for your machines when asleep"
+			: "Uses paid model when your machines sleep"
 		: fields.whenMacSleeps === "wait"
 			? "Waits for the Mac when asleep"
 			: "Uses paid model when Mac sleeps";
@@ -950,7 +950,7 @@ function ModelSection({ sheet }: { sheet: Sheet }) {
 			</Field>
 			<ReasoningField sheet={sheet} />
 			<ImageGenField sheet={sheet} />
-			<Field label={several ? "While your runners sleep" : "While your Mac sleeps"} error={errors.whenMacSleeps} hint={several ? "For models that run through one of your runners." : "For models that run through your Mac."}>
+			<Field label={several ? "While your machines sleep" : "While your Mac sleeps"} error={errors.whenMacSleeps} hint={several ? "For models that run through one of your machines." : "For models that run through your Mac."}>
 				<Select
 					sheet={sheet}
 					field="whenMacSleeps"

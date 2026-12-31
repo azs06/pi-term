@@ -74,7 +74,7 @@ export class RunnerTokens {
 	 * keeps its name and capabilities unless new ones are given.
 	 */
 	async mint(runnerId: string, options: { name?: string; caps?: RunnerCaps } = {}): Promise<string> {
-		if (!validRunnerId(runnerId)) throw new Error("runner ids are lowercase letters, digits, and dashes");
+		if (!validRunnerId(runnerId)) throw new Error("machine ids are lowercase letters, digits, and dashes");
 		if (RESERVED_RUNNER_IDS.has(runnerId)) throw new Error(`"${runnerId}" is reserved for the sandbox`);
 		return (await this.store(runnerId, options))!;
 	}
@@ -85,7 +85,7 @@ export class RunnerTokens {
 	 * collection mints this way, so it never undoes what the user did since approving it.
 	 */
 	async mintIf(runnerId: string, stamp: number | undefined, options: { name?: string; caps?: RunnerCaps } = {}): Promise<string | undefined> {
-		if (!validRunnerId(runnerId)) throw new Error("runner ids are lowercase letters, digits, and dashes");
+		if (!validRunnerId(runnerId)) throw new Error("machine ids are lowercase letters, digits, and dashes");
 		if (RESERVED_RUNNER_IDS.has(runnerId)) throw new Error(`"${runnerId}" is reserved for the sandbox`);
 		return this.store(runnerId, options, { stamp });
 	}

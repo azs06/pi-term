@@ -1007,8 +1007,8 @@ function OtherCheckouts({ repo, others }: { repo: string | undefined; others: { 
 	if (!others.length) return null;
 	return (
 		<div className="repo-elsewhere">
-			<h3>On your other runners</h3>
-			<ul aria-label={`Clones of ${repo} on other runners`}>
+			<h3>On your other machines</h3>
+			<ul aria-label={`Clones of ${repo} on other machines`}>
 				{others.map(({ name, runnerId, clone }) => (
 					<li key={`${runnerId}:${clone.path}`} className="repo-meta-row">
 						<span className="repo-where-path mono" title={`${clone.path} on ${name}`}>

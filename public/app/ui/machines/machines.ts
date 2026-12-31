@@ -40,7 +40,7 @@ export type MachineEntry = {
 
 /**
  * The sidebar's list: only paired local machines that have connected at least once (never-connected tokens are hidden
- * here, staying in Settings → Runners), followed by the sandbox. When no local machine has ever connected, the
+ * here, staying in Settings → Machines), followed by the sandbox. When no local machine has ever connected, the
  * list shows the sandbox alone ("asleep" while on standby, "online" while awake) instead of a phantom Mac.
  */
 export function deriveMachines(runners: readonly Runner[], connected: boolean, now = Date.now()): MachineEntry[] {
@@ -97,7 +97,7 @@ export type PlaceOption = {
 	dot?: PlaceDot;
 	/** Why it can't be picked now, shown in place of `detail`. */
 	disabled?: string;
-	/** What stops it is set in Settings → Runners: the picker links there. */
+	/** What stops it is set in Settings → Machines: the picker links there. */
 	settings?: true;
 };
 
@@ -105,7 +105,7 @@ export type PlaceOption = {
 export type PlaceContext = {
 	/** It is a coding session, or will be: its place must hold a checkout and reach GitHub. */
 	session: boolean;
-	/** The "Where it works" of the agent it will be: "cloud", "" (the default runner) or a runner's id. Left out: "cloud". A session doesn't go by it. */
+	/** The "Where it works" of the agent it will be: "cloud", "" (the default machine) or a runner's id. Left out: "cloud". A session doesn't go by it. */
 	place?: string;
 	/** The sandbox as last seen; false when there is none to pick. Left out: listed, with its state unknown. */
 	sandbox?: SandboxView | false;
@@ -124,10 +124,10 @@ const SANDBOX_STATE: Record<SandboxView["state"], { detail: string; dot: PlaceDo
 /** Auto in words: what the agent is set to, and what stands in for it. */
 function autoDetail(runner: string | undefined, cloud: boolean, runners: boolean, sandbox: boolean): string {
 	if (cloud) {
-		const uses = [runners && "a runner", sandbox && "the sandbox"].filter(Boolean).join(" or ");
+		const uses = [runners && "a machine", sandbox && "the sandbox"].filter(Boolean).join(" or ");
 		return uses ? `Cloud first. Uses ${uses} when needed.` : "Works in the cloud.";
 	}
-	if (runner === undefined) return sandbox ? "Uses the sandbox." : "No runner to use.";
+	if (runner === undefined) return sandbox ? "Uses the sandbox." : "No machine to use.";
 	return `${runner} while it's awake${sandbox ? ", else the sandbox" : ""}.`;
 }
 
@@ -168,7 +168,7 @@ export function wherePlaces(runners: readonly Runner[], machine: ChatMachine | n
 		// A new session goes past a runner that can't hold its checkout.
 		const usable = runner !== undefined && !(session && refused(runner).settings && !runner.needsUpdate) ? name(runner.runnerId) : undefined;
 		// Leaving the sandbox with work in it is a hand-off to that runner, which must be awake for it.
-		const off = locked ? { disabled: locked } : machine && !inCloud && at !== AUTO ? (runner === undefined ? { disabled: "No runner to follow" } : refused(runner)) : {};
+		const off = locked ? { disabled: locked } : machine && !inCloud && at !== AUTO ? (runner === undefined ? { disabled: "No machine to follow" } : refused(runner)) : {};
 		options.push({ id: AUTO, group: "auto", name: "Auto", detail: autoDetail(usable, inCloud, paired.length > 0, hasSandbox), ...off });
 	}
 
@@ -283,7 +283,7 @@ export function sandboxStart(machine: ChatMachine, asked?: { at?: number; seen: 
 }
 
 /**
- * "Where it works" for an agent or Main, as [value, label]: Auto (the cloud), the default runner whichever it is, and each
+ * "Where it works" for an agent or Main, as [value, label]: Auto (the cloud), the default machine whichever it is, and each
  * runner by name once there are several. `current`: what it is set to, listed though that runner is gone.
  */
 export function placeOptions(runners: readonly Runner[], current: string): [string, string][] {
@@ -291,17 +291,17 @@ export function placeOptions(runners: readonly Runner[], current: string): [stri
 	const primary = primaryOf(own);
 	const options: [string, string][] = [
 		["cloud", "Auto"],
-		["", primary === undefined ? "Default runner (none paired)" : `Default runner (${machineLabel([...runners], primary)})`],
+		["", primary === undefined ? "Default machine (none paired)" : `Default machine (${machineLabel([...runners], primary)})`],
 		...(own.length > 1 ? own.map((r): [string, string] => [r.runnerId, machineLabel([...runners], r.runnerId)]) : []),
 	];
 	if (!options.some(([id]) => id === current)) {
 		const paired = ownMachines([...runners]).find((r) => r.runnerId === current);
-		options.push([current, paired === undefined ? "A runner that is gone" : `${machineLabel([...runners], current)}${paired.restricted ? " (Restricted)" : ""}`]);
+		options.push([current, paired === undefined ? "A machine that is gone" : `${machineLabel([...runners], current)}${paired.restricted ? " (Restricted)" : ""}`]);
 	}
 	return options;
 }
 
-/** The default runner (stored as the primary) among the user's Personal machines: the one chosen, else the Mac, else the first paired. */
+/** The default machine (stored as the primary) among the user's Personal machines: the one chosen, else the Mac, else the first paired. */
 function primaryOf(personal: readonly Runner[]): string | undefined {
 	return personal.find((r) => r.primary)?.runnerId ?? (personal.some((r) => r.runnerId === "mac") ? "mac" : personal[0]?.runnerId);
 }

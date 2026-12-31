@@ -137,7 +137,7 @@ describe("ThemeToggle shortcut and Devices sandbox pill", () => {
 		});
 		const pill = host.querySelector<HTMLButtonElement>("#devices");
 		expect(pill!.querySelectorAll(".device-dot")).toHaveLength(1);
-		expect(pill!.textContent).toBe("1 runner");
+		expect(pill!.textContent).toBe("1 machine");
 
 		act(() => {
 			patch("conv", {
@@ -148,6 +148,6 @@ describe("ThemeToggle shortcut and Devices sandbox pill", () => {
 			});
 		});
 		expect(pill!.querySelectorAll(".device-dot")).toHaveLength(1);
-		expect(pill!.textContent).toBe("1 runner");
+		expect(pill!.textContent).toBe("1 machine");
 	});
 });

@@ -208,7 +208,7 @@ function statusLine(state: any): string {
 	const macText = several
 		? where !== undefined
 			? where === "cloud" ? "in the sandbox" : `on ${machineLabel(state.runners, where)}`
-			: `${state.runners.filter((runner: MachineRow) => runner.runnerId !== "cloud" && runner.online).length} of your runners online`
+			: `${state.runners.filter((runner: MachineRow) => runner.runnerId !== "cloud" && runner.online).length} of your machines online`
 		: mac?.online
 			? `Mac online (${mac.hostname})`
 			: mac?.needsUpdate
@@ -255,7 +255,7 @@ async function machinesOf(conversationId: number, move: { machine: string; yes: 
 	const own = machine?.own === undefined ? undefined : rows.find((row) => row.runnerId === machine.own);
 	const found = findMachine(rows, move.machine);
 	const named = placeNamed(move.machine, machine?.place === "cloud", own && machineName(own)) ?? (found && { runnerId: found.runnerId, name: machineName(found) });
-	if (named === undefined) throw new Error(`no runner "${move.machine}" (${rows.map((row) => machineName(row)).join(", ") || "none paired"})`);
+	if (named === undefined) throw new Error(`no machine "${move.machine}" (${rows.map((row) => machineName(row)).join(", ") || "none paired"})`);
 	const answer = await asked<MoveAnswer>(machinePath(conversationId), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ machine: named.runnerId, ...(move.yes && { approved: true }) }) });
 	return [moveText(answer, named.name, again(named.runnerId === "cloud.workspace" ? named.runnerId : move.machine))];
 }
@@ -510,18 +510,18 @@ async function main(): Promise<void> {
 			const host = runner.hostname ? `  ${runner.hostname}` : "";
 			console.log(`${runner.runnerId}${name}${state}${host}  heartbeat ${runner.lastHeartbeat ?? "none yet"}  relays ${runner.models?.length ?? 0} models${signIns}`);
 		}
-		if (runners.length === 0) console.log("no runners connected");
+		if (runners.length === 0) console.log("no machines connected");
 		return;
 	}
 	if (command === "machines") {
 		const parsed = parseMachines(args);
 		if (parsed.kind === "primary") {
-			beyondLogin("choose the default runner");
+			beyondLogin("choose the default machine");
 			const rows = await api<MachineRow[]>("/runners");
 			const named = findMachine(rows, parsed.machine);
-			if (named === undefined || named.runnerId === "cloud") throw new Error(`no runner "${parsed.machine}" of yours (${rows.filter((row) => row.runnerId !== "cloud").map((row) => machineName(row)).join(", ") || "none paired"})`);
+			if (named === undefined || named.runnerId === "cloud") throw new Error(`no machine "${parsed.machine}" of yours (${rows.filter((row) => row.runnerId !== "cloud").map((row) => machineName(row)).join(", ") || "none paired"})`);
 			await asked("/runner-tokens", { method: "PATCH", body: JSON.stringify({ runnerId: named.runnerId, primary: true }) });
-			console.log(`${machineName(named)} is the default runner now`);
+			console.log(`${machineName(named)} is the default machine now`);
 			return;
 		}
 		const { target } = await targetFor(chat);
@@ -533,7 +533,7 @@ async function main(): Promise<void> {
 	}
 	if (command === "pair") {
 		const parsed = parsePair(args);
-		beyondLogin("pair a runner");
+		beyondLogin("pair a machine");
 		// JSON, as the approval routes take nothing else (src/runner/pairing.ts crossSiteRefusal).
 		const post = <T>(path: string, body: unknown) => asked<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 		const ask = (question: string) => {
@@ -550,7 +550,7 @@ async function main(): Promise<void> {
 		const runnerId = args.find((arg) => !arg.startsWith("--")) ?? "mac";
 		// The cloud machine's credential is minted by the agent each time it starts; a minted one would impersonate it.
 		if (runnerId === "cloud") throw new Error(`"cloud" is the sandbox's own id; pick another name for this machine`);
-		beyondLogin("mint a runner's credential");
+		beyondLogin("mint a machine's credential");
 		const body = { runnerId, ...(flags.has("--replace") && { replace: true }), ...(flags.has("--restricted") && { preset: "restricted" }) };
 		const { token, caps } = await api<{ token: string; caps?: Record<string, boolean> }>("/runner-tokens", { method: "POST", body: JSON.stringify(body) }).catch((error: Error) => {
 			if (/: 409 /.test(error.message) && !flags.has("--replace")) {
@@ -561,7 +561,7 @@ async function main(): Promise<void> {
 		const restricted = caps !== undefined && !Object.values(caps).some(Boolean);
 		// A server older than presets ignores `preset` and mints a credential with every power; trust only the caps it reports.
 		if (flags.has("--restricted") && !restricted) {
-			throw new Error(`the server did not mint a restricted credential for "${runnerId}" (it may predate restricted runners); nothing was saved. Revoke it with: pt revoke-runner ${runnerId}`);
+			throw new Error(`the server did not mint a restricted credential for "${runnerId}" (it may predate restricted machines); nothing was saved. Revoke it with: pt revoke-runner ${runnerId}`);
 		}
 		mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 		const path = join(stateDir, "runner-token");
@@ -580,13 +580,13 @@ async function main(): Promise<void> {
 			})();
 			writeFileSync(pairedPath, `${JSON.stringify({ ...before, id: runnerId, ...(before.id !== runnerId && { name: undefined }), restricted: restricted || undefined }, null, 2)}\n`, { mode: 0o600 });
 		}
-		console.log(`minted a ${restricted ? "restricted " : ""}credential for runner "${runnerId}" and saved it to ${path}`);
+		console.log(`minted a ${restricted ? "restricted " : ""}credential for machine "${runnerId}" and saved it to ${path}`);
 		console.log("restart the runner to use it: pt runtime restart");
 		return;
 	}
 	if (command === "revoke-runner") {
 		if (!args[0]) throw new Error("usage: pt revoke-runner <id>");
-		beyondLogin("revoke a runner's credential");
+		beyondLogin("revoke a machine's credential");
 		console.log(JSON.stringify(await api(`/runner-tokens?runner=${encodeURIComponent(args[0])}`, { method: "DELETE" })));
 		return;
 	}

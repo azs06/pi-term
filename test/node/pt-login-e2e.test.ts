@@ -60,7 +60,7 @@ for (const [name, program] of programs) {
 
 			const sent = await pt("send", "Hi");
 			expect(sent, sent.out + worker.log()).toMatchObject({ code: 0, out: expect.stringContaining("Hello from the agent.") });
-			expect(await pt("status")).toEqual({ code: 0, out: "no runners connected\n" });
+			expect(await pt("status")).toEqual({ code: 0, out: "no machines connected\n" });
 			expect((await pt("machines")).code).toBe(0);
 			expect(await pt("pair", "ABCD-2345", "--personal", "--yes")).toMatchObject({ code: 1, out: expect.stringContaining("Do it in the app") });
 

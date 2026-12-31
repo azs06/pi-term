@@ -29,7 +29,7 @@ export type MoveAnswer = { readonly moved?: string; readonly ask?: { readonly wh
 /** `pt machines [list] | primary <machine> | move <machine> [--yes]`. */
 export type MachinesCommand = { readonly kind: "list" } | { readonly kind: "primary"; readonly machine: string } | { readonly kind: "move"; readonly machine: string; readonly yes: boolean };
 
-export const MACHINES_USAGE = "usage: pt [--chat <chat>] machines [primary <runner> | move <runner> [--yes]]";
+export const MACHINES_USAGE = "usage: pt [--chat <chat>] machines [primary <machine> | move <machine> [--yes]]";
 
 export function parseMachines(args: readonly string[]): MachinesCommand {
 	const yes = args.includes("--yes") || args.includes("-y");
@@ -65,7 +65,7 @@ function ago(at: number, now: number): string {
 const PLATFORMS: Record<string, string> = { darwin: "macOS", linux: "Linux", wsl: "Windows (WSL)" };
 
 export function machineLines(rows: readonly MachineRow[], chat?: ChatMachineView, now = Date.now()): string[] {
-	if (rows.length === 0) return ["no runners paired (pt runner-token <id> pairs one)"];
+	if (rows.length === 0) return ["no machines paired (pt runner-token <id> pairs one)"];
 	return rows.map((row) => {
 		const id = row.runnerId === machineName(row) ? "" : ` (${row.runnerId})`;
 		const state = row.online ? "online" : row.needsUpdate ? "needs update" : row.state === "never" && row.runnerId !== "cloud" ? "never connected" : "asleep";
@@ -158,7 +158,7 @@ export function placeNamed(asked: string, inCloud: boolean, own?: string): { run
 	if (wanted === "cloud.workspace") return { runnerId: wanted, name: "the cloud" };
 	// Named outright, so a question answered later moves the chat there or nowhere, whatever its agent is set to by then.
 	if (wanted === "auto" && inCloud) return placeNamed("cloud.workspace", inCloud);
-	return wanted === "auto" ? { runnerId: wanted, name: own ?? "the default runner" } : undefined;
+	return wanted === "auto" ? { runnerId: wanted, name: own ?? "the default machine" } : undefined;
 }
 
 export function moveText(answer: MoveAnswer, asked: string, again: string): string {

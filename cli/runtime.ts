@@ -139,7 +139,7 @@ export function whoItIs(host: Host, stateDir: string, old: Service | undefined):
 	const self = identity(from, stateDir, { macDefault: host.platform.os === "darwin" });
 	if ("unpaired" in self) throw new Error(self.unpaired);
 	const { runnerId: id, url, agent } = self;
-	if (!PLAIN_ID.test(id)) throw new Error(`runner id "${id}": use lowercase letters, digits and '-'`);
+	if (!PLAIN_ID.test(id)) throw new Error(`machine id "${id}": use lowercase letters, digits and '-'`);
 	if (!PLAIN_URL.test(url)) throw new Error(`"${url}" is not a plain http(s) address`);
 	for (const [now, saved] of [
 		[id, paired?.id],

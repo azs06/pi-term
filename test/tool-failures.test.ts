@@ -35,7 +35,7 @@ describe("the kind of a failure", () => {
 			[exited(1, "2 tests failed"), "command_failed"],
 			[exited(127, "zsh: command not found: foo"), "command_missing"],
 			[threw("Command timed out after 20 seconds"), "timeout"],
-			[threw('The runner "mac" is offline (the Mac may be asleep or disconnected).'), "offline"],
+			[threw('The machine "mac" is offline (the Mac may be asleep or disconnected).'), "offline"],
 			[threw("This session's checkout at /work/a on the cloud machine could not be prepared (exit 128). Tell the user."), "checkout"],
 			[threw("This session's checkout cannot be prepared on the cloud machine: no folder"), "checkout"],
 			[threw("Could not find the exact text in a.ts. The old text must match exactly"), "text_not_found"],

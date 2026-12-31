@@ -77,7 +77,7 @@ it("lists the places with no versions and no Make primary, and says a move to on
 	expect(open()).toBe(false);
 });
 
-it("shows no Runners group with none paired", () => {
+it("shows no Machines group with none paired", () => {
 	show({ ...VIEW, machine: "cloud.workspace", home: "cloud.workspace", work: "cloud.workspace", place: "cloud" }, []);
 	expect([...host.querySelectorAll("input")].map((i) => i.value)).toEqual(["auto", "sandbox"]);
 	expect(host.querySelector("[role=group]")).toBeNull();

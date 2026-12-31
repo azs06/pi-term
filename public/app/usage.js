@@ -309,7 +309,7 @@ export function renderUsage(lead, rail, report, state, name = rawName, machineNa
 	}
 	if (total.listCost > 0) {
 		const note = html("p", "usage-note");
-		const logins = machineName ? "your runners' own logins" : "your Mac's own login";
+		const logins = machineName ? "your machines' own logins" : "your Mac's own login";
 		note.append(`Answers via ${logins} aren't billed per call (`, figureInWords("$0"), " here · ≈ ", figureInWords(usd(total.listCost)), " at API rates).");
 		kids.push(note);
 	}
@@ -327,7 +327,7 @@ export function renderUsage(lead, rail, report, state, name = rawName, machineNa
 	const machines = report.machines ?? [];
 	if (machineName && total.calls > 0 && machines.length > 0) {
 		const rows = machines.map((m) => [machineName(m.machine), String(m.calls), tokens(used(m)), "", m.listCost > 0 ? `≈ ${usd(m.listCost)}` : usd(m.cost), ""]);
-		side.push(section("By runner", table("By runner", [["Runner"], ["Calls", true], ["Tokens", true], ["", true, true], ["≈ At API prices", true], ["", true, true]], rows)));
+		side.push(section("By machine", table("By machine", [["Machine"], ["Calls", true], ["Tokens", true], ["", true, true], ["≈ At API prices", true], ["", true, true]], rows)));
 	}
 	rail.replaceChildren(...side);
 	rail.hidden = side.length === 0;

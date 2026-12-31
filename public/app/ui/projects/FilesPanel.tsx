@@ -535,7 +535,7 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 					<EmptyIllustration kind="folder" />
 					<h2 className="files-alone-title">No folders shared yet</h2>
 					<p className="files-alone-copy">
-						{machine ? `${machine} has no folders exposed yet. ` : ""}Add directories to your runner's folder access list to browse them here.
+						{machine ? `${machine} has no folders exposed yet. ` : ""}Add directories to your machine's folder access list to browse them here.
 					</p>
 					<code className="files-alone-code">~/.config/pi-term/access.jsonc → folders</code>
 					<div className="files-alone-actions">
@@ -544,7 +544,7 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 							Refresh
 						</button>
 						<button type="button" className="ghost" onClick={openSettings}>
-							Manage runners
+							Manage machines
 						</button>
 					</div>
 				</div>
@@ -558,19 +558,19 @@ function AloneState({ status, machine, error }: { status: string; machine?: stri
 				<span className="files-alone-icon" aria-hidden="true">
 					<Icon path={DEVICE_ICON} size={20} />
 				</span>
-				<h2 className="files-alone-title">{offline ? "No runner connected" : "Could not load folders"}</h2>
-				<p className="files-alone-copy">{offline ? "Start a runner or wake the sandbox to browse files." : error}</p>
+				<h2 className="files-alone-title">{offline ? "No machine connected" : "Could not load folders"}</h2>
+				<p className="files-alone-copy">{offline ? "Start a machine or wake the sandbox to browse files." : error}</p>
 				<div className="files-alone-actions">
 					<button type="button" className="primary" onClick={() => void loadTree()}>
 						<Icon path={REFRESH_ICON} size={15} />
 						Check again
 					</button>
 					<button type="button" className="ghost" onClick={openSettings}>
-						Manage runners
+						Manage machines
 					</button>
 				</div>
 				{offline && runners.length > 0 && (
-					<div className="files-alone-machines" aria-label="Runners and sandbox">
+					<div className="files-alone-machines" aria-label="Machines and sandbox">
 						{runners.map((runner) => {
 							const isCloud = runner.runnerId === "cloud";
 							const label = machineLabel([...runners], runner.runnerId);
