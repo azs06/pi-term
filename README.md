@@ -127,6 +127,8 @@ npx wrangler secret put ANTHROPIC_API_KEY   # optional: Claude models
 npx wrangler secret put PI_TERM_TOKEN       # bearer token, until Access is set up
 ```
 
+Model keys can also be set later in **Settings → Models → API keys** (Anthropic, OpenAI, Google Gemini, DeepSeek, Mistral, OpenCode Go), with no deploy. That needs the `CONNECTORS_KEY` secret (any long random string): keys are stored encrypted under it. A key set there is used in place of the Worker secret of the same name, takes effect within a few seconds, and is left out of backups.
+
 **4. Set up Cloudflare Access**
 
 ```bash

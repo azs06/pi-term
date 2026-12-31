@@ -10,7 +10,7 @@
 
 ## What is not
 
-- Keys, tokens and sign-ins that PiTerm stores: machines' credentials, CLI logins, connectors' and integrations' credentials, sandbox providers' keys, webhook secrets, push subscriptions. After a restore, machines are paired and sign-ins made again.
+- Keys, tokens and sign-ins that PiTerm stores: machines' credentials, CLI logins, connectors' and integrations' credentials, sandbox providers' keys, model providers' API keys set in Settings, webhook secrets, push subscriptions. After a restore, machines are paired and sign-ins made again.
 - Shared files, generated images and hosted apps (R2). Links to them in old chats lead nowhere on another install.
 - Screenshots a tool took, and scripts' kept results.
 - A connector's address is kept without its query (`?apiKey=…`), where a key may be. Enter it again after a restore.
