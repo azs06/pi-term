@@ -365,6 +365,19 @@ export async function pauseAgent(id: string, paused: boolean): Promise<void> {
 	}
 }
 
+/** "Continue once" over the spend limit, or whether that limit holds the user's own messages (src/agents/caps.ts). */
+export async function agentLimitAction(id: string, action: "continue-once" | "holds-user", method: "POST" | "PUT", body?: unknown): Promise<void> {
+	try {
+		const record = await api<Agent>(`/agents/${encodeURIComponent(id)}/${action}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+		putRecord(record);
+		syncAgentSummary(record);
+		const sheet = shown();
+		if (sheet?.id === id) change(sheet.key, { record });
+	} catch (error) {
+		toast("error", words(error));
+	}
+}
+
 export function confirmAgentDelete(id: string, name: string): void {
 	sheetStore.setState({ deleting: { id, name } });
 }

@@ -2477,3 +2477,18 @@ button:disabled {
 		text-decoration-color: currentColor;
 	}
 }
+
+/* An agent's chat over its spend limit (ui/composer/LimitHold.tsx) */
+.limit-hold {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	min-width: 0;
+	font: var(--type-label-sm);
+}
+.limit-hold-text {
+	margin-right: auto;
+	color: var(--color-text-muted);
+}

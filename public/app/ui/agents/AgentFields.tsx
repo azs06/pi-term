@@ -49,7 +49,7 @@ import { Field } from "../common/Field.tsx";
 import { AvatarPicker, type TilePick } from "./AvatarPicker.tsx";
 import { placeOptions, wherePlaces } from "../machines/machines.ts";
 import { useMainName } from "./main.ts";
-import { addGrant, agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, grantOptions, grantsQuery, MAIN_ID, revokeGrant, setExtensionsField, setField, setImageGenField, setModelField, type Sheet } from "./sheet.ts";
+import { addGrant, agentLimitAction, agentModels, askBrief, change, confirmAgentDelete, discardSheetEdits, grantOptions, grantsQuery, MAIN_ID, revokeGrant, setExtensionsField, setField, setImageGenField, setModelField, type Sheet } from "./sheet.ts";
 
 type TextField = "name" | "purpose" | "everyCount" | "dailyAt" | "watch" | "dailyUsd" | "runsPerDay";
 
@@ -1014,6 +1014,20 @@ function LimitsSection({ sheet }: { sheet: Sheet }) {
 				<LimitField sheet={sheet} label="Runs" field="runsPerDay" noField="noRunLimit" placeholder="24" inputMode="numeric" />
 			</div>
 			<small className="agent-limits-note">{AGENT_RUNS_NOTE}</small>
+			{sheet.id !== undefined && sheet.record !== undefined && (
+				<label className="setting agent-holds-user">
+					<span className="setting-text">
+						<span>Hold my messages at the spend limit</span>
+					</span>
+					<input
+						type="checkbox"
+						className="switch"
+						role="switch"
+						checked={(sheet.record.today as { holdsUser?: boolean } | undefined)?.holdsUser === true}
+						onChange={(event) => void agentLimitAction(sheet.id!, "holds-user", "PUT", { on: event.currentTarget.checked })}
+					/>
+				</label>
+			)}
 		</Section>
 	);
 }
