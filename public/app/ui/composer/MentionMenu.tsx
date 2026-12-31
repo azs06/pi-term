@@ -36,7 +36,7 @@ const BROWSE_STALE_MS = 30_000;
 export function useCandidates(token: Token | undefined, taggedAgents: readonly string[]): Candidate[] {
 	const open = token !== undefined;
 	const query = token?.query ?? "";
-	const { summaries, approvals, conversations, focusId, where } = useConv(useShallow((c) => ({ summaries: c.summaries, approvals: c.approvals, conversations: c.conversations, focusId: c.focusId, where: c.machine?.machine })));
+	const { summaries, approvals, conversations, focusId, where, temporary } = useConv(useShallow((c) => ({ summaries: c.summaries, approvals: c.approvals, conversations: c.conversations, focusId: c.focusId, where: c.machine?.machine, temporary: c.focus.kind === "temp" })));
 	const connected = useConnected();
 	// The sidebar's lists, as it has them (asked for once the socket is open, as it asks).
 	const projects = useQuery({ ...projectsQuery, enabled: () => open && sideListsReady() }).data;
@@ -51,7 +51,8 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 		if (!open) return [];
 		const all: Candidate[] = [];
 		const shownAgent = summaries.find((row) => row.id === focusId)?.agent?.id;
-		const more = taggedAgents.length < MAX_TAGGED_AGENTS;
+		// No agent, nor Main, from a temporary chat: a tag would put the message in their chat, which is kept.
+		const more = !temporary && taggedAgents.length < MAX_TAGGED_AGENTS;
 		// Main, from any other chat: it gets the message in its own chat, and its answer comes back here as an agent's.
 		if (more && focusId !== MAIN_CONVERSATION && !taggedAgents.includes(MAIN_TAG)) all.push(mainCandidate(mainTile(summaries), mainRun(summaries, approvals)));
 		// In the sidebar's order, each with its row's state (state.js agentRows, live.ts rowRun).
@@ -94,7 +95,7 @@ export function useCandidates(token: Token | undefined, taggedAgents: readonly s
 			}
 		}
 		return rank(all, query);
-	}, [open, query, taggedAgents, summaries, approvals, conversations, focusId, projects, artifacts, sandbox, files?.prefix, files?.base, listing, roots?.machine]);
+	}, [open, query, taggedAgents, temporary, summaries, approvals, conversations, focusId, projects, artifacts, sandbox, files?.prefix, files?.base, listing, roots?.machine]);
 }
 
 export const MENU_ID = "mention-menu";

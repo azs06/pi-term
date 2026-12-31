@@ -184,6 +184,17 @@ describe("tagging an agent", () => {
 		expect(answers(await entries(stub, undefined))).toEqual([]);
 	});
 
+	it("hands nothing on from a temporary chat: neither Main nor an agent keeps its words", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-temp"));
+		const writer = await make(stub, "Writer");
+		const temp = Number((await call(stub, "/conversations", "POST", { kind: "temp" })).body.id);
+		expect(await tag(stub, temp, "@Main @Writer the secret plan", ["main", writer.id], "r10")).toEqual(["A temporary chat isn't kept, so the tagged agents didn't get it."]);
+		await settle(stub);
+		expect(userTexts(await entries(stub, undefined)).filter((text) => text.includes("the secret plan"))).toEqual([]);
+		expect(userTexts(await entries(stub, writer.conversationId)).filter((text) => text.includes("the secret plan"))).toEqual([]);
+		expect(answers(await entries(stub, temp))).toEqual([]);
+	});
+
 	it("skips the agent whose chat it was sent in, and says when a tagged agent is gone", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("mentions-self"));
 		const writer = await make(stub, "Writer");
