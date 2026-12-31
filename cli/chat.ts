@@ -9,7 +9,7 @@ import type { Interface } from "node:readline";
 export const MAIN_CHAT = 1;
 
 /** The commands `pt` knows; with `--chat`, any other first word is the start of a message to send. */
-const COMMANDS = new Set(["attach", "send", "status", "machines", "login", "logout", "pair", "runner-token", "revoke-runner", "backup", "restore"]);
+const COMMANDS = new Set(["attach", "send", "status", "machines", "login", "logout", "pair", "runner-token", "revoke-runner", "backup", "restore", "rules"]);
 
 export type Args = {
 	readonly command: string;

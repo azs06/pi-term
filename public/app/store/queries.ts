@@ -90,6 +90,8 @@ export const qk = {
 	/** GET /deploys: pi-term's live build and its last few Workers Builds (Settings' Deployment). */
 	deploys: ["deploys"] as const,
 	approvalGrants: ["approval-grants"] as const,
+	/** GET /instructions (Settings' Standing instructions). */
+	instructions: ["instructions"] as const,
 	/** GET /provider-keys (Settings' API keys). */
 	providerKeys: ["provider-keys"] as const,
 	/** GET /devices (Settings' Devices). */
