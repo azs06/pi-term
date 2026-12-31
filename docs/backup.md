@@ -42,4 +42,22 @@ It is read while the install runs, so a message written during the download may 
 
 ## Restore
 
-Not built yet. It will be a `pt` command for a fresh install. It must give each webhook source a new secret: a source is kept here without one.
+`pt restore <file>` puts a backup into a new install. Code: `src/backup/restore.ts`, `cli/restore.ts`.
+
+1. Deploy PiTerm afresh and sign `pt` in to it with the access token or a service token (a CLI login can't restore).
+2. Run `pt restore piterm-backup-2026-12-31.jsonl.gz`.
+3. Pair your machines again, and sign in again to connectors and integrations. A backup holds no keys.
+
+It goes only into an install nobody has used: one with a chat, an agent or a model call is refused. A backup of a newer PiTerm than the install is refused too; an older one is brought up to date as any database is.
+
+How it works: `pt` checks the file is whole, then sends its lines in numbered batches (`POST /restore?step=lines&n=…`), so the file's size doesn't matter. The server keeps them aside, in tables named `restore__…`, and changes nothing of the running install except the workspace, whose files are written as they come. After the last batch it checks the backup's own counts against what came, starts again, and swaps the tables in as the first thing that start does, in one transaction.
+
+After a restore:
+
+- Scheduled jobs and reminders that came due in the meantime run, as after any time the server was off.
+- A reply the backup caught half way is finished.
+- Each webhook source has a new secret and no URL. Renew its URL in Settings and give both to the sender.
+- A connector's address has no query (see above): put its key back.
+- Chats, agents and jobs that named a machine name one that isn't paired yet. Pair a machine under the same name, or pick another place.
+- Links in old chats to shared files, generated images and hosted apps lead nowhere.
+- Files keep their content, not their modes or times, and the workspace's earlier versions are not in a backup.

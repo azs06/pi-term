@@ -240,6 +240,10 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 	mkdir(path: string, recursive: boolean): Promise<Reply<void>> {
 		return this.change(() => this.store.mkdir(path, { recursive }));
 	}
+	/** A link at `path` to `target`, as written (a restored backup's, src/backup/restore.ts). */
+	symlink(target: string, path: string): Promise<Reply<void>> {
+		return this.change(() => this.store.symlink(target, path));
+	}
 	remove(path: string, writer: Writer, options?: { recursive?: boolean; force?: boolean }): Promise<Reply<void>> {
 		return this.change(() => this.store.remove(path, writer, options));
 	}
