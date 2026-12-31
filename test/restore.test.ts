@@ -98,6 +98,9 @@ it("puts a backup into a new install: its chat, settings and files, and the inst
 	const got = await read(`${ROOT}/big.bin`);
 	expect(got.length).toBe(big.length);
 	expect(got.every((byte, index) => byte === big[index])).toBe(true);
+	// It came over several batches: written once, with no half of it kept as a version and none of its parts left.
+	expect(await workspace.versions(`${ROOT}/big.bin`)).toMatchObject({ ok: true, value: [] });
+	expect((await workspace.stream("/tmp/restore-parts/3-0")).ok).toBe(false);
 
 	// The chat goes on from where the backup left it, the model seeing what was said before.
 	let seen = "";
@@ -157,4 +160,44 @@ it("lets in no key the backup wouldn't have held, and no backup of a newer PiTer
 	const response = await ask(refused, "/restore?step=lines&n=0", { method: "POST", body: newer.join("\n") });
 	expect(response.status).toBe(409);
 	expect(await response.text()).toContain("newer PiTerm");
+});
+
+it("restores a backup made while the install worked, whose counters are behind its rows", async () => {
+	const { lines } = await source("restore-behind-from");
+	// As read before the chat's rows were written: the counters a new install starts with.
+	const at = lines.findIndex((line) => line.includes('"table":"durable_metadata"'));
+	const behind = [...lines];
+	behind[at + 1] = JSON.stringify({ row: { singleton: 1, next_id: "2", next_seq: 1 } });
+	const to = "restore-behind";
+	await send(to, behind);
+	expect((await ask(to, "/restore?step=finish", { method: "POST" })).status).toBe(200);
+	await new Promise((done) => setTimeout(done, 400));
+	expect(await restarted(to)).toMatchObject({ pending: false, done: {} });
+	faux.setResponses([fauxAssistantMessage("Still nine.")]);
+	expect(await say(to, "And tomorrow?")).toBe("done");
+	expect(await transcript(to)).toContain("The harbour opens at nine.");
+});
+
+it("gives up a swap that can't be done, and the install starts as it was", async () => {
+	const { lines } = await source("restore-broken-from");
+	const broken = lines.map((line) => (line.includes('"table":"entries"') ? JSON.stringify({ ...JSON.parse(line), indexes: ["CREATE INDEX broken ON no_such_table (id)"] }) : line));
+	const to = "restore-broken";
+	await send(to, broken);
+	expect((await ask(to, "/restore?step=finish", { method: "POST" })).status).toBe(200);
+	await new Promise((done) => setTimeout(done, 400));
+	expect(await restarted(to)).toMatchObject({ pending: false, done: null, failed: { error: expect.stringContaining("no_such_table") } });
+	expect(await transcript(to)).not.toContain("harbour");
+	faux.setResponses([fauxAssistantMessage("Hello.")]);
+	expect(await say(to, "hello")).toBe("done");
+});
+
+it("refuses to finish over an install that came into use while the backup was sent", async () => {
+	const { lines } = await source("restore-late-from");
+	const to = "restore-late";
+	await send(to, lines);
+	faux.setResponses([fauxAssistantMessage("Hello.")]);
+	expect(await say(to, "hello")).toBe("done");
+	const finish = await ask(to, "/restore?step=finish", { method: "POST" });
+	expect(finish.status).toBe(409);
+	expect(await finish.text()).toContain("came into use");
 });

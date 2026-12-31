@@ -165,7 +165,7 @@ import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
-import { applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restorePending, stageLines } from "./backup/restore.ts";
+import { applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
 import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
@@ -1635,7 +1635,8 @@ export class AgentDO extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		// A restored backup takes the tables' place before any store reads a row of them (src/backup/restore.ts).
-		if (applyPendingRestore(ctx.storage)) console.log("restore: the backup's tables and settings are in place");
+		const restored = applyPendingRestore(ctx.storage);
+		if (restored !== false) console.log(restored === true ? "restore: the backup's tables and settings are in place" : `restore: not done, the install is as it was (${restored.failed})`);
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.pairings = new Pairings(ctx.storage.kv);
 		this.cliClaims = new CliClaims(ctx.storage.kv);
@@ -10204,7 +10205,7 @@ export class AgentDO extends DurableObject<Env> {
 	 */
 	private async restoreRoute(request: Request, url: URL): Promise<Response> {
 		const storage = this.ctx.storage;
-		const state = () => ({ pending: restorePending(storage), done: restoreDone(storage) ?? null });
+		const state = () => ({ pending: restorePending(storage), done: restoreDone(storage) ?? null, failed: restoreFailed(storage) ?? null });
 		if (request.method === "GET") return Response.json(state());
 		if (request.method !== "POST") throw new BadRequest("GET or POST", 405);
 		const step = url.searchParams.get("step");
@@ -10226,12 +10227,12 @@ export class AgentDO extends DurableObject<Env> {
 				const did = (reply: { ok: true } | { ok: false; error: { message: string } }) => {
 					if (!reply.ok) throw new RestoreError(reply.error.message);
 				};
-				const writer = { by: "user", batch: `restore-${n}` };
+				const writer = { by: "user", batch: "restore" };
 				const files: RestoreFiles | undefined = workspace && {
 					mkdir: async (path) => did(await workspace.mkdir(path, true)),
 					symlink: async (target, path) => did(await workspace.symlink(target, path)),
 					write: async (path, bytes) => did(await workspace.write(path, bytes, writer, { parents: true })),
-					append: async (path, bytes) => did(await workspace.append(path, bytes, writer)),
+					join: async (parts, path) => did(await workspace.join(parts, path, writer)),
 				};
 				return Response.json({ next: await stageLines(storage, files, n, lines) });
 			}

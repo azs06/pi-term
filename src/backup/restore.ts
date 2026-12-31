@@ -22,6 +22,7 @@ import { BACKUP_FORMAT, kept } from "./export.ts";
 const STATE_KEY = "restore-state";
 const PENDING_KEY = "restore-pending";
 const DONE_KEY = "restore-done";
+const FAILED_KEY = "restore-failed";
 const STAGED = "restore__";
 const KV_TABLE = `${STAGED}kv`;
 
@@ -30,6 +31,8 @@ const DURABLE_VERSION = 2;
 
 /** A file's bytes are handed to the workspace once this many have come, or the file ends. */
 const WRITE_BYTES = 4 * 1024 * 1024;
+/** Where a long file's parts wait to be joined: scratch space, which keeps no versions. */
+const PARTS = "/tmp/restore-parts";
 
 export type RestoreCounts = { tables: number; rows: number; keys: number; files: number };
 
@@ -39,9 +42,9 @@ type State = {
 	/** The table rows now go to, and its columns. */
 	table?: string;
 	columns?: string[];
-	/** The file bytes now go to, and whether its first bytes were written (those after are added to it). */
+	/** The file bytes now go to, and the parts of it written so far (one that came whole is written at once, with none). */
 	file?: string;
-	begun?: boolean;
+	parts?: string[];
 	counts: RestoreCounts;
 	/** The backup's `end` line, once it came. */
 	end?: RestoreCounts & { skipped?: number };
@@ -58,9 +61,10 @@ export type RestoreStorage = {
 export type RestoreFiles = {
 	mkdir(path: string): Promise<void>;
 	symlink(target: string, path: string): Promise<void>;
-	/** A file's first bytes (none for an empty file), replacing what is there. */
+	/** A file, replacing what is there. */
 	write(path: string, bytes: Uint8Array): Promise<void>;
-	append(path: string, bytes: Uint8Array): Promise<void>;
+	/** One file of the files `parts`, in order, which are then removed. */
+	join(parts: readonly string[], path: string): Promise<void>;
 };
 
 export class RestoreError extends Error {}
@@ -74,6 +78,9 @@ export const restorePending = (storage: RestoreStorage) => storage.kv.get<boolea
 
 /** What the last restore brought, and when. */
 export const restoreDone = (storage: RestoreStorage) => storage.kv.get<{ at: number; counts: RestoreCounts }>(DONE_KEY);
+
+/** Why the last restore's swap didn't happen, if it didn't: the install is as it was before it. */
+export const restoreFailed = (storage: RestoreStorage) => storage.kv.get<{ at: number; error: string }>(FAILED_KEY);
 
 function stagedTables(storage: RestoreStorage): string[] {
 	return storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'restore\\_\\_%' ESCAPE '\\'").toArray().map((row) => row.name);
@@ -105,6 +112,7 @@ export function beginRestore(storage: RestoreStorage): void {
 	const why = used(storage);
 	if (why !== undefined) throw new RestoreError(`A backup is restored only into a new install, and this one is in use: ${why}.`);
 	clear(storage);
+	storage.kv.delete(FAILED_KEY);
 	storage.kv.put(STATE_KEY, { next: 0, counts: { tables: 0, rows: 0, keys: 0, files: 0 }, tables: [] } satisfies State);
 }
 
@@ -134,21 +142,29 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 	if (n === state.next - 1) return state.next;
 	if (n !== state.next) throw new RestoreError(`Batch ${state.next} is wanted next, not ${n}.`);
 
-	// A file's bytes are gathered across lines, and written when enough have come or another line follows.
+	// A file's bytes are gathered across lines. One that came whole is written at once. A longer one, or one a batch
+	// ends in the middle of, is written a part at a time under PARTS (each by its number, so a batch taken again after
+	// it failed half way writes the same parts), and joined when the line after it comes.
 	let held: Uint8Array[] = [];
 	let heldBytes = 0;
-	const flush = async () => {
-		if (state.file === undefined || files === undefined || (held.length === 0 && state.begun)) return;
+	const flush = async (whole: boolean) => {
+		if (state.file === undefined || files === undefined) return;
 		const bytes = new Uint8Array(heldBytes);
 		let at = 0;
 		for (const piece of held) {
 			bytes.set(piece, at);
 			at += piece.length;
 		}
-		await (state.begun ? files.append(state.file, bytes) : files.write(state.file, bytes));
-		state.begun = true;
 		held = [];
 		heldBytes = 0;
+		const parts = (state.parts ??= []);
+		if (whole && parts.length === 0) return files.write(state.file, bytes);
+		if (bytes.length > 0) {
+			const part = `${PARTS}/${state.counts.files}-${parts.length}`;
+			await files.write(part, bytes);
+			parts.push(part);
+		}
+		if (whole) await files.join(parts, state.file);
 	};
 
 	for (const each of lines) {
@@ -158,11 +174,12 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 			const piece = bytesOf(line.bytes);
 			held.push(piece);
 			heldBytes += piece.length;
-			if (heldBytes >= WRITE_BYTES) await flush();
+			if (heldBytes >= WRITE_BYTES) await flush(false);
 			continue;
 		}
-		await flush();
+		await flush(true);
 		state.file = undefined;
+		state.parts = undefined;
 		if (state.end !== undefined) throw new RestoreError("The backup goes on after its end.");
 		if (typeof line.error === "string") throw new RestoreError(`This backup failed part way when it was made: ${line.error}`);
 		if (line.backup !== undefined) {
@@ -183,7 +200,8 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 			const row = line.row as Record<string, unknown>;
 			checkVersion(state.table, row);
 			const columns = state.columns.filter((column) => column in row);
-			storage.sql.exec(`INSERT INTO ${quoted(STAGED + state.table)} (${columns.map(quoted).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`, ...columns.map((column) => cell(row[column])));
+			// OR REPLACE: a row replaced while the backup read its table can be in it twice, the later the one that stands.
+			storage.sql.exec(`INSERT OR REPLACE INTO ${quoted(STAGED + state.table)} (${columns.map(quoted).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`, ...columns.map((column) => cell(row[column])));
 			state.counts.rows++;
 		} else if (typeof line.key === "string") {
 			state.table = undefined;
@@ -198,8 +216,7 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 			else if (line.kind === "symlink") await files.symlink(String(line.target ?? ""), line.file).catch(() => undefined);
 			else {
 				state.file = line.file;
-				state.begun = false;
-				if (line.size === 0) await flush();
+				state.parts = [];
 			}
 		} else if (typeof line.skipped === "string") {
 			// A file the backup couldn't read: nothing to put back.
@@ -207,7 +224,7 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 			state.end = { tables: Number(line.tables), rows: Number(line.rows), keys: Number(line.keys), files: Number(line.files), skipped: Number(line.skipped ?? 0) };
 		} else throw new RestoreError("The backup has a line this install doesn't know.");
 	}
-	await flush();
+	await flush(false);
 	state.next = n + 1;
 	storage.kv.put(STATE_KEY, state);
 	return state.next;
@@ -222,22 +239,65 @@ export function finishRestore(storage: RestoreStorage): RestoreCounts {
 		if (state.end[what] !== state.counts[what]) throw new RestoreError(`The backup says it has ${state.end[what]} ${what} and ${state.counts[what]} came.`);
 	}
 	if (!state.tables.some((table) => table.name === "entries")) throw new RestoreError("The backup has no transcript.");
+	// Asked again: the upload took a while, and what was begun here meanwhile would be gone.
+	const why = used(storage);
+	if (why !== undefined) throw new RestoreError(`This install came into use while the backup was sent (${why}), and a restore would replace that. Nothing was changed.`);
 	storage.kv.put(PENDING_KEY, true);
 	return state.counts;
 }
 
 /**
+ * A backup is read a table at a time while the install may be working, so the transcript's counters (read early, by
+ * their table's name) can be behind its rows (read later). An id or a commit number given out twice is refused by
+ * pi-durable, and the chat would take nothing: both counters are put past every row there is.
+ */
+function raiseCounters(storage: RestoreStorage): void {
+	const most = (table: string, column: string) => {
+		try {
+			return Number(storage.sql.exec<{ n: number | null }>(`SELECT MAX(${column}) AS n FROM ${quoted(table)}`).toArray()[0]?.n ?? 0);
+		} catch {
+			return 0;
+		}
+	};
+	const [counters] = (() => {
+		try {
+			return storage.sql.exec<{ next_id: string; next_seq: number }>("SELECT next_id, next_seq FROM durable_metadata WHERE singleton = 1").toArray();
+		} catch {
+			return [];
+		}
+	})();
+	if (counters === undefined) return;
+	const id = Math.max(...["record_ids", "conversations", "entries", "tasks", "submissions", "documents"].map((table) => most(table, "id")));
+	const seq = Math.max(most("entries", "commit_seq"), most("document_revisions", "seq"), most("documents", "created_at"), most("documents", "retired_at"));
+	storage.sql.exec("UPDATE durable_metadata SET next_id = ?, next_seq = ? WHERE singleton = 1", String(Math.max(Number(counters.next_id), id + 1)), Math.max(counters.next_seq, seq + 1));
+}
+
+/**
  * The swap, at the very start of the object, before any store is built: each staged table takes its own's place, and
  * the keys are put. All in one transaction: one cut short leaves the install as it was, and the next start does it
- * again. `now` and `secret` are given so a test can.
+ * again; one that can't be done (the backup's tables don't go in) is given up, the install left as it was and the
+ * reason kept, since a swap tried at every start would let the install never start. `now` and `secret` are given so a
+ * test can.
  */
-export function applyPendingRestore(storage: RestoreStorage, now = Date.now(), secret = () => [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("")): boolean {
+export function applyPendingRestore(storage: RestoreStorage, now = Date.now(), secret = () => [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("")): boolean | { failed: string } {
 	if (!restorePending(storage)) return false;
 	const state = storage.kv.get<State>(STATE_KEY);
 	if (state === undefined) {
 		storage.kv.delete(PENDING_KEY);
 		return false;
 	}
+	try {
+		swap(storage, state, now, secret);
+	} catch (error) {
+		const failed = error instanceof Error ? error.message : String(error);
+		clear(storage);
+		storage.kv.put(FAILED_KEY, { at: now, error: failed });
+		return { failed };
+	}
+	return true;
+}
+
+function swap(storage: RestoreStorage, state: State, now: number, secret: () => string): void {
 	storage.transactionSync(() => {
 		for (const { name, indexes } of state.tables) {
 			storage.sql.exec(`DROP TABLE IF EXISTS ${quoted(name)}`);
@@ -253,10 +313,10 @@ export function applyPendingRestore(storage: RestoreStorage, now = Date.now(), s
 			// one, and no URL until the user renews it.
 			storage.kv.put(key, key.startsWith("event-source:") ? { ...(keep.value as object), secret: secret() } : keep.value);
 		}
+		raiseCounters(storage);
 		for (const name of stagedTables(storage)) storage.sql.exec(`DROP TABLE ${quoted(name)}`);
 		storage.kv.delete(STATE_KEY);
 		storage.kv.delete(PENDING_KEY);
 		storage.kv.put(DONE_KEY, { at: now, counts: state.counts });
 	});
-	return true;
 }
