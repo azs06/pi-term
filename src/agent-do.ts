@@ -140,6 +140,7 @@ import { MemoryStore } from "./memory/store.ts";
 import { deployExtension } from "./deploy/extension.ts";
 import { braveSearch, browserFetch, cloudflareSearch, deepseekSearch, evalWeb, searchWithFallback, type WebAccess, webExtension } from "./web/extension.ts";
 import { openDurableObjectStorage } from "./storage/do-sqlite.ts";
+import { recordSchema, type SchemaState } from "./storage/schema.ts";
 import { jobRunExtension, scheduleExtension } from "./jobs/extension.ts";
 import { describeSchedule, localDay, localTime, type Schedule } from "./jobs/schedule.ts";
 import { type Gate, gateProblem, isPluginGate } from "./jobs/gate.ts";
@@ -164,7 +165,7 @@ import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
-import { JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
+import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
 import { remindersExtension } from "./reminders/extension.ts";
@@ -1627,6 +1628,9 @@ export class AgentDO extends DurableObject<Env> {
 	private readonly flushes = new Map<number, (result: FlushAnswer) => void>();
 	private nextFlush = 1;
 
+	/** The schema the database is at (src/storage/schema.ts). */
+	private schema!: SchemaState;
+
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		this.tokens = new RunnerTokens(ctx.storage.kv);
@@ -1782,6 +1786,8 @@ export class AgentDO extends DurableObject<Env> {
 			const ownSession = (id: string | undefined) => (id === undefined ? undefined : `${id}-${ctx.id.toString()}`);
 			const jobModels = new JobModels(models, jobModel, jobStandIns.map((each) => ({ ...each, sessionId: ownSession(each.sessionId) })));
 			this.jobModels = jobModels;
+			// A chat's own model, called with the Worker's key: the models that answer for a relayed one stand in for it too.
+			const chatModels = new ChatModels(models, () => this.fallbackModels, (provider) => !viaMac(provider));
 			const registry = createRegistry();
 			this.approvals = new Approvals({
 				kv: ctx.storage.kv,
@@ -2269,6 +2275,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(browserTools === undefined ? [] : [browserTools]),
 				screenshot,
 				usageTap,
+				chatModels.extension,
 				claudeCode,
 				...(imageTools === undefined ? [] : [imageTools]),
 				...(deployTools === undefined || approvals === undefined ? [] : [deployTools]),
@@ -2399,6 +2406,7 @@ export class AgentDO extends DurableObject<Env> {
 				...(browserTools === undefined ? [] : [{ extension: browserTools }]),
 				{ extension: screenshot, with: CodingTools.name },
 				{ extension: usageTap, with: "" },
+				{ extension: chatModels.extension, with: "" },
 				{ extension: claudeCode },
 				...(imageTools === undefined ? [] : [{ extension: imageTools }]),
 				{ extension: files },
@@ -2528,7 +2536,12 @@ export class AgentDO extends DurableObject<Env> {
 				get: (target, key) => {
 					if (key === "completeSimple") {
 						return async (...args: Parameters<typeof target.completeSimple>) => {
-							const reply = await (jobModels.covers(args[0], args[2]) ? jobModels : target).completeSimple(...args);
+							const [asked, request, given] = args;
+							const reply = await (jobModels.covers(asked, given)
+								? jobModels.completeSimple(...args)
+								: chatModels.covers(asked, given)
+									? chatModels.complete(asked, request, given, (model, options) => (model === asked ? answerStream(target.completeSimple(model, request, options)) : target.streamSimple(model, request, options)))
+									: target.completeSimple(...args));
 							await this.recordCompaction(reply, args[2]?.sessionId).catch((error: unknown) => console.warn(`usage: compaction not recorded: ${String(error)}`));
 							return reply;
 						};
@@ -2536,8 +2549,11 @@ export class AgentDO extends DurableObject<Env> {
 					if (key === "streamSimple") {
 						return (model: Parameters<typeof target.streamSimple>[0], ctx: Parameters<typeof target.streamSimple>[1], options?: Parameters<typeof target.streamSimple>[2]) => {
 							if (jobModels.covers(model, options)) return jobModels.stream(model, ctx, options);
-							const capped = this.capAdvisorStream(model, options);
-							return target.streamSimple(capped.model, ctx, capped.options);
+							const ask = (asked: typeof model, given: typeof options) => {
+								const capped = this.capAdvisorStream(asked, given);
+								return target.streamSimple(capped.model, ctx, capped.options);
+							};
+							return chatModels.covers(model, options) ? chatModels.stream(model, ctx, options, ask) : ask(model, options);
 						};
 					}
 					const value = Reflect.get(target, key, target);
@@ -2673,6 +2689,9 @@ export class AgentDO extends DurableObject<Env> {
 			const compactorSessionId = ownSession(memoryOptions?.compactorSessionId);
 			const fallbackCompactors = memoryOptions?.compactorFallbacks?.map((each) => ({ ...each, sessionId: ownSession(each.sessionId) }));
 			this.memory = new Memory(ctx.storage, () => this.root, () => models, { ...DEFAULT_MEMORY_OPTIONS, ...memoryOptions, compactorSessionId, compactorFallbacks: fallbackCompactors, pluginSource: (name) => this.plugins?.sourceOf(name), timeZone });
+			// Memory's tables were the last to be made: every table is now as this code makes it.
+			this.schema = recordSchema(ctx.storage.sql, env.CF_VERSION_METADATA?.id ?? "dev", Date.now());
+			if (this.schema.newer) console.error(`This database is at schema ${this.schema.version} and this code writes ${this.schema.code}: a newer deploy changed it, and this one may not know its columns.`);
 			this.clients.cloudAlert = () => this.cloudAlert();
 			this.clients.memorySpend = () => this.memory.compactorSpend;
 			this.memory.onCall = (reply) => {
@@ -3250,7 +3269,7 @@ export class AgentDO extends DurableObject<Env> {
 				}
 			}
 			if (request.method === "GET" && url.pathname === "/inspect") {
-				return Response.json(await this.harness.inspect(context));
+				return Response.json({ ...(await this.harness.inspect(context)), schema: this.schema });
 			}
 			if (url.pathname === "/jobs" || url.pathname.startsWith("/jobs/")) return await this.jobsRoute(request, url);
 			if (url.pathname === "/push" || url.pathname.startsWith("/push/")) return await this.pushRoute(request, url);
@@ -4938,7 +4957,7 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * A message the user sent tagging agents with "@" (src/agents/mentions.ts): each gets it in its own chat as the user's
 	 * message from that chat, as a follow-up, and runs as for the user's own turns (paused or over its limit too). An
-	 * agent tagged in its own chat already has it. The tag's record is written before the submit, keyed by its ref (the
+	 * agent tagged in its own chat already has it. A temporary chat hands nothing on: its words are kept nowhere else. The tag's record is written before the submit, keyed by its ref (the
 	 * message's requestId and the agent's id), so a resend submits nothing new and its answer finds where it goes back.
 	 * Resolves with what couldn't be done, for the sender.
 	 */
@@ -4948,9 +4967,11 @@ export class AgentDO extends DurableObject<Env> {
 		for (const prefix of [MENTION_PREFIX, MENTION_INPUT_PREFIX]) for (const [key, record] of Array.from(kv.list<{ at?: number }>({ prefix }))) if (!((record?.at ?? 0) > now - MENTION_KEEP_MS)) kv.delete(key);
 		const origin = mention.origin === ROOT_CONVERSATION_ID ? undefined : this.conversations.live(mention.origin as unknown as number);
 		if (mention.origin !== ROOT_CONVERSATION_ID && origin === undefined) return ["That chat is gone, so the tagged agents didn't get it."];
+		// A temporary chat keeps nothing: handing its message on would write it into another chat for good.
+		if (origin?.kind === "temp") return ["A temporary chat isn't kept, so the tagged agents didn't get it."];
 		// Who already has it: the agent whose chat it was sent in, or Main for its own.
 		const own = origin === undefined ? MAIN_MENTION : origin.kind === "agent" ? origin.agentId : undefined;
-		const from = origin === undefined ? "Main" : origin.kind === "agent" ? (this.agents.live(origin.agentId ?? "")?.name ?? "an agent's chat") : origin.kind === "temp" ? "a temporary chat" : origin.title || "a new chat";
+		const from = origin === undefined ? "Main" : origin.kind === "agent" ? (this.agents.live(origin.agentId ?? "")?.name ?? "an agent's chat") : origin.title || "a new chat";
 		const refused: string[] = [];
 		for (const agentId of [...new Set(mention.agentIds)].slice(0, MAX_MENTIONED_AGENTS)) {
 			// A size tagged beside agents is for their work, not the chat's it was typed in.

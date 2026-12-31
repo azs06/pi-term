@@ -5,6 +5,7 @@ import { calculateCost, createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createAgentDeps, setAgentDepsFactory } from "../src/agent-do.ts";
 import { failureReason } from "../src/failures.ts";
 import { JobModels, modelRetry, type StandIn } from "../src/stand-ins.ts";
@@ -152,7 +153,7 @@ describe("a scheduled job", () => {
 	});
 });
 
-it("never replaces the model chosen for an agent, though it is the jobs' own", async () => {
+it("gives an agent's chosen model none of the jobs' stand-ins, though it is the jobs' own (its chat's stand-ins are another list, none here)", async () => {
 	const stub = agent("stand-in-chosen");
 	const made = await call(stub, "/agents", "POST", { name: "Scout", purpose: "Watch", model: JOB, extensions: ["web"] });
 	expect(made.status, JSON.stringify(made.body)).toBe(201);
@@ -167,6 +168,118 @@ it("never replaces the model chosen for an agent, though it is the jobs' own", a
 	await call(stub, `/agents/${made.body.id}`, "PATCH", { schedule: { every: 60 } });
 	await vi.waitFor(async () => expect((await call(stub, `/agents/${made.body.id}`)).body.lastRun).toMatchObject({ outcome: "failed", text: "The provider account is out of credit" }), { timeout: 15_000, interval: 50 });
 	expect(p.second.state.callCount).toBe(0);
+});
+
+describe("a chat's own model", () => {
+	const CHAT_STAND_INS = [{ provider: "faux", modelId: "chat" }, { provider: "second", modelId: "spare" }, { provider: "third", modelId: "last" }];
+	beforeEach(() => {
+		setAgentDepsFactory(() => ({ models: registry(), model: { provider: "faux", modelId: "chat" }, fallbacks: CHAT_STAND_INS, jobModel: JOB, jobStandIns: standIns, approvals: false }));
+	});
+	const ask = async (stub: DurableObjectStub, text = "hi") => {
+		const { body } = await call(stub, "/submit", "POST", { text });
+		return (await call(stub, `/wait?submission=${body.submissionId}`)).body;
+	};
+	const answers = (stub: DurableObjectStub) =>
+		inside(stub, async (instance) => ((await instance.root.entries({}, 50)).items as any[]).filter((entry) => entry.kind === "pi.assistant").map((entry) => entry.model[0]));
+	const said = async (stub: DurableObjectStub) => (await answers(stub)).map((message) => message.content.map((block: any) => block.text ?? "").join(""));
+
+	it("out of credit is answered by the next model, which says it stood in and costs its own price", async () => {
+		const stub = agent("chat-stand-in-refused");
+		p.main.setResponses(many(refuse));
+		p.second.setResponses(many(fauxAssistantMessage("From the spare.")));
+		expect(await ask(stub)).toMatchObject({ status: "done" });
+		expect(await said(stub)).toEqual(["From the spare."]);
+		expect(p.main.state.callCount).toBe(1);
+		const [answer] = await answers(stub);
+		expect(answer).toMatchObject({ provider: "second", model: "spare", fallback: { requested: "faux/chat", why: [{ model: "faux/chat", code: "failed" }] } });
+		expect(answer.fallback.why[0].detail).toContain("credit balance");
+		expect((await usage(stub)).map((row) => row.model)).toEqual(["second/spare"]);
+	});
+
+	it("overloaded is asked again as usual, then the next model answers", async () => {
+		const stub = agent("chat-stand-in-down");
+		p.main.setResponses(many(overloaded));
+		p.second.setResponses(many(fauxAssistantMessage("From the spare.")));
+		expect(await ask(stub)).toMatchObject({ status: "done" });
+		expect(await said(stub)).toContain("From the spare.");
+		expect(p.main.state.callCount).toBe(modelRetry.maxRetries + 1);
+	});
+
+	it("passes by a stand-in that fails too, and when none answers the failure is the chosen model's", async () => {
+		const stub = agent("chat-stand-in-none");
+		p.main.setResponses(many(refuse));
+		p.second.setResponses(many(overloaded));
+		p.third.setResponses([fauxAssistantMessage("From the last.")]);
+		expect(await ask(stub)).toMatchObject({ status: "done" });
+		expect(await said(stub)).toEqual(["From the last."]);
+		p.third.setResponses(many(fauxAssistantMessage([], { stopReason: "error", errorMessage: "401 invalid api key" })));
+		const failed = await ask(agent("chat-stand-in-none-2"));
+		expect(failed).toMatchObject({ status: "unanswered", reason: "model_error" });
+		expect(failed.detail).toContain("credit balance");
+	});
+
+	it("stands in for an agent's chosen model as for Main's", async () => {
+		const stub = agent("chat-stand-in-agent");
+		const made = await call(stub, "/agents", "POST", { name: "Scout", purpose: "Watch", model: { provider: "faux", modelId: "chat" }, extensions: ["web"] });
+		p.main.setResponses(many(refuse));
+		p.second.setResponses(many(fauxAssistantMessage("From the spare.")));
+		const { body } = await call(stub, `/submit?conversation=${made.body.conversationId}`, "POST", { text: "hi" });
+		expect((await call(stub, `/wait?submission=${body.submissionId}`)).body).toMatchObject({ status: "done" });
+		expect(p.second.state.callCount).toBe(1);
+	});
+
+	it("down for a run of several steps is waited for once, not at each step", async () => {
+		const stub = agent("chat-stand-in-steps");
+		p.main.setResponses(many(overloaded));
+		p.second.setResponses([
+			fauxAssistantMessage([fauxToolCall("no_such_tool", {})], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("no_such_tool", {})], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Done by the spare."),
+		]);
+		expect(await ask(stub)).toMatchObject({ status: "done" });
+		expect(await said(stub)).toContain("Done by the spare.");
+		expect(p.main.state.callCount).toBe(modelRetry.maxRetries + 1);
+		expect(p.second.state.callCount).toBe(3);
+		// Each of the spare's answers still says whom it stood in for, and why.
+		const stoodIn = (await answers(stub)).filter((message) => message.provider === "second");
+		expect(stoodIn).toHaveLength(3);
+		for (const message of stoodIn) expect(message.fallback).toMatchObject({ requested: "faux/chat", why: [{ model: "faux/chat", code: "failed" }] });
+	});
+
+	it("refused, with a stand-in that fails once in passing, is answered when that one is asked again", async () => {
+		setAgentDepsFactory(() => ({ models: registry(), model: { provider: "faux", modelId: "chat" }, fallbacks: CHAT_STAND_INS.slice(0, 2), jobModel: JOB, jobStandIns: standIns, approvals: false }));
+		const stub = agent("chat-stand-in-passing");
+		p.main.setResponses(many(refuse));
+		p.second.setResponses([overloaded, fauxAssistantMessage("From the spare.")]);
+		expect(await ask(stub)).toMatchObject({ status: "done" });
+		expect(await said(stub)).toContain("From the spare.");
+		expect(p.second.state.callCount).toBe(2);
+	});
+
+	it("shortens a long chat on a stand-in when the chosen model's provider refuses", async () => {
+		const stub = agent("chat-stand-in-compaction");
+		p.main.setResponses([fauxAssistantMessage("First."), fauxAssistantMessage("Second.")]);
+		expect(await ask(stub, "one ".repeat(40))).toMatchObject({ status: "done" });
+		expect(await ask(stub, "two ".repeat(40))).toMatchObject({ status: "done" });
+		p.main.setResponses(many(refuse));
+		p.second.setResponses(many(fauxAssistantMessage("## Goal\nA summary.")));
+		await inside(stub, async (instance) => {
+			await instance.root.configure({ compaction: { enabled: true, modelOverrides: { "faux/chat": { keepRecentTokens: 1 } } } }, BACKGROUND_CONTEXT);
+			await instance.harness.waitForTask(await instance.root.compact(undefined, BACKGROUND_CONTEXT), BACKGROUND_CONTEXT);
+		});
+		const kinds = await inside(stub, async (instance) => ((await instance.root.entries({}, 50)).items as any[]).map((entry) => entry.kind));
+		expect(kinds).toContain("pi.compaction");
+		expect(p.second.state.callCount).toBe(1);
+		expect((await usage(stub)).map((row) => row.model)).toContain("second/spare");
+	});
+
+	it("keeps a failure of its own that another model wouldn't mend", async () => {
+		const stub = agent("chat-stand-in-own");
+		p.main.setResponses(many(fauxAssistantMessage([], { stopReason: "error", errorMessage: "400 invalid_request_error: bad tool schema" })));
+		p.second.setResponses(many(fauxAssistantMessage("Not asked for.")));
+		expect(await ask(stub)).toMatchObject({ status: "unanswered" });
+		expect(p.second.state.callCount).toBe(0);
+	});
 });
 
 it("a helper and a chat's name fall back too", async () => {
