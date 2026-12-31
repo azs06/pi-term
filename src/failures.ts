@@ -16,7 +16,7 @@ const FAILURES: readonly (readonly [RegExp, string, string])[] = [
 	[/quota/i, "The model's usage limit is reached", "Wait a little and retry, or pick another model."],
 	[/overloaded|at capacity|\b529\b|\b503\b|service unavailable/i, "The model is overloaded", "The provider is busy. Retry in a minute, or pick another model."],
 	[/no connected runner|asleep|waits for the mac/i, "The computer this model runs through is offline", "Wake it and retry, or pick a cloud model."],
-	[/authentication|unauthorized|(invalid|no).{0,10}api.?key|permission_error|not configured|\b401\b|\b403\b/i, "The provider refused the connection", "Its key is missing or wrong, or its sign-in ended. Pick another model."],
+	[/authentication|unauthorized|(invalid|no).{0,10}api.?key|permission_error|not configured|\b401\b|\b403\b/i, "The provider refused the connection", "Its key or sign-in may be missing or wrong, or the account can't use this model. Pick another model."],
 	[/empty reply|before writing an answer/i, "The model sent an empty reply", "Retry, or pick another model."],
 	[/timed? ?out|network|connection|econn|socket|fetch failed|terminated|stream ended/i, "The connection to the model dropped", "Retry to go on from where it stopped."],
 	[/internal server error|api_error|\b50[0-24]\b/i, "The provider had an error", "Retry in a minute, or pick another model."],

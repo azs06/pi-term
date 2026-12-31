@@ -35,6 +35,12 @@ describe("explainFailure", () => {
 	])("says what %s means, keeping its words", (detail, title) => {
 		expect(explainFailure("model_error", detail)).toMatchObject({ title, text: detail });
 	});
+
+	it("doesn't blame the key for a refusal that may be the account's (a 403 with a good key)", () => {
+		for (const detail of ["403 permission_error: this model is not available on your plan", "Provider is not configured: deepseek"]) {
+			expect(explainFailure("model_error", detail).hint).toBe("Its key or sign-in may be missing or wrong, or the account can't use this model. Pick another model.");
+		}
+	});
 });
 
 describe("the failure a chat ended on", () => {
