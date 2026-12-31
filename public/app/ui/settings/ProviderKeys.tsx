@@ -6,13 +6,14 @@ import { LOCK_ICON } from "../common/icons.ts";
 import { RowTile } from "./RowTile.tsx";
 
 /** GET /provider-keys (src/provider-keys.ts): where each provider's key is set, never the key. */
-export type ProviderKey = { id: string; label: string; set: "settings" | "secret" | null; ends?: string };
+export type ProviderKey = { id: string; label: string; set: "settings" | "secret" | null; ends?: string; unreadable?: boolean };
 export type ProviderKeysAnswer = { providers: ProviderKey[]; canStore: boolean; restarting: boolean };
 
 export const providerKeysQuery = (open: boolean) => queryOptions({ queryKey: qk.providerKeys, queryFn: () => api<ProviderKeysAnswer>("/provider-keys"), enabled: open });
 
 /** A provider's line under its name. */
 export function keyState(provider: ProviderKey): string {
+	if (provider.unreadable) return "Can't be read · set it again";
 	if (provider.set === "settings") return `Set here · ends in ${provider.ends ?? "…"}`;
 	return provider.set === "secret" ? "Set as a Worker secret" : "Not set";
 }

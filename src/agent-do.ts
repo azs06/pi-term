@@ -10211,10 +10211,13 @@ export class AgentDO extends DurableObject<Env> {
 	private async providerKeysRoute(request: Request, url: URL): Promise<Response> {
 		const kv = this.ctx.storage.kv;
 		const vault = providerVault(this.workerSecrets as { CONNECTORS_KEY?: string });
-		const view = (restarting = false) => Response.json({ providers: providerKeyViews(kv, this.workerSecrets), canStore: vault.canSeal, restarting });
+		const view = async (restarting = false) => Response.json({ providers: await providerKeyViews(kv, vault, this.workerSecrets), canStore: vault.canSeal, restarting });
 		if (request.method === "GET") return view();
 		if (request.method === "PUT") {
-			const body = (await request.json()) as { id?: unknown; key?: unknown };
+			// What couldn't be read is never said back: it may be the key itself.
+			const body = (await request.json().catch(() => {
+				throw new BadRequest("The request isn't JSON.");
+			})) as { id?: unknown; key?: unknown };
 			try {
 				await setProviderKey(kv, vault, String(body.id ?? ""), typeof body.key === "string" ? body.key : "");
 			} catch (error) {

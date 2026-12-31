@@ -70,9 +70,13 @@ it("keeps a key set in Settings sealed, and the agent's next start finds it as i
 
 it("refuses what isn't a key, a provider it doesn't know, and keeping one with no sealing secret", async () => {
 	const stub = agent("provider-keys-refuse");
-	for (const body of [{ id: "anthropic", key: "" }, { id: "anthropic", key: "two words" }, { id: "anthropic", key: "x".repeat(401) }, { id: "nobody", key: "sk-1234" }]) {
+	for (const body of [{ id: "anthropic", key: "" }, { id: "anthropic", key: "two words" }, { id: "anthropic", key: "x".repeat(401) }, { id: "anthropic", key: "sk-short" }, { id: "nobody", key: "sk-1234" }]) {
 		expect((await call(stub, "/provider-keys", "PUT", body)).status, JSON.stringify(body)).toBe(400);
 	}
+	// A body that isn't JSON is never said back: it may be the key.
+	const raw = await stub.fetch("https://agent/provider-keys", { method: "PUT", body: "sk-ant-secret-raw-0123456789" });
+	expect(raw.status).toBe(400);
+	expect(await raw.text()).not.toContain("sk-ant");
 	sealingKey.of = () => undefined;
 	expect((await call(stub, "/provider-keys")).body.canStore).toBe(false);
 	const refused = await call(stub, "/provider-keys", "PUT", { id: "anthropic", key: "sk-ant-test-0123" });
@@ -81,10 +85,22 @@ it("refuses what isn't a key, a provider it doesn't know, and keeping one with n
 	expect((await call(stub, "/provider-keys?id=anthropic", "DELETE")).body).toMatchObject({ restarting: false });
 });
 
+it("says a key that no longer opens can't be read, and doesn't use it", async () => {
+	const name = "provider-keys-unreadable";
+	await call(agent(name), "/provider-keys", "PUT", { id: "anthropic", key: "sk-ant-test-0123456789abcd" });
+	// The sealing secret changed.
+	sealingKey.of = () => "another-sealing-key";
+	const after = await restarted(name);
+	expect(after.body.providers.find((each: any) => each.id === "anthropic")).toEqual({ id: "anthropic", label: "Anthropic", set: "settings", ends: "abcd", unreadable: true });
+	expect(seen.at(-1)!.ANTHROPIC_API_KEY ?? "").toBe("");
+});
+
 it("is not for a page of another origin, and is in no backup", async () => {
 	const testEnv = { ...env, PI_TERM_TOKEN: "t" } as Env;
-	const other = await worker.fetch(new Request("https://pi.test/provider-keys?agent=provider-keys-origin", { headers: { authorization: "Bearer t", origin: "https://evil.example" } }), testEnv);
-	expect(other.status).toBe(403);
+	for (const method of ["GET", "PUT", "DELETE"]) {
+		const other = await worker.fetch(new Request("https://pi.test/provider-keys?agent=provider-keys-origin&id=anthropic", { method, headers: { authorization: "Bearer t", origin: "https://evil.example" }, ...(method === "PUT" && { body: "{}" }) }), testEnv);
+		expect(other.status, method).toBe(403);
+	}
 	const { kept } = await import("../src/backup/export.ts");
 	expect(kept("provider-keys", { anthropic: {} })).toBeUndefined();
 });

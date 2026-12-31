@@ -43,6 +43,7 @@ it("says where each key is set, and never more of one than its end", async () =>
 	expect(keyState({ id: "a", label: "A", set: null })).toBe("Not set");
 	expect(keyState({ id: "a", label: "A", set: "secret" })).toBe("Set as a Worker secret");
 	expect(keyState({ id: "a", label: "A", set: "settings", ends: "wxyz" })).toBe("Set here · ends in wxyz");
+	expect(keyState({ id: "a", label: "A", set: "settings", ends: "wxyz", unreadable: true })).toBe("Can't be read · set it again");
 	await render();
 	expect(row("anthropic").textContent).toContain("Not set");
 	expect(button(row("anthropic"), "Remove")).toBeUndefined();

@@ -23,6 +23,8 @@ type Stored = { readonly sealed: Sealed; /** Its last four characters, to tell o
 
 const KEY = "provider-keys";
 const MAX_KEY_CHARS = 400;
+/** Shorter is no key, and its last four characters would be most of it. */
+const MIN_KEY_CHARS = 16;
 
 /** Where the sealing key comes from: the CONNECTORS_KEY secret. A test, which can't give the object a secret, supplies its own. */
 export const sealingKey = { of: (env: { readonly CONNECTORS_KEY?: string }): string | undefined => env.CONNECTORS_KEY };
@@ -41,14 +43,15 @@ export async function storedProviderKeys(kv: SyncKvStorage, vault: Vault): Promi
 	return keys;
 }
 
-export type ProviderKeyView = { readonly id: string; readonly label: string; /** Where its key is set: in Settings, as a Worker secret, or nowhere. */ readonly set: "settings" | "secret" | null; readonly ends?: string };
+export type ProviderKeyView = { readonly id: string; readonly label: string; /** Where its key is set: in Settings, as a Worker secret, or nowhere. */ readonly set: "settings" | "secret" | null; readonly ends?: string; /** Set here, but it no longer opens (the CONNECTORS_KEY secret changed or is gone): it isn't used until set again. */ readonly unreadable?: boolean };
 
 /** What Settings shows: never a key, only where each is set and how one set here ends. `secrets`: the Worker's own, before any of these. */
-export function providerKeyViews(kv: SyncKvStorage, secrets: Readonly<Record<string, unknown>>): ProviderKeyView[] {
+export async function providerKeyViews(kv: SyncKvStorage, vault: Vault, secrets: Readonly<Record<string, unknown>>): Promise<ProviderKeyView[]> {
 	const held = stored(kv);
+	const opens = await storedProviderKeys(kv, vault);
 	return PROVIDER_KEYS.map(({ id, env, label }) => {
 		const here = held[id];
-		if (here !== undefined) return { id, label, set: "settings" as const, ends: here.ends };
+		if (here !== undefined) return { id, label, set: "settings" as const, ends: here.ends, ...(opens[env] === undefined && { unreadable: true }) };
 		return { id, label, set: typeof secrets[env] === "string" && (secrets[env] as string).trim() !== "" ? ("secret" as const) : null };
 	});
 }
@@ -57,9 +60,11 @@ export async function setProviderKey(kv: SyncKvStorage, vault: Vault, id: string
 	const known = provider(id);
 	if (known === undefined) throw new Error("No such provider.");
 	const value = key.trim();
-	if (value === "" || value.length > MAX_KEY_CHARS || /\s/.test(value)) throw new Error("That doesn't look like an API key.");
+	if (value.length < MIN_KEY_CHARS || value.length > MAX_KEY_CHARS || /\s/.test(value)) throw new Error("That doesn't look like an API key.");
 	if (!vault.canSeal) throw new Error("Keys can be kept here once the CONNECTORS_KEY secret is set.");
-	kv.put(KEY, { ...stored(kv), [id]: { sealed: await vault.seal(known.env, value), ends: value.slice(-4), at: now } satisfies Stored });
+	// Sealed before the others are read: a change made while this waited isn't undone.
+	const sealed = await vault.seal(known.env, value);
+	kv.put(KEY, { ...stored(kv), [id]: { sealed, ends: value.slice(-4), at: now } satisfies Stored });
 }
 
 /** Returns whether there was one to remove. */
