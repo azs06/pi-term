@@ -204,11 +204,12 @@ export class FileStore {
 		return this.sql.exec<Row>("SELECT path, kind, size, mtime, mode, blob, target FROM nodes WHERE parent = ? ORDER BY path", folder.path).toArray().map(entryOf);
 	}
 
-	/** Everything below a folder, parents first, as far as `most` entries. */
-	tree(path: string, most: number): Entry[] {
+	/** Everything below a folder, parents first, as far as `most` entries; `after`: those past that path, to go on from. */
+	tree(path: string, most: number, after?: string): Entry[] {
 		const folder = this.need(path);
 		if (folder.kind !== "directory") throw new StoreError("not_directory", `${path} is not a folder`, path);
-		return this.sql.exec<Row>("SELECT path, kind, size, mtime, mode, blob, target FROM nodes WHERE path > ? AND path < ? ORDER BY path LIMIT ?", ...below(folder.path), most).toArray().map(entryOf);
+		const [from, to] = below(folder.path);
+		return this.sql.exec<Row>("SELECT path, kind, size, mtime, mode, blob, target FROM nodes WHERE path > ? AND path < ? ORDER BY path LIMIT ?", after !== undefined && after > from ? after : from, to, most).toArray().map(entryOf);
 	}
 
 	// ---- Reading

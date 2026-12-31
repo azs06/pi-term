@@ -198,8 +198,8 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 	list(path: string): Promise<Reply<Entry[]>> {
 		return reply(() => this.store.list(path));
 	}
-	tree(path: string, most: number): Promise<Reply<Entry[]>> {
-		return reply(() => this.store.tree(path, most));
+	tree(path: string, most: number, after?: string): Promise<Reply<Entry[]>> {
+		return reply(() => this.store.tree(path, most, after));
 	}
 	open(path: string, noFollow = false): Promise<Reply<Opened>> {
 		return reply(() => this.store.open(path, noFollow));

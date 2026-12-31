@@ -20,6 +20,7 @@ import { ExperimentalRow } from "../sidebar/Experimental.tsx";
 import { AdvisorSection } from "./AdvisorSection.tsx";
 import { CloudStorageSection } from "./CloudStorage.tsx";
 import { ApprovalsSection } from "./Approvals.tsx";
+import { BackupSection } from "./Backup.tsx";
 import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
 import { EventsSection } from "./Events.tsx";
@@ -278,6 +279,7 @@ export function SettingsPage() {
 							</section>
 						)}
 						<DeploySection open={ready} />
+						<BackupSection />
 					</div>
 					<aside className="settings-general-rail" data-page={twoPanes ? "general" : "general token"} aria-label="Browser and status reference">
 						<section id="setting-token" data-page={twoPanes ? "general" : "token"} aria-labelledby="browser-title" hidden={!hasToken}>
