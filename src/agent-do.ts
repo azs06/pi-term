@@ -4918,7 +4918,7 @@ export class AgentDO extends DurableObject<Env> {
 	/**
 	 * A message the user sent tagging agents with "@" (src/agents/mentions.ts): each gets it in its own chat as the user's
 	 * message from that chat, as a follow-up, and runs as for the user's own turns (paused or over its limit too). An
-	 * agent tagged in its own chat already has it. The tag's record is written before the submit, keyed by its ref (the
+	 * agent tagged in its own chat already has it. A temporary chat hands nothing on: its words are kept nowhere else. The tag's record is written before the submit, keyed by its ref (the
 	 * message's requestId and the agent's id), so a resend submits nothing new and its answer finds where it goes back.
 	 * Resolves with what couldn't be done, for the sender.
 	 */
@@ -4928,9 +4928,11 @@ export class AgentDO extends DurableObject<Env> {
 		for (const prefix of [MENTION_PREFIX, MENTION_INPUT_PREFIX]) for (const [key, record] of Array.from(kv.list<{ at?: number }>({ prefix }))) if (!((record?.at ?? 0) > now - MENTION_KEEP_MS)) kv.delete(key);
 		const origin = mention.origin === ROOT_CONVERSATION_ID ? undefined : this.conversations.live(mention.origin as unknown as number);
 		if (mention.origin !== ROOT_CONVERSATION_ID && origin === undefined) return ["That chat is gone, so the tagged agents didn't get it."];
+		// A temporary chat keeps nothing: handing its message on would write it into another chat for good.
+		if (origin?.kind === "temp") return ["A temporary chat isn't kept, so the tagged agents didn't get it."];
 		// Who already has it: the agent whose chat it was sent in, or Main for its own.
 		const own = origin === undefined ? MAIN_MENTION : origin.kind === "agent" ? origin.agentId : undefined;
-		const from = origin === undefined ? "Main" : origin.kind === "agent" ? (this.agents.live(origin.agentId ?? "")?.name ?? "an agent's chat") : origin.kind === "temp" ? "a temporary chat" : origin.title || "a new chat";
+		const from = origin === undefined ? "Main" : origin.kind === "agent" ? (this.agents.live(origin.agentId ?? "")?.name ?? "an agent's chat") : origin.title || "a new chat";
 		const refused: string[] = [];
 		for (const agentId of [...new Set(mention.agentIds)].slice(0, MAX_MENTIONED_AGENTS)) {
 			// A size tagged beside agents is for their work, not the chat's it was typed in.
