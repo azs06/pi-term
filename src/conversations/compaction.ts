@@ -43,3 +43,9 @@ export function compactionByModel(models: readonly { readonly provider: string; 
 			]),
 	);
 }
+
+/**
+ * The tool rounds one run takes at most, in every chat (the harness's `maxTurns`; a helper inherits its chat's): a run
+ * that loops stops there with "The task reached its step limit", and Retry lets it go on for as many again.
+ */
+export const MAX_STEPS = 200;

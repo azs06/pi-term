@@ -7,7 +7,7 @@ import { AgentDoc, LiveDoc, UsageDoc } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { beforeEach, describe, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
-import { compactionByModel, compactsAt } from "../src/conversations/compaction.ts";
+import { compactionByModel, compactsAt, MAX_STEPS } from "../src/conversations/compaction.ts";
 import { type AgentEvent, watchEvents } from "../src/conversations/events.ts";
 import { userReaction } from "../src/reactions.ts";
 
@@ -454,5 +454,37 @@ describe("which chats compact", () => {
 		stub = agent("compaction-which");
 		await call(stub, "/conversations");
 		for (const id of chats) expect(await compacts(stub, id), `chat ${id}`).toBe(true);
+	});
+});
+
+describe("a run's step limit", () => {
+	const limit = (stub: DurableObjectStub, id: number) => inside(stub, async (instance) => (await instance.harness.snapshot(AgentDoc, id, BACKGROUND_CONTEXT))?.maxTurns as number | undefined);
+
+	it("every chat and agent has it, one made before this too once the agent starts again, the main chat included", { timeout: 60_000 }, async () => {
+		let stub = agent("steps-which");
+		const thread = await newThread(stub);
+		const made = await call(stub, "/agents", "POST", { name: "Scout", avatar: "🔭", purpose: "Find ideas", model: { provider: "faux", modelId: "small" }, extensions: ["web"] });
+		const chats = [thread, made.body.conversationId as number, 1];
+		for (const id of chats) expect(await limit(stub, id), `chat ${id}`).toBe(MAX_STEPS);
+
+		await inside(stub, async (instance) => {
+			for (const id of chats) await (await instance.harness.conversation(id, BACKGROUND_CONTEXT)).configure({ maxTurns: null }, BACKGROUND_CONTEXT);
+		});
+		for (const id of chats) expect(await limit(stub, id), `chat ${id}`).toBeUndefined();
+		await abortAllDurableObjects();
+		stub = agent("steps-which");
+		await call(stub, "/conversations");
+		for (const id of chats) expect(await limit(stub, id), `chat ${id}`).toBe(MAX_STEPS);
+	});
+
+	it("stops a run that goes round and round, and says so in the chat", { timeout: 60_000 }, async () => {
+		const stub = agent("steps-stop");
+		const thread = await newThread(stub, "big");
+		// The limit's own number is the harness's to count: a small one here.
+		await inside(stub, async (instance) => (await instance.harness.conversation(thread, BACKGROUND_CONTEXT)).configure({ maxTurns: 3 }, BACKGROUND_CONTEXT));
+		faux.setResponses(Array.from({ length: 6 }, () => reply(fauxAssistantMessage([fauxToolCall("react", { emoji: "👀" })], { stopReason: "toolUse" }))));
+		const settled = await ask(stub, thread, "Go on for ever");
+		expect(prompts.filter((prompt) => !isSummary(prompt))).toHaveLength(3);
+		expect(JSON.stringify(settled)).toContain("turn_limit");
 	});
 });
