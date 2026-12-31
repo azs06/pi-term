@@ -40,7 +40,7 @@ import { Captures } from "./capture.ts";
 import { type ChatSource, usageExtension } from "./usage/extension.ts";
 import { AGENT_BRIEF_CHARS, AGENT_DEFAULT_DAILY_USD, AGENT_DEFAULT_RUNS, AGENT_EXTENSIONS, agentExtensionNames, type AgentInput, AgentInputError, type AgentRecord, Agents, type AgentSchedule, BRIEF_ASK_MS, BRIEF_REQUESTS_KEPT, briefAskedKey, briefRequestKey, checkAgent, avatarOf, faceInput, isScout, nextAgentColor, placeInput, runsInWords, SCOUT_REFUSES, scheduleIn } from "./agents/agents.ts";
 import { type Handoff as AgentHandoff, HANDOFF_WAIT_MS, Handoffs, forgetInHandoffs, handoffSettled, handoffWords } from "./agents/handoffs.ts";
-import { type DeliveryOutcome, AgentCaps, conversationAgentKey, forgetInWork, type Today } from "./agents/caps.ts";
+import { type DeliveryOutcome, AgentCaps, conversationAgentKey, forgetInWork, OverLimit, type Today } from "./agents/caps.ts";
 import { AGENT_ANSWER_KIND, type AgentAnswerData, AgentDrafts, type AgentDraft, EDIT_FIELDS, narrows } from "./agents/drafts.ts";
 import { ADVISOR_CAP_USD, ADVISOR_INSTRUCTIONS, advisorExtension, advisorMaxTokens, fitsAdvisorCap } from "./advisor/extension.ts";
 import { REVIEWER_INSTRUCTIONS } from "./review/brief.ts";
@@ -1728,6 +1728,7 @@ export class AgentDO extends DurableObject<Env> {
 		this.clients.confirms = (text) => this.jobs.approves(text) || CONFIRM_FORGET.test(text.trim());
 		this.clients.onMentions = (mention) => this.handMentions(mention);
 		this.clients.onSandbox = (conversationId, submission, size, steer) => this.tagSandbox(conversationId, submission, size, steer);
+		this.clients.admitInput = (conversation, requestId, steer) => this.admitUser(conversation, requestId, steer);
 		this.clients.beforeInput = (conversationId, text, photos) => this.nameUnnamedSession(conversationId as unknown as number, text, photos);
 		this.clients.prepareInput = async (text, photos, conversation) => this.photoContent(text, photos, (await conversation.agent(context)).model as ModelRef);
 		this.clients.takeNotices = () => {
@@ -3001,6 +3002,12 @@ export class AgentDO extends DurableObject<Env> {
 			if (request.method === "POST" && url.pathname === "/submit") {
 				const body = (await request.json()) as { text: string; requestId?: string; steer?: boolean };
 				const into = await target();
+				let admitted: () => void;
+				try {
+					admitted = await this.admitUser(into, body.requestId, body.steer === true);
+				} catch (error) {
+					throw new BadRequest((error as Error).message, 409);
+				}
 				const submission = await into.submit(
 					{
 						type: "input",
@@ -3010,6 +3017,7 @@ export class AgentDO extends DurableObject<Env> {
 					},
 					context,
 				);
+				admitted();
 				await this.submitted(into.id);
 				// Proposals come from the main chat's tools, so only its messages confirm them.
 				if (into.id === ROOT_CONVERSATION_ID) await this.confirmProposals(body.text, body.requestId);
@@ -3600,6 +3608,22 @@ export class AgentDO extends DurableObject<Env> {
 				const record = this.agents.live(decodeURIComponent(rest.slice(1, -"/health".length)));
 				if (record === undefined || request.method !== "GET") return fail(record === undefined ? "unknown agent" : "not found", 404);
 				return Response.json(this.agentHealth(record));
+			}
+			// "Continue once": over its day's spend limit, the user's next message runs (src/agents/caps.ts `userTurn`).
+			if (rest.endsWith("/continue-once")) {
+				const record = this.agents.live(decodeURIComponent(rest.slice(1, -"/continue-once".length)));
+				if (record === undefined || request.method !== "POST") return fail(record === undefined ? "unknown agent" : "not found", 404);
+				this.agentCaps.continueOnce(record.id);
+				this.clients.broadcastSummaries();
+				return Response.json(this.withToday(record));
+			}
+			// Whether its spend limit holds the user's own messages too.
+			if (rest.endsWith("/holds-user")) {
+				const record = this.agents.live(decodeURIComponent(rest.slice(1, -"/holds-user".length)));
+				if (record === undefined || request.method !== "PUT") return fail(record === undefined ? "unknown agent" : "not found", 404);
+				this.agentCaps.setHoldsUser(record.id, ((await request.json().catch(() => ({}))) as { on?: unknown }).on === true);
+				this.clients.broadcastSummaries();
+				return Response.json(this.withToday(record));
 			}
 			const brief = rest.endsWith("/brief");
 			const grants = rest.endsWith("/grants");
@@ -4292,6 +4316,28 @@ export class AgentDO extends DurableObject<Env> {
 		return false;
 	}
 
+	/**
+	 * Whether a message of the user's is taken by a chat whose agent is over its spend limit (src/agents/caps.ts
+	 * `userTurn`): throws what they are told, else returns what to call once the message is in. One steered into a run
+	 * that is going adds to that run and is taken; one the server has already (sent again when its ack was lost) is the
+	 * same message, and neither is refused nor uses a "Continue once" up.
+	 */
+	private async admitUser(conversation: Conversation, requestId: string | undefined, steer: boolean): Promise<() => void> {
+		let once: (() => void) | undefined;
+		let held: OverLimit | undefined;
+		try {
+			once = this.agentCaps.userTurn(conversation.id);
+		} catch (error) {
+			if (!(error instanceof OverLimit)) throw error;
+			held = error;
+		}
+		if (once === undefined && held === undefined) return () => {};
+		if (steer && (await this.harness.snapshot(LiveDoc, conversation.id, context))?.run !== undefined) return () => {};
+		if (requestId !== undefined && (await conversation.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context)) !== undefined) return () => {};
+		if (held !== undefined) throw held;
+		return once!;
+	}
+
 	/** Chats with a retry being submitted: a second press waits for nothing and is told so. */
 	private readonly retrying = new Set<number>();
 
@@ -4304,9 +4350,11 @@ export class AgentDO extends DurableObject<Env> {
 	private async retryRun(conversation: Conversation): Promise<void> {
 		const id = conversation.id as unknown as number;
 		if (this.retrying.has(id)) throw new Error("This chat is already working.");
+		const once = this.agentCaps.userTurn(id);
 		this.retrying.add(id);
 		try {
 			await this.submitRetry(conversation);
+			once?.();
 		} finally {
 			this.retrying.delete(id);
 		}
