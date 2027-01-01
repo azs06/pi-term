@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, type Dirent, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { WorkspaceFileFrame, WorkspacePutReply, WorkspaceSyncAnswer, WorkspaceSyncAsk, WorkspaceSyncReply } from "../src/runner/protocol.ts";
 import { byBytes, conflictCopy, folded, bytesOfBase64, isHash, looksBare, PART, SYNC_COPIES, syncableFolder, SYNC_CHUNK, SYNC_FILE_BYTES, SYNC_MAX_FILES, SYNC_PASS_BYTES, SYNC_PASS_FILES, syncable, under } from "../src/runner/protocol.ts";
@@ -23,10 +24,9 @@ import type { AccessControl } from "./access.ts";
  * folder that is a git repository of its own is not looked into. No name that begins with a dot is read or written.
  *
  * Node has no way to open a file relative to an open folder, so a link put on the way to a file can't be refused at
- * the open. A file to send is opened first and then checked to be the very file at its path below the folder's real
- * path (the same device and inode) before a byte is read. A file to write is written from inside its folder: this
+ * the open. So a file is read and written from inside its folder (`inside`): this
  * process steps into the workspace folder and down, a folder at a time, checking after each step that where it is
- * is where the path says, and then makes, writes and moves the file by names relative to that place, which no link
+ * is where the path says, and then opens, makes and moves the file by names relative to that place, which no link
  * swapped in afterwards can lead elsewhere. The steps and the write are one stretch of synchronous code, so nothing
  * else in this process runs while its working folder is another (the runner starts no worker threads), and the
  * folder it was in is put back before the stretch ends.
@@ -105,8 +105,18 @@ export class WorkspaceFolderSync {
 	/** This machine as the server names it in a conflict copy's name. */
 	private readonly machine: string;
 
+	/** The folder this process works in, which `inside` leaves and comes back to: noted once, so that no read or write begins by asking for it. */
+	private back: string;
+	/** What the last pass left, as it was logged. */
+	private leftSaid: string | undefined;
+
 	constructor(dir: string, statePath: string | undefined, access: Pick<AccessControl, "check">, log: (message: string) => void = () => {}, gitDirs: readonly string[] = [], machine = "") {
 		this.machine = machine;
+		try {
+			this.back = process.cwd();
+		} catch {
+			this.back = homedir();
+		}
 		this.dir = dir;
 		this.statePath = statePath;
 		this.access = access;
@@ -182,6 +192,18 @@ export class WorkspaceFolderSync {
 		this.looked = folder;
 	}
 
+	/** A pass in the log: what moved, and what was left, which is said again only when it changes (a file that can't be read is left by every pass). */
+	report(passed: Passed): void {
+		const moved = [passed.sent.length > 0 && `${passed.sent.length} sent`, passed.taken.length > 0 && `${passed.taken.length} taken`, passed.conflicts.length > 0 && `${passed.conflicts.length} kept as conflict copies (${passed.conflicts.slice(0, 3).join(", ")})`].filter(Boolean);
+		const left = passed.left.length > 0 ? `${passed.left.length} left (${passed.left.slice(0, 3).join("; ")})` : undefined;
+		const did = [...moved, left !== this.leftSaid && left].filter(Boolean);
+		this.leftSaid = left;
+		if (did.length > 0) this.log(`workspace sync: ${did.join(", ")}`);
+		// What a pass leaves out for good, in one line with counts: said when it changes, not every five minutes.
+		if (passed.note !== this.noted && passed.note !== undefined) this.log(`workspace sync: not synced: ${passed.note}`);
+		this.noted = passed.note;
+	}
+
 	private schedule(ms: number): void {
 		// One already due as soon stands: writes that keep coming must not keep putting the pass off.
 		if (this.timer !== undefined && this.dueAt <= Date.now() + ms) return;
@@ -192,11 +214,7 @@ export class WorkspaceFolderSync {
 			if (this.send === undefined || this.off !== undefined) return;
 			void this.pass()
 				.then((passed) => {
-					const did = [passed.sent.length > 0 && `${passed.sent.length} sent`, passed.taken.length > 0 && `${passed.taken.length} taken`, passed.conflicts.length > 0 && `${passed.conflicts.length} kept as conflict copies (${passed.conflicts.slice(0, 3).join(", ")})`, passed.left.length > 0 && `${passed.left.length} left (${passed.left.slice(0, 3).join("; ")})`].filter(Boolean);
-					if (did.length > 0) this.log(`workspace sync: ${did.join(", ")}`);
-					// What a pass leaves out for good, in one line with counts: said when it changes, not every five minutes.
-					if (passed.note !== this.noted && passed.note !== undefined) this.log(`workspace sync: not synced: ${passed.note}`);
-					this.noted = passed.note;
+					this.report(passed);
 					if (passed.off !== undefined) return this.log(`workspace sync is off: ${passed.off}`);
 					// After a pass that moved something, another soon: it tells the server which versions this machine now has.
 					if (this.send !== undefined && this.timer === undefined) this.schedule(passed.more || passed.sent.length + passed.taken.length + passed.conflicts.length > 0 ? syncTiming.moreMs : syncTiming.everyMs);
@@ -255,6 +273,15 @@ export class WorkspaceFolderSync {
 		if (looksBare([...this.names(this.dir), parts[0]!])) return true;
 		for (let n = 1; n < parts.length; n++) if (this.holdsRepo(join(this.dir, ...parts.slice(0, n)), parts[n])) return true;
 		return false;
+	}
+
+	/** Whether anything is at a path here. A name that can't be looked at is one not to write to. */
+	private taken(path: string): boolean {
+		try {
+			return lstatSync(join(this.dir, path), { throwIfNoEntry: false }) !== undefined;
+		} catch {
+			return true;
+		}
 	}
 
 	private names(folder: string): string[] {
@@ -341,17 +368,46 @@ export class WorkspaceFolderSync {
 	}
 
 	/**
-	 * Whether an open file is the one at `path` below the folder's real path, with no link on the way: the folder it
-	 * is in resolves to where its path says, and the file there is this very one.
+	 * Does `work` from inside the folder `path` is in, with the file's name there: this process steps into the workspace
+	 * folder and down, a folder at a time (made first when `make`), and after each step must be where the path says, so
+	 * what `work` opens by that name is in that very folder whatever is put at its path meanwhile. One synchronous
+	 * stretch, and the folder this process works in is put back before it ends. `refused`: the answer when the folder
+	 * can't be stepped into, or `work` throws.
 	 */
-	private inPlace(fd: number, path: string): boolean {
+	private inside<T>(path: string, make: boolean, work: (name: string) => T, refused: (why: string) => T): T {
 		try {
-			const folder = join(realpathSync(this.dir), dirname(path));
-			if (realpathSync(dirname(join(this.dir, path))) !== folder) return false;
-			const [open, there] = [fstatSync(fd), lstatSync(join(folder, basename(path)))];
-			return there.isFile() && open.dev === there.dev && open.ino === there.ino;
-		} catch {
-			return false;
+			let at = realpathSync.native(this.dir);
+			process.chdir(at);
+			if (process.cwd() !== at) return refused(`${path} is behind a link`);
+			for (const folder of path.split("/").slice(0, -1)) {
+				if (make) {
+					try {
+						mkdirSync(folder, { mode: 0o700 });
+					} catch (error) {
+						if (code(error) !== "EEXIST") throw error;
+					}
+				}
+				if (!lstatSync(folder).isDirectory()) return refused(`${path} is behind a link, or a file is where its folder would be`);
+				process.chdir(folder);
+				at = join(at, folder);
+				if (process.cwd() !== at) return refused(`${path} is behind a link`);
+			}
+			return work(basename(path));
+		} catch (error) {
+			return refused(`${path} could not be reached (${code(error)})`);
+		} finally {
+			try {
+				process.chdir(this.back);
+			} catch {
+				// The folder the runner was started in is gone: its home, from here on.
+				this.back = homedir();
+				try {
+					process.chdir(this.back);
+				} catch {
+					process.chdir((this.back = "/"));
+				}
+				this.log(`workspace sync: the folder the runner was started in is gone; it works in ${this.back} now`);
+			}
 		}
 	}
 
@@ -359,14 +415,17 @@ export class WorkspaceFolderSync {
 	 * A file's bytes, all of them or none: not a link, not behind one, not a file with other names, not one the agent
 	 * may not read, and not one that changed while it was read (a save in progress reads as its beginning).
 	 */
-	private read(path: string, here?: string): Read {
-		const file = join(this.dir, path);
-		const denied = this.access.check(file, "read");
+	private read(path: string): Read {
+		const denied = this.access.check(join(this.dir, path), "read");
 		if (denied !== undefined) return { error: denied };
+		return this.inside<Read>(path, false, (name) => this.readHere(path, name), (error) => ({ error }));
+	}
+
+	/** `read`, of the file of that name in the folder this process has stepped into (`inside`). */
+	private readHere(path: string, name: string): Read {
 		let fd: number;
 		try {
-			// `here`: its name in the folder this process has stepped into (`write`), which is known to be the right one.
-			fd = openSync(here ?? file, constants.O_RDONLY | constants.O_NOFOLLOW);
+			fd = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW);
 		} catch (error) {
 			return { error: `${path} could not be opened (${code(error)})` };
 		}
@@ -375,7 +434,6 @@ export class WorkspaceFolderSync {
 			if (!before.isFile()) return { error: `${path} is not a plain file` };
 			if (before.nlink > 1) return { error: `${path} has other hard links` };
 			if (before.size > SYNC_FILE_BYTES) return { error: `${path} is over ${SYNC_FILE_BYTES / 1024 / 1024} MB` };
-			if (here === undefined && !this.inPlace(fd, path)) return { error: `${path} is behind a link` };
 			const bytes = Buffer.alloc(before.size);
 			let got = 0;
 			while (got < bytes.length) {
@@ -426,38 +484,29 @@ export class WorkspaceFolderSync {
 	 * takes no file's place). Why not, when it is not written; nothing when the file is now the server's.
 	 */
 	private write(path: string, hash: string, bytes: Uint8Array, over?: string, fresh = false): string | undefined {
-		if (!syncable(path) || bytes.byteLength > SYNC_FILE_BYTES || sha256(bytes) !== hash) return `${path} did not arrive whole`;
-		if (this.merging()) return MERGE;
-		if (this.inRepo(path)) return `${path} is in a git repository of its own here`;
-		const blocked = this.inTheWay(path);
-		if (blocked !== undefined) return blocked;
-		const denied = this.access.check(join(this.dir, path), "write");
-		if (denied !== undefined) return denied;
-		const back = process.cwd();
+		try {
+			if (!syncable(path) || bytes.byteLength > SYNC_FILE_BYTES || sha256(bytes) !== hash) return `${path} did not arrive whole`;
+			if (this.merging()) return MERGE;
+			if (this.inRepo(path)) return `${path} is in a git repository of its own here`;
+			const blocked = this.inTheWay(path);
+			if (blocked !== undefined) return blocked;
+			const denied = this.access.check(join(this.dir, path), "write");
+			if (denied !== undefined) return denied;
+			return this.inside<string | undefined>(path, true, (name) => this.writeHere(path, name, hash, bytes, over, fresh), (why) => why);
+		} catch (error) {
+			// One file that can't be written is left; the pass goes on.
+			return `${path} could not be written (${code(error)})`;
+		}
+	}
+
+	/** `write`, of the file of that name in the folder this process has stepped into (`inside`). */
+	private writeHere(path: string, name: string, hash: string, bytes: Uint8Array, over: string | undefined, fresh: boolean): string | undefined {
 		let part: string | undefined;
 		let fd: number | undefined;
 		try {
-			// Into the workspace folder and down to the file's, a step at a time: after each, where this process is
-			// must be where the path says. From then on every name is relative to that folder, whatever is put at its
-			// path meanwhile.
-			let at = realpathSync.native(this.dir);
-			process.chdir(at);
-			if (process.cwd() !== at) return `${path} is behind a link`;
-			for (const folder of path.split("/").slice(0, -1)) {
-				try {
-					mkdirSync(folder, { mode: 0o700 });
-				} catch (error) {
-					if (code(error) !== "EEXIST") throw error;
-				}
-				if (!lstatSync(folder).isDirectory()) return `${path} is behind a link, or a file is where its folder would be`;
-				process.chdir(folder);
-				at = join(at, folder);
-				if (process.cwd() !== at) return `${path} is behind a link`;
-			}
-			const name = basename(path);
 			let replaced: { stamp: string; mode: number } | undefined;
 			if (lstatSync(name, { throwIfNoEntry: false }) !== undefined) {
-				const mine = this.read(path, name);
+				const mine = this.readHere(path, name);
 				if ("error" in mine) return mine.error;
 				if (mine.hash === hash) {
 					this.base.set(path, hash);
@@ -499,11 +548,6 @@ export class WorkspaceFolderSync {
 			if (fd !== undefined) closeSync(fd);
 			// Still in the file's folder: removed by the name it was made under.
 			if (part !== undefined) rmSync(part, { force: true });
-			try {
-				process.chdir(back);
-			} catch {
-				process.chdir("/");
-			}
 		}
 	}
 
@@ -652,7 +696,7 @@ export class WorkspaceFolderSync {
 			const avoid: number[] = [];
 			for (let n = 1; n <= SYNC_COPIES; n++) {
 				const copy = conflictCopy(path, this.machine, n);
-				if (mine.get(copy)?.hash !== read.hash && lstatSync(join(this.dir, copy), { throwIfNoEntry: false }) !== undefined) avoid.push(n);
+				if (mine.get(copy)?.hash !== read.hash && this.taken(copy)) avoid.push(n);
 			}
 			const reply = await this.ask<WorkspacePutReply>(`put:${pass}:${path}`, { type: "workspace-put", pass, state: this.id, epoch, path, hash: read.hash, ...(base !== undefined && { base }), ...(avoid.length > 0 && { avoid }), data: read.bytes.toString("base64") });
 			if (reply === undefined) return { ...passed, left: [...passed.left, "the server did not answer"] };

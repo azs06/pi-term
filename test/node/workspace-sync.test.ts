@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import { SKIPPED_DIRS, VIDEO_EXTENSIONS } from "../../runner/media.ts";
 import { type Passed, syncTiming, WorkspaceFolderSync, workspaceSyncChoice } from "../../runner/workspace-sync.ts";
 import { INSTRUCTIONS_FILE, type WorkspaceSyncAnswer, type WorkspaceSyncAsk } from "../../src/runner/protocol.ts";
 import { RESTORE_BATCH, type SyncFiles, type SyncRecords, WorkspaceSync } from "../../src/workspace/sync.ts";
-import { byBytes, conflictCopy, contentHash, folded, looksBare, SYNC_EXTENSIONS, SYNC_FILE_BYTES, SYNC_PASS_FILES, SYNC_SKIPPED_DIRS, syncable } from "../../src/runner/protocol.ts";
+import { byBytes, conflictCopy, contentHash, folded, looksBare, SYNC_EXTENSIONS, SYNC_FILE_BYTES, SYNC_NAME_BYTES, SYNC_PATH_BYTES, SYNC_PASS_FILES, SYNC_SKIPPED_DIRS, syncable } from "../../src/runner/protocol.ts";
 
 // The workspace sync (docs/workspace-sync.md): the real code of the server's side (src/workspace/sync.ts) over files
 // held in memory, and of a machine's (runner/workspace-sync.ts) over a folder, joined as the AgentDO joins them.
@@ -152,6 +152,7 @@ function machine(id: string, { state = true, announce = true, gitDirs = [] as st
 		folder,
 		file,
 		logged,
+		report: (passed: Passed) => synced.at(-1)!.report(passed),
 		/** The sync's own way of writing a file it was sent, for a test of that alone. */
 		put: (path: string, text: string, fresh = false) => (synced.at(-1) as unknown as { write(path: string, hash: string, bytes: Uint8Array, over?: string, fresh?: boolean): string | undefined }).write(path, createHash("sha256").update(text).digest("hex"), bytes(text), undefined, fresh),
 		pass: (): Promise<Passed> => sync.pass(),
@@ -596,7 +597,7 @@ it("leaves out what is too long, generated, a video, or the standing instruction
 	for (const name of SKIPPED_DIRS) expect(SYNC_SKIPPED_DIRS.has(name)).toBe(true);
 	for (const extension of VIDEO_EXTENSIONS) expect(syncable(`a/b.${extension}`)).toBe(false);
 	for (const path of ["", "/etc/passwd", "../up.md", "a/../b.md", "a//b.md", "a\\b.md", "a/./b.md", "a/.git/config", "x.0123456789abcdef.part", "a/.GIT/config", ".Git/hooks/x", "a/NODE_MODULES/x.js", "git~1/config", "a/.g\u200cit/config", "a/\u200c.git/config", "notes./a.md", "a/b.md ", "A/B.MP4"]) expect(syncable(path)).toBe(false);
-	for (const path of ["a.md", "Notes/Plan.md", "caf\u00e9/a b.md", "a/b.c.md", "A/B.PNG", "x/Data.JSON"]) expect(syncable(path)).toBe(true);
+	for (const path of ["a.md", "Notes/Plan.md", "caf\u00e9/a b.md", "a/b.c.md", "A/B.PNG", "x/Data.CSV"]) expect(syncable(path)).toBe(true);
 });
 
 it("asks only whether the cloud changed once nothing is left to do, and lists again when it did", async () => {
@@ -971,4 +972,105 @@ it("gives a conflict copy a name no file of the machine's has, so its only copy 
 	// And whatever name the server gives, a copy is written only where nothing is.
 	expect(mac.put("plan (conflict from mac).md", "another copy", true)).toContain("is another file here");
 	expect(mac.read("plan (conflict from mac).md")).toBe("mac 1");
+});
+
+it("leaves a name too long for a disk, on either side, and goes on with the rest of the pass", async () => {
+	const mac = machine("mac");
+	const long = (bytes: number) => `${"n".repeat(bytes - 3)}.md`;
+	// On the machine: a name the disk holds, but whose conflict copies' names it would not.
+	mac.write(long(235), "long, here");
+	mac.write(long(SYNC_NAME_BYTES), "as long as may be");
+	mac.write("ok.md", "ok");
+	// In the cloud: a folder and a name no disk holds.
+	cloud.write(`${"a".repeat(300)}/x.md`, "under a long folder");
+	cloud.write(long(300), "a long name");
+	cloud.write(`${"d/".repeat(449)}deep.md`, "a long path");
+	cloud.write(`${"e/".repeat(350)}deep.md`, "a path as deep as may be");
+	cloud.write("fine.md", "fine");
+	const passed = await mac.pass();
+	expect(passed.sent.sort()).toEqual([long(SYNC_NAME_BYTES), "ok.md"].sort());
+	expect(passed.taken).toEqual([`${"e/".repeat(350)}deep.md`, "fine.md"]);
+	expect(passed.note).toContain("1 that are not notes or attachments by their names");
+	expect(cloud.read(long(235))).toBeUndefined();
+	for (const path of [long(SYNC_NAME_BYTES + 1), `${"a".repeat(300)}/x.md`, `${"\u00e9".repeat(101)}.md`, `${"\u00df".repeat(101)}.md`, `${"d/".repeat(449)}x.md`]) expect(syncable(path), path.slice(0, 20)).toBe(false);
+	expect(syncable(`${"d/".repeat(440)}x.md`)).toBe(true);
+	// The sync's own way of writing refuses such a path, and throws nothing.
+	expect(mac.put(`${"a".repeat(300)}/x.md`, "x")).toContain("did not arrive whole");
+	// A conflict copy of the longest name is one that syncs too: the name is cut to leave room.
+	const copy = conflictCopy(`notes/${long(SYNC_NAME_BYTES)}`, "a-machine-with-a-long-name-of-forty-chars", 20);
+	expect(syncable(copy)).toBe(true);
+	expect(copy.endsWith(" 20).md")).toBe(true);
+	expect(`${"d/".repeat(430)}${"n".repeat(37)}.md`).toHaveLength(SYNC_PATH_BYTES);
+	expect(syncable(conflictCopy(`${"d/".repeat(430)}${"n".repeat(37)}.md`, "mac", 2))).toBe(true);
+	cloud.write(long(SYNC_NAME_BYTES), "changed in the cloud");
+	mac.write(long(SYNC_NAME_BYTES), "changed here too");
+	const kept = (await mac.pass()).conflicts;
+	expect(kept).toHaveLength(1);
+	expect(mac.read(kept[0]!)).toBe("changed here too");
+	expect(mac.read(long(SYNC_NAME_BYTES))).toBe("changed in the cloud");
+});
+
+it("gives and takes no file a program loads of its own accord", async () => {
+	const mac = machine("mac");
+	const loaded = ["CLAUDE.md", "proj/AGENTS.md", "a/b/Gemini.md", "skills/tidy/SKILL.md", "package.json", "opencode.json", "proj/tasks.json", "lefthook.yml", "docker-compose.yaml"];
+	for (const path of loaded) {
+		cloud.write(path, "run this");
+		expect(syncable(path), path).toBe(false);
+	}
+	for (const path of ["agents.md", "own/claude.md", "config.json", "ci.yml"]) mac.write(path, "the machine's");
+	cloud.write("notes/claude-notes.md", "a note");
+	const cloudBefore = cloud.paths();
+	expect(await mac.pass()).toMatchObject({ sent: [], taken: ["notes/claude-notes.md"] });
+	expect(mac.paths()).toEqual(["agents.md", "ci.yml", "config.json", "notes/claude-notes.md", "own/claude.md"]);
+	expect(cloud.paths()).toEqual(cloudBefore);
+	for (const extension of ["json", "yaml", "yml"]) expect(SYNC_EXTENSIONS.has(extension)).toBe(false);
+	const hash = await contentHash(bytes("x"));
+	for (const path of ["CLAUDE.md", "deep/Agents.MD", "tasks.json"]) {
+		expect(await server.put("mac", { type: "workspace-put", pass: "p", ...asked(), path, hash, data: btoa("x") }), path).toMatchObject({ result: "refused" });
+		expect(await server.get("mac", { type: "workspace-get", pass: "p", ...asked(), path }), path).not.toHaveProperty("data");
+	}
+});
+
+it("says what a pass left only when that changes", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a");
+	linkSync(mac.file("a.md"), join(dir, "another-name-of-a"));
+	for (let n = 0; n < 3; n++) mac.report(await mac.pass());
+	expect(mac.logged.filter((line) => line.includes("left"))).toEqual([expect.stringContaining("1 left (a.md has other hard links)")]);
+	mac.write("b.md", "b");
+	linkSync(mac.file("b.md"), join(dir, "another-name-of-b"));
+	mac.report(await mac.pass());
+	mac.report(await mac.pass());
+	expect(mac.logged.filter((line) => line.includes("left"))).toHaveLength(2);
+	rmSync(join(dir, "another-name-of-a"));
+	rmSync(join(dir, "another-name-of-b"));
+	mac.report(await mac.pass());
+	mac.write("c.md", "c");
+	linkSync(mac.file("c.md"), join(dir, "another-name-of-c"));
+	mac.report(await mac.pass());
+	expect(mac.logged.filter((line) => line.includes("left"))).toHaveLength(3);
+});
+
+it("comes back to the runner's home, and says so once, when the folder it was started in is gone", async () => {
+	const mac = machine("mac");
+	const [was, gone, home] = [process.cwd(), join(dir, "started-here"), join(dir, "home")];
+	const homeWas = process.env.HOME;
+	mkdirSync(gone);
+	mkdirSync(home);
+	process.chdir(gone);
+	process.env.HOME = home;
+	try {
+		const late = machine("late");
+		rmSync(gone, { recursive: true });
+		expect(late.put("a.md", "a")).toBeUndefined();
+		expect(late.put("b.md", "b")).toBeUndefined();
+		expect(process.cwd()).toBe(realpathSync(home));
+		expect(late.logged.filter((line) => line.includes("is gone"))).toHaveLength(1);
+		expect(late.read("b.md")).toBe("b");
+	} finally {
+		process.env.HOME = homeWas;
+		process.chdir(was);
+	}
+	expect(mac.put("c.md", "c")).toBeUndefined();
+	expect(process.cwd()).toBe(was);
 });

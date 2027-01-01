@@ -559,7 +559,7 @@ export const SYNC_COPIES = 20;
  * not of what may not: a file of any other name is one a program might act on where it finds it (a git repository's
  * `HEAD` and `config`, a script, a settings file), and no list of those is ever complete.
  */
-export const SYNC_EXTENSIONS: ReadonlySet<string> = new Set(["md", "markdown", "txt", "org", "csv", "tsv", "json", "yaml", "yml", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "mp3", "m4a", "wav"]);
+export const SYNC_EXTENSIONS: ReadonlySet<string> = new Set(["md", "markdown", "txt", "org", "csv", "tsv", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "mp3", "m4a", "wav"]);
 /** Folders of generated files, and git's own: nothing under one syncs (the machines' notes sync skips the same). */
 export const SYNC_SKIPPED_DIRS: ReadonlySet<string> = new Set(["node_modules", ".npm", ".npmcache", ".wrangler", ".venv", "__pycache__", ".next", ".turbo", ".git"]);
 /** Videos go to R2 by the machines' own sync (runner/media.ts). */
@@ -569,6 +569,16 @@ const VIDEO = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|mpg|mpeg|3gp|ogv|mts|m2ts)$/;
  * or a copy of their own (src/instructions.ts, runner/skills-sync.ts, src/cloud/handoff.ts). Nothing in it syncs here.
  */
 const OWN_FOLDER = "pi-term";
+/**
+ * Markdown that a coding agent reads as its instructions wherever it is started (Claude Code, Codex, Gemini), at any
+ * depth: the cloud must not be able to place one on a machine. (`.cursorrules` and the like are dot names.)
+ */
+const AGENT_FILES: ReadonlySet<string> = new Set(["claude.md", "agents.md", "gemini.md", "skill.md"]);
+/** The longest name and path that sync, in UTF-8 bytes: under what a disk takes (255 a name), with room for a `.part` ending. */
+export const SYNC_NAME_BYTES = 200;
+export const SYNC_PATH_BYTES = 900;
+const utf8 = new TextEncoder();
+const bytesIn = (text: string) => utf8.encode(text).byteLength;
 /** A file this sync is still writing (`name.<16 hex>.part`). */
 export const PART = /\.[0-9a-f]{16}\.part$/;
 /** What an editor or a system leaves about: `name~`, `name.swp`, `#name#`, `Thumbs.db`. */
@@ -599,8 +609,10 @@ const asciiLetters = (text: string) => text.replace(/[^a-z]/g, "");
  * them (`.git`, `.envrc`, `.vscode/tasks.json`), so none leaves a machine and the cloud can place none on one.
  */
 export function syncable(path: unknown): path is string {
-	if (typeof path !== "string" || path === "" || path.length > 1024 || /[\u0000-\u001f\u007f\\]/.test(path) || IGNORED_ON_DISK.test(path)) return false;
+	if (typeof path !== "string" || path === "" || path.length > SYNC_PATH_BYTES || /[\u0000-\u001f\u007f\\]/.test(path) || IGNORED_ON_DISK.test(path)) return false;
 	const whole = folded(path);
+	// A name a disk can't hold makes every call that names it fail: as it is spelled, and as it is compared.
+	for (const form of [path, whole]) if (bytesIn(form) > SYNC_PATH_BYTES || form.split("/").some((part) => bytesIn(part) > SYNC_NAME_BYTES)) return false;
 	// A name that folds to other ASCII letters than it shows (`uſer.md`, a full-width `ｇｉｔ`) is a look-alike of
 	// some plain name: refused, not taken for that name.
 	if (asciiLetters(whole) !== asciiLetters(path.normalize("NFC").toLowerCase())) return false;
@@ -611,7 +623,7 @@ export function syncable(path: unknown): path is string {
 	const name = parts.at(-1)!;
 	const dot = name.lastIndexOf(".");
 	if (dot <= 0 || !SYNC_EXTENSIONS.has(name.slice(dot + 1))) return false;
-	return !VIDEO.test(name) && !PART.test(name) && !PASSING.test(name);
+	return !AGENT_FILES.has(name) && !VIDEO.test(name) && !PART.test(name) && !PASSING.test(name);
 }
 
 /** A folder whose path may hold files that sync: `syncable`, but for the ending a file needs. */
@@ -647,7 +659,11 @@ export function conflictCopy(path: string, machine: string, n = 1): string {
 	const dot = name.lastIndexOf(".");
 	const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
 	const who = machine.replace(/[^\w.-]+/g, " ").trim().slice(0, 40) || "machine";
-	return `${path.slice(0, slash + 1)}${stem} (conflict from ${who}${n > 1 ? ` ${n}` : ""})${ext}`;
+	const copy = (kept: string) => `${path.slice(0, slash + 1)}${kept} (conflict from ${who}${n > 1 ? ` ${n}` : ""})${ext}`;
+	// A long name is cut to leave room for what is added: the copy's must sync as the file's did.
+	const letters = [...stem];
+	while (letters.length > 1 && (bytesIn(copy(letters.join("")).slice(slash + 1)) > SYNC_NAME_BYTES || bytesIn(copy(letters.join(""))) > SYNC_PATH_BYTES)) letters.pop();
+	return copy(letters.join("").trimEnd() || letters.join(""));
 }
 
 /** The bytes, or none when the text is not base64. */
