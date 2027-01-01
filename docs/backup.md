@@ -26,7 +26,7 @@ One JSON object per line:
 
 | Line | Meaning |
 |---|---|
-| `{ backup, at, app, zone }` | First line. `backup` is the format's number (1). `zone` is the time zone the install worked in: a restore keeps it as the install's time zone when the backup has no `time-zone` key (none was set in Settings), so scheduled times don't move. |
+| `{ backup, at, app, zone, snapshot }` | First line. `backup` is the format's number (1). `zone` is the time zone the install worked in: a restore keeps it as the install's time zone when the backup has no `time-zone` key (none was set in Settings), so scheduled times don't move. `snapshot`: whether the database is one moment (see below); absent in a backup made before this was said. |
 | `{ table, sql, indexes }` | A table and how it was made. Its rows follow. |
 | `{ row }` | One row. A BLOB is `{ "$bytes": "<base64>" }`. |
 | `{ key, value }` | One kept value. |
@@ -38,7 +38,15 @@ One JSON object per line:
 
 A backup is whole only if its last line is the `end` line. The connection closes the same way when one fails part way, so the app and `pt backup` both check that line before they keep the file; `pt` writes to `<file>.part` until then. With another client, check it yourself.
 
-It is read while the install runs, so a message written during the download may or may not be in it. It reads only as fast as the download takes it, so a slow connection doesn't fill the server's memory. A page of another site can't start one.
+A backup's first line says `snapshot`. When it is `true`, the database and the kept values are the install at one moment, the one the download began at: what is written during the download is not in it, and no chat is caught with half of its last step. The transcript, its ids and the search text only grow, so they are read where they are, up to where they stood at that moment; every other table and the kept values are copied inside the database first and read from the copies, which go when the download ends, is given up, or isn't read from for ten minutes.
+
+A copy stalls the install while it is made and is billed as writes, so it is only made up to 20,000 rows or 100 MB (`COPY_ROWS_AT_MOST`, `COPY_BYTES_AT_MOST`): a snapshot backup writes at most that many rows, of the 100,000 a day Cloudflare's free plan allows. Past that, or when the copy can't be made (the day's writes or the storage are used up), the backup says `snapshot: false` and is read as the install runs: a message written during the download may or may not be in it, and restore puts the transcript's counters right. Take such a backup while nothing is running if it matters.
+
+The workspace's files are never part of that moment: each is read when the download reaches it, whole and as it is then, so a file can be newer than the chat beside it.
+
+One backup is downloaded at a time: a second `GET /backup` meanwhile is answered 409.
+
+It reads only as fast as the download takes it, so a slow connection doesn't fill the server's memory. A page of another site can't start one.
 
 ## Restore
 
