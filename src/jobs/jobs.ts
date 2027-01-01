@@ -5,7 +5,7 @@ import { failureReason } from "../failures.ts";
 import { WAITS_FOR_MAC } from "../runner/relay-provider.ts";
 import { framed } from "../web/extension.ts";
 import { describeGate, type Gate, type GateDeps, type GateReading, gateProblem, isPluginGate, readGate } from "./gate.ts";
-import { describeSchedule, localDay, localTime, nextRun, type Schedule, scheduleProblem } from "./schedule.ts";
+import { describeSchedule, localDay, localTime, nextRun, rezonedNext, type Schedule, scheduleProblem } from "./schedule.ts";
 
 /**
  * Scheduled jobs: prompts that run on their own on a schedule, each in its own side conversation (never the main
@@ -465,16 +465,19 @@ export class Jobs {
 	}
 
 	/**
-	 * The time zone changed: every active daily job's next run is worked out again in the new one. One already due, or
-	 * waiting for its machine, is left as it is (it runs, and its next is then in the new zone); one that repeats every
-	 * N minutes has no zone.
+	 * The time zone changed: every active daily job's next run is worked out again in the new one (`rezonedNext`: no
+	 * second run of a day, and none dropped). One waiting for its machine too: its next run was already moved on in the
+	 * old zone, and changing it leaves the wait alone. Its last occurrence is the latest of its last outcome, the start
+	 * of its wait, and now if it is running. Left as they are: a job already due (it runs now, and its advance is in
+	 * the new zone), a paused one (resuming works it out), and one that repeats every N minutes (it has no zone).
 	 */
 	async rezoned(): Promise<void> {
 		const now = this.now();
 		let soonest: number | undefined;
 		for (const job of this.list()) {
-			if (job.status !== "active" || "every" in job.schedule || job.nextAt <= now || job.waitingSince !== undefined) continue;
-			const nextAt = nextRun(job.schedule, now, this.deps.timeZone);
+			if (job.status !== "active" || "every" in job.schedule || job.nextAt <= now) continue;
+			const last = Math.max(job.last?.at ?? 0, job.waitingSince ?? 0, this.running(job.id) ? now : 0);
+			const nextAt = rezonedNext(job.schedule, { now, nextAt: job.nextAt, ...(last > 0 && { lastAt: last }) }, this.deps.timeZone);
 			if (nextAt === job.nextAt) continue;
 			this.put({ ...job, nextAt });
 			soonest = Math.min(soonest ?? nextAt, nextAt);

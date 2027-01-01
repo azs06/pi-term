@@ -7,8 +7,8 @@ import type { TimeZoneAnswer } from "../../public/app/ui/settings/TimeZone.tsx";
 
 // Settings → General → Time zone: the zone jobs, reminders and dates are in, for every device.
 
-const { queryClient } = await import("../../public/app/store/queries.ts");
-const { TimeZoneSection, zoneOptions } = await import("../../public/app/ui/settings/TimeZone.tsx");
+const { qk, queryClient } = await import("../../public/app/store/queries.ts");
+const { TimeZoneSection, zoneOptions, zonePoll } = await import("../../public/app/ui/settings/TimeZone.tsx");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLElement;
@@ -19,7 +19,7 @@ beforeEach(() => {
 	host = document.body.appendChild(document.createElement("div"));
 	root = createRoot(host);
 	calls = [];
-	served = { timeZone: "Asia/Dhaka", inUse: "Asia/Dhaka", restarting: false };
+	served = { timeZone: "Asia/Dhaka", inUse: "Asia/Dhaka", pending: false };
 	queryClient.clear();
 	vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
 		calls.push({ path, method: init.method ?? "GET", body: init.body === undefined ? undefined : JSON.parse(String(init.body)) });
@@ -48,6 +48,10 @@ it("offers this device's zone first when it isn't the one set, and always lists 
 	]);
 	// The same as the one set: nothing to offer, and it is listed once.
 	expect(zoneOptions("Asia/Dhaka", "Asia/Dhaka", known).map((each) => each.value)).toEqual(["Asia/Dhaka", "Europe/Paris", "Pacific/Auckland", "UTC"]);
+	// Another name of the one set isn't another zone: not offered, and listed once, as it is set.
+	const same = (zone: string) => (zone === "Asia/Kolkata" ? "Asia/Calcutta" : zone);
+	expect(zoneOptions("Asia/Calcutta", "Asia/Kolkata", ["Asia/Kolkata", "Europe/Paris"], same).map((each) => each.label)).toEqual(["Asia/Calcutta", "Europe/Paris", "UTC"]);
+	expect(zoneOptions("Asia/Calcutta", "Asia/Kolkata", ["Asia/Calcutta", "Europe/Paris"]).map((each) => each.label)).toEqual(["Asia/Calcutta", "Europe/Paris", "UTC"]);
 	// A name the browser doesn't list (an older one) is still there to show.
 	expect(zoneOptions("Asia/Calcutta", undefined, known).map((each) => each.value)).toContain("Asia/Calcutta");
 });
@@ -59,7 +63,7 @@ it("shows the zone set, and saves another picked from the list", async () => {
 	expect(select().disabled).toBe(false);
 	expect([...select().options].some((option) => option.value === "Europe/Paris")).toBe(true);
 
-	served = { timeZone: "Europe/Paris", inUse: "Asia/Dhaka", restarting: false };
+	served = { timeZone: "Europe/Paris", inUse: "Asia/Dhaka", pending: false };
 	await act(async () => {
 		select().value = "Europe/Paris";
 		select().dispatchEvent(new Event("change", { bubbles: true }));
@@ -79,4 +83,26 @@ it("keeps the zone set when the server refuses one", async () => {
 	await settle();
 	expect(select().value).toBe("Asia/Dhaka");
 	expect(select().disabled).toBe(false);
+});
+
+it("says a change waits for the current work, keeps asking, and reads what shows times again once the agent has started over it", async () => {
+	zonePoll.ms = 30;
+	queryClient.setQueryData(qk.advisorModel, { stale: true });
+	served = { timeZone: "Europe/Paris", inUse: "Asia/Dhaka", pending: true };
+	await render();
+	expect(host.querySelector('[role="status"]')?.textContent).toBe("Applies when the current work ends.");
+	expect(select().value).toBe("Europe/Paris");
+	const asked = calls.length;
+	await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+	expect(calls.length).toBeGreaterThan(asked);
+	expect(queryClient.getQueryState(qk.advisorModel)?.isInvalidated).toBe(false);
+	// The agent started again: the note goes, the asking stops, and the other pages' answers are read again.
+	served = { timeZone: "Europe/Paris", inUse: "Europe/Paris", pending: false };
+	await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+	expect(host.querySelector('[role="status"]')).toBeNull();
+	expect(queryClient.getQueryState(qk.advisorModel)?.isInvalidated).toBe(true);
+	const after = calls.length;
+	await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+	expect(calls.length).toBe(after);
+	zonePoll.ms = 3_000;
 });

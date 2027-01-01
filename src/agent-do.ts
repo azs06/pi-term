@@ -10413,26 +10413,29 @@ export class AgentDO extends DurableObject<Env> {
 
 	/**
 	 * The install's time zone (src/time-zone.ts): read it, or set it. `timeZone` is the one set (the Worker's TIMEZONE
-	 * or UTC with none set); `inUse` is the one this start of the agent works in, which a change replaces at the next
-	 * start, asked for here once nothing is running.
+	 * or UTC with none set); `inUse` is the one this start of the agent works in; `pending` while they differ, which
+	 * lasts until the agent's next start, asked for here once nothing is running.
 	 */
 	private async timeZoneRoute(request: Request): Promise<Response> {
 		const kv = this.ctx.storage.kv;
-		const view = (restarting = false) => Response.json({ timeZone: timeZoneOf(kv, this.env.TIMEZONE), inUse: this.reminders.timeZone, restarting });
+		const view = () => {
+			const timeZone = timeZoneOf(kv, this.env.TIMEZONE);
+			const pending = timeZone !== this.reminders.timeZone;
+			// Asked for again by whoever looks while it waits: a start that was given up is not waited for in vain.
+			if (pending) this.restartWhenIdle();
+			return Response.json({ timeZone, inUse: this.reminders.timeZone, pending });
+		};
 		if (request.method === "GET") return view();
 		if (request.method === "PUT") {
 			const body = (await request.json().catch(() => {
 				throw new BadRequest("The request isn't JSON.");
 			})) as { timeZone?: unknown };
-			let set: string;
 			try {
-				set = setTimeZone(kv, body.timeZone);
+				setTimeZone(kv, body.timeZone);
 			} catch (error) {
 				throw new BadRequest(error instanceof Error ? error.message : String(error));
 			}
-			const changed = set !== this.reminders.timeZone;
-			if (changed) this.restartWhenIdle();
-			return view(changed);
+			return view();
 		}
 		throw new BadRequest("GET or PUT", 405);
 	}
@@ -10450,7 +10453,11 @@ export class AgentDO extends DurableObject<Env> {
 			if (workInFlight(this.ctx.storage)) return attempt();
 			this.ctx.abort("applying queued forgets and purges");
 		};
-		void attempt();
+		// Given up (the harness closing under it): the next one to ask tries again.
+		void attempt().catch((error) => {
+			this.restarting = false;
+			console.warn(`restart when idle: not done (${String(error)})`);
+		});
 	}
 
 	/**
