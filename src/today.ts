@@ -15,7 +15,7 @@ export function todayText(at: number, timeZone: string): string {
 
 export const TODAY_EXTENSION = "today";
 
-/** `timeZone`: the deployment's (TIMEZONE). */
+/** `timeZone`: the install's (src/time-zone.ts). */
 export function todayExtension(timeZone: string, now: () => number = Date.now) {
 	return defineExtension({ name: TODAY_EXTENSION, sections: [section("today", () => todayText(now(), timeZone))] });
 }

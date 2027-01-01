@@ -247,9 +247,16 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 	remove(path: string, writer: Writer, options?: { recursive?: boolean; force?: boolean }): Promise<Reply<void>> {
 		return this.change(() => this.store.remove(path, writer, options));
 	}
-	/** One file of several, which are then removed (a restored backup's long file). */
-	join(parts: readonly string[], path: string, writer: Writer): Promise<Reply<void>> {
-		return this.change(() => this.store.join(parts, path, writer));
+	/** Piece `n` of a file that comes over several calls (a restored backup's long file), then the whole of it put at `path`. */
+	extend(id: string, n: number, bytes: Uint8Array): Promise<Reply<void>> {
+		return this.change(() => this.store.extend(id, n, bytes));
+	}
+	conclude(id: string, path: string, writer: Writer): Promise<Reply<void>> {
+		return this.change(() => this.store.conclude(id, path, writer));
+	}
+	/** Gives up the files still coming that way whose name starts with `prefix`. */
+	abandon(prefix: string): Promise<Reply<void>> {
+		return this.change(() => this.store.abandon(prefix));
 	}
 	/** Many small files in one call: each call is a round trip. */
 	writeMany(files: readonly { path: string; bytes: Uint8Array }[], writer: Writer): Promise<Reply<void>> {

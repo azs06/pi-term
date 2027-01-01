@@ -115,19 +115,23 @@ cd pi-term && npm ci
 | Container `image` | Your own: `npm run image -- --force` builds it, pushes it, and writes its digest |
 | `send_email` and `EMAIL_FROM` | Your sender address, or remove them |
 | `APPS_URL` and `DEMOS_URL` | Remove them until you set up [hosted apps](docs/apps.md) |
-| `TIMEZONE` | Your time zone |
+| `TIMEZONE` | Your time zone (the default; Settings → General → Time zone changes it later, with no deploy) |
 
 **3. Deploy and add secrets**
 
 ```bash
 npm run image -- --force                    # first time: push the image to your own account
 npx wrangler deploy
-npx wrangler secret put DEEPSEEK_API_KEY    # chat fallback and memory summaries
-npx wrangler secret put ANTHROPIC_API_KEY   # optional: Claude models
 npx wrangler secret put PI_TERM_TOKEN       # bearer token, until Access is set up
+openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY   # encrypts the keys you set in Settings
 ```
 
-Model keys can also be set later in **Settings → Models → API keys** (Anthropic, OpenAI, Google Gemini, DeepSeek, Mistral, OpenCode Go), with no deploy. That needs the `CONNECTORS_KEY` secret (any long random string): keys are stored encrypted under it. A key set there is used in place of the Worker secret of the same name, takes effect within a few seconds, and is left out of backups.
+Set the other keys in the app, with no deploy:
+
+- **Settings → Models → API keys**: Anthropic, OpenAI, Google Gemini, DeepSeek (chat fallback and memory summaries), Mistral, OpenCode Go.
+- **Settings → Connectors → Keys**: the Telegram bot (token, chat ID, webhook secret), Brave Search, and the image models' keys (OpenAI, Gemini, OpenRouter).
+
+They are stored encrypted under `CONNECTORS_KEY`, never shown again, and left out of backups. A change takes effect once the agent is idle. Each can be a Worker secret of the same name instead (`npx wrangler secret put DEEPSEEK_API_KEY`); one set in Settings is used in place of it.
 
 **4. Set up Cloudflare Access**
 

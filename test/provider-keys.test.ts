@@ -45,24 +45,28 @@ it("keeps a key set in Settings sealed, and the agent's next start finds it as i
 	const stub = agent(name);
 	const before = await call(stub, "/provider-keys");
 	expect(before.body.canStore).toBe(true);
-	expect(before.body.providers.map((each: any) => each.id)).toEqual(PROVIDER_KEYS.map((each) => each.id));
+	expect(before.body.providers.filter((each: any) => each.group === undefined).map((each: any) => each.id)).toEqual(PROVIDER_KEYS.map((each) => each.id));
 	expect(before.body.providers.find((each: any) => each.id === "anthropic")).toEqual({ id: "anthropic", label: "Anthropic", set: null });
 	expect(seen.at(-1)!.ANTHROPIC_API_KEY ?? "").toBe("");
 
 	const saved = await call(stub, "/provider-keys", "PUT", { id: "anthropic", key: "  sk-ant-test-0123456789abcd  " });
-	expect(saved.body).toMatchObject({ restarting: true });
+	expect(saved.body).toMatchObject({ pending: true });
+	// Whoever looks before the agent has started again is told the change waits.
+	expect((await call(stub, "/provider-keys")).body.pending).toBe(true);
 	expect(saved.body.providers.find((each: any) => each.id === "anthropic")).toEqual({ id: "anthropic", label: "Anthropic", set: "settings", ends: "abcd" });
 	// Nowhere in an answer, and not in storage as it is.
 	expect(JSON.stringify(saved.body)).not.toContain("sk-ant-test");
 	expect(JSON.stringify(await inside(agent(name), (_instance, state) => state.storage.kv.get("provider-keys")))).not.toContain("sk-ant-test");
 
+	// Until the agent starts again it says the change waits; once it has, no longer.
 	const after = await restarted(name);
+	expect(after.body.pending).toBe(false);
 	expect(after.body.providers.find((each: any) => each.id === "anthropic")).toMatchObject({ set: "settings", ends: "abcd" });
 	expect(seen.at(-1)!.ANTHROPIC_API_KEY).toBe("sk-ant-test-0123456789abcd");
 	expect(await inside(agent(name), (instance) => instance.env.ANTHROPIC_API_KEY)).toBe("sk-ant-test-0123456789abcd");
 
 	// Removed: the Worker's own secret, here none, is what the next start has.
-	expect((await call(agent(name), "/provider-keys?id=anthropic", "DELETE")).body).toMatchObject({ restarting: true });
+	expect((await call(agent(name), "/provider-keys?id=anthropic", "DELETE")).body).toMatchObject({ pending: true });
 	const removed = await restarted(name);
 	expect(removed.body.providers.find((each: any) => each.id === "anthropic")).toMatchObject({ set: null });
 	expect(seen.at(-1)!.ANTHROPIC_API_KEY ?? "").toBe("");
@@ -82,7 +86,7 @@ it("refuses what isn't a key, a provider it doesn't know, and keeping one with n
 	const refused = await call(stub, "/provider-keys", "PUT", { id: "anthropic", key: "sk-ant-test-0123" });
 	expect(refused.status).toBe(400);
 	expect(refused.body.error).toContain("CONNECTORS_KEY");
-	expect((await call(stub, "/provider-keys?id=anthropic", "DELETE")).body).toMatchObject({ restarting: false });
+	expect((await call(stub, "/provider-keys?id=anthropic", "DELETE")).body).toMatchObject({ pending: false });
 });
 
 it("says a key that no longer opens can't be read, and doesn't use it", async () => {

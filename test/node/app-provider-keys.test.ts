@@ -7,8 +7,8 @@ import type { ProviderKeysAnswer } from "../../public/app/ui/settings/ProviderKe
 
 // Settings → Models → API keys: set, replace or remove a provider's key; the key itself is never shown.
 
-const { queryClient } = await import("../../public/app/store/queries.ts");
-const { ProviderKeysSection, keyState } = await import("../../public/app/ui/settings/ProviderKeys.tsx");
+const { qk, queryClient } = await import("../../public/app/store/queries.ts");
+const { ProviderKeysSection, keyState, keysPoll } = await import("../../public/app/ui/settings/ProviderKeys.tsx");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLElement;
@@ -19,7 +19,7 @@ beforeEach(() => {
 	host = document.body.appendChild(document.createElement("div"));
 	root = createRoot(host);
 	calls = [];
-	served = { canStore: true, restarting: false, providers: [{ id: "anthropic", label: "Anthropic", set: null }, { id: "deepseek", label: "DeepSeek", set: "secret" }, { id: "openai", label: "OpenAI", set: "settings", ends: "wxyz" }] };
+	served = { canStore: true, pending: false, providers: [{ id: "anthropic", label: "Anthropic", set: null }, { id: "deepseek", label: "DeepSeek", set: "secret" }, { id: "openai", label: "OpenAI", set: "settings", ends: "wxyz" }] };
 	queryClient.clear();
 	vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
 		calls.push({ path, method: init.method ?? "GET", body: init.body === undefined ? undefined : JSON.parse(String(init.body)) });
@@ -76,4 +76,25 @@ it("offers no way to set one while keys can't be kept", async () => {
 	await render();
 	expect(host.textContent).toContain("CONNECTORS_KEY");
 	expect(button(row("anthropic"), "Set").disabled).toBe(true);
+});
+
+it("says a change waits for the current work, keeps asking, and reads the model lists again once the agent has started over it", async () => {
+	keysPoll.ms = 30;
+	queryClient.setQueryData(qk.advisorModel, { stale: true });
+	served = { ...served, pending: true };
+	await render();
+	expect(host.querySelector('[role="status"]')?.textContent).toBe("Applies when the current work ends.");
+	const asked = calls.length;
+	await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+	expect(calls.length).toBeGreaterThan(asked);
+	expect(queryClient.getQueryState(qk.advisorModel)?.isInvalidated).toBe(false);
+	// The agent started again: the note goes, the asking stops, and the advisor's models are read again.
+	served = { ...served, pending: false };
+	await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+	expect(host.querySelector('[role="status"]')).toBeNull();
+	expect(queryClient.getQueryState(qk.advisorModel)?.isInvalidated).toBe(true);
+	const after = calls.length;
+	await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+	expect(calls.length).toBe(after);
+	keysPoll.ms = 3_000;
 });

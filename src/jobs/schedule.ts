@@ -1,6 +1,6 @@
 /**
  * When scheduled jobs run: every N minutes, or daily at a local time on chosen weekdays. Times are wall-clock in the
- * deployment's time zone (wrangler var TIMEZONE), turned into UTC instants with Intl, so a DST change shifts nothing.
+ * install's time zone (src/time-zone.ts), turned into UTC instants with Intl, so a DST change shifts nothing.
  */
 
 /** Every `every` minutes from the last run, or daily at `daily` ("HH:MM") on `days` (0 = Sunday; absent: every day). */
@@ -136,4 +136,22 @@ export function describeSchedule(schedule: Schedule): string {
 	if ("every" in schedule) return schedule.every % 60 === 0 ? `every ${schedule.every / 60} h` : `every ${schedule.every} min`;
 	const days = schedule.days === undefined || schedule.days.length === 7 ? "" : ` (${[...schedule.days].sort((a, b) => a - b).map((day) => WEEKDAYS[day]).join(", ")})`;
 	return `daily at ${schedule.daily}${days}`;
+}
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * A daily schedule's next run after the time zone changed to `timeZone`. `nextAt` is the one worked out in the old
+ * zone, `lastAt` when its last occurrence came up (ran, was skipped, or began waiting), if it ever did.
+ *
+ * It is the first run in the new zone after `now`, but never a second run of one day nor a run dropped:
+ * - less than 12 h after the last occurrence, it is the occurrence after that one;
+ * - when the old next run was within 24 h and the new one would be more than 24 h after it (a Monday-only job that
+ *   would wait a week), the old one stands for that one run, and the advance after it is in the new zone.
+ */
+export function rezonedNext(schedule: Schedule, at: { readonly now: number; readonly nextAt: number; readonly lastAt?: number }, timeZone: string): number {
+	if ("every" in schedule) return at.nextAt;
+	let next = nextRun(schedule, at.now, timeZone);
+	if (at.lastAt !== undefined && next - at.lastAt < 12 * HOUR_MS) next = nextRun(schedule, next, timeZone);
+	return at.nextAt - at.now <= 24 * HOUR_MS && next - at.nextAt > 24 * HOUR_MS ? at.nextAt : next;
 }

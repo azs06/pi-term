@@ -158,7 +158,9 @@ type GitHubLender = {
 /** A runner's git request to an Artifacts repo: the AgentDO verifies the runner, then lends a token for that request. */
 type ArtifactsLender = { artifactsRemote(runnerId: string, runnerToken: string, repo: string, scope: "read" | "write", run?: string): Promise<LentRemote> };
 type EventsListener = { hookIn(source: string, urlKey: string, raw: string, headers: Record<string, string>): Promise<{ status: number; body: unknown }>; eventIn(source: string, timestamp: string | null, signature: string | null, raw: string): Promise<{ status: number; body: unknown }> };
-type TelegramListener = { telegramUpdate(update: unknown): Promise<void> };
+type TelegramListener = { telegramUpdate(update: unknown): Promise<void>; telegramSecretSetHere(given: string): Promise<boolean | undefined> };
+/** What Telegram takes as a webhook's secret_token. */
+const TELEGRAM_SECRET = /^[A-Za-z0-9_-]{1,256}$/;
 /** What the Worker asks of the AgentDO for a signed webhook delivery: whether its branch is the agent's, then its news recorded (Today; a session's chat). */
 type GitHubListener = { githubNotice(notice: GitHubNotice, deliveryId: string): Promise<void>; agentBranch(repo: string, branch: string): Promise<boolean> };
 
@@ -176,7 +178,7 @@ const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 const COSTLY_READ = /^\/apps\/[^/]+\/pdf$/;
 
 /** Paths answered by the AgentDO; everything else is the web app's static files. */
-const AGENT_PATHS = new Set(["/sandbox", "/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/cli-logins", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/models", "/advisor-model", "/cloud-usage", "/backup", "/provider-keys", "/restore", "/instructions"]);
+const AGENT_PATHS = new Set(["/sandbox", "/events", "/jobs", "/client", "/runner", "/runners", "/runner-tokens", "/submit", "/wait", "/context", "/inspect", "/configure", "/memory", "/memory/rebuild", "/memory/forget", "/memory/correct", "/memory/compact", "/memory/forgotten", "/file", "/browse", "/git", "/git-policy", "/github", "/github-ci", "/deploys", "/published", "/activity", "/branch-rules", "/push", "/devices", "/cli-logins", "/reminders", "/capture", "/capture/voice", "/approvals", "/approval-grants", "/helpers", "/connectors", "/plugins", "/usage", "/conversations", "/agents", "/skills", "/main", "/models", "/advisor-model", "/cloud-usage", "/backup", "/provider-keys", "/time-zone", "/restore", "/instructions"]);
 
 /**
  * The agent name a request asks for with `?agent=` (default "root"). Before any credential check (`checked` false: the
@@ -324,10 +326,21 @@ export default {
 		// Telegram's updates from the user's bot (Access bypasses this path): the secret header, checked here, is their credential.
 		if (url.pathname === "/telegram/webhook") {
 			if (request.method !== "POST") return new Response("POST only\n", { status: 405 });
-			if (!env.TELEGRAM_WEBHOOK_SECRET) return new Response("PiTerm: Telegram is not set up\n", { status: 503 });
-			if (!secretMatches(request.headers.get("x-telegram-bot-api-secret-token"), env.TELEGRAM_WEBHOOK_SECRET)) return new Response("unauthorized\n", { status: 401 });
-			const update = await request.json().catch(() => undefined);
 			const stub = env.AGENT.get(env.AGENT.idFromName("root")) as unknown as TelegramListener;
+			const given = request.headers.get("x-telegram-bot-api-secret-token");
+			// A secret set in Settings is kept by the agent and wins over the Worker's own (src/provider-keys.ts): the agent
+			// says whether this is it, asked only with a header that could be one. Not answered (it was restarting), Telegram
+			// sends the update again; the Worker's own secret, which the one in Settings may have replaced, is not tried instead.
+			let here: boolean | undefined;
+			try {
+				here = given !== null && TELEGRAM_SECRET.test(given) ? await stub.telegramSecretSetHere(given) : undefined;
+			} catch (error) {
+				console.error(`telegram webhook secret: ${String(error)}`);
+				return new Response("PiTerm: try again\n", { status: 500 });
+			}
+			if (here === undefined && !env.TELEGRAM_WEBHOOK_SECRET) return new Response("PiTerm: Telegram is not set up\n", { status: 503 });
+			if (here === false || (here === undefined && !secretMatches(given, env.TELEGRAM_WEBHOOK_SECRET ?? ""))) return new Response("unauthorized\n", { status: 401 });
+			const update = await request.json().catch(() => undefined);
 			// 200 once handled, and for an update that isn't JSON (sending it again would not help). A failure is logged and
 			// answered 500, so Telegram sends the update again: most often the object was restarting (every deploy), and a
 			// resend is the same message (its update id is the submission's request id). Nothing in handling one fails for
