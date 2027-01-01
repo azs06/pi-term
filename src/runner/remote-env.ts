@@ -42,6 +42,7 @@ import {
 	type RunnerHello,
 	type ToRunner,
 	type UploadResult,
+	type WorkspaceSyncAsk,
 	type WireError,
 } from "./protocol.ts";
 
@@ -218,7 +219,7 @@ export class RunnerLink {
 	}
 
 	/** Feed one frame from the runner (notes, instructions, skills, and relay frames are the AgentDO's, not the link's). */
-	handle(frame: Exclude<FromRunner, NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame>): void {
+	handle(frame: Exclude<FromRunner, NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame | WorkspaceSyncAsk>): void {
 		this.lastFrameAt = Date.now();
 		if (frame.type === "hello") {
 			this.hello = frame;

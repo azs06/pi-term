@@ -148,6 +148,8 @@ export type RunnerHello = {
 	readonly skillsSync?: boolean;
 	/** Says which version of the standing instructions its file has (`InstructionsFrame.base`) and takes `instructions-set` frames. */
 	readonly instructionsSync?: boolean;
+	/** Keeps its workspace folder in step with the cloud workspace (`workspace-sync` frames; docs/workspace-sync.md). */
+	readonly workspaceSync?: boolean;
 	/** Set by cloud/entrypoint.sh when the live runner bundle could not be fetched/verified and the baked-in runner ran instead. */
 	readonly bundleFallback?: string;
 };
@@ -497,19 +499,201 @@ export type AccessGrantFrame = {
 	readonly note?: string;
 };
 
-export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame | AccessGrantFrame | SkillsSyncFrame | InstructionsSetFrame;
+/**
+ * The workspace sync (docs/workspace-sync.md): a machine's workspace folder and the cloud workspace's, file by file.
+ * The machine asks and the server answers, so the machine sets the pace and the server keeps nothing between frames
+ * but each machine's last synced version of each path. Paths are relative to the folder, with `/`; a hash is the
+ * SHA-256 of a file's bytes.
+ *
+ * Every frame of a machine's names its `state` (an id kept with its `base` values: another id means they were lost, or
+ * are another folder's) and, but for the probe, the server's `epoch` as it last heard it. The epoch changes when the
+ * cloud workspace is restored from a backup: what either side then remembers of the other counts for nothing, and the
+ * server answers `restart` until the machine has asked anew.
+ *
+ * One pass: a `probe` first, which sends no list and is answered with the `epoch` and the `stamp`, which changes
+ * whenever a file of the cloud workspace does. Then the machine's list in frames of paths in byte order, each covering
+ * the paths past `after` up to `upto` (none: to the end), with `base`, the version of each file the machine last had
+ * in common with the server.
+ */
+export type WorkspaceSyncFrame = { readonly type: "workspace-sync"; readonly pass: string; readonly seq: number; readonly state: string; readonly epoch?: string; readonly after: string; readonly upto?: string; readonly files: readonly { readonly path: string; readonly hash: string; readonly base?: string }[]; readonly probe?: boolean };
+/**
+ * The answer: `same`, files alike on both sides; `want`, files the machine is to send (`workspace-put`); `have`, files
+ * the server has another version of, or the machine didn't list; `twins`, some of the paths left out because two names
+ * differ only in case or in the form of an accent. `off`: this machine does not sync, and why.
+ */
+export type WorkspaceSyncReply = { readonly type: "workspace-sync-reply"; readonly pass: string; readonly seq: number; readonly off?: string; readonly restart?: boolean; readonly epoch?: string; readonly stamp?: string; readonly same?: readonly string[]; readonly want?: readonly string[]; readonly have?: readonly { readonly path: string; readonly hash: string }[]; readonly twins?: readonly string[] };
+/**
+ * One file of the machine's, whole, in base64. `base`: the version it was edited from; only that one is replaced.
+ * `avoid`: the numbers of the conflict copies' names (`conflictCopy`) the machine has another file at, which a copy of
+ * this one must not take.
+ */
+export type WorkspacePutFrame = { readonly type: "workspace-put"; readonly pass: string; readonly state: string; readonly epoch?: string; readonly path: string; readonly hash: string; readonly base?: string; readonly avoid?: readonly number[]; readonly data: string };
+/**
+ * What became of it: `taken`; `same`, the server had it; `conflict`, both changed, so the server's file stays (`hash`)
+ * and the machine's is kept beside it as `copy`; `refused`, with why, and nothing changed.
+ */
+export type WorkspacePutReply = { readonly type: "workspace-put-reply"; readonly pass: string; readonly path: string; readonly result: "taken" | "same" | "conflict" | "refused"; readonly restart?: boolean; readonly hash?: string; readonly copy?: string; readonly why?: string };
+export type WorkspaceGetFrame = { readonly type: "workspace-get"; readonly pass: string; readonly state: string; readonly epoch?: string; readonly path: string };
+/** One file of the server's, whole, in base64; or why not. */
+export type WorkspaceFileFrame = { readonly type: "workspace-file"; readonly pass: string; readonly path: string; readonly restart?: boolean; readonly hash?: string; readonly data?: string; readonly why?: string };
+export type WorkspaceSyncAsk = WorkspaceSyncFrame | WorkspacePutFrame | WorkspaceGetFrame;
+export type WorkspaceSyncAnswer = WorkspaceSyncReply | WorkspacePutReply | WorkspaceFileFrame;
+
+// ---- What the workspace sync takes: the same on the server (src/workspace/sync.ts) and on a machine
+// (runner/workspace-sync.ts), which both check every path the other names. Here, since this file is what the two share.
+
+/** A file longer than this syncs neither way yet. */
+export const SYNC_FILE_BYTES = 1024 * 1024;
+/** A machine lists at most this many files a pass; past it, the rest of the folder waits (and is said to). */
+export const SYNC_MAX_FILES = 5_000;
+/** Files in one frame of a machine's list. */
+export const SYNC_CHUNK = 1_000;
+/** What one pass moves at most, each way: the rest goes with the next, soon after. */
+export const SYNC_PASS_FILES = 200;
+export const SYNC_PASS_BYTES = 20 * 1024 * 1024;
+/** Conflict copies of one file from one machine; with all the names taken, its upload is refused and the file stays as it is. */
+export const SYNC_COPIES = 20;
+
+/**
+ * The only files that sync: notes and what is attached to them, by the ending of their name. A list of what may pass,
+ * not of what may not: a file of any other name is one a program might act on where it finds it (a git repository's
+ * `HEAD` and `config`, a script, a settings file), and no list of those is ever complete.
+ */
+export const SYNC_EXTENSIONS: ReadonlySet<string> = new Set(["md", "markdown", "txt", "org", "csv", "tsv", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "mp3", "m4a", "wav"]);
+/** Folders of generated files, and git's own: nothing under one syncs (the machines' notes sync skips the same). */
+export const SYNC_SKIPPED_DIRS: ReadonlySet<string> = new Set(["node_modules", ".npm", ".npmcache", ".wrangler", ".venv", "__pycache__", ".next", ".turbo", ".git"]);
+/** Videos go to R2 by the machines' own sync (runner/media.ts). */
+const VIDEO = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|mpg|mpeg|3gp|ogv|mts|m2ts)$/;
+/**
+ * PiTerm's own folder in the workspace: the standing instructions, the skills and the hand-off files each have a sync
+ * or a copy of their own (src/instructions.ts, runner/skills-sync.ts, src/cloud/handoff.ts). Nothing in it syncs here.
+ */
+const OWN_FOLDER = "pi-term";
+/**
+ * Markdown that a coding agent reads as its instructions wherever it is started (Claude Code, Codex, Gemini), at any
+ * depth, with whatever is put before the `.md` (`CLAUDE.local.md`, `AGENTS.override.md`): the cloud must not be able to
+ * place one on a machine. (`.cursorrules` and the like are dot names.) And `CMakeLists.txt`, which a build runs.
+ */
+const AGENT_FILES = /^(claude|agents|gemini|skill)(\..*)?\.md$|^cmakelists\.txt$/;
+/** The file at the root of a machine's folder that ties the sync's state to that folder's contents (runner/workspace-sync.ts). A dot name: never synced. */
+export const SYNC_MARKER = ".pi-term-sync";
+/** The longest name and path that sync, in UTF-8 bytes: under what a disk takes (255 a name), with room for a `.part` ending. */
+export const SYNC_NAME_BYTES = 200;
+export const SYNC_PATH_BYTES = 900;
+const utf8 = new TextEncoder();
+const bytesIn = (text: string) => utf8.encode(text).byteLength;
+/** A file this sync is still writing (`name.<16 hex>.part`). */
+export const PART = /\.[0-9a-f]{16}\.part$/;
+/** What an editor or a system leaves about: `name~`, `name.swp`, `#name#`, `Thumbs.db`. */
+const PASSING = /~$|\.sw[nop]$|^#.*#$|^thumbs\.db$|^desktop\.ini$/;
+/** A short name a Windows disk gives a long one (`VSCODE~1`, `GIT~1`): it names another file there. */
+const SHORT_NAME = /^[^.]{1,8}~\d+(\.[^.]{0,3})?$/;
+/** Characters a Mac's disk leaves out when it compares names: with one, `.g\u200cit` is `.git` there. */
+const IGNORED_ON_DISK = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/;
+const HASH = /^[0-9a-f]{64}$/;
+
+export const isHash = (value: unknown): value is string => typeof value === "string" && HASH.test(value);
+
+/**
+ * A name or path as a disk that ignores case and the form of a letter compares it (a Mac's): compatibility forms
+ * composed, then upper case, then lower, which is how `ſ` becomes `s`, `ß` `ss` and `ς` `σ`. Every rule and every
+ * comparison of two names is made on this form, on both sides, whatever disk the machine has.
+ */
+export const folded = (name: string): string => name.normalize("NFKC").toUpperCase().toLowerCase();
+
+/** Whether a path and each name in it are short enough to sync: as they are spelled, and as they are compared. */
+const fits = (path: string): boolean => [path, folded(path)].every((form) => bytesIn(form) <= SYNC_PATH_BYTES && form.split("/").every((part) => bytesIn(part) <= SYNC_NAME_BYTES));
+
+const asciiLetters = (text: string) => text.replace(/[^a-z]/g, "");
+
+/**
+ * Whether a path relative to the workspace folder may sync: plain parts joined by `/`, never leading out of the folder,
+ * ending in one of SYNC_EXTENSIONS, and none of the names left out. Each side asks this of every path the other sends
+ * before it reads or writes.
+ *
+ * No part may begin with a dot: dotfiles hold secrets and settings (`.env`), and a program acts on some where it finds
+ * them (`.git`, `.envrc`, `.vscode/tasks.json`), so none leaves a machine and the cloud can place none on one.
+ */
+export function syncable(path: unknown): path is string {
+	if (typeof path !== "string" || path === "" || path.length > SYNC_PATH_BYTES || /[\u0000-\u001f\u007f\\]/.test(path) || IGNORED_ON_DISK.test(path)) return false;
+	const whole = folded(path);
+	// A name a disk can't hold makes every call that names it fail: as it is spelled, and as it is compared.
+	if (!fits(path)) return false;
+	// A name that folds to other ASCII letters than it shows (`uſer.md`, a full-width `ｇｉｔ`) is a look-alike of
+	// some plain name: refused, not taken for that name.
+	if (asciiLetters(whole) !== asciiLetters(path.normalize("NFC").toLowerCase())) return false;
+	const parts = whole.split("/");
+	// A dot or a space at a name's end is dropped by some disks.
+	if (parts.some((part) => part === "" || part.startsWith(".") || part.endsWith(".") || part.endsWith(" ") || SHORT_NAME.test(part) || SYNC_SKIPPED_DIRS.has(part))) return false;
+	if (parts[0] === OWN_FOLDER) return false;
+	const name = parts.at(-1)!;
+	const dot = name.lastIndexOf(".");
+	if (dot <= 0 || !SYNC_EXTENSIONS.has(name.slice(dot + 1))) return false;
+	return !AGENT_FILES.test(name) && !VIDEO.test(name) && !PART.test(name) && !PASSING.test(name);
+}
+
+/** A folder whose path may hold files that sync: `syncable`, but for the ending a file needs. */
+export const syncableFolder = (path: string): boolean => syncable(`${path}/x.md`);
+
+/** Whether these names (of one folder's entries) are a bare git repository's: git needs no `.git` to act on such a folder. */
+export function looksBare(names: Iterable<string>): boolean {
+	const has = new Set([...names].map(folded));
+	return has.has("head") && has.has("objects") && has.has("refs");
+}
+
+/** Whether `path` is `folder` or in it. */
+export const under = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}/`);
+
+const syncEncoder = new TextEncoder();
+/** Paths in the order of their UTF-8 bytes, which is SQLite's: both sides cut a list into the same ranges by it. */
+export function byBytes(a: string, b: string): number {
+	const [x, y] = [syncEncoder.encode(a), syncEncoder.encode(b)];
+	for (let at = 0; at < x.length && at < y.length; at++) if (x[at] !== y[at]) return x[at]! - y[at]!;
+	return x.length - y.length;
+}
+
+/** SHA-256 of a file's bytes, in hex: which version of a file one has. */
+export async function contentHash(bytes: Uint8Array): Promise<string> {
+	const digest = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
+	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** Where a machine's version of a file both sides changed is kept: `notes/plan (conflict from mac).md`, then `… mac 2).md`. */
+export function conflictCopy(path: string, machine: string, n = 1): string {
+	const slash = path.lastIndexOf("/");
+	const name = path.slice(slash + 1);
+	const dot = name.lastIndexOf(".");
+	const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+	const who = machine.replace(/[^\w.-]+/g, " ").trim().slice(0, 40) || "machine";
+	const copy = (kept: string) => `${path.slice(0, slash + 1)}${kept} (conflict from ${who}${n > 1 ? ` ${n}` : ""})${ext}`;
+	// A long name is cut to leave room for what is added: the copy's must sync as the file's did.
+	const letters = [...stem];
+	while (letters.length > 1 && !fits(copy(letters.join("")))) letters.pop();
+	return copy(letters.join("").trimEnd() || letters.join(""));
+}
+
+/** The bytes, or none when the text is not base64. */
+export function bytesOfBase64(text: string): Uint8Array | undefined {
+	try {
+		return fromBase64(text);
+	} catch {
+		return undefined;
+	}
+}
+
+export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame | AccessGrantFrame | SkillsSyncFrame | InstructionsSetFrame | WorkspaceSyncAnswer;
 
 /** In what a runner says of a call it refuses because pt is about to restart it: it passes in a minute. */
 export const RESTARTING = "restarting for an update";
 
-export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame;
+export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame | WorkspaceSyncAsk;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */
 export type ReaderHandle = { readonly $reader: number };
 
 const BYTES = "$bytes";
 
-function toBase64(bytes: Uint8Array): string {
+export function toBase64(bytes: Uint8Array): string {
 	let binary = "";
 	for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
 	return btoa(binary);

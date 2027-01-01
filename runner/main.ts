@@ -28,6 +28,7 @@ import { COPIES_FOLDER, openCopiesFolder, removeGrant } from "./grant.ts";
 import { describeWsl, hostPlatform, runnerOs, runnerSandbox } from "./platform.ts";
 import { GitProxy, gitConfigEnv } from "./git-proxy.ts";
 import { InstructionsWatch } from "./instructions.ts";
+import { WorkspaceFolderSync, workspaceSyncChoice } from "./workspace-sync.ts";
 import { SkillsSync, SkillsWatch, workerSkills } from "./skills.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { confinedFiles } from "./confined-files.ts";
@@ -158,6 +159,14 @@ const notes = new NotesSync(notesDir, join(stateDir, "notes.git"), access, (fram
  */
 if (process.env.PI_TERM_NOTES_SYNC === "off") notes.off = "workspace sync is off on this machine (PI_TERM_NOTES_SYNC=off)";
 const instructions = new InstructionsWatch(notesDir, access, log, join(stateDir, "instructions-base"));
+/**
+ * The same folder, kept in step with the cloud workspace (docs/workspace-sync.md): experimental, and only on a machine
+ * where the owner turned it on (PI_TERM_WORKSPACE_SYNC=on) and the notes sync off, since only one may own the folder.
+ * Otherwise the folder is never listed to the server, nor written by it, and the hello doesn't say it could be.
+ */
+const workspaceSyncOn = workspaceSyncChoice(process.env, notes.off !== undefined);
+if (workspaceSyncOn.why !== undefined) log(workspaceSyncOn.why);
+const workspaceSync = new WorkspaceFolderSync(notesDir, join(stateDir, "workspace-sync.json"), access, log, [join(stateDir, "notes.git")], runnerId);
 const skills = new SkillsWatch(notesDir, access, log);
 const skillsSync = new SkillsSync(
 	notesDir,
@@ -300,6 +309,7 @@ function connect(): void {
 		beforeCall: () => notes.ready(),
 		afterChange: () => {
 			notes.touched();
+			workspaceSync.touched();
 			instructions.check(send);
 			if (skills.check(send)) void skillsSync.sync();
 		},
@@ -318,6 +328,7 @@ function connect(): void {
 		server.close();
 		serving = undefined;
 		notes.disconnected();
+		workspaceSync.disconnected();
 		skillsSync.disconnected();
 		relay.disconnected();
 		backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
@@ -373,6 +384,7 @@ function connect(): void {
 				readers: true,
 				skillsSync: true,
 				instructionsSync: true,
+				...(workspaceSyncOn.on && { workspaceSync: true }),
 				...(bundleFallback !== undefined && { bundleFallback }),
 			};
 		};
@@ -381,6 +393,7 @@ function connect(): void {
 		link = { connected: true };
 		instructions.reset();
 		instructions.check(send);
+		if (workspaceSyncOn.on) workspaceSync.connected(send);
 		skills.reset();
 		skills.check(send);
 		// An edited access config reaches the agent's prompt without a reconnect.
@@ -407,6 +420,7 @@ function connect(): void {
 		if (frame.type === "notes-keep") return notes.keepNow(frame);
 		if (frame.type === "skills-sync") return void skillsSync.sync();
 		if (frame.type === "instructions-set") return instructions.apply(frame, send);
+		if (frame.type === "workspace-sync-reply" || frame.type === "workspace-put-reply" || frame.type === "workspace-file") return workspaceSync.receive(frame);
 		// Answered here, not by the server: a call waits for a notes sync first, and this must not.
 		if (frame.type === "check") return send({ type: "result", id: frame.id, ok: true, value: null });
 		if (frame.type === "reset-sessions") {
@@ -479,6 +493,8 @@ access.forwardHostPorts([gitProxy.localPort]);
 setShellEnv(gitConfigEnv(gitProxy.base), (run) => gitConfigEnv(gitProxy.base, run));
 // Edits apply on the next tool call anyway; this notices them while idle, so the agent's prompt stays current.
 setInterval(() => access.keepLooking(), 5_000).unref();
+// An edit by hand reaches the cloud workspace within about this long; one of the agent's goes at once.
+setInterval(() => workspaceSync.poll(), 60_000).unref();
 // Edits from the user's editor, or a notes pull, reach the agent within this long.
 setInterval(() => {
 	instructions.check(sendCurrent);

@@ -42,7 +42,7 @@ user isn't looking and a half-typed message follows them.
 
 | Cap | Gates | Personal | Restricted |
 |---|---|---|---|
-| `workspace` | Workspace sync credentials (`~/workspace` through the `notes` repo), sync nudges, quick captures, the skills listed in the prompt | yes | no |
+| `workspace` | Workspace sync credentials (`~/workspace` through the `notes` repo), sync nudges, quick captures, the skills listed in the prompt, the folder's sync with the cloud workspace where it is turned on ([workspace-sync.md](workspace-sync.md)) | yes | no |
 | `relay` | Relaying subscription models for chats | yes | no |
 | `github` | The GitHub App token through the git proxy, CI approvals, the Artifacts push window | yes | no |
 | `instructions` | Replacing the standing instructions (USER.md) that the agent follows | yes | no |
