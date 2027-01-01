@@ -1141,6 +1141,57 @@ describe("a folder that is not the one last synced", () => {
 		expect(cloud.read("same.md")).toBe("same");
 	});
 
+	it("marks no folder it has not looked at: an older copy put back in the middle of a merge", async () => {
+		const mac = await synced();
+		cloud.write("plan.md", "v2");
+		expect(await mac.pass()).toMatchObject({ taken: ["plan.md"] });
+		rmSync(mac.folder, { recursive: true });
+		cpSync(join(dir, "older"), mac.folder, { recursive: true });
+		mkdirSync(mac.file(".git"));
+		writeFileSync(mac.file(".git/MERGE_HEAD"), "");
+		mac.restart();
+		// The pass ends at the merge, before its look at the marker; what it saves must not make the folder the one synced.
+		expect((await mac.pass()).left).toEqual([expect.stringContaining("middle of a merge")]);
+		rmSync(mac.file(".git"), { recursive: true });
+		expect(await mac.pass()).toMatchObject({ sent: [], conflicts: ["plan (conflict from mac).md"] });
+		expect(cloud.read("plan.md")).toBe("v2");
+		expect(cloud.read("plan (conflict from mac).md")).toBe("v1");
+	});
+
+	it("marks no folder it has not looked at: the folder changed for an older copy in the middle of a pass", async () => {
+		const mac = await synced();
+		cloud.write("plan.md", "v2");
+		expect(await mac.pass()).toMatchObject({ taken: ["plan.md"] });
+		cloud.write("other.md", "other");
+		let swapped = false;
+		beforeAnswer = (frame) => {
+			if (frame.type !== "workspace-get" || swapped) return;
+			swapped = true;
+			rmSync(mac.folder, { recursive: true });
+			cpSync(join(dir, "older"), mac.folder, { recursive: true });
+		};
+		// A base is noted in this pass (the file fetched), so the pair is written at its end.
+		expect(await mac.pass()).toMatchObject({ taken: ["other.md"] });
+		beforeAnswer = () => {};
+		expect(swapped).toBe(true);
+		expect(await mac.pass()).toMatchObject({ sent: [], conflicts: ["plan (conflict from mac).md"] });
+		expect(cloud.read("plan.md")).toBe("v2");
+		expect(cloud.read("plan (conflict from mac).md")).toBe("v1");
+	});
+
+	it("does not send again what was refused because the marker is gone", async () => {
+		const mac = await synced();
+		cloud.full.add("held.md");
+		mac.write("held.md", "held");
+		const puts = () => sent.filter((frame) => frame.type === "workspace-put" && frame.path === "held.md").length;
+		expect((await mac.pass()).left).toHaveLength(1);
+		for (let n = 0; n < 3; n++) {
+			rmSync(mac.file(SYNC_MARKER));
+			await mac.pass();
+		}
+		expect(puts()).toBe(1);
+	});
+
 	it("takes nothing on trust when the marker is gone, is a link, or is another's", async () => {
 		for (const spoil of [(marker: string) => rmSync(marker), (marker: string) => writeFileSync(marker, "0".repeat(32)), (marker: string) => (rmSync(marker), symlinkSync(join(dir, "older", SYNC_MARKER), marker))]) {
 			const mac = await synced();

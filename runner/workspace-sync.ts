@@ -134,9 +134,8 @@ export class WorkspaceFolderSync {
 	 * twice and none is replaced.
 	 */
 	private mark: string | undefined;
-	/** The state as last saved, and whether the pair must be written whatever it is. */
+	/** The state as last saved. */
 	private saved: string | undefined;
-	private remark = false;
 	/** What the last pass left, as it was logged. */
 	private leftSaid: string | undefined;
 
@@ -168,9 +167,17 @@ export class WorkspaceFolderSync {
 
 	private save(): void {
 		if (this.statePath === undefined) return;
-		const state = JSON.stringify({ id: this.id, epoch: this.epoch, base: Object.fromEntries(this.base) });
+		// Never a pair for a folder not looked at: a pass that ended before its look (a merge), or whose folder was
+		// changed for another meanwhile, would else mark as synced a folder the bases were not noted of.
+		this.sameFolder();
 		// Nothing noted since the pair was written: a copy of the folder made since is still this folder.
-		if (state === this.saved && !this.remark) return;
+		if (JSON.stringify({ id: this.id, epoch: this.epoch, base: Object.fromEntries(this.base) }) !== this.saved) this.pair();
+	}
+
+	/** Writes the state, and the folder's marker with a token made anew. */
+	private pair(): void {
+		if (this.statePath === undefined) return;
+		const state = JSON.stringify({ id: this.id, epoch: this.epoch, base: Object.fromEntries(this.base) });
 		// The folder's half first, then the state's: stopped between the two, they differ, and the bases are dropped.
 		const mark = randomBytes(16).toString("hex");
 		const failed = this.inside<string | undefined>(SYNC_MARKER, false, (name) => {
@@ -190,13 +197,17 @@ export class WorkspaceFolderSync {
 			const part = `${this.statePath}.${randomBytes(8).toString("hex")}.part`;
 			writeFileSync(part, JSON.stringify({ ...JSON.parse(state), mark }), { flag: "wx", mode: 0o600 });
 			renameSync(part, this.statePath);
-			[this.mark, this.saved, this.remark] = [mark, state, false];
+			[this.mark, this.saved] = [mark, state];
 		} catch (error) {
 			this.log(`workspace sync: the versions this machine has could not be noted (${String(error)})`);
 		}
 	}
 
-	/** Whether the folder is the one the state was noted of (its marker holds the state's token). If not, the bases are dropped. */
+	/**
+	 * Whether the folder is the one the state was noted of (its marker holds the state's token). If not, the bases are
+	 * dropped and the folder is marked at once, so that its being changed for another later in the pass is seen too.
+	 * What was refused stays refused: it is no more welcome for the bases being gone.
+	 */
 	private sameFolder(): void {
 		if (this.statePath === undefined) return;
 		const marker = this.inside<Read>(SYNC_MARKER, false, (name) => this.readHere(SYNC_MARKER, name), (error) => ({ error }));
@@ -204,8 +215,7 @@ export class WorkspaceFolderSync {
 		if (this.base.size > 0) this.log("workspace sync: this folder is not the one last synced (an older copy, or another disk); starting over, and every file that differs is kept twice");
 		this.base.clear();
 		this.clean = undefined;
-		this.refused.clear();
-		this.remark = true;
+		this.pair();
 	}
 
 	private once(what: string): void {

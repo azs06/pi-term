@@ -85,6 +85,8 @@ What a decision is made on is checked again when it is carried out:
 - **A machine with no state, or another's** (a first connect, a lost state file, an old folder put back, a machine paired again under the same id): it has no base, so every file that differs is kept twice. The server drops its `sync_seen` for a machine that comes with another state id.
 - **A folder that is not the one last synced.** The state is kept outside the folder, so the two are tied by a token: in the state, and in `.pi-term-sync` at the folder's root (never synced), both written anew whenever a base is noted. A pass that finds the marker missing, unreadable or another's drops every base, and every file that differs is kept twice. That catches the whole folder put back from an older copy, an empty mount point, and the disk mounted again after a pass over one.
 - **Not caught:** single files put back in place from a backup, the marker left as it is. Those look like edits and replace the cloud's; what they replaced stays a version there for 30 days, the last 30 of a file. A folder put back together with its state file is only behind, and fetches the cloud's newer files.
+- **Stop the runner before you restore the folder in place.** With it running, a pass can mark a half-restored folder as the one synced, and the old files restored after that upload as edits (the cloud keeps what they replace: 30 days, the last 30 of a file).
+- **Dropping the bases brings back files deleted on the machine:** with no base, a file only the cloud has is one to fetch.
 - **The cloud workspace restored from a backup** ([backup.md](backup.md)): the restore's writes give the server's records a new epoch and empty them. A machine that meets another epoch drops every base, and every file that differs is kept twice. Frames sent under the old epoch are refused.
 
 ## Offline
@@ -102,7 +104,7 @@ The server's object has a 128 MB heap and the machine's socket carries the bytes
 - One file that fails is left and counted; the pass goes on. What a pass left is logged when it changes, not every pass.
 - 20 conflict copies of one file from one machine; then its upload is refused, and the file stays as it is.
 - What a pass leaves out for its size or its name is said in the runner's log in one line with counts, when it changes.
-- A second runner on the same folder with another state folder is not detected: each syncs on its own, with its own bases.
+- **Two machines sharing one folder over a network mount are not supported.** Each marks the folder as its own, so each drops the other's bases and every edit becomes a conflict copy. The same for a second runner on one machine with another state folder.
 - **Markdown the cloud model places reaches the machine**, and is read by whatever you point at the folder there: another agent, a site builder. Only the names above are held back.
 - An SVG or a PDF from the cloud is as trustworthy as the cloud workspace: open one as you would a download.
 
