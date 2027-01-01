@@ -2,7 +2,7 @@
 
 Files and a shell that every PiTerm has from the first minute, with no computer connected. The app calls working here **Auto**. Code: `src/workspace/`.
 
-**Status:** an agent, or Main, uses it once its setting **Where it works** says **Auto**; a new install's Main and every new agent start there, and what was set up before stays where it was. Its `~/workspace` and the folder of that name on each machine are one workspace, kept in step file by file: [workspace-sync.md](workspace-sync.md).
+**Status:** an agent, or Main, uses it once its setting **Where it works** says **Auto**; a new install's Main and every new agent start there, and what was set up before stays where it was. Its `~/workspace` and the folder of that name on a machine are still two stores; a sync that makes them one is experimental and off unless turned on for a machine: [workspace-sync.md](workspace-sync.md).
 
 ## What it is
 

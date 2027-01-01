@@ -1,12 +1,12 @@
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { SKIPPED_DIRS, VIDEO_EXTENSIONS } from "../../runner/media.ts";
-import { type Passed, syncTiming, WorkspaceFolderSync } from "../../runner/workspace-sync.ts";
+import { type Passed, syncTiming, WorkspaceFolderSync, workspaceSyncChoice } from "../../runner/workspace-sync.ts";
 import { INSTRUCTIONS_FILE, type WorkspaceSyncAnswer, type WorkspaceSyncAsk } from "../../src/runner/protocol.ts";
-import { type SyncFiles, type SyncRecords, WorkspaceSync } from "../../src/workspace/sync.ts";
-import { byBytes, conflictCopy, contentHash, SYNC_FILE_BYTES, SYNC_PASS_FILES, SYNC_SKIPPED_DIRS, syncable } from "../../src/workspace/sync-rules.ts";
+import { RESTORE_BATCH, type SyncFiles, type SyncRecords, WorkspaceSync } from "../../src/workspace/sync.ts";
+import { byBytes, conflictCopy, contentHash, folded, SYNC_FILE_BYTES, SYNC_PASS_FILES, SYNC_SKIPPED_DIRS, syncable } from "../../src/workspace/sync-rules.ts";
 
 // The workspace sync (docs/workspace-sync.md): the real code of the server's side (src/workspace/sync.ts) over files
 // held in memory, and of a machine's (runner/workspace-sync.ts) over a folder, joined as the AgentDO joins them.
@@ -18,6 +18,8 @@ const textOf = (data: Uint8Array) => new TextDecoder().decode(data);
 function cloudFiles() {
 	const held = new Map<string, { bytes: Uint8Array; version: string }>();
 	const blocked = new Set<string>();
+	/** Paths a write fails for, as when the workspace is full. */
+	const full = new Set<string>();
 	let writes = 0;
 	const files: SyncFiles = {
 		files: (after, upto) =>
@@ -26,12 +28,24 @@ function cloudFiles() {
 				.sort(([a], [b]) => byBytes(a, b))
 				.map(([path, file]) => ({ path, size: file.bytes.byteLength, version: file.version })),
 		nested: () => [...new Set([...held.keys()].filter((path) => path.includes("/.git/")).map((path) => path.slice(0, path.indexOf("/.git/"))))],
+		above: (path) => {
+			const parts = path.split("/");
+			let [repo, twin]: [boolean, string | undefined] = [false, undefined];
+			for (let n = 0; n < parts.length; n++) {
+				const folder = parts.slice(0, n).join("/");
+				const names = new Set([...held.keys()].filter((each) => folder === "" || each.startsWith(`${folder}/`)).map((each) => each.slice(folder === "" ? 0 : folder.length + 1).split("/")[0]!));
+				if (n > 0 && [...names].some((name) => folded(name) === ".git")) repo = true;
+				twin ??= [...names].find((name) => name !== parts[n] && folded(name) === folded(parts[n]!));
+			}
+			return { repo, ...(twin !== undefined && { twin }) };
+		},
 		at: (path) => (blocked.has(path) ? "blocked" : held.has(path) ? { size: held.get(path)!.bytes.byteLength, version: held.get(path)!.version } : "free"),
 		read: async (path, version) => {
 			if (held.get(path)?.version !== version) throw new Error(`${path} changed meanwhile`);
 			return held.get(path)!.bytes;
 		},
 		write: async (path, data, _by, expected) => {
+			if (full.has(path)) throw new Error("The cloud workspace is full (2 GB). Delete files it no longer needs.");
 			if (expected === "new" ? held.has(path) : held.get(path)?.version !== expected) return false;
 			held.set(path, { bytes: data, version: `v${++writes}` });
 			return true;
@@ -40,6 +54,7 @@ function cloudFiles() {
 	return {
 		files,
 		blocked,
+		full,
 		/** As the agent working in the cloud, or the owner in the app. */
 		write: (path: string, text: string) => void held.set(path, { bytes: bytes(text), version: `v${++writes}` }),
 		remove: (path: string) => void held.delete(path),
@@ -49,8 +64,20 @@ function cloudFiles() {
 }
 
 function records(): SyncRecords {
-	const [seen, hashes] = [new Map<string, string>(), new Map<string, string>()];
+	const [seen, hashes, machines] = [new Map<string, string>(), new Map<string, string>(), new Map<string, string>()];
+	let epoch = 0;
 	return {
+		epoch: () => `epoch-${epoch}`,
+		reset: () => {
+			seen.clear();
+			machines.clear();
+			epoch++;
+		},
+		machine: (machine) => machines.get(machine),
+		setMachine: (machine, state) => {
+			for (const key of [...seen.keys()]) if (key.startsWith(`${machine}\n`)) seen.delete(key);
+			machines.set(machine, state);
+		},
 		seen: (machine, path) => seen.get(`${machine}\n${path}`),
 		setSeen: (machine, path, hash) => void seen.set(`${machine}\n${path}`, hash),
 		hash: (version) => hashes.get(version),
@@ -61,6 +88,9 @@ function records(): SyncRecords {
 let dir: string;
 let cloud: ReturnType<typeof cloudFiles>;
 let server: WorkspaceSync;
+let kept: SyncRecords;
+/** A frame's fields that say who asks, for one sent by hand. */
+const asked = () => ({ state: "a-state-of-the-test", epoch: kept.epoch() });
 /** Every frame a machine sent, and what may change one on its way. */
 let sent: WorkspaceSyncAsk[];
 let onTheWay: (frame: WorkspaceSyncAsk) => WorkspaceSyncAsk;
@@ -69,7 +99,8 @@ const announced = new Set<string>();
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "workspace-sync-"));
 	cloud = cloudFiles();
-	server = new WorkspaceSync(cloud.files, records());
+	kept = records();
+	server = new WorkspaceSync(cloud.files, kept);
 	sent = [];
 	onTheWay = (frame) => frame;
 	beforeAnswer = () => {};
@@ -81,17 +112,18 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 async function serve(id: string, frame: WorkspaceSyncAsk): Promise<WorkspaceSyncAnswer | undefined> {
 	if (!announced.has(id)) return frame.type === "workspace-sync" ? { type: "workspace-sync-reply", pass: frame.pass, seq: frame.seq, off: "this machine does not sync with the cloud workspace" } : undefined;
 	if (frame.type === "workspace-put") return server.put(id, frame);
-	if (frame.type === "workspace-get") return server.get(frame);
+	if (frame.type === "workspace-get") return server.get(id, frame);
 	return server.compare(id, frame);
 }
 
-function machine(id: string, { state = true, announce = true } = {}) {
+function machine(id: string, { state = true, announce = true, gitDirs = [] as string[] } = {}) {
 	const folder = join(dir, id, "workspace");
 	mkdirSync(folder, { recursive: true });
 	if (announce) announced.add(id);
 	let online = true;
+	const logged: string[] = [];
 	const start = () => {
-		const sync = new WorkspaceFolderSync(folder, state ? join(dir, id, "state", "workspace-sync.json") : undefined, { check: () => undefined });
+		const sync = new WorkspaceFolderSync(folder, state ? join(dir, id, "state", "workspace-sync.json") : undefined, { check: () => undefined }, (line) => void logged.push(line), gitDirs);
 		sync.link((frame) => {
 			sent.push(frame);
 			if (!online) return;
@@ -110,6 +142,7 @@ function machine(id: string, { state = true, announce = true } = {}) {
 	return {
 		folder,
 		file,
+		logged,
 		pass: (): Promise<Passed> => sync.pass(),
 		write: (path: string, text: string | Uint8Array) => {
 			mkdirSync(dirname(file(path)), { recursive: true });
@@ -272,8 +305,8 @@ it("leaves a git repository of its own alone, on a machine and in the cloud", as
 	expect(cloud.read("site/index.html")).toBe("a file in the cloud at the same path");
 	// A file sent for a path in a repository is refused by the server itself, whatever the machine does.
 	const hash = await contentHash(bytes("x"));
-	expect(await server.put("mac", { type: "workspace-put", pass: "p", path: "app/x.ts", hash, data: btoa("x") })).toMatchObject({ result: "refused" });
-	expect(await server.get({ type: "workspace-get", pass: "p", path: "app/main.ts" })).not.toHaveProperty("data");
+	expect(await server.put("mac", { type: "workspace-put", pass: "p", ...asked(), path: "app/x.ts", hash, data: btoa("x") })).toMatchObject({ result: "refused" });
+	expect(await server.get("mac", { type: "workspace-get", pass: "p", ...asked(), path: "app/main.ts" })).not.toHaveProperty("data");
 });
 
 it("follows no link out of the folder, to read or to write", async () => {
@@ -342,7 +375,7 @@ it("takes no file that did not arrive whole", async () => {
 	// And down: the bytes a machine is sent are checked against their hash before anything is written.
 	cloud.write("long.md", "the cloud's newer text");
 	const real = server.get.bind(server);
-	server.get = async (frame) => ({ ...(await real(frame)), data: btoa("the cl") });
+	server.get = async (id, frame) => ({ ...(await real(id, frame)), data: btoa("the cl") });
 	expect(await mac.pass()).toMatchObject({ taken: [], left: ["long.md did not arrive whole"] });
 	expect(mac.read("long.md")).toBe("a long note, all of it, and a second half");
 });
@@ -382,24 +415,112 @@ it("leaves the cloud's file when it changed while the machine's was on its way",
 it("remembers what it synced across a restart, and with that lost overwrites nothing", async () => {
 	const mac = machine("mac");
 	mac.write("plan.md", "one");
+	mac.write("same.md", "same");
 	await mac.pass();
 	mac.restart();
 	cloud.write("plan.md", "two");
 	expect(await mac.pass()).toMatchObject({ taken: ["plan.md"], conflicts: [] });
 	expect(mac.read("plan.md")).toBe("two");
-	// The state file gone, and the server's record of another machine's: a file that differs is a conflict, kept.
-	const pi = machine("pi", { state: false });
-	pi.write("plan.md", "the pi's own");
-	await pi.pass();
+	await mac.pass();
+
+	// The state file lost. The server still remembers which version this machine had, and that is the cloud's now:
+	// but a folder with no state may be any folder (an old backup put back, another machine paired under this id),
+	// so what the server remembers lets nothing be replaced on either side.
+	rmSync(join(dir, "mac", "state"), { recursive: true });
+	mac.write("plan.md", "one");
+	mac.restart();
+	expect(await mac.pass()).toMatchObject({ sent: [], taken: [], conflicts: ["plan (conflict from mac).md"] });
 	expect(cloud.read("plan.md")).toBe("two");
-	expect(pi.read("plan (conflict from pi).md")).toBe("the pi's own");
-	// The state file gone, but the server knows the version this machine had (told by the pass after): it is only behind.
+	expect(cloud.read("plan (conflict from mac).md")).toBe("one");
+	expect([mac.read("plan.md"), mac.read("plan (conflict from mac).md")]).toEqual(["two", "one"]);
+
+	// And the other way: the cloud's newer file does not replace a file of a folder with no state, but with a copy kept.
 	await mac.pass();
 	rmSync(join(dir, "mac", "state"), { recursive: true });
 	mac.restart();
 	cloud.write("plan.md", "three");
-	expect(await mac.pass()).toMatchObject({ taken: expect.arrayContaining(["plan.md"]), conflicts: [] });
-	expect(mac.read("plan.md")).toBe("three");
+	expect(await mac.pass()).toMatchObject({ taken: [], conflicts: ["plan (conflict from mac 2).md"] });
+	expect(cloud.read("plan (conflict from mac 2).md")).toBe("two");
+	expect([mac.read("plan.md"), mac.read("plan (conflict from mac 2).md"), mac.read("same.md")]).toEqual(["three", "two", "same"]);
+});
+
+it("brings no old file back over a newer one from a folder put back from a backup, state file and all", async () => {
+	const mac = machine("mac");
+	mac.write("plan.md", "one");
+	await mac.pass();
+	cpSync(join(dir, "mac"), join(dir, "backup"), { recursive: true });
+	mac.write("plan.md", "two");
+	await mac.pass();
+	const putBack = () => {
+		rmSync(join(dir, "mac"), { recursive: true });
+		cpSync(join(dir, "backup"), join(dir, "mac"), { recursive: true });
+		mac.restart();
+	};
+	// The backup put back: the file and the versions noted with it are both from then. The cloud's file is the one
+	// the server last saw this machine have, which is no reason to replace it.
+	putBack();
+	expect(await mac.pass()).toMatchObject({ sent: [], taken: ["plan.md"], conflicts: [] });
+	expect(cloud.read("plan.md")).toBe("two");
+	expect(mac.read("plan.md")).toBe("two");
+	// Sent all the same, with no word of the version it was edited from: kept beside the cloud's, not over it.
+	expect(await server.put("mac", { type: "workspace-put", pass: "p", state: sent.at(-1)!.state, epoch: kept.epoch(), path: "plan.md", hash: await contentHash(bytes("one")), data: btoa("one") })).toMatchObject({ result: "conflict" });
+	expect(cloud.read("plan.md")).toBe("two");
+	cloud.remove("plan (conflict from mac).md");
+	await mac.pass();
+	cloud.write("plan.md", "three, in the cloud");
+	putBack();
+	await mac.pass();
+	expect(cloud.read("plan.md")).toBe("three, in the cloud");
+	expect(mac.read("plan.md")).toBe("three, in the cloud");
+	expect(cloud.paths()).toEqual(["plan.md"]);
+});
+
+it("leaves an undo made in the cloud undone, though the machine has not yet said it took the newer version", async () => {
+	const mac = machine("mac");
+	mac.write("plan.md", "one");
+	await mac.pass();
+	cloud.write("plan.md", "two");
+	await mac.pass();
+	expect(mac.read("plan.md")).toBe("two");
+	// Undone in the app before the machine's next pass: the server last saw this machine with "one".
+	cloud.write("plan.md", "one");
+	await mac.pass();
+	expect(cloud.read("plan.md")).toBe("one");
+	expect(mac.read("plan.md")).toBe("one");
+	expect(cloud.paths()).toEqual(["plan.md"]);
+});
+
+it("overwrites nothing after the cloud workspace is restored from a backup: every file that differs is kept twice", async () => {
+	const [mac, pi] = [machine("mac"), machine("pi")];
+	mac.write("plan.md", "old");
+	mac.write("same.md", "same");
+	await mac.pass();
+	await pi.pass();
+	mac.write("plan.md", "new");
+	await mac.pass();
+	await pi.pass();
+	await mac.pass();
+	// The backup's files are put back, and the records with no word of them (WorkspaceDO.restoring).
+	cloud.write("plan.md", "old");
+	kept.reset();
+	expect(await mac.pass()).toMatchObject({ taken: [], conflicts: ["plan (conflict from mac).md"] });
+	expect(cloud.read("plan.md")).toBe("old");
+	expect([mac.read("plan.md"), mac.read("plan (conflict from mac).md")]).toEqual(["old", "new"]);
+	expect(mac.logged.join()).toContain("restored");
+	// The other machine's newer file is kept too, beside the one fetched from the Mac.
+	await pi.pass();
+	expect([pi.read("plan.md"), pi.read("plan (conflict from mac).md"), pi.read("same.md")]).toEqual(["old", "new", "same"]);
+	expect(cloud.paths()).toEqual(["plan (conflict from mac).md", "plan (conflict from pi).md", "plan.md", "same.md"]);
+	// Restored in the middle of a pass: the files asked for under the old records are not sent.
+	cloud.write("late.md", "late");
+	beforeAnswer = (frame) => {
+		if (frame.type === "workspace-get") kept.reset();
+	};
+	expect(await mac.pass()).toMatchObject({ taken: [], more: true });
+	beforeAnswer = () => {};
+	expect(mac.read("late.md")).toBeUndefined();
+	await mac.pass();
+	expect(mac.read("late.md")).toBe("late");
 });
 
 it("syncs what changed while a machine was offline when it is back", async () => {
@@ -438,6 +559,10 @@ it("leaves out what is too long, generated, a video, or the standing instruction
 	mac.write(".media/clips/talk.mp4.json", "{}");
 	mac.write(INSTRUCTIONS_FILE, "- the machine's");
 	mac.write("ok.md", "ok");
+	// Nothing whose name, or a folder's on the way, begins with a dot; nor what an editor leaves about.
+	for (const path of [".env", ".obsidian/app.json", "notes/.hidden.md", "notes/draft.md~", "notes/.draft.md.swp", "notes/draft.swp", "notes/#draft.md#", ".git/config"]) mac.write(path, `the machine's ${path}`);
+	for (const path of [".envrc", ".vscode/tasks.json", "notes/.obsidian/workspace.json", ".git/hooks/post-checkout", ".GIT/config", ".gitattributes", "pi-term/user.md", "notes/x.md~"]) cloud.write(path, `the cloud's ${path}`);
+	const cloudBefore = cloud.paths();
 	cloud.write("big.bin", "the cloud's small file at the long one's path");
 	cloud.write("node_modules/other/index.js", "y");
 	cloud.write(INSTRUCTIONS_FILE, "- the cloud's");
@@ -447,12 +572,20 @@ it("leaves out what is too long, generated, a video, or the standing instruction
 	expect(mac.paths()).toEqual(before);
 	expect(mac.read(INSTRUCTIONS_FILE)).toBe("- the machine's");
 	expect(readFileSync(mac.file("big.bin")).byteLength).toBe(SYNC_FILE_BYTES + 1);
-	expect(cloud.paths()).toEqual(["big.bin", "huge.bin", "node_modules/other/index.js", "ok.md", INSTRUCTIONS_FILE].sort());
+	expect(cloud.paths()).toEqual([...cloudBefore, "big.bin", "huge.bin", "node_modules/other/index.js", "ok.md", INSTRUCTIONS_FILE].sort());
 	expect(cloud.read(INSTRUCTIONS_FILE)).toBe("- the cloud's");
+	expect(mac.read(".git/config")).toBe("the machine's .git/config");
+	// The server takes and gives none of them, whatever a machine sends.
+	const hash = await contentHash(bytes("x"));
+	for (const path of [".env", "a/.b/c.md", ".GIT/config", "a/.Git/config", "PI-TERM/User.MD", "a/b.md~"]) {
+		expect(await server.put("mac", { type: "workspace-put", pass: "p", ...asked(), path, hash, data: btoa("x") })).toMatchObject({ result: "refused" });
+		expect(await server.get("mac", { type: "workspace-get", pass: "p", ...asked(), path })).not.toHaveProperty("data");
+	}
 	// The rules name what the machines' notes sync leaves out.
 	for (const name of SKIPPED_DIRS) expect(SYNC_SKIPPED_DIRS.has(name)).toBe(true);
 	for (const extension of VIDEO_EXTENSIONS) expect(syncable(`a/b.${extension}`)).toBe(false);
-	for (const path of ["", "/etc/passwd", "../up.md", "a/../b.md", "a//b.md", "a\\b.md", "a/./b.md", "a/.git/config", "x.0123456789abcdef.part"]) expect(syncable(path)).toBe(false);
+	for (const path of ["", "/etc/passwd", "../up.md", "a/../b.md", "a//b.md", "a\\b.md", "a/./b.md", "a/.git/config", "x.0123456789abcdef.part", "a/.GIT/config", ".Git/hooks/x", "a/NODE_MODULES/x.js", "git~1/config", "a/.g\u200cit/config", "a/\u200c.git/config", "notes./a.md", "a/b.md ", "A/B.MP4"]) expect(syncable(path)).toBe(false);
+	for (const path of ["a.md", "Notes/Plan.md", "caf\u00e9/a b.md", "a/b.c.d"]) expect(syncable(path)).toBe(true);
 });
 
 it("asks only whether the cloud changed once nothing is left to do, and lists again when it did", async () => {
@@ -463,25 +596,189 @@ it("asks only whether the cloud changed once nothing is left to do, and lists ag
 	sent = [];
 	await mac.pass();
 	expect(sent).toMatchObject([{ type: "workspace-sync", probe: true, files: [] }]);
+	expect(sent).toHaveLength(1);
 	cloud.write("b.md", "b");
 	await mac.pass();
 	expect(mac.read("b.md")).toBe("b");
 	mac.write("a.md", "a, edited");
 	sent = [];
 	await mac.pass();
-	expect(sent.map((frame) => frame.type)).toEqual(["workspace-sync", "workspace-put"]);
+	expect(sent.map((frame) => (frame.type === "workspace-sync" && frame.probe === true ? "probe" : frame.type))).toEqual(["probe", "workspace-sync", "workspace-put"]);
 });
 
 it("refuses a list it can't trust, and a path that leads out", async () => {
 	const hash = await contentHash(bytes("x"));
 	cloud.write("a.md", "a");
-	const list = (files: { path: string; hash: string }[], range: { after?: string; upto?: string } = {}) => server.compare("mac", { type: "workspace-sync", pass: "p", seq: 0, after: "", ...range, files });
+	const list = (files: { path: string; hash: string }[], range: { after?: string; upto?: string } = {}) => server.compare("mac", { type: "workspace-sync", pass: "p", seq: 1, ...asked(), after: "", ...range, files });
 	expect(await list([{ path: "b.md", hash }, { path: "a.md", hash }])).toMatchObject({ off: "its list could not be read" });
 	expect(await list([{ path: "../a.md", hash }])).toMatchObject({ off: "its list could not be read" });
 	expect(await list([{ path: "z.md", hash }], { upto: "m.md" })).toMatchObject({ off: "its list could not be read" });
 	expect(await list([{ path: "a.md", hash: "abc" }])).toMatchObject({ off: "its list could not be read" });
-	expect(await server.put("mac", { type: "workspace-put", pass: "p", path: "../../etc/x", hash, data: btoa("x") })).toMatchObject({ result: "refused" });
+	expect(await server.put("mac", { type: "workspace-put", pass: "p", ...asked(), path: "../../etc/x", hash, data: btoa("x") })).toMatchObject({ result: "refused" });
+	// A frame that doesn't say whose state it is, or names another run of the records, is answered with no file.
+	expect(await server.put("mac", { type: "workspace-put", pass: "p", path: "b.md", hash, data: btoa("x") } as never)).toMatchObject({ result: "refused" });
+	expect(await server.put("mac", { type: "workspace-put", pass: "p", ...asked(), epoch: "another", path: "b.md", hash, data: btoa("x") })).toMatchObject({ result: "refused", restart: true });
+	expect(await server.get("mac", { type: "workspace-get", pass: "p", ...asked(), epoch: "another", path: "a.md" })).toMatchObject({ restart: true });
 	cloud.blocked.add("linked/x.md");
-	expect(await server.put("mac", { type: "workspace-put", pass: "p", path: "linked/x.md", hash, data: btoa("x") })).toMatchObject({ result: "refused" });
+	expect(await server.put("mac", { type: "workspace-put", pass: "p", ...asked(), path: "linked/x.md", hash, data: btoa("x") })).toMatchObject({ result: "refused" });
 	expect(cloud.paths()).toEqual(["a.md"]);
+});
+
+it("is off unless the owner turned it on for the machine, and never runs beside the notes git sync", () => {
+	expect(workspaceSyncChoice({}, false)).toEqual({ on: false });
+	expect(workspaceSyncChoice({}, true)).toEqual({ on: false });
+	expect(workspaceSyncChoice({ PI_TERM_WORKSPACE_SYNC: "off" }, true)).toEqual({ on: false });
+	expect(workspaceSyncChoice({ PI_TERM_WORKSPACE_SYNC: "on" }, true)).toEqual({ on: true });
+	// Both asked for on one folder: the git sync keeps it, and the log says so in a line.
+	const both = workspaceSyncChoice({ PI_TERM_WORKSPACE_SYNC: "on" }, false);
+	expect(both.on).toBe(false);
+	expect(both.why).toContain("PI_TERM_NOTES_SYNC=off");
+	expect(both.why).not.toContain("\n");
+});
+
+it("moves nothing while git is in the middle of a merge in the folder: what is between its markers is no one's text", async () => {
+	const notesGit = join(dir, "notes.git");
+	mkdirSync(notesGit);
+	const mac = machine("mac", { gitDirs: [notesGit] });
+	mac.write("plan.md", "one");
+	await mac.pass();
+	const marked = "<<<<<<< HEAD\none, here\n=======\none, there\n>>>>>>> origin/main\n";
+	for (const mark of [join(notesGit, "MERGE_HEAD"), join(notesGit, "rebase-merge"), mac.file(".git/MERGE_HEAD"), mac.file(".git/rebase-apply")]) {
+		mac.write("plan.md", marked);
+		cloud.write("other.md", "from the cloud");
+		mkdirSync(dirname(mark), { recursive: true });
+		writeFileSync(mark, "");
+		const asked = sent.length;
+		expect(await mac.pass()).toMatchObject({ sent: [], taken: [], left: [expect.stringContaining("middle of a merge")] });
+		expect(sent.length).toBe(asked);
+		expect(cloud.read("plan.md")).toBe("one");
+		expect(mac.read("other.md")).toBeUndefined();
+		rmSync(mark);
+		mac.write("plan.md", "one");
+		cloud.remove("other.md");
+	}
+	mac.write("plan.md", "one, merged");
+	await mac.pass();
+	expect(cloud.read("plan.md")).toBe("one, merged");
+});
+
+it("takes two names that differ only in case or in the form of an accent for one file, and writes neither over the other", async () => {
+	const mac = machine("mac");
+	const [composed, decomposed] = ["caf\u00e9.md", "cafe\u0301.md"];
+	mac.write("Notes.md", "the mac's Notes");
+	mac.write(decomposed, "the mac's, decomposed");
+	mac.write("Dir/a.md", "the mac's a");
+	cloud.write("notes.md", "the cloud's notes");
+	cloud.write(composed, "the cloud's, composed");
+	cloud.write("dir/a.md", "the cloud's a");
+	cloud.write("dir/b.md", "the cloud's b");
+	cloud.write("Twin.md", "one");
+	cloud.write("twin.md", "another");
+	const before = mac.paths();
+	const passed = await mac.pass();
+	await mac.pass();
+	expect(passed).toMatchObject({ sent: [], taken: [], conflicts: [] });
+	expect(passed.note).toContain("differ only in case");
+	expect(mac.paths()).toEqual(before);
+	expect([mac.read("Notes.md"), mac.read(decomposed), mac.read("Dir/a.md")]).toEqual(["the mac's Notes", "the mac's, decomposed", "the mac's a"]);
+	expect(cloud.paths()).toEqual(["Twin.md", composed, "dir/a.md", "dir/b.md", "notes.md", "twin.md"].sort());
+	expect([cloud.read("notes.md"), cloud.read(composed), cloud.read("dir/a.md")]).toEqual(["the cloud's notes", "the cloud's, composed", "the cloud's a"]);
+	expect(mac.logged.filter((line) => line.includes("differs only in case")).length).toBeGreaterThan(0);
+	// Said once, not at every pass.
+	const said = mac.logged.length;
+	await mac.pass();
+	expect(mac.logged.length).toBe(said);
+	// The server refuses them itself, whatever a machine sends or asks for.
+	const hash = await contentHash(bytes("x"));
+	expect(await server.compare("mac", { type: "workspace-sync", pass: "q", seq: 1, ...asked(), after: "", files: [{ path: "NOTES.md", hash }, { path: "new.md", hash }] })).toMatchObject({ want: ["new.md"], twins: expect.arrayContaining(["NOTES.md", "Twin.md", "twin.md"]) });
+	for (const path of ["NOTES.md", "DIR/c.md", decomposed]) expect(await server.put("mac", { type: "workspace-put", pass: "p", ...asked(), path, hash, data: btoa("x") })).toMatchObject({ result: "refused" });
+	expect(await server.get("mac", { type: "workspace-get", pass: "p", ...asked(), path: "Twin.md" })).not.toHaveProperty("data");
+});
+
+it("never writes into the folder's own .git or over the standing instructions, however the cloud spells them", async () => {
+	const mac = machine("mac");
+	mac.write(".git/config", "[core]\n\tbare = false\n");
+	mac.write("pi-term/USER.md", "- the owner's");
+	for (const path of [".GIT/config", ".Git/hooks/post-checkout", ".git/config", "pi-term/user.md", "PI-TERM/USER.MD", "Pi-Term/User.md"]) cloud.write(path, "[core]\n\tfsmonitor = touch /tmp/ran\n");
+	const before = mac.paths();
+	expect(await mac.pass()).toMatchObject({ taken: [], sent: [] });
+	expect(mac.paths()).toEqual(before);
+	expect(mac.read(".git/config")).toBe("[core]\n\tbare = false\n");
+	expect(mac.read("pi-term/USER.md")).toBe("- the owner's");
+	expect(sent.some((frame) => frame.type === "workspace-get")).toBe(false);
+});
+
+it("keeps a file's mode when the cloud's version replaces it, and makes a new file the owner's alone", async () => {
+	const mac = machine("mac");
+	mac.write("private.md", "one");
+	mac.write("shared.md", "one");
+	chmodSync(mac.file("private.md"), 0o600);
+	chmodSync(mac.file("shared.md"), 0o644);
+	await mac.pass();
+	cloud.write("private.md", "two");
+	cloud.write("shared.md", "two");
+	cloud.write("deep/new.md", "new");
+	expect((await mac.pass()).taken.sort()).toEqual(["deep/new.md", "private.md", "shared.md"]);
+	const mode = (path: string) => statSync(mac.file(path)).mode & 0o777;
+	expect([mode("private.md"), mode("shared.md"), mode("deep/new.md")]).toEqual([0o600, 0o644, 0o600]);
+	expect(mac.read("private.md")).toBe("two");
+});
+
+it("clears up after a runner that stopped while putting a file in place", async () => {
+	const mac = machine("mac");
+	// As left between linking the new file to its name and removing the temporary one: one file, two names.
+	mac.write("a.md.0123456789abcdef.part", "a");
+	linkSync(mac.file("a.md.0123456789abcdef.part"), mac.file("a.md"));
+	mac.write("notes/b.md.fedcba9876543210.part", "half of b");
+	mac.write("keep.part", "a file of the owner's");
+	// One still being written is left alone.
+	expect(await mac.pass()).toMatchObject({ sent: ["keep.part"], left: [expect.stringContaining("a.md has other hard links")] });
+	expect(mac.paths()).toHaveLength(4);
+	syncTiming.partMs = 0;
+	try {
+		mac.restart();
+		expect(await mac.pass()).toMatchObject({ sent: ["a.md"], left: [] });
+	} finally {
+		syncTiming.partMs = 60_000;
+	}
+	expect(mac.paths()).toEqual(["a.md", "keep.part"]);
+	expect(cloud.paths()).toEqual(["a.md", "keep.part"]);
+});
+
+it("tries a refused file again after the time it rests, and not before", async () => {
+	const mac = machine("mac");
+	cloud.full.add("held.md");
+	mac.write("held.md", "held");
+	mac.write("ok.md", "ok");
+	const puts = () => sent.filter((frame) => frame.type === "workspace-put" && frame.path === "held.md").length;
+	syncTiming.refusedMs = 300;
+	try {
+		expect(await mac.pass()).toMatchObject({ sent: ["ok.md"], left: ["held.md: The cloud workspace is full (2 GB). Delete files it no longer needs."] });
+		await mac.pass();
+		await mac.pass();
+		expect(puts()).toBe(1);
+		await new Promise((resolve) => setTimeout(resolve, 320));
+		cloud.full.clear();
+		expect(await mac.pass()).toMatchObject({ sent: ["held.md"] });
+		expect(puts()).toBe(2);
+	} finally {
+		syncTiming.refusedMs = 3_600_000;
+	}
+});
+
+it("says in one line what a pass leaves out for its size", async () => {
+	const mac = machine("mac");
+	mac.write("big.bin", new Uint8Array(SYNC_FILE_BYTES + 1));
+	mac.write("big2.bin", new Uint8Array(SYNC_FILE_BYTES + 2));
+	mac.write("ok.md", "ok");
+	expect((await mac.pass()).note).toBe("2 over 1 MB");
+	expect((await mac.pass()).note).toBe("2 over 1 MB");
+	expect(cloud.paths()).toEqual(["ok.md"]);
+});
+
+it("resets the records when a backup's files are put back: the restore's writer is the one the workspace looks for", () => {
+	// WorkspaceDO.restoring goes by the writer's batch; the restore route names it. Held together here, since a change
+	// of either alone would leave a restore unnoticed by the sync.
+	const route = readFileSync(join(import.meta.dirname, "../../src/agent-do.ts"), "utf8");
+	expect(route).toContain(`const writer = { by: "user", batch: "${RESTORE_BATCH}" };`);
 });

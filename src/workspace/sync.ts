@@ -1,21 +1,24 @@
 import type { WorkspaceFileFrame, WorkspaceGetFrame, WorkspacePutFrame, WorkspacePutReply, WorkspaceSyncFrame, WorkspaceSyncReply } from "../runner/protocol.ts";
 import { parentOf, ROOT } from "./paths.ts";
 import { type FileStore, StoreError } from "./store.ts";
-import { byBytes, conflictCopy, contentHash, fromBase64, isHash, SYNC_CHUNK, SYNC_COPIES, SYNC_FILE_BYTES, syncable, toBase64, under } from "./sync-rules.ts";
+import { byBytes, conflictCopy, contentHash, folded, fromBase64, isHash, SYNC_CHUNK, SYNC_COPIES, SYNC_FILE_BYTES, syncable, toBase64, under } from "./sync-rules.ts";
 
 /**
  * The server's side of the workspace sync (docs/workspace-sync.md). The cloud workspace's copy is the one of record;
  * each machine keeps a copy of the folder, which the owner and the agent there also edit. For every file:
  *
  * - alike on both sides: nothing, but the version is noted as that machine's;
- * - changed on the machine only (the server's is still the version the machine last had): the machine's is taken;
- * - changed here only: the machine is told, and fetches it;
- * - changed on both: this copy stays under its name and the machine's is kept beside it as a conflict copy, which the
- *   machine then takes too. Neither is lost.
+ * - changed on the machine only: taken, but only when the machine names the version it edited from (`base`) and that
+ *   is this copy's version now. What the server remembers of a machine never lets a file here be replaced: a folder
+ *   put back from an old backup, or another machine paired under the same id, would otherwise bring old files back;
+ * - changed here only (the machine's is still its `base`): the machine is told, and fetches it;
+ * - anything else is changed on both: this copy stays under its name and the machine's is kept beside it as a
+ *   conflict copy, which the machine then takes too. Neither is lost.
  *
  * Nothing is ever deleted: a file missing on one side is either new to it or was deleted there, and a delete does not
  * travel yet. A file deleted here that the machine still has unchanged is left alone on the machine, not taken again.
  * A folder that is a git repository of its own never syncs, either way (the owner's decision for the notes sync too).
+ * Two paths that differ only in case or in the form of an accent are one file on a Mac's disk: neither syncs.
  */
 
 /** The cloud workspace's files as the sync needs them; paths are relative to the workspace folder. */
@@ -24,6 +27,11 @@ export interface SyncFiles {
 	files(after: string, upto: string | undefined): { path: string; size: number; version: string }[];
 	/** Folders that hold a `.git` entry. */
 	nested(): string[];
+	/**
+	 * Looked up for one path, with no walk of the workspace: whether a folder above it holds a `.git` entry, and a name
+	 * on the way to it, or its own, that is there spelled otherwise (`twin`).
+	 */
+	above(path: string): { repo: boolean; twin?: string };
 	/** What is at a path: a plain file, nothing (and a file can be made there), or something a sync must not write over. */
 	at(path: string): { size: number; version: string } | "free" | "blocked";
 	read(path: string, version: string): Promise<Uint8Array>;
@@ -33,13 +41,28 @@ export interface SyncFiles {
 
 /** What the sync keeps: each machine's last synced version of each path, and the hashes of the files read so far. */
 export interface SyncRecords {
+	/** Which run of records this is: made when there is none, so a workspace restored without them has another. */
+	epoch(): string;
+	/** Forgets every machine, under a new epoch (the files were put back from a backup). */
+	reset(): void;
+	/** The id of the state a machine last synced with. Set to another: what was seen of that machine is forgotten. */
+	machine(machine: string): string | undefined;
+	setMachine(machine: string, state: string): void;
 	seen(machine: string, path: string): string | undefined;
 	setSeen(machine: string, path: string, hash: string): void;
 	hash(version: string): string | undefined;
 	setHash(version: string, hash: string): void;
 }
 
+/** The `batch` of the writer a restore puts a backup's files back with (src/agent-do.ts, the `/restore` route). */
+export const RESTORE_BATCH = "restore";
+const STATE = /^[\w-]{8,64}$/;
+const RESTORED = "the cloud workspace was restored from a backup; the sync starts over";
+
 export class WorkspaceSync {
+	/** What one pass's list is compared against: found once, not for each of its frames. */
+	private view: { key: string; nested: string[]; spelled: Map<string, string[]> } | undefined;
+
 	constructor(
 		private readonly files: SyncFiles,
 		private readonly records: SyncRecords,
@@ -53,8 +76,22 @@ export class WorkspaceSync {
 		return hash;
 	}
 
-	private kept(path: string, nested: readonly string[]): boolean {
-		return syncable(path) && !nested.some((folder) => under(path, folder));
+	/**
+	 * Whether a frame comes from a machine this can answer: it names its state, and the epoch it has is this one. A
+	 * state other than the one last seen is a folder the records say nothing true about: they are dropped.
+	 */
+	private known(machine: string, frame: { state?: unknown; epoch?: unknown }, probe = false): "yes" | "restart" | "unreadable" {
+		if (typeof frame.state !== "string" || !STATE.test(frame.state)) return "unreadable";
+		if (this.records.machine(machine) !== frame.state) this.records.setMachine(machine, frame.state);
+		return probe || frame.epoch === this.records.epoch() ? "yes" : "restart";
+	}
+
+	/** Why a path can't be written or sent though its name may sync, by what is around it here. */
+	private barred(path: string): string | undefined {
+		const { repo, twin } = this.files.above(path);
+		if (repo) return "it is in a git repository of its own in the cloud workspace";
+		if (twin !== undefined) return `the cloud workspace has ${twin}, which differs only in case or in the form of an accent`;
+		return undefined;
 	}
 
 	/** Changes whenever a file of the workspace is written, moved or deleted: a machine with nothing new asks only this. */
@@ -65,22 +102,39 @@ export class WorkspaceSync {
 	/** A part of a machine's list against the files here in the same range of paths. */
 	async compare(machine: string, frame: WorkspaceSyncFrame): Promise<WorkspaceSyncReply> {
 		const answer = { type: "workspace-sync-reply", pass: String(frame.pass), seq: Number(frame.seq) } as const;
-		const stamp = frame.seq === 0 ? await this.stamp() : undefined;
-		if (frame.probe === true) return { ...answer, stamp };
+		const known = this.known(machine, frame, frame.probe === true);
+		if (known === "unreadable") return { ...answer, off: "its list could not be read" };
+		const epoch = this.records.epoch();
+		if (frame.probe === true) return { ...answer, epoch, stamp: await this.stamp() };
+		if (known === "restart") return { ...answer, epoch, restart: true };
 		const { after, upto } = frame;
 		const listed = Array.isArray(frame.files) ? frame.files : undefined;
 		// A list out of order or outside its range would make files here look new to the machine, or be passed over.
 		const ordered = listed?.every((file, at) => file !== null && typeof file === "object" && syncable(file.path) && isHash(file.hash) && byBytes(at === 0 ? after : listed[at - 1]!.path, file.path) < 0 && (upto === undefined || byBytes(file.path, upto) <= 0));
 		if (typeof after !== "string" || (upto !== undefined && typeof upto !== "string") || listed === undefined || listed.length > SYNC_CHUNK || ordered !== true) return { ...answer, off: "its list could not be read" };
 
-		const nested = this.files.nested();
+		const key = `${machine}\n${answer.pass}`;
+		if (this.view?.key !== key) {
+			const spelled = new Map<string, string[]>();
+			for (const { path } of this.files.files("", undefined)) spelled.set(folded(path), [...(spelled.get(folded(path)) ?? []), path]);
+			this.view = { key, nested: this.files.nested(), spelled };
+		}
+		const { nested, spelled } = this.view;
+		const kept = (path: string) => syncable(path) && !nested.some((folder) => under(path, folder));
 		const here = new Map(this.files.files(after, upto).map((file) => [file.path, file]));
-		const [same, want, have]: [string[], string[], { path: string; hash: string; over?: string }[]] = [[], [], []];
+		const [same, want, have, twins]: [string[], string[], { path: string; hash: string }[], string[]] = [[], [], [], []];
+		const theirTwins = new Set<string>();
 		for (const theirs of listed) {
-			if (!this.kept(theirs.path, nested)) continue;
-			const seen = this.records.seen(machine, theirs.path);
 			const file = here.get(theirs.path);
 			here.delete(theirs.path);
+			if (!kept(theirs.path)) continue;
+			// Spelled otherwise here: on a disk that ignores case the two are one file, and each would replace the other.
+			if ((spelled.get(folded(theirs.path)) ?? []).some((path) => path !== theirs.path)) {
+				twins.push(theirs.path);
+				theirTwins.add(folded(theirs.path));
+				continue;
+			}
+			const seen = this.records.seen(machine, theirs.path);
 			if (file === undefined) {
 				// Nothing here. Deleted here since that machine's version was synced: its file stays, and is not taken again.
 				if (this.files.at(theirs.path) === "free" && seen !== theirs.hash) want.push(theirs.path);
@@ -92,16 +146,18 @@ export class WorkspaceSync {
 				if (seen !== ours) this.records.setSeen(machine, theirs.path, ours);
 				if (theirs.base !== ours) same.push(theirs.path);
 			}
-			// Edited from this version: the one it names, or the one it is known to have had.
-			else if (theirs.base === ours || seen === ours) want.push(theirs.path);
-			// Not edited since a version it had: only behind.
-			else if (theirs.hash === theirs.base || theirs.hash === seen) have.push({ path: theirs.path, hash: ours, over: theirs.hash });
-			// Both changed: settled when the file arrives (`put`), by what is here then.
+			// Not edited since the version it says it had: only behind.
+			else if (theirs.hash === theirs.base) have.push({ path: theirs.path, hash: ours });
+			// Edited, from this version or from another: settled when the file arrives (`put`), by what is here then.
 			else want.push(theirs.path);
 		}
 		// What the machine didn't list: new to it, deleted there, or left out there. It knows which; nothing is written over.
-		for (const [path, file] of here) if (file.size <= SYNC_FILE_BYTES && this.kept(path, nested)) have.push({ path, hash: await this.hashOf(path, file) });
-		return { ...answer, ...(stamp !== undefined && { stamp }), same, want, have };
+		for (const [path, file] of here) {
+			if (file.size > SYNC_FILE_BYTES || !kept(path)) continue;
+			if (spelled.get(folded(path))!.length > 1 || theirTwins.has(folded(path))) twins.push(path);
+			else have.push({ path, hash: await this.hashOf(path, file) });
+		}
+		return { ...answer, epoch, same, want, have, ...(twins.length > 0 && { twins: twins.slice(0, 20) }) };
 	}
 
 	/** A machine's file arrived. Decided by what is here now, not by what the list said. */
@@ -117,18 +173,21 @@ export class WorkspaceSync {
 	private async take(machine: string, frame: WorkspacePutFrame): Promise<WorkspacePutReply> {
 		const answer = { type: "workspace-put-reply", pass: String(frame.pass), path: String(frame.path) } as const;
 		const refused = (why: string): WorkspacePutReply => ({ ...answer, result: "refused", why });
+		const known = this.known(machine, frame);
+		if (known !== "yes") return { ...refused(known === "restart" ? RESTORED : "not a frame this can read"), ...(known === "restart" && { restart: true }) };
 		const { path, hash } = frame;
-		if (!isHash(hash) || !this.kept(path, this.files.nested())) return refused("not a file that syncs");
+		if (!isHash(hash) || !syncable(path)) return refused("not a file that syncs");
+		const barred = this.barred(path);
+		if (barred !== undefined) return refused(barred);
 		const bytes = typeof frame.data === "string" ? fromBase64(frame.data) : undefined;
 		if (bytes === undefined || bytes.byteLength > SYNC_FILE_BYTES) return refused("too long, or unreadable as sent");
 		// A file cut short on the way must never take a whole one's place.
 		if ((await contentHash(bytes)) !== hash) return refused("it did not arrive whole");
 		const by = `sync from ${machine}`;
-		const seen = this.records.seen(machine, path);
 		const file = this.files.at(path);
 		if (file === "blocked") return refused("something else is at that path in the cloud workspace");
 		if (file === "free") {
-			if (seen === hash) return refused("deleted in the cloud workspace; the machine's file is kept as it is");
+			if (this.records.seen(machine, path) === hash) return refused("deleted in the cloud workspace; the machine's file is kept as it is");
 			if (!(await this.files.write(path, bytes, by, "new"))) return refused("the cloud workspace's file changed meanwhile");
 			this.records.setSeen(machine, path, hash);
 			return { ...answer, result: "taken", hash };
@@ -139,7 +198,8 @@ export class WorkspaceSync {
 			this.records.setSeen(machine, path, hash);
 			return { ...answer, result: "same", hash };
 		}
-		if (frame.base === ours || seen === ours) {
+		// Only from the version the machine says it edited. What the server remembers of the machine is no reason.
+		if (isHash(frame.base) && frame.base === ours) {
 			// What it replaces is a version of the file (store.ts), for 30 days.
 			if (!(await this.files.write(path, bytes, by, file.version))) return refused("the cloud workspace's file changed meanwhile");
 			this.records.setSeen(machine, path, hash);
@@ -149,6 +209,7 @@ export class WorkspaceSync {
 		for (let n = 1; n <= SYNC_COPIES; n++) {
 			const copy = conflictCopy(path, machine, n);
 			if (!syncable(copy)) break;
+			if (this.files.above(copy).twin !== undefined) continue;
 			const there = this.files.at(copy);
 			if (there === "blocked") continue;
 			if (there === "free") {
@@ -161,9 +222,13 @@ export class WorkspaceSync {
 	}
 
 	/** One file, for a machine that is behind or doesn't have it. */
-	async get(frame: WorkspaceGetFrame): Promise<WorkspaceFileFrame> {
+	async get(machine: string, frame: WorkspaceGetFrame): Promise<WorkspaceFileFrame> {
 		const answer = { type: "workspace-file", pass: String(frame.pass), path: String(frame.path) } as const;
-		if (!this.kept(frame.path, this.files.nested())) return { ...answer, why: "not a file that syncs" };
+		const known = this.known(machine, frame);
+		if (known !== "yes") return { ...answer, why: known === "restart" ? RESTORED : "not a frame this can read", ...(known === "restart" && { restart: true }) };
+		if (!syncable(frame.path)) return { ...answer, why: "not a file that syncs" };
+		const barred = this.barred(frame.path);
+		if (barred !== undefined) return { ...answer, why: barred };
 		const file = this.files.at(frame.path);
 		if (file === "free" || file === "blocked" || file.size > SYNC_FILE_BYTES) return { ...answer, why: "no such file, or one too long to sync" };
 		const bytes = await this.files.read(frame.path, file.version);
@@ -191,7 +256,20 @@ export function storeFiles(store: FileStore, sql: SqlStorage): SyncFiles {
 		if (found.entry.kind !== "file" || found.blob === null) return "blocked";
 		return { size: found.entry.size, version: versionOf({ blob: found.blob, size: found.entry.size, mtime: found.entry.mtimeMs }) };
 	};
+	const children = (folder: string) => sql.exec<{ path: string }>("SELECT path FROM nodes WHERE parent = ?", folder).toArray().map((row) => row.path.slice(folder.length + 1));
 	return {
+		above(path) {
+			const parts = path.split("/");
+			let [folder, repo, twin]: [string, boolean, string | undefined] = [ROOT, false, undefined];
+			for (const [n, part] of parts.entries()) {
+				const names = children(folder);
+				// The workspace folder's own `.git` makes no repository of it; any folder's below does.
+				if (n > 0 && names.some((name) => folded(name) === ".git")) repo = true;
+				twin ??= names.find((name) => name !== part && folded(name) === folded(part));
+				folder = `${folder}/${part}`;
+			}
+			return { repo, ...(twin !== undefined && { twin }) };
+		},
 		files(after, upto) {
 			const rows = (
 				upto === undefined
@@ -231,8 +309,27 @@ export function storeRecords(sql: SqlStorage): SyncRecords {
 	sql.exec(`
 		CREATE TABLE IF NOT EXISTS sync_seen (machine TEXT NOT NULL, path TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (machine, path)) WITHOUT ROWID;
 		CREATE TABLE IF NOT EXISTS sync_hash (version TEXT PRIMARY KEY, hash TEXT NOT NULL) WITHOUT ROWID;
+		CREATE TABLE IF NOT EXISTS sync_machine (machine TEXT PRIMARY KEY, state TEXT NOT NULL) WITHOUT ROWID;
+		CREATE TABLE IF NOT EXISTS sync_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 	`);
+	const epoch = () => sql.exec<{ value: string }>("SELECT value FROM sync_meta WHERE key = 'epoch'").toArray()[0]?.value;
+	const renew = () => {
+		const made = crypto.randomUUID();
+		sql.exec("INSERT OR REPLACE INTO sync_meta VALUES ('epoch', ?)", made);
+		return made;
+	};
 	return {
+		epoch: () => epoch() ?? renew(),
+		reset() {
+			sql.exec("DELETE FROM sync_seen");
+			sql.exec("DELETE FROM sync_machine");
+			renew();
+		},
+		machine: (machine) => sql.exec<{ state: string }>("SELECT state FROM sync_machine WHERE machine = ?", machine).toArray()[0]?.state,
+		setMachine(machine, state) {
+			sql.exec("DELETE FROM sync_seen WHERE machine = ?", machine);
+			sql.exec("INSERT OR REPLACE INTO sync_machine VALUES (?, ?)", machine, state);
+		},
 		seen: (machine, path) => sql.exec<{ hash: string }>("SELECT hash FROM sync_seen WHERE machine = ? AND path = ?", machine, path).toArray()[0]?.hash,
 		setSeen: (machine, path, hash) => void sql.exec("INSERT OR REPLACE INTO sync_seen VALUES (?, ?, ?)", machine, path, hash),
 		hash: (version) => sql.exec<{ hash: string }>("SELECT hash FROM sync_hash WHERE version = ?", version).toArray()[0]?.hash,

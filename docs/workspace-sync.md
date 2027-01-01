@@ -1,53 +1,60 @@
 # One workspace that syncs
 
-`~/workspace` used to be two stores with one name: the cloud workspace ([cloud-workspace.md](cloud-workspace.md)), where the agent works by default, and the folder on each machine. A note the agent wrote in the cloud was not on the Mac, and the other way round. Now they are one workspace. PiTerm is cloud first, so **the cloud workspace's copy is the one of record**, and each machine keeps a synced copy that you and the agent there can edit, with edits sent back.
+`~/workspace` is two stores with one name: the cloud workspace ([cloud-workspace.md](cloud-workspace.md)), where the agent works by default, and the folder on each machine. A note the agent writes in the cloud is not on the Mac, and the other way round. This sync makes them one workspace. PiTerm is cloud first, so **the cloud workspace's copy is the one of record**, and each machine keeps a synced copy that you and the agent there can edit, with edits sent back.
+
+**Status: experimental, and off.** A machine syncs only where you turned it on. Files up to 1 MB sync both ways, conflicts keep both versions, nothing is ever deleted. What is not built is listed at the end.
 
 Code: `src/workspace/sync.ts` (server), `runner/workspace-sync.ts` (machine), `src/workspace/sync-rules.ts` (what both agree on), frames in `src/runner/protocol.ts`. Tests: `test/node/workspace-sync.test.ts` (both sides' real code, two machines), `test/workspace-sync.test.ts` (over the real store and the agent).
 
-**Status:** the first part is built: files up to 1 MB sync both ways, conflicts keep both versions, nothing is ever deleted. What is not built is listed at the end.
+## Turning it on
+
+On the machine, in the runner's environment:
+
+```
+PI_TERM_WORKSPACE_SYNC=on
+PI_TERM_NOTES_SYNC=off
+```
+
+**One sync owns the folder.** The machines' notes sync ([cloud-machine.md](cloud-machine.md)) merges with git, and a merge's conflict markers in a note would be taken for its text and sent on. So this sync refuses to run while the notes sync is on for the machine, and the runner's log says so in one line. Turning the notes sync off there is your choice to make: that machine then reaches the others through the cloud workspace only, and loses what the notes sync carries (history, videos, files over 1 MB, deletes). As a second guard, nothing moves while git is in the middle of a merge or rebase in the folder.
+
+Without `PI_TERM_WORKSPACE_SYNC=on` the runner doesn't say it can sync (`workspaceSync` in its hello), sends no frame and is sent none. The machine must also be a Personal one (the `workspace` capability), never the sandbox. Any other that asks is told `off`. The machine asks and the server answers; the server never sends a file unasked.
 
 ## What syncs
 
-| On a machine | In the cloud |
-|---|---|
-| The workspace folder: `~/workspace`, or `PI_TERM_NOTES` | `/home/pi/workspace` |
-
-Plain files up to 1 MB, text or not, at the same path below the folder on both sides.
+The machine's workspace folder (`~/workspace`, or `PI_TERM_NOTES`) and the cloud's `/home/pi/workspace`: plain files up to 1 MB, text or not, at the same path on both sides.
 
 Never synced, either way, and checked by each side for every path the other names:
 
-- **A folder that is a git repository of its own** (it holds a `.git` entry, as the disk says), with everything in it. The same rule as the machines' notes sync, on a machine and in the cloud, where the agent's clones live in the same folder. A file at that path on the other side is left alone too.
-- `node_modules`, `.npm`, `.npmcache`, `.wrangler`, `.venv`, `__pycache__`, `.next`, `.turbo`, `.git`, wherever they appear.
-- Files over 1 MB, videos and their pointers (`.media/`), which the machines' notes sync moves.
-- `pi-term/USER.md`: the standing instructions have a sync of their own, whose server copy is not a file ([memory.md](memory.md)).
+- **Nothing whose name, or a folder's on the way to it, begins with a dot.** Dotfiles hold secrets and settings, and programs act on some where they find them (`.git`, `.envrc`, `.vscode/tasks.json`, `.obsidian/`).
+  So none leaves a machine, and the cloud can place none on one. Nor what an editor leaves about: `name~`, `name.swp`, `#name#`.
+  `.gitignore` is not read: a file it ignores syncs unless these rules leave it out.
+- **A folder that is a git repository of its own** (it holds a `.git` entry, as the disk says), with everything in it. The same rule as the notes sync, on a machine and in the cloud, where the agent's clones live in the same folder.
+- `node_modules`, `__pycache__` and the like; files over 1 MB; videos; `pi-term/USER.md`, whose sync is its own ([memory.md](memory.md)).
+- **Names compared as a Mac's disk compares them:** lower case, accents composed. Every rule here is asked of that form, so `.GIT/config` is `.git/config` and `pi-term/user.md` is the instructions file, on both sides.
+- **Two names that differ only in case or in the form of an accent** (`Notes.md` and `notes.md`): on a Mac they are one file. Neither syncs, whether both are in the cloud, both on the machine, or one on each; the log names them once.
 - Links. A symlink is neither read nor written through, a folder reached by one is not walked, and a file with other hard links is left out: the agent can write this folder, and the sync reads with the runner's rights.
-- A file the agent may not read on that machine (its access rules), and a file that can't be read whole.
-- The cloud's `/tmp` and the rest of `/home/pi`; the sandbox's folder, which is lost at each stop.
-- File modes and times. A file arrives as an ordinary one.
+- A file the agent may not read on that machine, and a file that can't be read whole.
+- The cloud's `/tmp` and the rest of `/home/pi`. File times.
 
-## Who syncs
-
-A machine whose runner says `workspaceSync` in its hello, that may sync the workspace (a Personal machine: the `workspace` capability), on a server that has a cloud workspace. An older runner sends no such frame and is sent none, so nothing changes for it. Any other machine that asks is told `off` and stops asking until it connects again. `PI_TERM_WORKSPACE_SYNC=off` (or `PI_TERM_NOTES_SYNC=off`) on a machine turns it off there.
-
-The machine asks and the server answers. The server never sends a file unasked, and keeps nothing between frames but the records below.
+A file from the cloud that replaces one keeps that file's mode; a new one is the owner's alone (0600).
 
 ## How a change is found
 
 Each file's version is the SHA-256 of its bytes.
 
-- **A machine** keeps, for each path, the version it last had in common with the server (`base`, in `workspace-sync.json` in the runner's state folder). A pass walks the folder, hashes what changed since the last pass (by inode, size and time), and lists every file with its hash and base.
-- **The server** keeps, for each machine and path, the version it last saw that machine have (`sync_seen` in the workspace's database), and hashes its own files as they change (`sync_hash`). A machine whose state file is lost is still known by this record.
+- **A machine** keeps, for each path, the version it last had in common with the server (`base`, in `workspace-sync.json` in the runner's state folder, with an id of that state). A pass walks the folder, hashes what changed (by inode, size and time), and lists every file with its hash and base.
+- **The server** hashes its own files as they change, and keeps for each machine the version it last saw there (`sync_seen`). That record only ever holds a file back (one deleted in the cloud is not taken again). It never lets a file be replaced.
 
-A pass runs a few seconds after a machine connects, after the agent changes something there, within about a minute of an edit by hand (a look at the folder that opens no file), and every 5 minutes. With nothing new on the machine, it asks only for the cloud workspace's stamp, which changes with any file there.
+A pass runs a few seconds after a machine connects, after the agent changes something there, within about a minute of an edit by hand, and every 5 minutes. It begins by asking for the cloud workspace's stamp, which changes with any file there; with nothing new on either side it ends there.
 
 ## What happens to each file
 
 | The machine's | The cloud's | Then |
 |---|---|---|
-| same | same | Nothing; the version is noted on both sides. |
-| changed | as the machine last had it | The machine's is taken. What it replaced stays a version for 30 days (undo). |
-| as last synced | changed | The machine fetches the cloud's and writes it. |
-| changed | changed | **Both are kept.** The cloud's stays under its name. The machine's is stored beside it as `plan (conflict from mac).md` (then `… mac 2).md`, to 20). The machine fetches that copy, and only once it is on its disk replaces its file with the cloud's, if the file is still what it sent. |
+| same | same | Nothing; the version is noted. |
+| changed from its base | is that base | The machine's is taken. What it replaced stays a version for 30 days (undo). |
+| is its base | another | The machine fetches the cloud's and writes it. |
+| anything else that differs | | **Both are kept.** The cloud's stays under its name. The machine's is stored beside it as `plan (conflict from mac).md` (then `… mac 2).md`, to 20). The machine fetches that copy, and only once it is on its disk replaces its file with the cloud's, if the file is still what it sent. |
 | there | never there | Taken. |
 | never there | there | Fetched. |
 | deleted | unchanged | Nothing. The cloud keeps it; the machine is not given it back. |
@@ -55,18 +62,21 @@ A pass runs a few seconds after a machine connects, after the agent changes some
 | unchanged | deleted | Nothing. The machine keeps it; it is not taken again. |
 | changed since | deleted | Taken: the edit wins. |
 
-**A missing file is never a delete.** Deletes do not travel yet, so nothing is removed on either side by the sync.
+**A missing file is never a delete.** Deletes do not travel yet, so the sync removes nothing on either side.
 
 What a decision is made on is checked again when it is carried out:
 
-- The server decides a file's fate when the bytes arrive, by what is there then, and writes only if its file is still that version.
-- The server takes a file only if the bytes match the hash sent with them, and so does the machine. A file cut short on the way is refused.
-- A machine writes only where nothing is, or over a file that is, read at that moment, the version it last synced. It writes to a new, randomly named `.part` file beside the target and moves it into place; a new file is put there only if the name is still free.
+- The server decides when the bytes arrive, by what is there then, and writes only if its file is still that version.
+- Each side takes a file only if the bytes match the hash sent with them.
+- A machine writes only where nothing is, or over a file that is, read at that moment, its base. It writes a new, randomly named `.part` file beside the target and moves it into place; a new file is put there only if the name is still free. One left by a runner that stopped midway is cleared at the next pass.
 - A machine never writes over a file it can't read, or one that changed while it was read.
+- Node can't open a file relative to an open folder, so a link on the way can't be refused at the open. Every file is opened first, then checked to be the very file (device and inode) at its path below the folder's real path, before a byte is read from it or it is moved into place.
 
-## A new machine with an existing folder
+## When what a side remembers is not to be trusted
 
-Nothing is merged destructively. Files only one side has are copied to the other. Files alike are noted. A file that differs is a conflict like any other: the cloud's takes the name and the machine's is kept beside it, on both sides. The same happens when a machine's state file is lost and the server has no record of it.
+- **A machine with no state, or another's** (a first connect, a lost state file, an old folder put back, a machine paired again under the same id): it has no base, so every file that differs is kept twice. The server drops its `sync_seen` for a machine that comes with another state id.
+- **An old folder put back with its state file:** its files are their own bases, so it is only behind, and fetches the cloud's newer ones.
+- **The cloud workspace restored from a backup** ([backup.md](backup.md)): the restore's writes give the server's records a new epoch and empty them. A machine that meets another epoch drops every base, and every file that differs is kept twice. Frames sent under the old epoch are refused.
 
 ## Offline
 
@@ -77,21 +87,18 @@ A machine offline changes its folder as it likes. When it connects, its pass com
 The server's object has a 128 MB heap and the machine's socket carries the bytes, so a pass is bounded:
 
 - 1 MB a file, one file a frame.
-- 5,000 files listed a pass, 1,000 a frame. Past that the rest of the folder does not sync, and the runner's log says so.
-- A folder with more than 20,000 files (beside what is left out) does not sync at all.
+- 5,000 files listed a pass, 1,000 a frame; the rest of the folder does not sync. A folder with more than 20,000 does not sync at all.
 - 200 files or 20 MB moved a pass; the rest goes with the next, 30 seconds later.
-- A file refused (by either side) is not tried again for an hour unless it changes.
+- A file refused (by either side) rests for an hour unless it changes, then is tried again.
 - 20 conflict copies of one file from one machine; then its upload is refused, and the file stays as it is.
-
-## The machines' notes sync
-
-The machines still sync the same folder with each other through the `notes` repo ([cloud-machine.md](cloud-machine.md)): history, videos, files over 1 MB, deletes, and the sandbox's copy. The two agree because both move whole files: a file one of them brings is, to the other, a file that is already the same.
+- What a pass leaves out for its size or its name is said in the runner's log in one line with counts, when it changes.
 
 ## Not built yet
 
-- **Deletes.** A file deleted on one side stays on the others, and a machine that is new, or lost its state file, fetches it from the cloud again (and the `notes` repo then gives it back to the rest). The records needed to carry a delete safely (`base`, `sync_seen`) are kept already.
+- **Deletes.** A file deleted on one side stays on the others, and a machine with no state fetches it from the cloud again.
 - **A nudge when the cloud changes.** A machine learns of it at its next pass, up to 5 minutes later.
-- Files over 1 MB, file modes, empty folders.
-- Anything in the app: no list of conflict copies, no switch in Settings. Conflict copies are ordinary files.
-- Restoring the machines to one sync: the `notes` repo still carries what this does not.
+- Files over 1 MB, empty folders, `.gitignore`.
+- Anything in the app: no switch in Settings, no list of conflict copies. Conflict copies are ordinary files.
+- One sync for everything: the notes sync still carries what this does not, and the two can't share a machine.
+- Cloudflare's point-in-time recovery of the workspace's object takes the records back with the files, so the epoch does not change: turn the sync off on every machine before one, and delete their `workspace-sync.json` after.
 - A machine removed in Settings leaves its `sync_seen` rows.

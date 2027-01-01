@@ -17,28 +17,42 @@ export const SYNC_COPIES = 20;
 
 /** Folders of generated files, and git's own: nothing under one syncs (the machines' notes sync skips the same). */
 export const SYNC_SKIPPED_DIRS: ReadonlySet<string> = new Set(["node_modules", ".npm", ".npmcache", ".wrangler", ".venv", "__pycache__", ".next", ".turbo", ".git"]);
-/** Videos go to R2 by the machines' own sync (runner/media.ts), with pointers in this folder at the top. */
-const VIDEO = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|mpg|mpeg|3gp|ogv|mts|m2ts)$/i;
-const POINTERS = ".media";
+/** Videos go to R2 by the machines' own sync (runner/media.ts). */
+const VIDEO = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|mpg|mpeg|3gp|ogv|mts|m2ts)$/;
 /** The standing instructions have a sync of their own, with the server's copy outside the workspace (src/instructions.ts). */
-const INSTRUCTIONS = "pi-term/USER.md";
-/** A file this sync is still writing (`name.<16 hex>.part`), and what a system leaves about. */
-const PASSING = /\.[0-9a-f]{16}\.part$|^\.DS_Store$|^Thumbs\.db$/;
+const INSTRUCTIONS = "pi-term/user.md";
+/** A file this sync is still writing (`name.<16 hex>.part`). */
+export const PART = /\.[0-9a-f]{16}\.part$/;
+/** What an editor or a system leaves about: `name~`, `name.swp`, `#name#`, `Thumbs.db`. */
+const PASSING = /~$|\.sw[nop]$|^#.*#$|^thumbs\.db$|^desktop\.ini$/;
+/** Characters a Mac's disk leaves out when it compares names: with one, `.g\u200cit` is `.git` there. */
+const IGNORED_ON_DISK = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/;
 const HASH = /^[0-9a-f]{64}$/;
 
 export const isHash = (value: unknown): value is string => typeof value === "string" && HASH.test(value);
 
 /**
+ * A name or path as a disk that ignores case and the form of accents compares it (a Mac's): composed, lower case.
+ * Every rule below is asked of this form, so `.GIT` is `.git` and `USER.md` is `user.md` on both sides, whatever disk
+ * the machine has.
+ */
+export const folded = (name: string): string => name.normalize("NFC").toLowerCase();
+
+/**
  * Whether a path relative to the workspace folder may sync: plain parts joined by `/`, never leading out of the folder,
- * and none of the names left out above. Each side asks this of every path the other sends before it reads or writes.
+ * and none of the names left out. Each side asks this of every path the other sends before it reads or writes.
+ *
+ * No part may begin with a dot: dotfiles hold secrets and settings (`.env`), and a program acts on some where it finds
+ * them (`.git`, `.envrc`, `.vscode/tasks.json`), so none leaves a machine and the cloud can place none on one.
  */
 export function syncable(path: unknown): path is string {
-	if (typeof path !== "string" || path === "" || path.length > 1024 || /[\u0000-\u001f\u007f\\]/.test(path)) return false;
-	const parts = path.split("/");
-	if (parts.some((part) => part === "" || part === "." || part === ".." || SYNC_SKIPPED_DIRS.has(part))) return false;
-	if (parts[0] === POINTERS || path === INSTRUCTIONS) return false;
+	if (typeof path !== "string" || path === "" || path.length > 1024 || /[\u0000-\u001f\u007f\\]/.test(path) || IGNORED_ON_DISK.test(path)) return false;
+	const parts = folded(path).split("/");
+	// A dot or a space at a name's end is dropped by some disks, and `git~1` is a short name for `.git` on others.
+	if (parts.some((part) => part === "" || part.startsWith(".") || part.endsWith(".") || part.endsWith(" ") || /^git~\d+$/.test(part) || SYNC_SKIPPED_DIRS.has(part))) return false;
+	if (parts.join("/") === INSTRUCTIONS) return false;
 	const name = parts.at(-1)!;
-	return !VIDEO.test(name) && !PASSING.test(name);
+	return !VIDEO.test(name) && !PART.test(name) && !PASSING.test(name);
 }
 
 /** Whether `path` is `folder` or in it. */

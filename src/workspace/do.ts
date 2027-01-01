@@ -9,7 +9,7 @@ import { PYTHON_RUNNER } from "./python-runner.ts";
 import shellCode, { SHELL_ID } from "./shell-bundle.js";
 import { TMP } from "./paths.ts";
 import type { WorkspaceSyncAnswer, WorkspaceSyncAsk } from "../runner/protocol.ts";
-import { storeFiles, storeRecords, sweepHashes, WorkspaceSync } from "./sync.ts";
+import { RESTORE_BATCH, storeFiles, storeRecords, sweepHashes, type SyncRecords, WorkspaceSync } from "./sync.ts";
 import { type ByteRange, type Content, type DeletedBatch, type Entry, FileStore, StoreError, type Version, type Writer } from "./store.ts";
 
 /**
@@ -224,7 +224,7 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 		});
 	}
 	write(path: string, content: Content, writer: Writer, options?: { parents?: boolean; exclusive?: boolean; expected?: { readonly mtimeMs: number; readonly size: number }; within?: string }): Promise<Reply<void>> {
-		return this.change(() => this.store.write(path, content, writer, options));
+		return this.change(() => this.restoring(writer, () => this.store.write(path, content, writer, options)));
 	}
 	append(path: string, content: Content, writer: Writer): Promise<Reply<void>> {
 		return this.change(() => this.store.append(path, content, writer, { parents: true }));
@@ -251,29 +251,50 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 	}
 	/** One file of several, which are then removed (a restored backup's long file). */
 	join(parts: readonly string[], path: string, writer: Writer): Promise<Reply<void>> {
-		return this.change(() => this.store.join(parts, path, writer));
+		return this.change(() => this.restoring(writer, () => this.store.join(parts, path, writer)));
 	}
 	/** Many small files in one call: each call is a round trip. */
 	writeMany(files: readonly { path: string; bytes: Uint8Array }[], writer: Writer): Promise<Reply<void>> {
-		return this.change(async () => {
-			for (const { path, bytes } of files) await this.store.write(path, bytes, writer, { parents: true });
-		});
+		return this.change(() =>
+			this.restoring(writer, async () => {
+				for (const { path, bytes } of files) await this.store.write(path, bytes, writer, { parents: true });
+			}),
+		);
 	}
 	// ---- Sync with the machines' copies of the folder (sync.ts)
 
 	private syncing: WorkspaceSync | undefined;
+	private recording: SyncRecords | undefined;
+	private get records(): SyncRecords {
+		return (this.recording ??= storeRecords(this.ctx.storage.sql));
+	}
 	private get sync(): WorkspaceSync {
-		return (this.syncing ??= new WorkspaceSync(storeFiles(this.store, this.ctx.storage.sql), storeRecords(this.ctx.storage.sql)));
+		return (this.syncing ??= new WorkspaceSync(storeFiles(this.store, this.ctx.storage.sql), this.records));
+	}
+	/**
+	 * A backup's files being put back (the restore's writer, src/agent-do.ts `/restore`): what the machines and this
+	 * side remember of each other says nothing of these files, so all of it is dropped, before each write and after it.
+	 */
+	private async restoring<T>(writer: Writer, work: () => T | Promise<T>): Promise<T> {
+		if (writer.batch !== RESTORE_BATCH) return work();
+		this.records.reset();
+		try {
+			return await work();
+		} finally {
+			this.records.reset();
+		}
 	}
 	/** One frame of a machine's sync, and its answer. Whether that machine may sync is the caller's to decide. */
 	async syncFrame(machine: string, frame: WorkspaceSyncAsk): Promise<WorkspaceSyncAnswer> {
+		const sync = this.sync;
 		if (frame.type === "workspace-put") {
 			this.wrote();
-			return this.sync.put(machine, frame);
+			return sync.put(machine, frame);
 		}
-		if (frame.type === "workspace-get") return this.sync.get(frame);
-		if (frame.seq === 0) sweepHashes(this.ctx.storage.sql);
-		return this.sync.compare(machine, frame);
+		if (frame.type === "workspace-get") return sync.get(machine, frame);
+		// Once a pass, at its first frame: the hashes of versions no file has any more.
+		if (frame.probe === true) sweepHashes(this.ctx.storage.sql);
+		return sync.compare(machine, frame);
 	}
 
 	usage(): Promise<Reply<{ files: number; bytes: number; versionBytes: number }>> {

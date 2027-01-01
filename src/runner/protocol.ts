@@ -505,27 +505,33 @@ export type AccessGrantFrame = {
  * but each machine's last synced version of each path. Paths are relative to the folder, with `/`; a hash is the
  * SHA-256 of a file's bytes.
  *
- * One pass: the machine's list in frames of paths in byte order, each covering the paths past `after` up to `upto`
- * (none: to the end), with `base`, the version of each file the machine last had in common with the server. `probe`
- * sends no list and only asks for the `stamp`, which changes whenever a file of the cloud workspace does.
+ * Every frame of a machine's names its `state` (an id kept with its `base` values: another id means they were lost, or
+ * are another folder's) and, but for the probe, the server's `epoch` as it last heard it. The epoch changes when the
+ * cloud workspace is restored from a backup: what either side then remembers of the other counts for nothing, and the
+ * server answers `restart` until the machine has asked anew.
+ *
+ * One pass: a `probe` first, which sends no list and is answered with the `epoch` and the `stamp`, which changes
+ * whenever a file of the cloud workspace does. Then the machine's list in frames of paths in byte order, each covering
+ * the paths past `after` up to `upto` (none: to the end), with `base`, the version of each file the machine last had
+ * in common with the server.
  */
-export type WorkspaceSyncFrame = { readonly type: "workspace-sync"; readonly pass: string; readonly seq: number; readonly after: string; readonly upto?: string; readonly files: readonly { readonly path: string; readonly hash: string; readonly base?: string }[]; readonly probe?: boolean };
+export type WorkspaceSyncFrame = { readonly type: "workspace-sync"; readonly pass: string; readonly seq: number; readonly state: string; readonly epoch?: string; readonly after: string; readonly upto?: string; readonly files: readonly { readonly path: string; readonly hash: string; readonly base?: string }[]; readonly probe?: boolean };
 /**
  * The answer: `same`, files alike on both sides; `want`, files the machine is to send (`workspace-put`); `have`, files
- * the server has another version of, or the machine didn't list. `over`: the machine's version the server knows to be
- * the one it last synced, which the file may be replaced over. `off`: this machine does not sync, and why.
+ * the server has another version of, or the machine didn't list; `twins`, some of the paths left out because two names
+ * differ only in case or in the form of an accent. `off`: this machine does not sync, and why.
  */
-export type WorkspaceSyncReply = { readonly type: "workspace-sync-reply"; readonly pass: string; readonly seq: number; readonly off?: string; readonly stamp?: string; readonly same?: readonly string[]; readonly want?: readonly string[]; readonly have?: readonly { readonly path: string; readonly hash: string; readonly over?: string }[] };
-/** One file of the machine's, whole, in base64. */
-export type WorkspacePutFrame = { readonly type: "workspace-put"; readonly pass: string; readonly path: string; readonly hash: string; readonly base?: string; readonly data: string };
+export type WorkspaceSyncReply = { readonly type: "workspace-sync-reply"; readonly pass: string; readonly seq: number; readonly off?: string; readonly restart?: boolean; readonly epoch?: string; readonly stamp?: string; readonly same?: readonly string[]; readonly want?: readonly string[]; readonly have?: readonly { readonly path: string; readonly hash: string }[]; readonly twins?: readonly string[] };
+/** One file of the machine's, whole, in base64. `base`: the version it was edited from; only that one is replaced. */
+export type WorkspacePutFrame = { readonly type: "workspace-put"; readonly pass: string; readonly state: string; readonly epoch?: string; readonly path: string; readonly hash: string; readonly base?: string; readonly data: string };
 /**
  * What became of it: `taken`; `same`, the server had it; `conflict`, both changed, so the server's file stays (`hash`)
  * and the machine's is kept beside it as `copy`; `refused`, with why, and nothing changed.
  */
-export type WorkspacePutReply = { readonly type: "workspace-put-reply"; readonly pass: string; readonly path: string; readonly result: "taken" | "same" | "conflict" | "refused"; readonly hash?: string; readonly copy?: string; readonly why?: string };
-export type WorkspaceGetFrame = { readonly type: "workspace-get"; readonly pass: string; readonly path: string };
+export type WorkspacePutReply = { readonly type: "workspace-put-reply"; readonly pass: string; readonly path: string; readonly result: "taken" | "same" | "conflict" | "refused"; readonly restart?: boolean; readonly hash?: string; readonly copy?: string; readonly why?: string };
+export type WorkspaceGetFrame = { readonly type: "workspace-get"; readonly pass: string; readonly state: string; readonly epoch?: string; readonly path: string };
 /** One file of the server's, whole, in base64; or why not. */
-export type WorkspaceFileFrame = { readonly type: "workspace-file"; readonly pass: string; readonly path: string; readonly hash?: string; readonly data?: string; readonly why?: string };
+export type WorkspaceFileFrame = { readonly type: "workspace-file"; readonly pass: string; readonly path: string; readonly restart?: boolean; readonly hash?: string; readonly data?: string; readonly why?: string };
 export type WorkspaceSyncAsk = WorkspaceSyncFrame | WorkspacePutFrame | WorkspaceGetFrame;
 export type WorkspaceSyncAnswer = WorkspaceSyncReply | WorkspacePutReply | WorkspaceFileFrame;
 

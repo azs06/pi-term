@@ -11,7 +11,7 @@
 - [Install on Linux or Windows with WSL](runner-linux-wsl.md)
 - [The sandbox](cloud-machine.md)
 - [The cloud workspace](cloud-workspace.md): files and a shell with no machine
-- [One workspace that syncs](workspace-sync.md): the cloud workspace and each machine's `~/workspace`
+- [One workspace that syncs](workspace-sync.md): the cloud workspace and a machine's `~/workspace` (experimental, off by default)
 - [Work across several machines](machines.md)
 - [Use threads, helpers, and advisors](chats-and-agents.md)
 - [Schedule jobs, reminders, and live tickers](automation.md)

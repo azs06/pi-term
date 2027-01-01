@@ -1,15 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, type Dirent, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { closeSync, constants, type Dirent, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { WorkspaceFileFrame, WorkspacePutReply, WorkspaceSyncAnswer, WorkspaceSyncAsk, WorkspaceSyncReply } from "../src/runner/protocol.ts";
-import { byBytes, fromBase64, isHash, SYNC_CHUNK, SYNC_FILE_BYTES, SYNC_MAX_FILES, SYNC_PASS_BYTES, SYNC_PASS_FILES, SYNC_SKIPPED_DIRS, syncable, under } from "../src/workspace/sync-rules.ts";
+import { byBytes, folded, fromBase64, isHash, PART, SYNC_CHUNK, SYNC_FILE_BYTES, SYNC_MAX_FILES, SYNC_PASS_BYTES, SYNC_PASS_FILES, syncable, under } from "../src/workspace/sync-rules.ts";
 import type { AccessControl } from "./access.ts";
 
 /**
  * Keeps this machine's workspace folder in step with the cloud workspace's, whose copy is the one of record
- * (docs/workspace-sync.md; the server's side is src/workspace/sync.ts). A pass lists the folder's files with their
- * hashes, and for each the version last had in common (`base`, kept across restarts); the server says which files to
- * send and which it has another version of. Then, one file at a time:
+ * (docs/workspace-sync.md; the server's side is src/workspace/sync.ts). Experimental, and off unless the owner turned
+ * it on for this machine (`workspaceSyncChoice`). A pass lists the folder's files with their hashes, and for each the
+ * version last had in common (`base`, kept across restarts); the server says which files to send and which it has
+ * another version of. Then, one file at a time:
  *
  * - a file is sent only as it was read whole, and the server takes it only when the bytes match their hash;
  * - a file from the server is written only where nothing is, or over a file that is still, as read at that moment,
@@ -19,38 +20,62 @@ import type { AccessControl } from "./access.ts";
  *
  * Nothing is deleted on either side. No link is followed: a symlink is neither read nor written through, a file with
  * other hard links is left out (the agent can write this folder, and this reads with the runner's rights), and a
- * folder that is a git repository of its own is not looked into.
+ * folder that is a git repository of its own is not looked into. No name that begins with a dot is read or written.
+ *
+ * Node has no way to open a file relative to an open folder, so a folder on the way to a file can't be opened without
+ * following links. Instead, every file is opened first and then checked to be the very file at its path below the
+ * folder's real path (the same device and inode), before a byte is read from it or it is moved into place.
  */
 
-/** How long an answer is waited for, and when passes run. Tests shorten these. */
-export const syncTiming = { replyMs: 60_000, settleMs: 3_000, moreMs: 30_000, everyMs: 5 * 60_000 };
+/** How long an answer is waited for, when passes run, and how long a refused file and a leftover `.part` file rest. Tests shorten these. */
+export const syncTiming = { replyMs: 60_000, settleMs: 3_000, moreMs: 30_000, everyMs: 5 * 60_000, refusedMs: 3_600_000, partMs: 60_000 };
 
 type Listed = { path: string; stamp: string; hash: string };
-type Read = { bytes: Buffer; hash: string; stamp: string } | { error: string };
-/** What a pass did, for the log and the tests. */
-export type Passed = { sent: string[]; taken: string[]; conflicts: string[]; left: string[]; more: boolean; off?: string };
+type Read = { bytes: Buffer; hash: string; stamp: string; mode: number } | { error: string };
+type Walked = { files: { path: string; stamp: string; size: number }[]; nested: string[]; parts: string[]; over?: boolean };
+/** What a pass did, for the log and the tests. `note`: what it leaves out for good, in one line. */
+export type Passed = { sent: string[]; taken: string[]; conflicts: string[]; left: string[]; more: boolean; off?: string; note?: string };
 
 /** With more files than this (beside what is left out), the folder does not sync at all. */
 const WALK_MAX = 4 * SYNC_MAX_FILES;
 /** Reading for the first pass gives way to the runner's other work after this many bytes. */
 const READ_SLICE = 8 * 1024 * 1024;
+/** What git leaves in its directory while a merge, a rebase or the like waits to be finished. */
+const MERGING = ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
 
 const stampOf = (stat: { ino: number; size: number; mtimeMs: number }) => `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const code = (error: unknown) => (error as NodeJS.ErrnoException).code ?? String(error);
+
+/**
+ * Whether this machine syncs its folder with the cloud workspace. Only when the owner said so here
+ * (PI_TERM_WORKSPACE_SYNC=on), and only when the notes git sync (runner/notes.ts) is off on this machine: one of the
+ * two may own the folder. With both on, a merge's conflict markers would be taken for a note's text and sent on.
+ * `why`: what to say, once, when it was asked for and can't run.
+ */
+export function workspaceSyncChoice(env: { PI_TERM_WORKSPACE_SYNC?: string | undefined }, notesSyncOff: boolean): { on: boolean; why?: string } {
+	if (env.PI_TERM_WORKSPACE_SYNC !== "on") return { on: false };
+	if (!notesSyncOff) return { on: false, why: "the sync with the cloud workspace (PI_TERM_WORKSPACE_SYNC=on) is not running: the notes git sync has this folder, and only one of the two may. Set PI_TERM_NOTES_SYNC=off on this machine to use it" };
+	return { on: true };
+}
 
 export class WorkspaceFolderSync {
-	/** Why this machine does not sync, once the server said so (or PI_TERM_WORKSPACE_SYNC=off): nothing is asked again until the next connection. */
+	/** Why this machine does not sync, once the server said so: nothing is asked again until the next connection. */
 	off: string | undefined;
 	private send: ((frame: WorkspaceSyncAsk) => void) | undefined;
 	/** The version of each path last had in common with the server. A path no longer on disk keeps its: it was deleted here. */
-	private base: Map<string, string>;
+	private base = new Map<string, string>();
+	/** Names this state: the server forgets what it saw of this machine when it meets another (a lost state file, another folder). */
+	private id = randomBytes(16).toString("hex");
+	/** The server's epoch the `base` values are from; they count for nothing under another. */
+	private epoch: string | undefined;
 	private readonly hashes = new Map<string, { stamp: string; hash: string }>();
 	private readonly waiting = new Map<string, (answer: WorkspaceSyncAnswer | undefined) => void>();
 	private running: Promise<Passed> | undefined;
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private dueAt = 0;
-	/** The folder and the cloud workspace as the last pass left them, when it had nothing to do. */
-	private clean: { folder: string; stamp: string } | undefined;
+	/** The folder and the cloud workspace as the last pass left them, when it had nothing to do; and until when that holds. */
+	private clean: { folder: string; stamp: string; until: number } | undefined;
 	/** The folder as the last look found it (`poll`). */
 	private looked: string | undefined;
 	private passes = 0;
@@ -59,22 +84,31 @@ export class WorkspaceFolderSync {
 	 * again for an hour, since each try carries its bytes.
 	 */
 	private readonly refused = new Map<string, { state: string; until: number }>();
+	/** Said once, not at every pass. */
+	private readonly said = new Set<string>();
+	private noted: string | undefined;
 
 	private readonly dir: string;
 	/** Where `base` is kept; none: only in memory (a test). */
 	private readonly statePath: string | undefined;
 	private readonly access: Pick<AccessControl, "check">;
 	private readonly log: (message: string) => void;
+	/** Git directories that work on this folder from outside it (the notes sync's), beside the folder's own `.git`. */
+	private readonly gitDirs: readonly string[];
 
-	constructor(dir: string, statePath: string | undefined, access: Pick<AccessControl, "check">, log: (message: string) => void = () => {}) {
+	constructor(dir: string, statePath: string | undefined, access: Pick<AccessControl, "check">, log: (message: string) => void = () => {}, gitDirs: readonly string[] = []) {
 		this.dir = dir;
 		this.statePath = statePath;
 		this.access = access;
 		this.log = log;
-		this.base = new Map();
+		this.gitDirs = gitDirs;
 		if (statePath === undefined) return;
 		try {
-			const kept = JSON.parse(readFileSync(statePath, "utf8")) as { base?: Record<string, unknown> };
+			const kept = JSON.parse(readFileSync(statePath, "utf8")) as { id?: unknown; epoch?: unknown; base?: Record<string, unknown> };
+			// A state with no id or no epoch is not one to go by: its versions are dropped with it.
+			if (typeof kept.id !== "string" || !/^[0-9a-f]{32}$/.test(kept.id) || typeof kept.epoch !== "string") return;
+			this.id = kept.id;
+			this.epoch = kept.epoch;
 			for (const [path, hash] of Object.entries(kept.base ?? {})) if (syncable(path) && isHash(hash)) this.base.set(path, hash);
 		} catch {
 			// None yet, or unreadable: every file is then one this machine has not synced, so nothing is written over.
@@ -86,26 +120,32 @@ export class WorkspaceFolderSync {
 		try {
 			mkdirSync(dirname(this.statePath), { recursive: true });
 			const part = `${this.statePath}.${randomBytes(8).toString("hex")}.part`;
-			writeFileSync(part, JSON.stringify({ base: Object.fromEntries(this.base) }), { flag: "wx", mode: 0o600 });
+			writeFileSync(part, JSON.stringify({ id: this.id, epoch: this.epoch, base: Object.fromEntries(this.base) }), { flag: "wx", mode: 0o600 });
 			renameSync(part, this.statePath);
 		} catch (error) {
 			this.log(`workspace sync: the versions this machine has could not be noted (${String(error)})`);
 		}
 	}
 
+	private once(what: string): void {
+		if (this.said.has(what)) return;
+		this.said.add(what);
+		this.log(`workspace sync: ${what}`);
+	}
+
 	// ---- When
 
 	/** A new connection: sync soon, and from then on. */
-	connected(send: (frame: WorkspaceSyncAsk) => void, off?: string): void {
-		this.link(send, off);
+	connected(send: (frame: WorkspaceSyncAsk) => void): void {
+		this.link(send);
 		this.schedule(syncTiming.settleMs);
 	}
 
 	/** Where the questions go, with no pass of its own accord (`connected` without the timers: a test runs each pass). */
-	link(send: (frame: WorkspaceSyncAsk) => void, off?: string): void {
+	link(send: (frame: WorkspaceSyncAsk) => void): void {
 		this.disconnected();
 		this.send = send;
-		this.off = off;
+		this.off = undefined;
 		this.clean = undefined;
 		this.refused.clear();
 	}
@@ -122,7 +162,7 @@ export class WorkspaceFolderSync {
 		if (this.send !== undefined && this.off === undefined) this.schedule(syncTiming.settleMs);
 	}
 
-	/** A look at the folder, with no file read: a pass if anything in it changed (an edit by hand, a notes pull). */
+	/** A look at the folder, with no file read: a pass if anything in it changed (an edit by hand). */
 	poll(): void {
 		if (this.send === undefined || this.off !== undefined || this.running !== undefined) return;
 		const walked = this.walk();
@@ -144,6 +184,9 @@ export class WorkspaceFolderSync {
 				.then((passed) => {
 					const did = [passed.sent.length > 0 && `${passed.sent.length} sent`, passed.taken.length > 0 && `${passed.taken.length} taken`, passed.conflicts.length > 0 && `${passed.conflicts.length} kept as conflict copies (${passed.conflicts.slice(0, 3).join(", ")})`, passed.left.length > 0 && `${passed.left.length} left (${passed.left.slice(0, 3).join("; ")})`].filter(Boolean);
 					if (did.length > 0) this.log(`workspace sync: ${did.join(", ")}`);
+					// What a pass leaves out for good, in one line with counts: said when it changes, not every five minutes.
+					if (passed.note !== this.noted && passed.note !== undefined) this.log(`workspace sync: not synced: ${passed.note}`);
+					this.noted = passed.note;
 					if (passed.off !== undefined) return this.log(`workspace sync is off: ${passed.off}`);
 					// After a pass that moved something, another soon: it tells the server which versions this machine now has.
 					if (this.send !== undefined && this.timer === undefined) this.schedule(passed.more || passed.sent.length + passed.taken.length + passed.conflicts.length > 0 ? syncTiming.moreMs : syncTiming.everyMs);
@@ -192,17 +235,41 @@ export class WorkspaceFolderSync {
 		}
 	}
 
-	/** The folder at or above a path that is a repository of its own, if any; the workspace folder itself never counts. */
+	/** The folder at or above a path that is a repository of its own, if any. The workspace folder's own `.git` makes none of it: that is left out by its name. */
 	private repoAbove(path: string): string | undefined {
 		const parts = path.split("/");
 		for (let n = 1; n < parts.length; n++) if (this.holdsRepo(join(this.dir, ...parts.slice(0, n)))) return parts.slice(0, n).join("/");
 		return undefined;
 	}
 
-	/** The plain files that may sync, in byte order, with no file opened and no link followed; and the repositories passed by. */
-	private walk(): { files: { path: string; stamp: string; size: number }[]; nested: string[]; over?: boolean } {
-		const files: { path: string; stamp: string; size: number }[] = [];
-		const nested: string[] = [];
+	/**
+	 * Whether git is in the middle of a merge or the like on this folder: files then hold both sides between markers,
+	 * which are no one's text. Looked for in the folder's own `.git` and in the git directories given.
+	 */
+	private merging(): boolean {
+		const own = join(this.dir, ".git");
+		const dirs = [...this.gitDirs, own];
+		try {
+			// A `.git` file names the directory.
+			const stat = lstatSync(own, { throwIfNoEntry: false });
+			if (stat?.isFile() && stat.size < 4096) dirs.push(resolve(this.dir, /^gitdir: (.+)$/m.exec(readFileSync(own, "utf8"))?.[1]?.trim() ?? ".git"));
+		} catch {
+			// Not readable: only the directories known are looked in.
+		}
+		const there = (path: string) => {
+			try {
+				return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+			} catch {
+				return false;
+			}
+		};
+		return dirs.some((dir) => MERGING.some((name) => there(join(dir, name))));
+	}
+
+	/** The plain files that may sync, in byte order, with no file opened and no link followed; the repositories passed by; and this sync's own leftover `.part` files. */
+	private walk(): Walked {
+		const files: Walked["files"] = [];
+		const [nested, parts]: [string[], string[]] = [[], []];
 		const folders = [""];
 		for (let folder = folders.pop(); folder !== undefined; folder = folders.pop()) {
 			let entries: Dirent[];
@@ -214,12 +281,13 @@ export class WorkspaceFolderSync {
 			for (const entry of entries) {
 				const path = folder === "" ? entry.name : `${folder}/${entry.name}`;
 				if (entry.isDirectory()) {
-					if (SYNC_SKIPPED_DIRS.has(entry.name) || !syncable(`${path}/x`)) continue;
+					if (!syncable(`${path}/x`)) continue;
 					if (this.holdsRepo(join(this.dir, path))) nested.push(path);
 					else folders.push(path);
-				} else if (entry.isFile() && syncable(path)) {
+				} else if (entry.isFile() && PART.test(entry.name) && syncable(path.replace(PART, ""))) parts.push(path);
+				else if (entry.isFile() && syncable(path)) {
 					// Far more than a pass may list: not a folder of notes, and walking it all every minute would stall the runner.
-					if (files.length >= WALK_MAX) return { files: [], nested, over: true };
+					if (files.length >= WALK_MAX) return { files: [], nested, parts, over: true };
 					try {
 						const stat = lstatSync(join(this.dir, path));
 						if (stat.isFile()) files.push({ path, stamp: stampOf(stat), size: stat.size });
@@ -229,12 +297,42 @@ export class WorkspaceFolderSync {
 				}
 			}
 		}
-		return { files: files.sort((a, b) => byBytes(a.path, b.path)), nested };
+		return { files: files.sort((a, b) => byBytes(a.path, b.path)), nested, parts };
 	}
 
 	/**
-	 * A file's bytes, all of them or none: not a link, not a file with other names, not one the agent may not read, and
-	 * not one that changed while it was read (a save in progress reads as its beginning).
+	 * A `.part` file of this sync's that no pass is writing (they run one at a time) was left by a runner that stopped
+	 * midway. Removed: when it had already been linked to its file's name, that file has one name again and syncs.
+	 */
+	private sweep(parts: readonly string[]): void {
+		for (const path of parts) {
+			try {
+				const file = join(this.dir, path);
+				if (Date.now() - lstatSync(file).mtimeMs >= syncTiming.partMs) rmSync(file);
+			} catch {
+				// Gone since, or not removable: it is never read as a note either way.
+			}
+		}
+	}
+
+	/**
+	 * Whether an open file is the one at `path` below the folder's real path, with no link on the way: the folder it
+	 * is in resolves to where its path says, and the file there is this very one.
+	 */
+	private inPlace(fd: number, path: string): boolean {
+		try {
+			const folder = join(realpathSync(this.dir), dirname(path));
+			if (realpathSync(dirname(join(this.dir, path))) !== folder) return false;
+			const [open, there] = [fstatSync(fd), lstatSync(join(folder, basename(path)))];
+			return there.isFile() && open.dev === there.dev && open.ino === there.ino;
+		} catch {
+			return false;
+		}
+	}
+
+	/**
+	 * A file's bytes, all of them or none: not a link, not behind one, not a file with other names, not one the agent
+	 * may not read, and not one that changed while it was read (a save in progress reads as its beginning).
 	 */
 	private read(path: string): Read {
 		const file = join(this.dir, path);
@@ -244,13 +342,14 @@ export class WorkspaceFolderSync {
 		try {
 			fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
 		} catch (error) {
-			return { error: `${path} could not be opened (${(error as NodeJS.ErrnoException).code ?? String(error)})` };
+			return { error: `${path} could not be opened (${code(error)})` };
 		}
 		try {
 			const before = fstatSync(fd);
 			if (!before.isFile()) return { error: `${path} is not a plain file` };
 			if (before.nlink > 1) return { error: `${path} has other hard links` };
 			if (before.size > SYNC_FILE_BYTES) return { error: `${path} is over ${SYNC_FILE_BYTES / 1024 / 1024} MB` };
+			if (!this.inPlace(fd, path)) return { error: `${path} is behind a link` };
 			const bytes = Buffer.alloc(before.size);
 			let got = 0;
 			while (got < bytes.length) {
@@ -260,76 +359,106 @@ export class WorkspaceFolderSync {
 			}
 			const after = fstatSync(fd);
 			if (got !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs) return { error: `${path} was being written` };
-			return { bytes, hash: sha256(bytes), stamp: stampOf(before) };
+			return { bytes, hash: sha256(bytes), stamp: stampOf(before), mode: before.mode & 0o777 };
 		} catch (error) {
-			return { error: `${path} could not be read (${(error as NodeJS.ErrnoException).code ?? String(error)})` };
+			return { error: `${path} could not be read (${code(error)})` };
 		} finally {
 			closeSync(fd);
 		}
 	}
 
 	/**
-	 * Writes a file of the server's. `over`: a version the server knows this machine synced, which may be replaced like
-	 * the one noted here. Why not, when it is not written; nothing when the file is now the server's.
+	 * A name on the way to `path`, or its own, that this disk has spelled otherwise (another case, another form of an
+	 * accent): on a disk that takes the two for one, writing `path` would write that file. Also a link, or a file,
+	 * where a folder should be.
+	 */
+	private inTheWay(path: string): string | undefined {
+		const parts = path.split("/");
+		let folder = this.dir;
+		for (const [n, part] of parts.entries()) {
+			let names: string[];
+			try {
+				names = readdirSync(folder);
+			} catch (error) {
+				// No such folder yet: nothing below it either.
+				return code(error) === "ENOENT" ? undefined : `${path}: a folder above it could not be read`;
+			}
+			const twin = names.find((name) => name !== part && folded(name) === folded(part));
+			if (twin !== undefined) return `${path}: ${parts.slice(0, n).concat(twin).join("/")} is here, which differs only in case or in the form of an accent`;
+			folder = join(folder, part);
+			if (n < parts.length - 1) {
+				const above = lstatSync(folder, { throwIfNoEntry: false });
+				if (above !== undefined && !above.isDirectory()) return `${path} is behind a link, or a file is where its folder would be`;
+			}
+		}
+		return undefined;
+	}
+
+	/**
+	 * Writes a file of the server's. `over`: the version this machine just sent, which the server now keeps as a
+	 * conflict copy, and may be replaced like the one last synced. Why not, when it is not written; nothing when the
+	 * file is now the server's.
 	 */
 	private write(path: string, hash: string, bytes: Uint8Array, over?: string): string | undefined {
 		if (!syncable(path) || bytes.byteLength > SYNC_FILE_BYTES || sha256(bytes) !== hash) return `${path} did not arrive whole`;
 		if (this.repoAbove(path) !== undefined || this.holdsRepo(join(this.dir, path))) return `${path} is in a git repository of its own here`;
 		const file = join(this.dir, path);
-		let stamp: string | undefined;
-		try {
-			stamp = stampOf(lstatSync(file));
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return `${path} could not be looked at`;
-		}
-		if (stamp !== undefined) {
-			// Something is there (on a disk that ignores case, perhaps under a name spelled otherwise).
-			const mine = this.read(path);
-			if ("error" in mine) return mine.error;
-			if (mine.hash === hash) {
-				this.base.set(path, hash);
-				return undefined;
-			}
-			if (mine.hash !== this.base.get(path) && mine.hash !== over) return `${path} changed here too`;
-			stamp = mine.stamp;
-		}
-		const denied = this.access.check(file, "write");
-		if (denied !== undefined) return denied;
 		let part: string | undefined;
+		let fd: number | undefined;
 		try {
-			// No link anywhere on the way down: the folder the file goes into is the one its path names.
-			const folders = path.split("/").slice(0, -1);
-			for (let n = 1; n <= folders.length; n++) {
-				const above = lstatSync(join(this.dir, ...folders.slice(0, n)), { throwIfNoEntry: false });
-				if (above !== undefined && !above.isDirectory()) return `${path} is behind a link, or a file is where its folder would be`;
+			const blocked = this.inTheWay(path);
+			if (blocked !== undefined) return blocked;
+			let replaced: { stamp: string; mode: number } | undefined;
+			if (lstatSync(file, { throwIfNoEntry: false }) !== undefined) {
+				const mine = this.read(path);
+				if ("error" in mine) return mine.error;
+				if (mine.hash === hash) {
+					this.base.set(path, hash);
+					return undefined;
+				}
+				if (mine.hash !== this.base.get(path) && mine.hash !== over) return `${path} changed here too`;
+				replaced = mine;
 			}
-			mkdirSync(dirname(file), { recursive: true });
-			if (realpathSync(dirname(file)) !== join(realpathSync(this.dir), dirname(path))) return `${path} is behind a link`;
+			const denied = this.access.check(file, "write");
+			if (denied !== undefined) return denied;
+			mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+			// The folder's real path from here on: a link put on the way after this changes nothing of where the file goes.
+			const folder = join(realpathSync(this.dir), dirname(path));
+			if (realpathSync(dirname(file)) !== folder) return `${path} is behind a link`;
+			const target = join(folder, basename(path));
 			// A name of its own, made anew ("wx"): a link left at a name that could be guessed would be written through.
-			part = `${file}.${randomBytes(8).toString("hex")}.part`;
-			writeFileSync(part, bytes, { flag: "wx" });
-			if (stamp === undefined) {
+			part = `${target}.${randomBytes(8).toString("hex")}.part`;
+			fd = openSync(part, "wx", 0o600);
+			for (let at = 0; at < bytes.byteLength; ) at += writeSync(fd, bytes, at, bytes.byteLength - at);
+			// A file that was there keeps its mode; a new one is the owner's alone.
+			fchmodSync(fd, replaced?.mode ?? 0o600);
+			const made = fstatSync(fd);
+			const there = lstatSync(part);
+			if (made.dev !== there.dev || made.ino !== there.ino || realpathSync(dirname(file)) !== folder) return `${path} is behind a link`;
+			closeSync(fd);
+			fd = undefined;
+			if (replaced === undefined) {
 				// Nothing was there: put in place only if that is still so.
 				try {
-					linkSync(part, file);
+					linkSync(part, target);
 					rmSync(part);
 				} catch (error) {
-					if ((error as NodeJS.ErrnoException).code === "EEXIST") return `${path} appeared here meanwhile`;
+					if (code(error) === "EEXIST" || lstatSync(target, { throwIfNoEntry: false }) !== undefined) return `${path} appeared here meanwhile`;
 					// A disk without hard links.
-					if (lstatSync(file, { throwIfNoEntry: false }) !== undefined) return `${path} appeared here meanwhile`;
-					renameSync(part, file);
+					renameSync(part, target);
 				}
 			} else {
-				if (stampOf(lstatSync(file)) !== stamp) return `${path} changed here meanwhile`;
-				renameSync(part, file);
+				if (stampOf(lstatSync(target)) !== replaced.stamp) return `${path} changed here meanwhile`;
+				renameSync(part, target);
 			}
 			part = undefined;
 			this.base.set(path, hash);
-			this.hashes.set(path, { stamp: stampOf(lstatSync(file)), hash });
+			this.hashes.set(path, { stamp: stampOf(lstatSync(target)), hash });
 			return undefined;
 		} catch (error) {
-			return `${path} could not be written (${(error as NodeJS.ErrnoException).code ?? String(error)})`;
+			return `${path} could not be written (${code(error)})`;
 		} finally {
+			if (fd !== undefined) closeSync(fd);
 			if (part !== undefined) rmSync(part, { force: true });
 		}
 	}
@@ -338,23 +467,31 @@ export class WorkspaceFolderSync {
 
 	/** One pass, or the one already running. */
 	pass(): Promise<Passed> {
-		this.running ??= this.once().finally(() => {
+		this.running ??= this.one().finally(() => {
 			this.running = undefined;
 			this.save();
 		});
 		return this.running;
 	}
 
-	private async once(): Promise<Passed> {
+	private async one(): Promise<Passed> {
 		const passed: Passed = { sent: [], taken: [], conflicts: [], left: [], more: false };
 		if (this.off !== undefined) return { ...passed, off: this.off };
+		if (this.merging()) return { ...passed, left: ["git is in the middle of a merge in this folder: nothing syncs until it is finished"] };
 		const pass = `${Date.now().toString(36)}-${++this.passes}-${randomBytes(4).toString("hex")}`;
 		const walked = this.walk();
 		if (walked.over === true) return { ...passed, left: [`more than ${WALK_MAX} files in the folder: it does not sync`] };
-		const unread = new Set<string>();
-		let readSince = 0;
+		this.sweep(walked.parts);
+
+		// Two names here that a Mac's disk takes for one: neither is listed, and neither is written over.
+		const spelled = new Map<string, string[]>();
+		for (const { path } of walked.files) spelled.set(folded(path), [...(spelled.get(folded(path)) ?? []), path]);
+		const twins = new Set([...spelled.values()].filter((paths) => paths.length > 1).flat());
+		const unread = new Set<string>(twins);
+		let [long, readSince] = [0, 0];
 		let listed: Listed[] = [];
 		for (const file of walked.files) {
+			if (twins.has(file.path)) continue;
 			const known = this.hashes.get(file.path);
 			if (known?.stamp === file.stamp) {
 				listed.push({ path: file.path, stamp: file.stamp, hash: known.hash });
@@ -364,7 +501,8 @@ export class WorkspaceFolderSync {
 			const read = file.size > SYNC_FILE_BYTES ? { error: "too long" } : this.read(file.path);
 			if ("error" in read) {
 				unread.add(file.path);
-				if (file.size <= SYNC_FILE_BYTES) passed.left.push(read.error);
+				if (file.size > SYNC_FILE_BYTES) long++;
+				else passed.left.push(read.error);
 				continue;
 			}
 			this.hashes.set(file.path, { stamp: read.stamp, hash: read.hash });
@@ -379,24 +517,38 @@ export class WorkspaceFolderSync {
 		const unreadable = passed.left.length;
 		// Past the most a pass lists, the rest waits: the list then ends at its last path, so the server says nothing of what follows.
 		const cut = listed.length > SYNC_MAX_FILES ? listed[SYNC_MAX_FILES - 1]!.path : undefined;
-		if (cut !== undefined) {
-			passed.left.push(`${listed.length - SYNC_MAX_FILES} files past the ${SYNC_MAX_FILES} a folder may sync`);
-			listed = listed.slice(0, SYNC_MAX_FILES);
-		}
+		const past = Math.max(0, listed.length - SYNC_MAX_FILES);
+		listed = listed.slice(0, SYNC_MAX_FILES);
 		const mine = new Map(listed.map((file) => [file.path, file]));
-		const folder = listed.map((file) => `${file.path}\n${file.hash}\n${this.base.get(file.path) ?? ""}\n`).join("");
+		const folderNow = () => listed.map((file) => `${file.path}\n${file.hash}\n${this.base.get(file.path) ?? ""}\n`).join("");
+		const noted = (cloudTwins = 0) => {
+			const notes = [long > 0 && `${long} over ${SYNC_FILE_BYTES / 1024 / 1024} MB`, past > 0 && `${past} past the ${SYNC_MAX_FILES} a folder may sync`, twins.size + cloudTwins > 0 && `${twins.size + cloudTwins} whose names differ only in case or in the form of an accent`].filter(Boolean);
+			return notes.length > 0 ? { note: notes.join(", ") } : {};
+		};
 
-		// Nothing new here since a pass with nothing to do: ask only whether the cloud workspace changed.
-		if (this.clean !== undefined && this.clean.folder === folder) {
-			const probe = await this.ask<WorkspaceSyncReply>(`list:${pass}:0`, { type: "workspace-sync", pass, seq: 0, after: "", files: [], probe: true });
-			if (probe?.off !== undefined) return { ...passed, off: (this.off = probe.off) };
-			if (probe === undefined || probe.stamp === this.clean.stamp) return passed;
+		// First, which run of the server's records this is, and whether anything there changed.
+		const probe = await this.ask<WorkspaceSyncReply>(`list:${pass}:0`, { type: "workspace-sync", pass, seq: 0, state: this.id, after: "", files: [], probe: true });
+		if (probe === undefined) return { ...passed, ...noted(), left: [...passed.left, "the server did not answer"] };
+		if (probe.off !== undefined) return { ...passed, off: (this.off = probe.off) };
+		if (typeof probe.epoch !== "string" || typeof probe.stamp !== "string") return { ...passed, left: [...passed.left, "the server's answer could not be read"] };
+		if (probe.epoch !== this.epoch) {
+			// Another run of records (the cloud workspace was restored, or this is the first pass): what this machine
+			// noted of the server's versions says nothing of the files there now. Every file that differs is then one
+			// both sides changed, and is kept twice.
+			if (this.epoch !== undefined) this.log("workspace sync: the cloud workspace was restored or is new; starting over, and every file that differs is kept twice");
+			this.base.clear();
+			this.epoch = probe.epoch;
+			this.clean = undefined;
+			this.refused.clear();
 		}
+		const { epoch } = this;
+		// Nothing new here since a pass with nothing to do, and nothing there: done.
+		if (this.clean !== undefined && this.clean.folder === folderNow() && this.clean.stamp === probe.stamp && Date.now() < this.clean.until) return { ...passed, ...noted() };
 		this.clean = undefined;
+		const restarted = (): Passed => ({ ...passed, more: true, left: [...passed.left, "the cloud workspace was restored meanwhile; starting over"] });
 
-		let stamp: string | undefined;
-		const [want, have]: [string[], NonNullable<WorkspaceSyncReply["have"]>[number][]] = [[], []];
-		for (let at = 0, seq = 0; at === 0 || at < listed.length; at += SYNC_CHUNK, seq++) {
+		const [want, have, cloudTwins]: [string[], NonNullable<WorkspaceSyncReply["have"]>[number][], Set<string>] = [[], [], new Set()];
+		for (let at = 0, seq = 1; at === 0 || at < listed.length; at += SYNC_CHUNK, seq++) {
 			const files = listed.slice(at, at + SYNC_CHUNK);
 			const last = at + SYNC_CHUNK >= listed.length;
 			const upto = last ? cut : files.at(-1)!.path;
@@ -404,6 +556,8 @@ export class WorkspaceFolderSync {
 				type: "workspace-sync",
 				pass,
 				seq,
+				state: this.id,
+				epoch,
 				after: at === 0 ? "" : listed[at - 1]!.path,
 				...(upto !== undefined && { upto }),
 				files: files.map((file) => ({ path: file.path, hash: file.hash, ...(this.base.has(file.path) && { base: this.base.get(file.path)! }) })),
@@ -411,29 +565,31 @@ export class WorkspaceFolderSync {
 			// No answer (an older server, a closed connection): nothing was changed, and the next pass starts over.
 			if (reply === undefined) return { ...passed, left: [...passed.left, "the server did not answer"] };
 			if (reply.off !== undefined) return { ...passed, off: (this.off = reply.off) };
-			if (seq === 0) stamp = reply.stamp;
+			if (reply.restart === true) return restarted();
 			for (const path of reply.same ?? []) if (mine.has(path)) this.base.set(path, mine.get(path)!.hash);
 			want.push(...(reply.want ?? []).filter((path) => mine.has(path)));
 			have.push(...(reply.have ?? []));
+			for (const path of reply.twins ?? []) cloudTwins.add(String(path));
 		}
+		if (cloudTwins.size > 0) this.once(`left alone, because the cloud workspace has a name that differs only in case or in the form of an accent: ${[...cloudTwins].slice(0, 5).join(", ")}`);
+		if (twins.size > 0) this.once(`left alone, because two names here differ only in case or in the form of an accent: ${[...twins].slice(0, 6).join(", ")}`);
 
 		let [files, bytes] = [0, 0];
+		let restart = false;
 		const room = (size: number) => (files < SYNC_PASS_FILES && bytes + size <= SYNC_PASS_BYTES ? (files++, (bytes += size), true) : ((passed.more = true), false));
 		const fetch = async (path: string, over?: string): Promise<string | undefined> => {
-			const file = await this.ask<WorkspaceFileFrame>(`get:${pass}:${path}`, { type: "workspace-get", pass, path });
+			const file = await this.ask<WorkspaceFileFrame>(`get:${pass}:${path}`, { type: "workspace-get", pass, state: this.id, epoch, path });
 			if (file === undefined) return `${path}: the server did not answer`;
+			if (file.restart === true) restart = true;
 			const data = isHash(file.hash) && typeof file.data === "string" ? fromBase64(file.data) : undefined;
 			if (data === undefined) return `${path}: ${file.why ?? "not sent"}`;
 			bytes += data.byteLength;
 			return this.write(path, file.hash!, data, over);
 		};
-
-		const again = (path: string, state: string): boolean => {
-			const was = this.refused.get(path);
-			return was === undefined || was.state !== state || was.until < Date.now();
-		};
+		for (const [path, was] of this.refused) if (was.until < Date.now()) this.refused.delete(path);
+		const again = (path: string, state: string): boolean => this.refused.get(path)?.state !== state;
 		const refuse = (path: string, state: string, why: string) => {
-			this.refused.set(path, { state, until: Date.now() + 3_600_000 });
+			this.refused.set(path, { state, until: Date.now() + syncTiming.refusedMs });
 			passed.left.push(why);
 		};
 
@@ -446,8 +602,9 @@ export class WorkspaceFolderSync {
 			if (!again(path, `put ${read.hash}`)) continue;
 			if (!room(read.bytes.byteLength)) break;
 			const base = this.base.get(path);
-			const reply = await this.ask<WorkspacePutReply>(`put:${pass}:${path}`, { type: "workspace-put", pass, path, hash: read.hash, ...(base !== undefined && { base }), data: read.bytes.toString("base64") });
+			const reply = await this.ask<WorkspacePutReply>(`put:${pass}:${path}`, { type: "workspace-put", pass, state: this.id, epoch, path, hash: read.hash, ...(base !== undefined && { base }), data: read.bytes.toString("base64") });
 			if (reply === undefined) return { ...passed, left: [...passed.left, "the server did not answer"] };
+			if (reply.restart === true) return restarted();
 			if (reply.result === "taken" || reply.result === "same") {
 				this.base.set(path, read.hash);
 				if (reply.result === "taken") passed.sent.push(path);
@@ -455,6 +612,7 @@ export class WorkspaceFolderSync {
 				// This machine's version is the server's conflict copy now. Only with that copy on this disk too is the
 				// file replaced by the server's, and only if it is still what was sent.
 				const failed = (await fetch(reply.copy)) ?? (await fetch(path, read.hash));
+				if (restart) return restarted();
 				if (failed === undefined) passed.conflicts.push(reply.copy);
 				else refuse(path, `put ${read.hash}`, failed);
 			} else refuse(path, `put ${read.hash}`, `${path}: ${reply.why ?? "not taken"}`);
@@ -462,6 +620,12 @@ export class WorkspaceFolderSync {
 
 		for (const theirs of have) {
 			if (!syncable(theirs.path) || !isHash(theirs.hash) || unread.has(theirs.path) || walked.nested.some((folder) => under(theirs.path, folder))) continue;
+			// Spelled otherwise here: written, it would be that file on a disk that takes the two names for one.
+			if ((spelled.get(folded(theirs.path)) ?? []).some((path) => path !== theirs.path)) {
+				cloudTwins.add(theirs.path);
+				this.once(`left alone, because a name here differs from the cloud workspace's only in case or in the form of an accent: ${theirs.path}`);
+				continue;
+			}
 			const known = mine.get(theirs.path);
 			const base = this.base.get(theirs.path);
 			if (known === undefined) {
@@ -470,19 +634,21 @@ export class WorkspaceFolderSync {
 			} else if (known.hash === theirs.hash) {
 				this.base.set(theirs.path, theirs.hash);
 				continue;
-			} else if (known.hash !== base && known.hash !== theirs.over) continue; // changed here too: its own upload settles it
+			} else if (known.hash !== base) continue; // changed here too: its own upload settles it
 			const state = `get ${theirs.hash} ${known?.hash ?? ""}`;
 			if (!again(theirs.path, state)) continue;
 			if (!room(0)) break;
-			const failed = await fetch(theirs.path, isHash(theirs.over) ? theirs.over : undefined);
+			const failed = await fetch(theirs.path);
+			if (restart) return restarted();
 			if (failed === undefined) passed.taken.push(theirs.path);
 			else refuse(theirs.path, state, failed);
 		}
 
 		const did = passed.sent.length + passed.taken.length + passed.conflicts.length + passed.left.length - unreadable;
-		if (did === 0 && !passed.more && cut === undefined && stamp !== undefined) {
-			this.clean = { folder: listed.map((file) => `${file.path}\n${file.hash}\n${this.base.get(file.path) ?? ""}\n`).join(""), stamp };
+		if (did === 0 && !passed.more && cut === undefined) {
+			// Until a refused file is due again: it is then tried, whatever else is as it was.
+			this.clean = { folder: folderNow(), stamp: probe.stamp, until: Math.min(Number.POSITIVE_INFINITY, ...[...this.refused.values()].map((was) => was.until)) };
 		}
-		return passed;
+		return { ...passed, ...noted(cloudTwins.size) };
 	}
 }

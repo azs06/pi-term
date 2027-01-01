@@ -23,15 +23,19 @@ function open() {
 	};
 	const read = async (path: string) => getOrThrow(await workspace.readTextFile(path, context));
 	const write = async (path: string, text: string) => getOrThrow(await workspace.writeFile(path, text, context));
-	const list = (files: WorkspaceSyncFrame["files"], seq = 0) => stub.syncFrame("mac", { type: "workspace-sync", pass: "p", seq, after: "", files });
-	const put = async (path: string, text: string, base?: string) => stub.syncFrame("mac", { type: "workspace-put", pass: "p", path, hash: await hashOf(text), ...(base !== undefined && { base }), data: toBase64(bytes(text)) });
-	const get = (path: string) => stub.syncFrame("mac", { type: "workspace-get", pass: "p", path });
-	return { stub, sh, read, write, list, put, get };
+	const state = "the-state-of-this-test";
+	/** The server's epoch, as a machine learns it: by a probe. */
+	const epoch = async () => ((await stub.syncFrame("mac", { type: "workspace-sync", pass: "p", seq: 0, state, after: "", files: [], probe: true })) as { epoch: string }).epoch;
+	let n = 0;
+	const list = async (files: WorkspaceSyncFrame["files"]) => stub.syncFrame("mac", { type: "workspace-sync", pass: `p${++n}`, seq: 1, state, epoch: await epoch(), after: "", files });
+	const put = async (path: string, text: string, base?: string) => stub.syncFrame("mac", { type: "workspace-put", pass: "p", state, epoch: await epoch(), path, hash: await hashOf(text), ...(base !== undefined && { base }), data: toBase64(bytes(text)) });
+	const get = async (path: string) => stub.syncFrame("mac", { type: "workspace-get", pass: "p", state, epoch: await epoch(), path });
+	return { stub, sh, read, write, list, put, get, state, epoch };
 }
 
 describe("workspace sync over the store", () => {
 	it("takes a machine's files into ~/workspace, lists the cloud's, and sends one", async () => {
-		const { stub, read, write, list, put, get } = open();
+		const { stub, read, write, list, put, get, state, epoch } = open();
 		expect(await put("notes/plan.md", "one")).toMatchObject({ result: "taken" });
 		expect(await read("~/workspace/notes/plan.md")).toBe("one");
 		await write("~/workspace/notes/cloud.md", "from the cloud");
@@ -42,7 +46,7 @@ describe("workspace sync over the store", () => {
 		expect(await get("notes/cloud.md")).toMatchObject({ hash: await hashOf("from the cloud"), data: toBase64(bytes("from the cloud")) });
 		expect(await get("../outside.md")).not.toHaveProperty("data");
 		// In two parts: each answers for its own range of paths only.
-		const range = (after: string, upto?: string) => stub.syncFrame("mac", { type: "workspace-sync", pass: "p", seq: 1, after, ...(upto !== undefined && { upto }), files: [] });
+		const range = async (after: string, upto?: string) => stub.syncFrame("mac", { type: "workspace-sync", pass: `r${after}`, seq: 1, state, epoch: await epoch(), after, ...(upto !== undefined && { upto }), files: [] });
 		expect(await range("", "notes/a.md")).toMatchObject({ have: [] });
 		expect(await range("notes/a.md", "notes/cloud.md")).toMatchObject({ have: [{ path: "notes/cloud.md" }] });
 		expect(await range("notes/cloud.md")).toMatchObject({ have: [{ path: "notes/plan.md" }] });
@@ -64,7 +68,11 @@ describe("workspace sync over the store", () => {
 		expect(await put("plan.md", "three", await hashOf("two"))).toMatchObject({ result: "conflict", copy: "plan (conflict from mac).md" });
 		expect(await put("plan.md", "four", await hashOf("two"))).toMatchObject({ result: "conflict", copy: "plan (conflict from mac 2).md" });
 		// The machine, unchanged since, is only behind.
-		expect(await list([{ path: "plan.md", hash: await hashOf("two"), base: await hashOf("two") }])).toMatchObject({ want: [], have: expect.arrayContaining([{ path: "plan.md", hash: await hashOf("two, edited in the cloud"), over: await hashOf("two") }]) });
+		expect(await list([{ path: "plan.md", hash: await hashOf("two"), base: await hashOf("two") }])).toMatchObject({ want: [], have: expect.arrayContaining([{ path: "plan.md", hash: await hashOf("two, edited in the cloud") }]) });
+		// With no word of the version it was edited from, a file replaces nothing, though the server saw this machine with the cloud's.
+		await put("seen.md", "one");
+		expect(await put("seen.md", "older")).toMatchObject({ result: "conflict", copy: "seen (conflict from mac).md" });
+		expect(await read("~/workspace/seen.md")).toBe("one");
 	});
 
 	it("sees a file a command appended to as changed", async () => {
@@ -75,7 +83,7 @@ describe("workspace sync over the store", () => {
 	});
 
 	it("leaves alone a repository of its own, what is behind a link, and what is too long", async () => {
-		const { stub, sh, read, write, list, put, get } = open();
+		const { stub, sh, read, write, list, put, get, state, epoch } = open();
 		await sh("mkdir -p ~/workspace/app/.git ~/elsewhere && echo ref > ~/workspace/app/.git/HEAD && echo code > ~/workspace/app/main.ts && ln -s ~/elsewhere ~/workspace/linked && echo x > ~/workspace/file && ln -s /home/pi/secret ~/workspace/link.md");
 		await write("~/secret", "secret");
 		await write("~/workspace/long.bin", "x".repeat(SYNC_FILE_BYTES + 1));
@@ -88,7 +96,7 @@ describe("workspace sync over the store", () => {
 		expect(await put("big.bin", "x".repeat(SYNC_FILE_BYTES + 1))).toMatchObject({ result: "refused" });
 		expect(await put("cut.md", "whole")).toMatchObject({ result: "taken" });
 		// Cut short on the way: the whole file it had is not replaced.
-		expect(await stub.syncFrame("mac", { type: "workspace-put", pass: "p", path: "cut.md", hash: await hashOf("whole, and more"), base: await hashOf("whole"), data: toBase64(bytes("whole, a")) })).toMatchObject({ result: "refused" });
+		expect(await stub.syncFrame("mac", { type: "workspace-put", pass: "p", state, epoch: await epoch(), path: "cut.md", hash: await hashOf("whole, and more"), base: await hashOf("whole"), data: toBase64(bytes("whole, a")) })).toMatchObject({ result: "refused" });
 		expect(await read("~/workspace/cut.md")).toBe("whole");
 		for (const path of ["app/main.ts", "link.md", "long.bin", "linked/planted.md"]) expect(await get(path)).not.toHaveProperty("data");
 		expect(await read("~/secret")).toBe("secret");
@@ -105,6 +113,60 @@ describe("workspace sync over the store", () => {
 		expect(await put("a.md", "a")).toMatchObject({ result: "refused" });
 		expect(await list([{ path: "a.md", hash: await hashOf("a, edited"), base: await hashOf("a") }])).toMatchObject({ want: ["a.md"] });
 		expect(await put("a.md", "a, edited", await hashOf("a"))).toMatchObject({ result: "taken" });
+	});
+});
+
+describe("workspace sync records", () => {
+	it("starts over under a new epoch when a backup's files are put back, and answers nothing asked under the old one", async () => {
+		const { stub, read, list, put, get, state, epoch } = open();
+		await put("plan.md", "new");
+		const before = await epoch();
+		expect(await epoch()).toBe(before);
+		// As the restore route writes a backup's file (src/agent-do.ts).
+		await stub.write("/home/pi/workspace/plan.md", bytes("old"), { by: "user", batch: "restore" }, { parents: true });
+		const after = await epoch();
+		expect(after).not.toBe(before);
+		const stale = { pass: "s", state, epoch: before };
+		expect(await stub.syncFrame("mac", { type: "workspace-sync", seq: 1, ...stale, after: "", files: [] })).toMatchObject({ restart: true, epoch: after });
+		expect(await stub.syncFrame("mac", { type: "workspace-get", ...stale, path: "plan.md" })).toMatchObject({ restart: true });
+		expect(await stub.syncFrame("mac", { type: "workspace-put", ...stale, path: "plan.md", hash: await hashOf("newer"), base: await hashOf("old"), data: toBase64(bytes("newer")) })).toMatchObject({ result: "refused", restart: true });
+		expect(await read("~/workspace/plan.md")).toBe("old");
+		// Under the new one, the machine's newer file with no version in common is one both changed.
+		expect(await list([{ path: "plan.md", hash: await hashOf("new") }])).toMatchObject({ want: ["plan.md"], have: [] });
+		expect(await put("plan.md", "new")).toMatchObject({ result: "conflict", copy: "plan (conflict from mac).md" });
+		expect(await get("plan.md")).toMatchObject({ hash: await hashOf("old") });
+		// Any other write leaves the epoch as it is.
+		await stub.write("/home/pi/workspace/other.md", bytes("x"), { by: "user", batch: "b" }, { parents: true });
+		expect(await epoch()).toBe(after);
+	});
+
+	it("forgets what it saw of a machine that comes with another state", async () => {
+		const { stub, sh, list, put, epoch } = open();
+		await put("a.md", "a");
+		await sh("rm ~/workspace/a.md");
+		// The same state: deleted in the cloud, and the machine's unchanged file is not taken again.
+		expect(await list([{ path: "a.md", hash: await hashOf("a") }])).toMatchObject({ want: [] });
+		// Another folder under the same id: nothing is known of it, so its file is new.
+		expect(await stub.syncFrame("mac", { type: "workspace-sync", pass: "o", seq: 1, state: "another-state-altogether", epoch: await epoch(), after: "", files: [{ path: "a.md", hash: await hashOf("a") }] })).toMatchObject({ want: ["a.md"] });
+	});
+
+	it("takes and gives no path with a dot name, and none spelled as another is but for case or the form of an accent", async () => {
+		const { sh, read, write, list, put, get } = open();
+		await write("~/workspace/Notes.md", "Notes");
+		await write("~/workspace/Dir/a.md", "a");
+		await write("~/workspace/caf\u00e9.md", "composed");
+		await write("~/workspace/Twin.md", "one");
+		await write("~/workspace/twin.md", "another");
+		await sh("mkdir -p ~/workspace/.GIT ~/workspace/.vscode ~/workspace/pi-term && echo x > ~/workspace/.GIT/config && echo x > ~/workspace/.vscode/tasks.json && echo x > ~/workspace/.env && echo x > ~/workspace/pi-term/user.md");
+		for (const path of ["notes.md", "NOTES.md", "dir/b.md", "cafe\u0301.md", ".env", ".GIT/config", ".git/config", "a/.envrc", "PI-TERM/USER.md"]) expect(await put(path, "x"), path).toMatchObject({ result: "refused" });
+		for (const path of ["Twin.md", "twin.md", ".env", ".GIT/config", ".vscode/tasks.json", "pi-term/user.md"]) expect(await get(path), path).not.toHaveProperty("data");
+		expect(await put("Dir/b.md", "b")).toMatchObject({ result: "taken" });
+		const reply = await list([{ path: "NOTES.md", hash: await hashOf("x") }]);
+		expect(reply).toMatchObject({ want: [], have: [{ path: "Dir/a.md" }, { path: "Dir/b.md" }, { path: "caf\u00e9.md" }], twins: expect.arrayContaining(["NOTES.md", "Twin.md", "twin.md"]) });
+		expect(await read("~/workspace/Notes.md")).toBe("Notes");
+		// The workspace folder's own `.git` makes no repository of the whole folder.
+		await sh("mkdir -p ~/workspace/.git && echo x > ~/workspace/.git/HEAD");
+		expect(await put("top.md", "top")).toMatchObject({ result: "taken" });
 	});
 });
 
@@ -125,19 +187,25 @@ describe("workspace sync through the agent", () => {
 		const old = await fakeRunner(stub, { runnerId: "old", token: await mintRunnerToken(stub, "old") });
 		const office = await fakeRunner(stub, { runnerId: "office", token: await mintRunnerToken(stub, "office", { preset: "restricted" }), hello: { workspaceSync: true } });
 		const [toMac, toOld, toOffice] = [answers(mac), answers(old), answers(office)];
-		const put = { type: "workspace-put", pass: "p", path: "note.md", hash: await hashOf("note"), data: toBase64(bytes("note")) } as const;
-		const list = { type: "workspace-sync", pass: "p", seq: 0, after: "", files: [] } as const;
+		const state = "the-state-of-this-test";
+		const probe = { type: "workspace-sync", pass: "p", seq: 0, state, after: "", files: [], probe: true } as const;
+		mac.send(probe);
+		await sleep(150);
+		const epoch = toMac[0]!.epoch as string;
+		expect(epoch).toMatch(/^[\w-]{8,}$/);
+		const put = { type: "workspace-put", pass: "p", state, epoch, path: "note.md", hash: await hashOf("note"), data: toBase64(bytes("note")) } as const;
+		const list = { type: "workspace-sync", pass: "p", seq: 1, state, epoch, after: "", files: [] } as const;
 
 		mac.send(put);
 		mac.send(list);
 		await sleep(150);
-		expect(toMac).toMatchObject([{ type: "workspace-put-reply", result: "taken" }, { type: "workspace-sync-reply", have: [{ path: "note.md" }] }]);
-		mac.send({ type: "workspace-get", pass: "p", path: "note.md" });
+		expect(toMac.slice(1)).toMatchObject([{ type: "workspace-put-reply", result: "taken" }, { type: "workspace-sync-reply", have: [{ path: "note.md" }] }]);
+		mac.send({ type: "workspace-get", pass: "p", state, epoch, path: "note.md" });
 
 		for (const other of [old, office]) {
 			other.send({ ...put, path: "theirs.md" });
-			other.send({ type: "workspace-get", pass: "p", path: "note.md" });
-			other.send(list);
+			other.send({ type: "workspace-get", pass: "p", state, epoch, path: "note.md" });
+			other.send(probe);
 		}
 		await sleep(150);
 		expect(toMac.at(-1)).toMatchObject({ type: "workspace-file", data: toBase64(bytes("note")) });
@@ -145,7 +213,7 @@ describe("workspace sync through the agent", () => {
 		expect(toOffice).toEqual([{ type: "workspace-sync-reply", pass: "p", seq: 0, off: "this machine may not sync the workspace" }]);
 		// Nothing of theirs was taken; the Mac's file is in this agent's own cloud workspace.
 		const workspace = env.WORKSPACE!.get(env.WORKSPACE!.idFromName("workspace-sync-agent"));
-		expect(await workspace.syncFrame("mac", list)).toMatchObject({ have: [{ path: "note.md" }] });
+		expect(await workspace.syncFrame("mac", { ...list, pass: "q" })).toMatchObject({ have: [{ path: "note.md" }] });
 	});
 });
 
