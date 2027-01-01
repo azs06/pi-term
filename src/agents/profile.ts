@@ -2,7 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { type AgentChange, type ConversationId, configure, defineExtension, defineTool, GenerationTask, type Harness, hook, section } from "@earendil-works/pi-durable";
 import { watchEvents } from "../conversations/events.ts";
 import { Type } from "typebox";
-import { answerOf, spendOf } from "../helpers/extension.ts";
+import { answerOf, spendOf, unansweredWhy } from "../helpers/extension.ts";
 import { localDay } from "../jobs/schedule.ts";
 import type { Project } from "../projects/projects.ts";
 import { AGENT_NOTES_CHARS, type AgentRecord } from "./agents.ts";
@@ -208,7 +208,9 @@ export function agentProfileExtension(deps: AgentProfileDeps) {
 				const submission = await handle.submit({ type: "input", content, requestId: `ask-main:${api.taskId}` }, context);
 				// Once submitted, so a deadline already past (a rerun) stops the run rather than racing its start.
 				timer = setTimeout(() => stop("timeout"), Math.max(0, deadline - Date.now()));
-				await submission.wait(context);
+				// Read first: a stop from here, made while this waited, is the reason that stands.
+				const why = unansweredWhy(await submission.wait(context));
+				stopped ??= why;
 			} finally {
 				clearTimeout(timer);
 				await stream.stop();

@@ -166,7 +166,7 @@ import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
 import { ARRIVING, applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
-import { providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
+import { providerKeysStamp, providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
 import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
@@ -1636,6 +1636,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** The Worker's own secrets, as deployed: what a provider key set in Settings is laid over. */
 	private readonly workerSecrets: Readonly<Record<string, unknown>>;
+	/** The provider keys kept when this start read them (src/provider-keys.ts `providerKeysStamp`): a change since waits for the next start. */
+	private keysAtStart = "";
 
 	constructor(ctx: DurableObjectState, given: Env) {
 		// A copy, so the provider keys set in Settings can be laid over the Worker's own secrets (src/provider-keys.ts).
@@ -1755,6 +1757,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.applyPendingPurges();
 			this.migrateCloudTasks();
 			// Before anything asks which models there are.
+			this.keysAtStart = providerKeysStamp(ctx.storage.kv);
 			Object.assign(env, await storedProviderKeys(ctx.storage.kv, providerVault(given)).catch(() => ({})));
 			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, jobStandIns = [], newPlace, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, cloudShots, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
@@ -10403,7 +10406,13 @@ export class AgentDO extends DurableObject<Env> {
 	private async providerKeysRoute(request: Request, url: URL): Promise<Response> {
 		const kv = this.ctx.storage.kv;
 		const vault = providerVault(this.workerSecrets as { CONNECTORS_KEY?: string });
-		const view = async (restarting = false) => Response.json({ providers: await providerKeyViews(kv, vault, this.workerSecrets), canStore: vault.canSeal, restarting });
+		// `pending`: a key was set or removed since this start, which still works with the ones it read; the next start, once nothing is running, has the change.
+		const view = async () => {
+			const pending = providerKeysStamp(kv) !== this.keysAtStart;
+			// Asked for again by whoever looks while it waits: a start that was given up is not waited for in vain.
+			if (pending) this.restartWhenIdle();
+			return Response.json({ providers: await providerKeyViews(kv, vault, this.workerSecrets), canStore: vault.canSeal, pending });
+		};
 		if (request.method === "GET") return view();
 		if (request.method === "PUT") {
 			// What couldn't be read is never said back: it may be the key itself.
@@ -10416,12 +10425,11 @@ export class AgentDO extends DurableObject<Env> {
 				throw new BadRequest(error instanceof Error ? error.message : String(error));
 			}
 			this.restartWhenIdle();
-			return view(true);
+			return view();
 		}
 		if (request.method === "DELETE") {
-			const removed = removeProviderKey(kv, url.searchParams.get("id") ?? "");
-			if (removed) this.restartWhenIdle();
-			return view(removed);
+			if (removeProviderKey(kv, url.searchParams.get("id") ?? "")) this.restartWhenIdle();
+			return view();
 		}
 		throw new BadRequest("GET, PUT or DELETE", 405);
 	}
@@ -10439,7 +10447,11 @@ export class AgentDO extends DurableObject<Env> {
 			if (workInFlight(this.ctx.storage)) return attempt();
 			this.ctx.abort("applying queued forgets and purges");
 		};
-		void attempt();
+		// Given up (the harness closing under it): the next one to ask tries again.
+		void attempt().catch((error) => {
+			this.restarting = false;
+			console.warn(`restart when idle: not done (${String(error)})`);
+		});
 	}
 
 	/**
