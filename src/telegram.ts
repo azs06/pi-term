@@ -38,6 +38,36 @@ export function secretMatches(given: string | null, expected: string): boolean {
 	return diff === 0;
 }
 
+/** How Telegram's API is reached to register the webhook. A test supplies its own. */
+export const telegramApi: { fetch: typeof fetch } = { fetch: (input, init) => fetch(input, init) };
+
+const REGISTERED_KEY = "telegram-webhook-registered";
+
+/**
+ * Tells Telegram where the bot's updates go and the secret to send with each, when the bot, the secret or the address
+ * is not what was last registered: a secret or token changed in Settings needs no `setWebhook` by hand. What was
+ * registered is kept as a hash, never the values. Returns whether Telegram was told; it throws when Telegram refuses or
+ * can't be reached (nothing is recorded, so the next start tries again), with no token or secret in what it says.
+ */
+export async function registerWebhook(kv: { get<T>(key: string): T | undefined; put(key: string, value: unknown): void }, bot: { readonly token: string; readonly secret: string; readonly publicUrl: string }): Promise<boolean> {
+	const url = new URL("/telegram/webhook", bot.publicUrl);
+	// Telegram calls only HTTPS, and takes as a secret only these characters.
+	if (url.protocol !== "https:" || !/^[A-Za-z0-9_-]{1,256}$/.test(bot.secret)) return false;
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([bot.token, bot.secret, url.href])));
+	const stamp = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+	if (kv.get<string>(REGISTERED_KEY) === stamp) return false;
+	let response: Response;
+	try {
+		response = await telegramApi.fetch(`https://api.telegram.org/bot${bot.token}/setWebhook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: url.href, secret_token: bot.secret }) });
+	} catch {
+		// The failure's own words may hold the address asked, which holds the token.
+		throw new Error("Telegram could not be reached");
+	}
+	if (!response.ok) throw new Error(`Telegram answered ${response.status}`);
+	kv.put(REGISTERED_KEY, stamp);
+	return true;
+}
+
 export class Telegram {
 	constructor(private readonly config: TelegramConfig) {}
 

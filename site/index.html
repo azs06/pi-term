@@ -213,10 +213,9 @@ cd pi-term &amp;&amp; npm ci</code></pre></li>
         <li><strong>Deploy and add secrets</strong>
 <pre><code>npm run image -- --force
 npx wrangler deploy
-npx wrangler secret put DEEPSEEK_API_KEY
-npx wrangler secret put ANTHROPIC_API_KEY   # optional: Claude models
-npx wrangler secret put OPENCODE_API_KEY    # optional: OpenCode Go models
-npx wrangler secret put GEMINI_API_KEY      # optional: Gemini models</code></pre></li>
+npx wrangler secret put PI_TERM_TOKEN
+openssl rand -base64 32 | npx wrangler secret put CONNECTORS_KEY</code></pre>
+          Model keys (DeepSeek, Anthropic, OpenCode Go, Gemini and others) are then set in the app, under Settings → Models → API keys.</li>
         <li><strong>Put Cloudflare Access in front</strong> with <code>scripts/setup-access.ts</code>, then open your domain and sign in. On a phone, use Add to Home Screen.</li>
         <li><strong>Optional: pair a machine</strong>, then sign in with <code>pi</code> on it to use that login's models
 <pre><code>PI_TERM_URL=https://&lt;your domain&gt; ./runner/install.sh --pair
