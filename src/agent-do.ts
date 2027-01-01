@@ -165,8 +165,8 @@ import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
-import { applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
-import { providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
+import { ARRIVING, applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
+import { providerKeysStamp, providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
 import { defaultTimeZone, JOBS_ZONE_KEY, setTimeZone, timeZoneOf } from "./time-zone.ts";
 import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
@@ -1625,6 +1625,8 @@ export class AgentDO extends DurableObject<Env> {
 
 	/** The Worker's own secrets, as deployed: what a provider key set in Settings is laid over. */
 	private readonly workerSecrets: Readonly<Record<string, unknown>>;
+	/** The provider keys kept when this start read them (src/provider-keys.ts `providerKeysStamp`): a change since waits for the next start. */
+	private keysAtStart = "";
 
 	constructor(ctx: DurableObjectState, given: Env) {
 		// A copy, so the provider keys set in Settings can be laid over the Worker's own secrets (src/provider-keys.ts).
@@ -1744,6 +1746,7 @@ export class AgentDO extends DurableObject<Env> {
 			this.applyPendingPurges();
 			this.migrateCloudTasks();
 			// Before anything asks which models there are.
+			this.keysAtStart = providerKeysStamp(ctx.storage.kv);
 			Object.assign(env, await storedProviderKeys(ctx.storage.kv, providerVault(given)).catch(() => ({})));
 			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, jobStandIns = [], newPlace, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, cloudShots, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
@@ -10341,21 +10344,31 @@ export class AgentDO extends DurableObject<Env> {
 		if (request.method === "GET") return Response.json(state());
 		if (request.method !== "POST") throw new BadRequest("GET or POST", 405);
 		const step = url.searchParams.get("step");
+		const workspaces = this.env.WORKSPACE;
+		const workspace = workspaces?.get(workspaces.idFromName(this.ctx.id.name ?? "root"));
+		// A file an earlier try left half way in the workspace goes with that try.
+		const abandon = async () => {
+			try {
+				await workspace?.abandon(ARRIVING);
+			} catch {
+				// The workspace gives up by itself what gets no more pieces.
+			}
+		};
 		try {
 			if (step === "begin") {
 				beginRestore(storage);
+				await abandon();
 				return Response.json({ next: 0 });
 			}
 			if (step === "cancel") {
 				cancelRestore(storage);
+				await abandon();
 				return Response.json({ ok: true });
 			}
 			if (step === "lines") {
 				const n = Number(url.searchParams.get("n"));
 				if (!Number.isInteger(n) || n < 0) throw new RestoreError("Which batch this is must be said (n).");
 				const lines = (await request.text()).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as unknown);
-				const workspaces = this.env.WORKSPACE;
-				const workspace = workspaces?.get(workspaces.idFromName(this.ctx.id.name ?? "root"));
 				const did = (reply: { ok: true } | { ok: false; error: { message: string } }) => {
 					if (!reply.ok) throw new RestoreError(reply.error.message);
 				};
@@ -10364,12 +10377,14 @@ export class AgentDO extends DurableObject<Env> {
 					mkdir: async (path) => did(await workspace.mkdir(path, true)),
 					symlink: async (target, path) => did(await workspace.symlink(target, path)),
 					write: async (path, bytes) => did(await workspace.write(path, bytes, writer, { parents: true })),
-					join: async (parts, path) => did(await workspace.join(parts, path, writer)),
+					extend: async (id, n, bytes) => did(await workspace.extend(id, n, bytes)),
+					conclude: async (id, path) => did(await workspace.conclude(id, path, writer)),
 				};
 				return Response.json({ next: await stageLines(storage, files, n, lines) });
 			}
 			if (step === "finish") {
 				const counts = finishRestore(storage);
+				await abandon();
 				// The swap is the next start's first act; this one ends once the answer is on its way.
 				this.ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, 200)).then(() => this.ctx.abort("starting again over the restored backup")));
 				return Response.json({ counts, pending: true });
@@ -10388,7 +10403,13 @@ export class AgentDO extends DurableObject<Env> {
 	private async providerKeysRoute(request: Request, url: URL): Promise<Response> {
 		const kv = this.ctx.storage.kv;
 		const vault = providerVault(this.workerSecrets as { CONNECTORS_KEY?: string });
-		const view = async (restarting = false) => Response.json({ providers: await providerKeyViews(kv, vault, this.workerSecrets), canStore: vault.canSeal, restarting });
+		// `pending`: a key was set or removed since this start, which still works with the ones it read; the next start, once nothing is running, has the change.
+		const view = async () => {
+			const pending = providerKeysStamp(kv) !== this.keysAtStart;
+			// Asked for again by whoever looks while it waits: a start that was given up is not waited for in vain.
+			if (pending) this.restartWhenIdle();
+			return Response.json({ providers: await providerKeyViews(kv, vault, this.workerSecrets), canStore: vault.canSeal, pending });
+		};
 		if (request.method === "GET") return view();
 		if (request.method === "PUT") {
 			// What couldn't be read is never said back: it may be the key itself.
@@ -10401,12 +10422,11 @@ export class AgentDO extends DurableObject<Env> {
 				throw new BadRequest(error instanceof Error ? error.message : String(error));
 			}
 			this.restartWhenIdle();
-			return view(true);
+			return view();
 		}
 		if (request.method === "DELETE") {
-			const removed = removeProviderKey(kv, url.searchParams.get("id") ?? "");
-			if (removed) this.restartWhenIdle();
-			return view(removed);
+			if (removeProviderKey(kv, url.searchParams.get("id") ?? "")) this.restartWhenIdle();
+			return view();
 		}
 		throw new BadRequest("GET, PUT or DELETE", 405);
 	}
