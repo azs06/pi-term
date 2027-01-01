@@ -26,7 +26,7 @@ One JSON object per line:
 
 | Line | Meaning |
 |---|---|
-| `{ backup, at, app, zone, snapshot }` | First line. `backup` is the format's number (1). `snapshot`: whether the database is one moment (see below); absent in a backup made before this was said. |
+| `{ backup, at, app, zone, snapshot }` | First line. `backup` is the format's number (1). `zone` is the time zone the install worked in: a restore keeps it as the install's time zone when the backup has no `time-zone` key (none was set in Settings), so scheduled times don't move. `snapshot`: whether the database is one moment (see below); absent in a backup made before this was said. |
 | `{ table, sql, indexes }` | A table and how it was made. Its rows follow. |
 | `{ row }` | One row. A BLOB is `{ "$bytes": "<base64>" }`. |
 | `{ key, value }` | One kept value. |
@@ -58,7 +58,7 @@ It reads only as fast as the download takes it, so a slow connection doesn't fil
 
 It goes only into an install nobody has used: one with a chat, an agent or a model call is refused. A backup of a newer PiTerm than the install is refused too; an older one is brought up to date as any database is.
 
-How it works: `pt` checks the file is whole, then sends its lines in numbered batches (`POST /restore?step=lines&n=…`), so the file's size doesn't matter. The server keeps them aside, in tables named `restore__…`, and changes nothing of the running install except the workspace, whose files are written as they come. After the last batch it checks the backup's own counts against what came, starts again, and swaps the tables in as the first thing that start does, in one transaction.
+How it works: `pt` checks the file is whole, then sends its lines in numbered batches (`POST /restore?step=lines&n=…`), so the file's size doesn't matter. The server keeps them aside, in tables named `restore__…`, and changes nothing of the running install except the workspace, whose files are written as they come. A workspace file longer than a batch is held by the workspace once while it comes, what is past 8 MB of it in R2 already, so a file up to the workspace's own limit (1 GB) needs no room for a second copy. A restore begun again or cancelled gives up the file that was half way. After the last batch it checks the backup's own counts against what came, starts again, and swaps the tables in as the first thing that start does, in one transaction.
 
 After a restore:
 

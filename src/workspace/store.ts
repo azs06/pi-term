@@ -8,6 +8,10 @@ import { absolute, HOME, isInside, nameOf, parentOf, ROOT, TMP } from "./paths.t
  *
  * Every blob belongs to one node or one version. An R2 object is written down in `r2_loose` before it exists and until a
  * blob holds it, and again once none does, so one that a crash leaves over is still found and deleted (`sweep`).
+ *
+ * A file that comes over several calls (`extend`, then `conclude`) is written down in `arriving` until it is whole:
+ * what is past INLINE_BYTES goes to R2 as it comes, as parts of one upload, and only the rest waits here, as a blob
+ * of that row's.
  */
 
 /** Files up to this stay in SQLite, in rows of CHUNK_BYTES. */
@@ -22,7 +26,11 @@ export const VERSION_DAYS = 30;
 const DAY_MS = 86_400_000;
 /** An upload that has not been taken into a file by then failed. */
 const LOOSE_MS = 3_600_000;
+/** A file that comes over several calls and got no piece for this long is given up. */
+const ARRIVING_MS = DAY_MS;
 const MAX_LINKS = 40;
+/** What R2 says of an upload that ended or was given up. */
+const NO_UPLOAD = /10024|NoSuchUpload|does not exist/i;
 
 export class StoreError extends Error {
 	constructor(
@@ -83,8 +91,9 @@ export interface Writer {
 	readonly ended?: () => boolean;
 }
 
+type Arriving = { id: string; taken: number; size: number; tail: number | null; key: string | null; upload: string | null; parts: string; done: number };
 type Row = { path: string; kind: FileKind; size: number; mtime: number; mode: number; blob: number | null; target: string | null };
-export type Bucket = Pick<R2Bucket, "get" | "put" | "delete" | "createMultipartUpload" | "resumeMultipartUpload">;
+export type Bucket = Pick<R2Bucket, "get" | "head" | "put" | "delete" | "createMultipartUpload" | "resumeMultipartUpload">;
 export type Content = Uint8Array | ReadableStream<Uint8Array>;
 
 /** Children of a folder sort between `folder/` and `folder0`: "0" follows "/". */
@@ -121,6 +130,7 @@ export class FileStore {
 				CREATE INDEX IF NOT EXISTS versions_path ON versions (path, id);
 				CREATE INDEX IF NOT EXISTS versions_batch ON versions (batch);
 				CREATE TABLE IF NOT EXISTS r2_loose (key TEXT PRIMARY KEY, due INTEGER NOT NULL, upload TEXT) WITHOUT ROWID;
+				CREATE TABLE IF NOT EXISTS arriving (id TEXT PRIMARY KEY, taken INTEGER NOT NULL, size INTEGER NOT NULL, tail INTEGER, key TEXT, upload TEXT, parts TEXT NOT NULL, done INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
 			`);
 			for (const folder of ["/", "/home", HOME, ROOT, TMP]) this.sql.exec("INSERT OR IGNORE INTO nodes VALUES (?, ?, 'directory', 0, ?, 493, NULL, NULL, ?)", folder, folder === "/" ? "" : parentOf(folder), this.now(), this.now());
 		});
@@ -459,15 +469,110 @@ export class FileStore {
 		return this.write(row.path, streamOf(this.pieces(row.blob!, row.size), new Blob([bytes as Uint8Array<ArrayBuffer>]).stream()), writer);
 	}
 
-	/** One file at `path` of the files `parts`, in their order, which are then removed (a restored backup's long file, src/backup/restore.ts). */
-	async join(parts: readonly string[], path: string, writer: Writer): Promise<void> {
-		const rows = parts.map((part) => this.needFile(part));
-		const pieces = this.pieces.bind(this);
-		const all = (async function* () {
-			for (const row of rows) yield* pieces(row.blob!, row.size);
-		})();
-		await this.write(path, streamOf(all), writer, { parents: true });
-		for (const part of parts) this.remove(part, writer, { force: true });
+	// ---- A file that comes over several calls (a restored backup's long file, src/backup/restore.ts)
+
+	private arrivingRow(id: string): Arriving | undefined {
+		return this.sql.exec<Arriving>("SELECT id, taken, size, tail, key, upload, parts, done FROM arriving WHERE id = ?", id).toArray()[0];
+	}
+
+	/**
+	 * Piece `n` (from 0, in order) of the file named `id` until it is whole. One that came already is taken once, so a
+	 * caller that lost an answer sends its pieces again. Nothing is at any path yet. Of the bytes, whole parts of
+	 * INLINE_BYTES go to R2 at once (all parts of an upload but the last must be of one size); the rest, never more
+	 * than that, waits in SQLite for the next piece.
+	 */
+	async extend(id: string, n: number, bytes: Uint8Array): Promise<void> {
+		let row = this.arrivingRow(id);
+		if (row === undefined) {
+			if (n !== 0) throw new StoreError("invalid", "A piece of a file came, and none of those before it");
+			this.sql.exec("INSERT INTO arriving VALUES (?, 0, 0, NULL, NULL, NULL, '[]', 0, ?)", id, this.now());
+			row = this.arrivingRow(id)!;
+		}
+		if (n < row.taken) return;
+		if (n > row.taken || row.done === 1) throw new StoreError("invalid", "A piece of a file came out of turn");
+		const size = row.size + bytes.byteLength;
+		if (size > MAX_FILE_BYTES) throw new StoreError("invalid", "The file is larger than a workspace file may be (1 GB)");
+		const before = row.tail === null ? new Uint8Array(0) : await this.readBlob(row.tail, 0, INLINE_BYTES);
+		let held = joined([before, bytes], before.byteLength + bytes.byteLength);
+		const parts = JSON.parse(row.parts) as R2UploadedPart[];
+		let { key, upload } = row;
+		while (held.byteLength > INLINE_BYTES) {
+			if (key === null || upload === null) {
+				if (this.bucket === undefined) throw new StoreError("not_supported", "Files this large need file storage (R2), which is not set up here.");
+				key = `${this.prefix}${crypto.randomUUID()}`;
+				this.sql.exec("INSERT INTO r2_loose VALUES (?, ?, NULL)", key, this.now() + ARRIVING_MS);
+				upload = (await this.bucket.createMultipartUpload(key)).uploadId;
+				// Deleting the key wouldn't delete the parts of an upload that never ended.
+				this.sql.exec("UPDATE r2_loose SET upload = ? WHERE key = ?", upload, key);
+				this.sql.exec("UPDATE arriving SET key = ?, upload = ? WHERE id = ?", key, upload, id);
+			}
+			// A part sent again after a failure takes the place of the one with its number.
+			parts.push(await this.bucket!.resumeMultipartUpload(key, upload).uploadPart(parts.length + 1, held.subarray(0, INLINE_BYTES)));
+			held = held.subarray(INLINE_BYTES);
+		}
+		this.storage.transactionSync(() => {
+			const now = this.arrivingRow(id);
+			if (now === undefined || now.taken !== n || now.done === 1) throw new StoreError("invalid", "A piece of a file came twice at once");
+			this.roomFor(Math.max(0, held.byteLength - before.byteLength));
+			if (row.tail !== null) this.dropBlob(row.tail);
+			let tail: number | null = null;
+			if (held.byteLength > 0) {
+				tail = this.newBlob(held.byteLength, "", null);
+				this.putChunks(tail, held);
+			}
+			this.sql.exec("UPDATE arriving SET taken = ?, size = ?, tail = ?, parts = ?, at = ? WHERE id = ?", n + 1, size, tail, JSON.stringify(parts), this.now(), id);
+			// The upload is the sweep's once its time has passed: each piece gives it more.
+			if (key !== null) this.sql.exec("UPDATE r2_loose SET due = ? WHERE key = ?", this.now() + ARRIVING_MS, key);
+		});
+	}
+
+	/** The file `id`, whole now, put at `path`. Asked again, it does nothing. */
+	async conclude(id: string, path: string, writer: Writer): Promise<void> {
+		const row = this.arrivingRow(id);
+		if (row === undefined) throw new StoreError("invalid", `None of ${path} came`, path);
+		if (row.done === 1) return;
+		const tail = row.tail === null ? new Uint8Array(0) : await this.readBlob(row.tail, 0, INLINE_BYTES);
+		const settle = () => {
+			if (row.tail !== null) this.dropBlob(row.tail);
+			this.sql.exec("UPDATE arriving SET done = 1, tail = NULL, key = NULL, upload = NULL, parts = '[]', at = ? WHERE id = ?", this.now(), id);
+		};
+		if (row.key === null || row.upload === null) {
+			await this.write(path, tail, writer, { parents: true });
+			return this.storage.transactionSync(settle);
+		}
+		const key = row.key;
+		const upload = this.bucket!.resumeMultipartUpload(key, row.upload);
+		const parts = JSON.parse(row.parts) as R2UploadedPart[];
+		try {
+			if (tail.byteLength > 0) parts.push(await upload.uploadPart(parts.length + 1, tail));
+			await upload.complete(parts);
+		} catch (error) {
+			// Asked again after the upload ended and before the file was written down: the object is there, whole.
+			if (!NO_UPLOAD.test(String(error)) || (await this.bucket!.head(key))?.size !== row.size) throw error;
+		}
+		this.storage.transactionSync(() => {
+			const blob = this.newBlob(row.size, writer.batch, key);
+			// From its due time on it is `sweep`'s, which may be deleting it.
+			if (this.sql.exec("DELETE FROM r2_loose WHERE key = ? AND due > ? RETURNING key", key, this.now()).toArray().length === 0) throw new StoreError("unknown", `${path} took too long to arrive`, path);
+			this.place(this.target(path, true), blob, row.size, writer, true);
+			settle();
+		});
+	}
+
+	/** Gives up the files still arriving whose name starts with `prefix`, and forgets those that arrived: nothing of them is left, here or in R2. */
+	async abandon(prefix: string): Promise<void> {
+		this.dropArriving(this.sql.exec<{ id: string; tail: number | null; key: string | null }>("SELECT id, tail, key FROM arriving WHERE substr(id, 1, length(?)) = ?", prefix, prefix).toArray());
+		await this.sweepLoose();
+	}
+
+	private dropArriving(rows: readonly { id: string; tail: number | null; key: string | null }[]): void {
+		this.storage.transactionSync(() => {
+			for (const { id, tail, key } of rows) {
+				if (tail !== null) this.dropBlob(tail);
+				if (key !== null) this.sql.exec("UPDATE r2_loose SET due = ? WHERE key = ?", this.now(), key);
+				this.sql.exec("DELETE FROM arriving WHERE id = ?", id);
+			}
+		});
 	}
 
 	async truncate(path: string, size: number, writer: Writer): Promise<void> {
@@ -690,6 +795,13 @@ export class FileStore {
 			}
 			this.sql.exec("DELETE FROM nodes AS folder WHERE path > ? AND path < ? AND kind = 'directory' AND placed < ? AND NOT EXISTS (SELECT 1 FROM nodes WHERE parent = folder.path)", from, until, this.now() - DAY_MS);
 		});
+		this.dropArriving(this.sql.exec<{ id: string; tail: number | null; key: string | null }>("SELECT id, tail, key FROM arriving WHERE at < ?", this.now() - ARRIVING_MS).toArray());
+		await this.sweepLoose();
+		return this.sql.exec("SELECT 1 FROM r2_loose UNION ALL SELECT 1 FROM versions UNION ALL SELECT 1 FROM arriving UNION ALL SELECT 1 FROM (SELECT 1 FROM nodes WHERE parent = ? LIMIT 1) LIMIT 1", TMP).toArray().length > 0;
+	}
+
+	/** Deletes the R2 objects no file holds, and ends the uploads that never became one. */
+	private async sweepLoose(): Promise<void> {
 		if (this.bucket !== undefined) {
 			const loose = this.sql.exec<{ key: string; upload: string | null }>("SELECT key, upload FROM r2_loose WHERE due <= ? LIMIT 1000", this.now()).toArray();
 			const keys: string[] = [];
@@ -698,7 +810,7 @@ export class FileStore {
 					if (upload !== null) await this.bucket.resumeMultipartUpload(key, upload).abort();
 				} catch (error) {
 					// One that ended, or was given up already, has nothing to abort; anything else is tried again.
-					if (!/10024|NoSuchUpload|does not exist/i.test(String(error))) {
+					if (!NO_UPLOAD.test(String(error))) {
 						this.sql.exec("UPDATE r2_loose SET due = ? WHERE key = ?", this.now() + LOOSE_MS, key);
 						continue;
 					}
@@ -710,7 +822,6 @@ export class FileStore {
 				for (const key of keys) this.sql.exec("DELETE FROM r2_loose WHERE key = ?", key);
 			}
 		}
-		return this.sql.exec("SELECT 1 FROM r2_loose UNION ALL SELECT 1 FROM versions UNION ALL SELECT 1 FROM (SELECT 1 FROM nodes WHERE parent = ? LIMIT 1) LIMIT 1", TMP).toArray().length > 0;
 	}
 
 	usage(): { files: number; bytes: number; versionBytes: number } {

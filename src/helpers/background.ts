@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type AgentChange, type Conversation, type ConversationId, type Harness, UsageDoc } from "@earendil-works/pi-durable";
 import { watchEvents } from "../conversations/events.ts";
-import { HELPER_CAP_USD } from "./extension.ts";
+import { HELPER_CAP_USD, unansweredWhy } from "./extension.ts";
 
 /** How a helper's report starts, in the chat it comes into as a message: framed as not the user's (src/agents/extension.ts `readChat`). */
 export const BACKGROUND_REPORT_PREFIX = "[Background helper ";
@@ -256,7 +256,9 @@ export class BackgroundHelpers {
 			let failure: string | undefined;
 			try {
 				const submission = await conversation.submit({ type: "input", content: run.task, requestId: `background:${run.id}` }, context);
-				await submission.wait(context);
+				// Read first: a stop from here, made while this waited, is the reason that stands.
+				const why = unansweredWhy(await submission.wait(context));
+				stopped ??= why;
 			} catch (error) {
 				failure = error instanceof Error ? error.message : String(error);
 			} finally {
@@ -266,7 +268,7 @@ export class BackgroundHelpers {
 			const answer = await lastAnswer(conversation).catch(() => "");
 			const spent = await spentBy(harness, run.conversationId).catch(() => 0);
 			const outcome = stopped ? `was stopped: ${stopped}` : failure ? `failed: ${failure}` : answer ? "finished" : "finished without an answer";
-			const report = [`${BACKGROUND_REPORT_PREFIX}"${run.title}" ${outcome}. Its answer, for you to act on or pass to the user:]`, answer, `(helper spent $${spent.toFixed(4)})`].filter(Boolean).join("\n");
+			const report = [`${BACKGROUND_REPORT_PREFIX}"${run.title}" ${outcome}. ${stopped ? "What it said last, which is not an answer:" : "Its answer, for you to act on or pass to the user:"}]`, answer, `(helper spent $${spent.toFixed(4)})`].filter(Boolean).join("\n");
 			// Tried again a few times (its request id makes a delivery that did land, then threw, the same one), then set
 			// aside, report and all, for the alarm and restarts to deliver: kept as running, it would hold a place under
 			// MAX_BACKGROUND; dropped, its answer would be lost.

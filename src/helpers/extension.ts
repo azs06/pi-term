@@ -4,6 +4,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { Context } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { type ChatOf, deliverToOf, mainChatOnly } from "../conversations/deliver.ts";
+import { failureReason } from "../failures.ts";
 import { tooLong } from "../too-long.ts";
 
 /**
@@ -79,6 +80,17 @@ export async function answerOf(harness: Harness, id: ConversationId, context: Co
 	return "";
 }
 
+/**
+ * Why a child's run gave no answer of its own, from its settled submission: its last words are then what it said on the
+ * way, not an answer. None for a run that answered. One aborted was stopped by somebody: from here, and that reason
+ * is already known and stands; or by a hook of its own, or before a restart that this call no longer remembers.
+ */
+export function unansweredWhy(settled: { readonly status: string; readonly reason?: string; readonly detail?: unknown } | undefined): string | undefined {
+	if (settled?.status !== "unanswered") return undefined;
+	if (settled.reason === "aborted") return "it was stopped before it answered";
+	return `it ended without an answer (${failureReason(settled.reason, settled.detail)})`;
+}
+
 export type ChildRun = { readonly child: ConversationId; readonly answer: string; readonly usage: Usage; readonly stopped?: string };
 
 /**
@@ -134,7 +146,9 @@ export async function runChild(
 	});
 	try {
 		const submission = await handle.submit({ type: "input", content: run.content, requestId: run.requestId }, context);
-		await submission.wait(context);
+		// Read first: a stop from here, made while this waited, is the reason that stands.
+		const why = unansweredWhy(await submission.wait(context));
+		stopped ??= why;
 	} finally {
 		clearTimeout(timer);
 		await stream?.stop();

@@ -39,7 +39,7 @@
 	],
 	"vars": {
 		"PUBLIC_URL": "https://pi.soikat.dev",
-		// Scheduled jobs: times are in this zone, and all jobs together spend at most this much a day (src/jobs/).
+		// Scheduled jobs: times are in this zone until one is set in Settings (src/time-zone.ts), and all jobs together spend at most this much a day (src/jobs/).
 		"TIMEZONE": "Asia/Dhaka",
 		"JOBS_DAILY_CAP_USD": "0.25",
 		// The apps host (apps/, README "Apps"): set, the agent gets the `app` tool.
