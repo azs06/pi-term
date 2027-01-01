@@ -8,6 +8,8 @@ import { filesFor, type PythonInput, type PythonResult, save } from "./python.ts
 import { PYTHON_RUNNER } from "./python-runner.ts";
 import shellCode, { SHELL_ID } from "./shell-bundle.js";
 import { TMP } from "./paths.ts";
+import type { WorkspaceSyncAnswer, WorkspaceSyncAsk } from "../runner/protocol.ts";
+import { storeFiles, storeRecords, sweepHashes, WorkspaceSync } from "./sync.ts";
 import { type ByteRange, type Content, type DeletedBatch, type Entry, FileStore, StoreError, type Version, type Writer } from "./store.ts";
 
 /**
@@ -257,6 +259,23 @@ export class WorkspaceDO extends DurableObject<WorkspaceBindings> {
 			for (const { path, bytes } of files) await this.store.write(path, bytes, writer, { parents: true });
 		});
 	}
+	// ---- Sync with the machines' copies of the folder (sync.ts)
+
+	private syncing: WorkspaceSync | undefined;
+	private get sync(): WorkspaceSync {
+		return (this.syncing ??= new WorkspaceSync(storeFiles(this.store, this.ctx.storage.sql), storeRecords(this.ctx.storage.sql)));
+	}
+	/** One frame of a machine's sync, and its answer. Whether that machine may sync is the caller's to decide. */
+	async syncFrame(machine: string, frame: WorkspaceSyncAsk): Promise<WorkspaceSyncAnswer> {
+		if (frame.type === "workspace-put") {
+			this.wrote();
+			return this.sync.put(machine, frame);
+		}
+		if (frame.type === "workspace-get") return this.sync.get(frame);
+		if (frame.seq === 0) sweepHashes(this.ctx.storage.sql);
+		return this.sync.compare(machine, frame);
+	}
+
 	usage(): Promise<Reply<{ files: number; bytes: number; versionBytes: number }>> {
 		return reply(() => this.store.usage());
 	}

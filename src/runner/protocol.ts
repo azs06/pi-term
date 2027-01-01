@@ -148,6 +148,8 @@ export type RunnerHello = {
 	readonly skillsSync?: boolean;
 	/** Says which version of the standing instructions its file has (`InstructionsFrame.base`) and takes `instructions-set` frames. */
 	readonly instructionsSync?: boolean;
+	/** Keeps its workspace folder in step with the cloud workspace (`workspace-sync` frames; docs/workspace-sync.md). */
+	readonly workspaceSync?: boolean;
 	/** Set by cloud/entrypoint.sh when the live runner bundle could not be fetched/verified and the baked-in runner ran instead. */
 	readonly bundleFallback?: string;
 };
@@ -497,12 +499,42 @@ export type AccessGrantFrame = {
 	readonly note?: string;
 };
 
-export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame | AccessGrantFrame | SkillsSyncFrame | InstructionsSetFrame;
+/**
+ * The workspace sync (docs/workspace-sync.md): a machine's workspace folder and the cloud workspace's, file by file.
+ * The machine asks and the server answers, so the machine sets the pace and the server keeps nothing between frames
+ * but each machine's last synced version of each path. Paths are relative to the folder, with `/`; a hash is the
+ * SHA-256 of a file's bytes.
+ *
+ * One pass: the machine's list in frames of paths in byte order, each covering the paths past `after` up to `upto`
+ * (none: to the end), with `base`, the version of each file the machine last had in common with the server. `probe`
+ * sends no list and only asks for the `stamp`, which changes whenever a file of the cloud workspace does.
+ */
+export type WorkspaceSyncFrame = { readonly type: "workspace-sync"; readonly pass: string; readonly seq: number; readonly after: string; readonly upto?: string; readonly files: readonly { readonly path: string; readonly hash: string; readonly base?: string }[]; readonly probe?: boolean };
+/**
+ * The answer: `same`, files alike on both sides; `want`, files the machine is to send (`workspace-put`); `have`, files
+ * the server has another version of, or the machine didn't list. `over`: the machine's version the server knows to be
+ * the one it last synced, which the file may be replaced over. `off`: this machine does not sync, and why.
+ */
+export type WorkspaceSyncReply = { readonly type: "workspace-sync-reply"; readonly pass: string; readonly seq: number; readonly off?: string; readonly stamp?: string; readonly same?: readonly string[]; readonly want?: readonly string[]; readonly have?: readonly { readonly path: string; readonly hash: string; readonly over?: string }[] };
+/** One file of the machine's, whole, in base64. */
+export type WorkspacePutFrame = { readonly type: "workspace-put"; readonly pass: string; readonly path: string; readonly hash: string; readonly base?: string; readonly data: string };
+/**
+ * What became of it: `taken`; `same`, the server had it; `conflict`, both changed, so the server's file stays (`hash`)
+ * and the machine's is kept beside it as `copy`; `refused`, with why, and nothing changed.
+ */
+export type WorkspacePutReply = { readonly type: "workspace-put-reply"; readonly pass: string; readonly path: string; readonly result: "taken" | "same" | "conflict" | "refused"; readonly hash?: string; readonly copy?: string; readonly why?: string };
+export type WorkspaceGetFrame = { readonly type: "workspace-get"; readonly pass: string; readonly path: string };
+/** One file of the server's, whole, in base64; or why not. */
+export type WorkspaceFileFrame = { readonly type: "workspace-file"; readonly pass: string; readonly path: string; readonly hash?: string; readonly data?: string; readonly why?: string };
+export type WorkspaceSyncAsk = WorkspaceSyncFrame | WorkspacePutFrame | WorkspaceGetFrame;
+export type WorkspaceSyncAnswer = WorkspaceSyncReply | WorkspacePutReply | WorkspaceFileFrame;
+
+export type ToRunner = CallFrame | ModelFrame | CancelFrame | CheckFrame | NotesFrame | NotesKeepFrame | ResetSessionsFrame | AccessGrantFrame | SkillsSyncFrame | InstructionsSetFrame | WorkspaceSyncAnswer;
 
 /** In what a runner says of a call it refuses because pt is about to restart it: it passes in a minute. */
 export const RESTARTING = "restarting for an update";
 
-export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame;
+export type FromRunner = RunnerHello | ResultFrame | OutputFrame | ModelEventFrame | NotesRequest | NotesReport | NotesFlushed | InstructionsFrame | SkillsFrame | RelayFrame | WorkspaceSyncAsk;
 
 /** A reader handle crosses the wire as `{ $reader: n }`; the runner keeps the real reader. */
 export type ReaderHandle = { readonly $reader: number };

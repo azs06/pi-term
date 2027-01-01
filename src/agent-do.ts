@@ -111,7 +111,7 @@ import { FileShares } from "./files/shares.ts";
 import { type MediaRequest, NotesMedia } from "./notes/media.ts";
 import { memoryExtension, trimMainContext } from "./memory/extension.ts";
 import { type CompactorFallback, DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
-import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, type InstructionsSetFrame, instructionsHash, MAX_INSTRUCTIONS_CHARS, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, protocolOf, RECOVERED_NOTES, RESTARTING, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, SKILLS_DIR, type SkillsSyncFrame, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
+import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, type InstructionsSetFrame, instructionsHash, MAX_INSTRUCTIONS_CHARS, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, protocolOf, RECOVERED_NOTES, RESTARTING, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, SKILLS_DIR, type SkillsSyncFrame, type ToRunner, WORKSPACE_FOLDER, type WorkspaceSyncAnswer, type WorkspaceSyncAsk, workspacePath } from "./runner/protocol.ts";
 import { olderThan, supported, versions } from "./runner/versions.ts";
 import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
 import { type CodeMachine, claudeCodeOrder, type RelayMachine, relayOrder } from "./runner/relay-route.ts";
@@ -518,6 +518,7 @@ export function sanitizeHello(hello: RunnerHello): RunnerHello {
 		readers: hello.readers === true ? true : undefined,
 		...guardFields(hello),
 		...(hello.instructionsSync === true && { instructionsSync: true }),
+		...(hello.workspaceSync === true && { workspaceSync: true }),
 		...(typeof hello.bundleFallback === "string" && plain(hello.bundleFallback, 120) !== "" && { bundleFallback: plain(hello.bundleFallback, 120) }),
 	};
 }
@@ -7069,6 +7070,7 @@ export class AgentDO extends DurableObject<Env> {
 			if (changed) this.sendInstructions({ except: runnerId });
 			return;
 		}
+		if (frame.type === "workspace-sync" || frame.type === "workspace-put" || frame.type === "workspace-get") return this.workspaceSyncFrame(socket, runnerId, attachment, frame);
 		// Upgraded runners with `skillsSync: true` sync via `/runner/skills`; ignore their legacy metadata-only frames.
 		if (frame.type === "skills") return void (this.tokens.caps(runnerId).workspace && attachment.hello?.skillsSync !== true && storeSkills(this.ctx.storage.kv, runnerId, frame));
 		// Only the cloud machine answers for its own notes.
@@ -7077,6 +7079,33 @@ export class AgentDO extends DurableObject<Env> {
 			return void (runnerId === CLOUD_RUNNER && this.flushes.get(id)?.(answer));
 		}
 		link.handle(frame);
+	}
+
+	/**
+	 * One frame of a machine's workspace sync (docs/workspace-sync.md), answered by the cloud workspace's object, which
+	 * has the files. Only for a machine of the user's that may sync the workspace and said it can (`workspaceSync`):
+	 * never the sandbox, whose folder is lost at each stop. Any other is told so once a pass, and stops asking.
+	 */
+	private async workspaceSyncFrame(socket: WebSocket, runnerId: string, attachment: RunnerAttachment, frame: WorkspaceSyncAsk): Promise<void> {
+		const workspaces = this.env.WORKSPACE;
+		const off = workspaces === undefined ? "this server has no cloud workspace" : runnerId === CLOUD_RUNNER || attachment.hello?.workspaceSync !== true ? "this machine does not sync with the cloud workspace" : !this.tokens.caps(runnerId).workspace ? "this machine may not sync the workspace" : undefined;
+		let answer: WorkspaceSyncAnswer | undefined;
+		if (off !== undefined) {
+			if (frame.type !== "workspace-sync") return;
+			answer = { type: "workspace-sync-reply", pass: String(frame.pass), seq: Number(frame.seq), off };
+		} else {
+			try {
+				answer = await workspaces!.get(workspaces!.idFromName(this.ctx.id.name ?? "root")).syncFrame(runnerId, frame);
+			} catch (error) {
+				// No answer: the machine's pass gives up and tries again later, having changed nothing.
+				return console.warn(`workspace sync with ${runnerId}: ${String(error)}`);
+			}
+		}
+		try {
+			socket.send(JSON.stringify(answer));
+		} catch {
+			// Closing: its next pass asks again.
+		}
 	}
 
 	/**
