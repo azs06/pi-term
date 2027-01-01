@@ -145,6 +145,68 @@ describe("workspace files", () => {
 		});
 	});
 
+	it("takes a long file a piece at a time over several calls, holding it once and little of it in SQLite", async () => {
+		await withStore(async (store, _clock, storage) => {
+			const size = INLINE_BYTES * 2 + 12_345;
+			const whole = new Uint8Array(size).map((_, i) => i % 253);
+			const held = () => storage.sql.exec<{ n: number | null }>("SELECT sum(length(data)) AS n FROM chunks").one().n ?? 0;
+			// Pieces of no size R2 would take as parts: 3 MB and a bit each.
+			const piece = 3_000_001;
+			let n = 0;
+			for (let at = 0; at < size; at += piece, n++) {
+				await store.extend("f", n, whole.subarray(at, at + piece));
+				// Sent again, its answer lost: taken once.
+				if (n === 2) await store.extend("f", n, whole.subarray(at, at + piece));
+				expect(held()).toBeLessThanOrEqual(INLINE_BYTES);
+			}
+			await expect(store.extend("f", n + 1, whole.subarray(0, 10))).rejects.toThrow("out of turn");
+			// Nothing is a file yet, at its path or in scratch space.
+			expect(store.usage()).toMatchObject({ files: 0, bytes: 0 });
+			expect(store.list("/tmp")).toEqual([]);
+			await store.conclude("f", `${ROOT}/deep/video.bin`, writer);
+			await store.conclude("f", `${ROOT}/deep/video.bin`, writer);
+			const { entry, blob } = store.open(`${ROOT}/deep/video.bin`);
+			expect(entry.size).toBe(size);
+			const got = new Uint8Array(await new Response(await store.stream(blob, size)).arrayBuffer());
+			expect(got.length).toBe(size);
+			expect(got.every((byte, index) => byte === whole[index])).toBe(true);
+			expect(store.usage()).toMatchObject({ files: 1, bytes: size, versionBytes: 0 });
+			expect([held(), rows(storage, "blobs"), rows(storage, "r2_loose")]).toEqual([0, 1, 0]);
+			// One that stays small never leaves SQLite.
+			await store.extend("small", 0, bytes("one "));
+			await store.extend("small", 1, bytes("two"));
+			await store.conclude("small", `${ROOT}/small.txt`, writer);
+			expect(await text(store, `${ROOT}/small.txt`)).toBe("one two");
+			expect(storage.sql.exec("SELECT r2 FROM blobs ORDER BY id DESC LIMIT 1").one().r2).toBeNull();
+			await store.abandon("");
+			expect(rows(storage, "arriving")).toBe(0);
+			expect(store.stat(`${ROOT}/deep/video.bin`).size).toBe(size);
+		});
+	});
+
+	it("gives up a file that stopped coming: its upload, its object and what waited in SQLite", async () => {
+		await withStore(async (store, clock, storage) => {
+			const part = new Uint8Array(INLINE_BYTES + 100).fill(5);
+			for (const id of ["restore:a", "restore:b", "other"]) await store.extend(id, 0, part);
+			const uploads = storage.sql.exec<{ id: string; key: string; upload: string }>("SELECT id, key, upload FROM arriving ORDER BY id").toArray();
+			expect(uploads.every(({ upload }) => typeof upload === "string")).toBe(true);
+			await store.abandon("restore:");
+			expect(storage.sql.exec("SELECT id FROM arriving").toArray()).toEqual([{ id: "other" }]);
+			expect([rows(storage, "blobs"), rows(storage, "r2_loose")]).toEqual([1, 1]);
+			const gone = (which: { key: string; upload: string }) => env.FILES!.resumeMultipartUpload(which.key, which.upload).uploadPart(2, new Uint8Array(10));
+			await expect(gone(uploads.find(({ id }) => id === "restore:a")!)).rejects.toThrow();
+			await expect(store.extend("restore:a", 1, part)).rejects.toThrow("none of those before it");
+			// One nobody gives up goes when it got no piece for a day.
+			await store.sweep();
+			expect(rows(storage, "arriving")).toBe(1);
+			clock.now += 86_400_001;
+			expect(await store.sweep()).toBe(false);
+			expect([rows(storage, "arriving"), rows(storage, "blobs"), rows(storage, "chunks"), rows(storage, "r2_loose")]).toEqual([0, 0, 0, 0]);
+			await expect(gone(uploads.find(({ id }) => id === "other")!)).rejects.toThrow();
+			expect((await env.FILES!.list({ prefix: `test/` })).objects.filter(({ key }) => uploads.some((each) => each.key === key))).toEqual([]);
+		});
+	});
+
 	it("finds an upload that never became a file, and leaves the file alone", async () => {
 		await withStore(async (store, clock, storage) => {
 			await store.write(`${ROOT}/a`, bytes("kept"), writer);

@@ -4,7 +4,7 @@
  * `pt restore <file>` unpacks the file itself and sends its lines in numbered batches (`POST /restore`), so a backup of
  * any size goes through and no request is long. Nothing of the running install changes while they come: rows go into
  * tables named `restore__<table>`, made as the backup says its tables were made, and keys into `restore__kv`. Only the
- * workspace's files are written as they arrive. When the last batch brought the backup's `end` line and the counts
+ * workspace's files are written as they arrive (one that spans batches is held by the workspace, once, until it is whole). When the last batch brought the backup's `end` line and the counts
  * agree, the install restarts, and the swap is the first thing the new start does (`applyPendingRestore`), before any
  * store or the harness has read a row: each table of the backup takes the place of the install's own, in one
  * transaction. The stores then find tables as an older version may have made them and bring them up to date as they
@@ -31,8 +31,8 @@ const DURABLE_VERSION = 2;
 
 /** A file's bytes are handed to the workspace once this many have come, or the file ends. */
 const WRITE_BYTES = 4 * 1024 * 1024;
-/** Where a long file's parts wait to be joined: scratch space, which keeps no versions. */
-const PARTS = "/tmp/restore-parts";
+/** What the workspace calls a restore's files while they come (`RestoreFiles.extend`): `abandonRestoredFiles` gives them up by it. */
+export const ARRIVING = "restore:";
 
 export type RestoreCounts = { tables: number; rows: number; keys: number; files: number };
 
@@ -42,9 +42,11 @@ type State = {
 	/** The table rows now go to, and its columns. */
 	table?: string;
 	columns?: string[];
-	/** The file bytes now go to, and the parts of it written so far (one that came whole is written at once, with none). */
+	/** Names this try's long files in the workspace, so a later try's are never taken for them. */
+	id?: string;
+	/** The file bytes now go to, and how many pieces of it the workspace has (one that came whole is written at once, with none). */
 	file?: string;
-	parts?: string[];
+	pieces?: number;
 	counts: RestoreCounts;
 	/** The backup's `end` line, once it came. */
 	end?: RestoreCounts & { skipped?: number };
@@ -63,8 +65,13 @@ export type RestoreFiles = {
 	symlink(target: string, path: string): Promise<void>;
 	/** A file, replacing what is there. */
 	write(path: string, bytes: Uint8Array): Promise<void>;
-	/** One file of the files `parts`, in order, which are then removed. */
-	join(parts: readonly string[], path: string): Promise<void>;
+	/**
+	 * Piece `n` (from 0) of the long file named `id`, which is at no path yet: the workspace keeps it where its size
+	 * belongs, and takes a piece sent twice once.
+	 */
+	extend(id: string, n: number, bytes: Uint8Array): Promise<void>;
+	/** The long file `id`, all of whose pieces came, put at `path`, replacing what is there. */
+	conclude(id: string, path: string): Promise<void>;
 };
 
 export class RestoreError extends Error {}
@@ -113,7 +120,7 @@ export function beginRestore(storage: RestoreStorage): void {
 	if (why !== undefined) throw new RestoreError(`A backup is restored only into a new install, and this one is in use: ${why}.`);
 	clear(storage);
 	storage.kv.delete(FAILED_KEY);
-	storage.kv.put(STATE_KEY, { next: 0, counts: { tables: 0, rows: 0, keys: 0, files: 0 }, tables: [] } satisfies State);
+	storage.kv.put(STATE_KEY, { next: 0, id: crypto.randomUUID(), counts: { tables: 0, rows: 0, keys: 0, files: 0 }, tables: [] } satisfies State);
 }
 
 /** Ends a restore that isn't waiting for its start yet. */
@@ -143,8 +150,9 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 	if (n !== state.next) throw new RestoreError(`Batch ${state.next} is wanted next, not ${n}.`);
 
 	// A file's bytes are gathered across lines. One that came whole is written at once. A longer one, or one a batch
-	// ends in the middle of, is written a part at a time under PARTS (each by its number, so a batch taken again after
-	// it failed half way writes the same parts), and joined when the line after it comes.
+	// ends in the middle of, is handed to the workspace a piece at a time (each by its number, so a batch taken again
+	// after it failed half way hands over the same pieces), and put at its path when the line after it comes. Until
+	// then the workspace holds it once, its long part in R2 already: it needs no room for a second copy.
 	let held: Uint8Array[] = [];
 	let heldBytes = 0;
 	const flush = async (whole: boolean) => {
@@ -157,14 +165,14 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 		}
 		held = [];
 		heldBytes = 0;
-		const parts = (state.parts ??= []);
-		if (whole && parts.length === 0) return files.write(state.file, bytes);
+		const pieces = state.pieces ?? 0;
+		if (whole && pieces === 0) return files.write(state.file, bytes);
+		const id = `${ARRIVING}${state.id}:${state.counts.files}`;
 		if (bytes.length > 0) {
-			const part = `${PARTS}/${state.counts.files}-${parts.length}`;
-			await files.write(part, bytes);
-			parts.push(part);
+			await files.extend(id, pieces, bytes);
+			state.pieces = pieces + 1;
 		}
-		if (whole) await files.join(parts, state.file);
+		if (whole) await files.conclude(id, state.file);
 	};
 
 	for (const each of lines) {
@@ -179,7 +187,7 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 		}
 		await flush(true);
 		state.file = undefined;
-		state.parts = undefined;
+		state.pieces = undefined;
 		if (state.end !== undefined) throw new RestoreError("The backup goes on after its end.");
 		if (typeof line.error === "string") throw new RestoreError(`This backup failed part way when it was made: ${line.error}`);
 		if (line.backup !== undefined) {
@@ -216,7 +224,7 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 			else if (line.kind === "symlink") await files.symlink(String(line.target ?? ""), line.file).catch(() => undefined);
 			else {
 				state.file = line.file;
-				state.parts = [];
+				state.pieces = 0;
 			}
 		} else if (typeof line.skipped === "string") {
 			// A file the backup couldn't read: nothing to put back.

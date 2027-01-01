@@ -165,7 +165,7 @@ import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
 import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
-import { applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
+import { ARRIVING, applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
 import { providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
 import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
@@ -10344,21 +10344,31 @@ export class AgentDO extends DurableObject<Env> {
 		if (request.method === "GET") return Response.json(state());
 		if (request.method !== "POST") throw new BadRequest("GET or POST", 405);
 		const step = url.searchParams.get("step");
+		const workspaces = this.env.WORKSPACE;
+		const workspace = workspaces?.get(workspaces.idFromName(this.ctx.id.name ?? "root"));
+		// A file an earlier try left half way in the workspace goes with that try.
+		const abandon = async () => {
+			try {
+				await workspace?.abandon(ARRIVING);
+			} catch {
+				// The workspace gives up by itself what gets no more pieces.
+			}
+		};
 		try {
 			if (step === "begin") {
 				beginRestore(storage);
+				await abandon();
 				return Response.json({ next: 0 });
 			}
 			if (step === "cancel") {
 				cancelRestore(storage);
+				await abandon();
 				return Response.json({ ok: true });
 			}
 			if (step === "lines") {
 				const n = Number(url.searchParams.get("n"));
 				if (!Number.isInteger(n) || n < 0) throw new RestoreError("Which batch this is must be said (n).");
 				const lines = (await request.text()).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as unknown);
-				const workspaces = this.env.WORKSPACE;
-				const workspace = workspaces?.get(workspaces.idFromName(this.ctx.id.name ?? "root"));
 				const did = (reply: { ok: true } | { ok: false; error: { message: string } }) => {
 					if (!reply.ok) throw new RestoreError(reply.error.message);
 				};
@@ -10367,12 +10377,14 @@ export class AgentDO extends DurableObject<Env> {
 					mkdir: async (path) => did(await workspace.mkdir(path, true)),
 					symlink: async (target, path) => did(await workspace.symlink(target, path)),
 					write: async (path, bytes) => did(await workspace.write(path, bytes, writer, { parents: true })),
-					join: async (parts, path) => did(await workspace.join(parts, path, writer)),
+					extend: async (id, n, bytes) => did(await workspace.extend(id, n, bytes)),
+					conclude: async (id, path) => did(await workspace.conclude(id, path, writer)),
 				};
 				return Response.json({ next: await stageLines(storage, files, n, lines) });
 			}
 			if (step === "finish") {
 				const counts = finishRestore(storage);
+				await abandon();
 				// The swap is the next start's first act; this one ends once the answer is on its way.
 				this.ctx.waitUntil(new Promise((resolve) => setTimeout(resolve, 200)).then(() => this.ctx.abort("starting again over the restored backup")));
 				return Response.json({ counts, pending: true });
