@@ -41,6 +41,7 @@ const skippedTable = (name: string) => name.startsWith("_cf_") || name.startsWit
 /** Keys kept whole, by name. */
 const KEPT_KEYS: ReadonlySet<string> = new Set([
 	"advisor-model",
+	"time-zone",
 	"models-off",
 	"main-face",
 	"main-name",

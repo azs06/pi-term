@@ -73,7 +73,7 @@ Settings → Sandbox → Size picks what each start gets. Standard is the defaul
 
 ## Awake time and cost
 
-The `Box` records each stretch the machine is running in its own SQLite, with the size it ran at and the provider (`src/cloud/awake.ts`). Settings → Sandbox shows the current month (in `TIMEZONE`): hours awake, and an estimated cost at each provider's list prices (`rates` in `src/cloud/providers.ts`, `fly.ts` and `e2b.ts`; Cloudflare's [checked](https://developers.cloudflare.com/containers/pricing/) 2026-12-22, the others' 2026-12-26).
+The `Box` records each stretch the machine is running in its own SQLite, with the size it ran at and the provider (`src/cloud/awake.ts`). Settings → Sandbox shows the current month (in the install's time zone): hours awake, and an estimated cost at each provider's list prices (`rates` in `src/cloud/providers.ts`, `fly.ts` and `e2b.ts`; Cloudflare's [checked](https://developers.cloudflare.com/containers/pricing/) 2026-12-22, the others' 2026-12-26).
 
 - **On Cloudflare, the figure is an upper bound.** Memory and disk are billed on the provisioned size all the time awake. CPU is billed on active use, which isn't measured, so "at most" counts every vCPU busy throughout. At the standard 2 vCPU, 4 GiB and 8 GB that is about $0.038 to $0.182 an hour. Fly.io and E2B bill CPU all the time a machine is up, so theirs is one figure: about $0.037 and $0.166 an hour.
 - **Not counted:** Workers Paid's included usage is not subtracted, and network egress and Workers or Durable Object charges are left out.

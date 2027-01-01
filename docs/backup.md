@@ -26,7 +26,7 @@ One JSON object per line:
 
 | Line | Meaning |
 |---|---|
-| `{ backup, at, app, zone }` | First line. `backup` is the format's number (1). |
+| `{ backup, at, app, zone }` | First line. `backup` is the format's number (1). `zone` is the time zone the install worked in: a restore keeps it as the install's time zone when the backup has no `time-zone` key (none was set in Settings), so scheduled times don't move. |
 | `{ table, sql, indexes }` | A table and how it was made. Its rows follow. |
 | `{ row }` | One row. A BLOB is `{ "$bytes": "<base64>" }`. |
 | `{ key, value }` | One kept value. |

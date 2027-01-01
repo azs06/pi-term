@@ -17,6 +17,7 @@
  */
 
 import { SCHEMA_VERSION } from "../storage/schema.ts";
+import { knownTimeZone, TIME_ZONE_KEY } from "../time-zone.ts";
 import { BACKUP_FORMAT, kept } from "./export.ts";
 
 const STATE_KEY = "restore-state";
@@ -54,6 +55,8 @@ type State = {
 	/** The backup's `end` line, once it came. */
 	end?: RestoreCounts & { skipped?: number };
 	tables: { name: string; indexes: string[] }[];
+	/** The time zone the backup's install worked in, from its first line. */
+	zone?: string;
 };
 
 export type RestoreStorage = {
@@ -202,6 +205,7 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 		if (typeof line.error === "string") throw new RestoreError(`This backup failed part way when it was made: ${line.error}`);
 		if (line.backup !== undefined) {
 			if (line.backup !== BACKUP_FORMAT) throw new RestoreError(`This backup's format (${String(line.backup)}) isn't one this install reads (${BACKUP_FORMAT}).`);
+			if (typeof line.zone === "string") state.zone = line.zone;
 		} else if (typeof line.table === "string") {
 			const name = line.table;
 			const sql = String(line.sql ?? "");
@@ -325,6 +329,10 @@ function swap(storage: RestoreStorage, state: State, now: number, secret: () => 
 			for (const index of indexes) storage.sql.exec(index.replace(/^CREATE (UNIQUE )?INDEX (IF NOT EXISTS )?/i, (_all, unique: string | undefined) => `CREATE ${unique ?? ""}INDEX IF NOT EXISTS `));
 		}
 		const staged = stagedTables(storage).includes(KV_TABLE) ? storage.sql.exec<{ key: string; value: string }>(`SELECT key, value FROM ${quoted(KV_TABLE)}`).toArray() : [];
+		// A backup of an install that never set its time zone has no key for it, only the zone it worked in: that one is
+		// kept here, or every "09:00" in it would move to this install's own (the Worker's TIMEZONE, or one set before).
+		const zone = knownTimeZone(state.zone);
+		if (zone !== undefined && !staged.some(({ key }) => key === TIME_ZONE_KEY)) storage.kv.put(TIME_ZONE_KEY, zone);
 		for (const { key, value } of staged) {
 			// Let in by the list that let them out: a file changed by hand plants no credential.
 			const keep = kept(key, JSON.parse(value));
