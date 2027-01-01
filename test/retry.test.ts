@@ -154,6 +154,8 @@ describe("retry", () => {
 		const stub = stubOf("retry-newer-tag");
 		let size: unknown;
 		await inside(stub, async (instance) => {
+			// Left waiting, as after a failed run whose queued messages were not run (`queuedAfterFailure`).
+			instance.queuedAfterFailure = async () => {};
 			const tag = async (content: string, picked: string) => {
 				const submission = await instance.root.submit({ type: "input", content, requestId: `u-${picked}`, whenBusy: "followUp" }, BACKGROUND_CONTEXT);
 				instance.ctx.storage.kv.put(`sandbox-tag:${submission.id}`, { size: picked, at: Date.now() });

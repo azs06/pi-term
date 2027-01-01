@@ -21,6 +21,7 @@ import { ConversationBusy,
 	type Extension,
 	Harness,
 	hook,
+	InboxDoc,
 	LiveDoc,
 	type ModelRef,
 	ProviderDoc,
@@ -251,6 +252,13 @@ const untrustedRunKey = (conversationId: number) => `untrusted-run:${conversatio
 const agentReadKey = (conversationId: number) => `agent-read-run:${conversationId}`;
 /** Failures that aren't one to retry: the user stopped the run or started a new context, or there was nothing to answer. */
 const NOT_RETRIED: ReadonlySet<string> = new Set(["aborted", "reset", "nothing_to_answer"]);
+/** Failures that leave the messages queued behind them waiting (`queuedAfterFailure`): the user stopped the run. */
+const QUEUE_WAITS: ReadonlySet<string> = new Set(["aborted", "reset", "stale"]);
+/**
+ * Where a run ended without an answer and the messages queued behind it went on (`queuedAfterFailure`): `reason` and
+ * `detail` as `pi.live.runFailure` had them, which the run after it removes. The app shows it as an older failure's line.
+ */
+const RUN_FAILURE_KIND = "pt.run-failure";
 /** `retry`: the requestId of the retry going on from the marked run, kept before it is submitted (`retryRun`). */
 type UntrustedRun = { readonly inputs?: readonly string[]; readonly hosts: readonly string[]; readonly retry?: string };
 /**
@@ -2828,7 +2836,12 @@ export class AgentDO extends DurableObject<Env> {
 				onEvents: (conversationId, events) => {
 					void this.notifyFrom(conversationId, events).catch((error) => console.error(`push: ${String(error)}`));
 					// An agent's run is checked against its daily limit after each answer, and settled at its end.
-					void this.agentCaps.onEvents(conversationId, events).catch((error: unknown) => console.warn(`agent caps: ${String(error)}`));
+					// Then the messages a failed run left queued: after the caps, whose count of failed runs may pause the agent.
+					void this.agentCaps
+						.onEvents(conversationId, events)
+						.catch((error: unknown) => console.warn(`agent caps: ${String(error)}`))
+						.then(() => this.queuedAfterFailure(conversationId, events))
+						.catch((error: unknown) => console.warn(`queued messages after a failed run: ${String(error)}`));
 					if (events.some((event) => event.type === "run_end" || event.type === "snapshot")) {
 						void this.pruneToolImages(conversationId).catch((error: unknown) => console.warn(`tool images prune: ${String(error)}`));
 					}
@@ -4435,6 +4448,35 @@ export class AgentDO extends DurableObject<Env> {
 			kv.delete(`${TELEGRAM_REPLY_PREFIX}${requestId}`);
 			throw error instanceof ConversationBusy ? new Error("This chat is already working.") : error;
 		}
+	}
+
+	/**
+	 * A run ended without an answer (its step limit, a model error) while messages waited behind it: they run now, as
+	 * they would have after an answer, each in a run of its own that is what its inputs make it (the user's, a
+	 * helper's report, an agent's check). pi-durable keeps them queued until the next input or queued write
+	 * (`afterFailedRun: "keep"`), so the failure's row is that write. Once for a failed run, so a model that fails every
+	 * time is asked once for each message that waited. Not after a run the user stopped, and not for an agent that is
+	 * paused or over today's limit: those wait, as before, for the next message or Retry.
+	 */
+	private async queuedAfterFailure(conversationId: ConversationId, events: readonly AgentEvent[]): Promise<void> {
+		if (!events.some((event) => event.type === "run_end" || (event.type === "snapshot" && event.run === undefined))) return;
+		const id = conversationId as unknown as number;
+		if (conversationId !== ROOT_CONVERSATION_ID && this.conversations.live(id) === undefined) return;
+		const agentId = this.conversations.agentOf(id);
+		const record = agentId === undefined ? undefined : this.agents.live(agentId);
+		if (agentId !== undefined && (record === undefined || record.status === "paused" || this.agentCaps.today(record).overLimit)) return;
+		const conversation = await this.harness.conversation(conversationId, context);
+		if (conversation === undefined) return;
+		const started = await conversation.commit(async (tx) => {
+			const { run, runFailure: failure } = await tx.doc(LiveDoc, conversationId);
+			if (run !== undefined || failure === undefined || QUEUE_WAITS.has(failure.reason)) return false;
+			if (!(await tx.doc(InboxDoc, conversationId)).items.some((item) => item.mode !== "write")) return false;
+			const data = { reason: failure.reason, ...(typeof failure.detail === "string" && { detail: failure.detail.slice(0, 2000) }) };
+			// `edits` (none) makes it a write that waits its turn in the queue, which is what places the messages there.
+			await conversation.admit(tx, { type: "write", entry: { kind: RUN_FAILURE_KIND, data, edits: [] }, requestId: `run-failure:${failure.taskId}` });
+			return true;
+		}, context);
+		if (started) await this.submitted(conversationId);
 	}
 
 	/**
@@ -14694,6 +14736,7 @@ export class AgentDO extends DurableObject<Env> {
 		const stream = await watchEvents(this.harness, this.root.id, context);
 		stream.start(async (events) => {
 			void this.notifyFrom(this.root.id, events).catch((error) => console.error(`push: ${String(error)}`));
+			void this.queuedAfterFailure(this.root.id, events).catch((error: unknown) => console.warn(`queued messages after a failed run: ${String(error)}`));
 			// entry_appended: entries written without a run, such as a scheduled job's report; snapshot: stream overflow recovery.
 			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end" || e.type === "entry_appended" || e.type === "snapshot")) return;
 			const ended = events.some((e) => e.type === "run_end" || e.type === "snapshot");

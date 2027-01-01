@@ -52,6 +52,15 @@ describe("the failure a chat ended on", () => {
 		]);
 	});
 
+	it("keeps a line for a run the messages queued behind it went on from, once", () => {
+		const left = (id: number, reason: string, detail?: string) => ({ id, kind: "pt.run-failure", conversationId: 1, data: { reason, detail } });
+		const s = state([user(1), left(2, "turn_limit", "200 turns"), user(3), errored(4, "fetch failed"), left(5, "model_error", "fetch failed"), user(6), reply(7)]);
+		expect(errors(s).map((item: any) => [item.title, item.latest])).toEqual([
+			["The task reached its step limit", undefined],
+			["The connection to the model dropped", undefined],
+		]);
+	});
+
 	it("loses the card while a run goes, and once one answered", () => {
 		expect(errors(state([user(1), errored(2, "x")], { runFailure: null, busy: true }))[0].latest).toBeUndefined();
 		expect(errors(state([user(1), errored(2, "x"), reply(3)]))[0].latest).toBeUndefined();
