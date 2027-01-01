@@ -38,7 +38,9 @@ One JSON object per line:
 
 A backup is whole only if its last line is the `end` line. The connection closes the same way when one fails part way, so the app and `pt backup` both check that line before they keep the file; `pt` writes to `<file>.part` until then. With another client, check it yourself.
 
-It is read while the install runs, so a message written during the download may or may not be in it. It reads only as fast as the download takes it, so a slow connection doesn't fill the server's memory. A page of another site can't start one.
+The database and the kept values are the install at one moment, the one the download began at: what is written during the download is not in it, and no chat is caught with half of its last step. For that the tables are copied inside the database when the download begins, and read from the copies, so a backup needs the database's size again in storage while it downloads; the copies go when it ends or is given up. The workspace's files are not part of that moment: each is read when the download reaches it, whole and as it is then, so a file can be newer than the chat beside it.
+
+It reads only as fast as the download takes it, so a slow connection doesn't fill the server's memory. A page of another site can't start one.
 
 ## Restore
 

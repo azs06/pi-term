@@ -164,7 +164,7 @@ import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEA
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
-import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
+import { type BackupFiles, backupName, backupStream, dropBackupCopies } from "./backup/export.ts";
 import { applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
 import { providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
 import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
@@ -1644,6 +1644,8 @@ export class AgentDO extends DurableObject<Env> {
 		// A restored backup takes the tables' place before any store reads a row of them (src/backup/restore.ts).
 		const restored = applyPendingRestore(ctx.storage);
 		if (restored !== false) console.log(restored === true ? "restore: the backup's tables and settings are in place" : `restore: not done, the install is as it was (${restored.failed})`);
+		// A backup this object stopped in the middle of left its copies of the tables (src/backup/export.ts).
+		dropBackupCopies(ctx.storage);
 		this.workerSecrets = given as unknown as Readonly<Record<string, unknown>>;
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.pairings = new Pairings(ctx.storage.kv);

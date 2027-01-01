@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/provid
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentDeps, setAgentDepsFactory } from "../src/agent-do.ts";
 import { backupEnd, lastLine } from "../src/backup/end.ts";
-import { BACKUP_FORMAT, type BackupEntry, type BackupFiles, backupLines, backupName, backupStream, bareUrl, kept } from "../src/backup/export.ts";
+import { BACKUP_FORMAT, type BackupEntry, type BackupFiles, backupLines, backupName, backupStream, bareUrl, dropBackupCopies, kept } from "../src/backup/export.ts";
 import worker, { type Env, workspaceStub } from "../src/index.ts";
 import { ROOT } from "../src/workspace/paths.ts";
 
@@ -154,21 +154,38 @@ it("reads a table of many rows through, a few at a time, and a BLOB as base64", 
 type Made = { rows?: number; rowChars?: number; keys?: Record<string, unknown>; withoutRowid?: Record<string, SqlStorageValue>[] };
 function storage({ rows = 0, rowChars = 10, keys = {}, withoutRowid }: Made = {}) {
 	const read = { rows: 0, lists: 0 };
+	// The backup's copies: which table each is of, or the rows put into one made empty (the kept keys).
+	const copies = new Map<string, string | Record<string, SqlStorageValue>[]>();
 	return {
 		read,
+		copies,
 		sql: {
-			exec: (query: string, ...bindings: unknown[]) => ({
-				toArray: () => {
-					if (query.includes("type = 'table'")) return [{ name: "things", sql: "CREATE TABLE things (id INTEGER PRIMARY KEY, body TEXT)" }, ...(withoutRowid ? [{ name: "counters", sql: "CREATE TABLE counters (day TEXT PRIMARY KEY, n INTEGER) WITHOUT ROWID" }] : [])];
+			// Done when asked, as the real one does: a statement's rows aren't always read.
+			exec: (query: string, ...bindings: unknown[]) => {
+				const done = ((): unknown[] => {
+					if (query.includes("type = 'table'")) return query.includes("LIKE") ? [] : [{ name: "things", sql: "CREATE TABLE things (id INTEGER PRIMARY KEY, body TEXT)" }, ...(withoutRowid ? [{ name: "counters", sql: "CREATE TABLE counters (day TEXT PRIMARY KEY, n INTEGER) WITHOUT ROWID" }] : [])];
 					if (query.includes("type = 'index'")) return [];
-					if (query.includes('"counters"')) return withoutRowid!;
+					const copied = /^CREATE TABLE "(backup__\w+)" AS SELECT \* FROM "(\w+)"/.exec(query);
+					if (copied) return copies.set(copied[1]!, copied[2]!), [];
+					const made = /^CREATE TABLE "(backup__\w+)" \(/.exec(query);
+					if (made) return copies.set(made[1]!, []), [];
+					const put = /^INSERT INTO "(backup__\w+)" \(last, text\)/.exec(query);
+					if (put) {
+						const into = copies.get(put[1]!) as Record<string, SqlStorageValue>[];
+						return into.push({ n: into.length + 1, last: bindings[0] as number, text: bindings[1] as string }), [];
+					}
+					const dropped = /^DROP TABLE IF EXISTS "(backup__\w+)"/.exec(query);
+					if (dropped) return copies.delete(dropped[1]!), [];
+					const from = copies.get(/ FROM "(backup__\w+)" WHERE rowid > \?/.exec(query)![1]!)!;
 					const [after, most] = bindings as [number, number];
-					const from = Math.max(after, 0);
-					const batch = Array.from({ length: Math.min(most, rows - from) }, (_, index) => ({ $rowid: from + index + 1, id: from + index + 1, body: "x".repeat(rowChars) }));
+					const start = Math.max(after, 0);
+					if (from !== "things") return (from === "counters" ? withoutRowid! : (from as Record<string, SqlStorageValue>[])).slice(start, start + most).map((row, index) => ({ $rowid: start + index + 1, ...row }));
+					const batch = Array.from({ length: Math.min(most, rows - start) }, (_, index) => ({ $rowid: start + index + 1, id: start + index + 1, body: "x".repeat(rowChars) }));
 					read.rows += batch.length;
 					return batch;
-				},
-			}),
+				})();
+				return { toArray: () => done };
+			},
 		},
 		kv: { list: () => (read.lists++, Object.entries(keys)), get: (key: string) => keys[key] },
 	};
@@ -187,18 +204,24 @@ it("reads a table that has no rowids whole", async () => {
 	expect(out.slice(at + 1, at + 3)).toEqual([{ row: { day: "2026-12-30", n: 4 } }, { row: { day: "2026-12-31", n: 9 } }]);
 });
 
-it("lists the keys in one go, then reads each: a key gone since isn't written", async () => {
-	const keys: Record<string, unknown> = { reminders: [1], "git-identity": { name: "Ada" }, "push-vapid": { privateKey: "x" } };
+it("lists the keys in one go, and writes them as they were then: a key gone since is still in it", async () => {
+	const keys: Record<string, unknown> = { reminders: [1], "git-identity": { name: "Ada" }, "push-vapid": { privateKey: "x" }, "draft:1": "é😀".repeat(400_000) };
 	const made = storage({ keys });
 	const lines = backupLines(source(made));
 	const out: any[] = [];
 	for await (const line of lines) {
 		out.push(line);
-		// The agent deletes one while the backup waits for the download.
-		if ((line as { key?: string }).key === "reminders") delete keys["git-identity"];
+		// The agent deletes one and changes another while the backup waits for the download.
+		if ((line as { key?: string }).key === "reminders") {
+			delete keys["git-identity"];
+			keys["draft:1"] = "changed";
+		}
 	}
 	expect(made.read.lists).toBe(1);
-	expect(out.filter((line) => line.key !== undefined).map((line) => line.key)).toEqual(["reminders"]);
+	// A long value is kept in pieces, none of which ends inside a character.
+	expect(out.filter((line) => line.key !== undefined)).toEqual([{ key: "reminders", value: [1] }, { key: "git-identity", value: { name: "Ada" } }, { key: "draft:1", value: "é😀".repeat(400_000) }]);
+	expect(out.at(-1)).toMatchObject({ end: true, keys: 3 });
+	expect(made.copies.size).toBe(0);
 });
 
 it("goes on past a file that went away, and says the size of the bytes it gives", async () => {
@@ -262,4 +285,104 @@ it("reads no further than the download has taken", async () => {
 	await new Promise((done) => setTimeout(done, 300));
 	expect(made.read.rows).toBe(before);
 	await reader.cancel();
+});
+
+// ---- One moment of the install, in the real object.
+
+describe("a backup made while the install works", () => {
+	const ROWS = 300;
+	type Sql = DurableObjectState["storage"]["sql"];
+	const copiesIn = (sql: Sql) => sql.exec("SELECT name FROM sqlite_master WHERE name LIKE 'backup%'").toArray().length;
+	/** A ledger and the count kept beside it, as a chat's rows and its counters are, and enough of it that one read can't take it all. */
+	const fill = (state: DurableObjectState) => {
+		const { sql, kv } = state.storage;
+		sql.exec("CREATE TABLE aa_ledger (id INTEGER PRIMARY KEY, body TEXT NOT NULL)");
+		sql.exec("CREATE TABLE zz_count (singleton INTEGER PRIMARY KEY, n INTEGER NOT NULL)");
+		sql.exec("CREATE TABLE zz_days (day TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID");
+		for (let id = 1; id <= ROWS; id++) sql.exec("INSERT INTO aa_ledger (id, body) VALUES (?, ?)", id, `${id}:${"x".repeat(10_000)}`);
+		sql.exec("INSERT INTO zz_count (singleton, n) VALUES (1, ?)", ROWS);
+		sql.exec("INSERT INTO zz_days (day, n) VALUES ('2026-12-31', 4)");
+		kv.put("git-identity", { name: "Ada" });
+		kv.put("draft:1", "before");
+	};
+	// Read as a slow download reads it: nothing is taken ahead of what was asked for.
+	const from = (state: DurableObjectState) => backupStream({ storage: state.storage, app: "test", zone: "UTC", now: 0 }).getReader();
+	const rest = async (reader: ReadableStreamDefaultReader<Uint8Array>, first: Uint8Array) => {
+		const chunks = [first];
+		for (let next = await reader.read(); !next.done; next = await reader.read()) chunks.push(next.value);
+		const text = await new Response(new Blob(chunks).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+		return text.trimEnd().split("\n").map((line) => JSON.parse(line));
+	};
+
+	it("is the install as it was when the download began, whatever is written meanwhile", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("backup-moment"));
+		const out = await inside(stub, async (_instance, state) => {
+			const { sql, kv } = state.storage;
+			fill(state);
+			const reader = from(state);
+			const first = (await reader.read()).value!;
+			// The download has its first bytes and waits. Meanwhile a row the backup has read goes, one it hasn't read
+			// changes, one is added, the count follows them, and so do the keys.
+			sql.exec("DELETE FROM aa_ledger WHERE id = 1");
+			sql.exec("UPDATE aa_ledger SET body = 'changed' WHERE id = ?", ROWS);
+			sql.exec("INSERT INTO aa_ledger (id, body) VALUES (?, 'new')", ROWS + 1);
+			sql.exec("UPDATE zz_count SET n = ?", ROWS - 1 + 1);
+			sql.exec("UPDATE zz_count SET n = n - 1");
+			sql.exec("UPDATE zz_days SET n = 5");
+			sql.exec("CREATE TABLE zz_later (id INTEGER PRIMARY KEY)");
+			kv.put("draft:1", "after");
+			kv.delete("git-identity");
+			kv.put("reminders", [{ id: "r1" }]);
+			const during = copiesIn(sql);
+			const lines = await rest(reader, first);
+			return { lines, during, copies: copiesIn(sql), live: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM aa_ledger").toArray()[0]!.n };
+		});
+		const rowsOf = (table: string) => {
+			const at = out.lines.findIndex((line) => line.table === table);
+			const rows: any[] = [];
+			for (let index = at + 1; out.lines[index]?.row !== undefined; index++) rows.push(out.lines[index].row);
+			return at < 0 ? undefined : rows;
+		};
+		const ledger = rowsOf("aa_ledger")!;
+		expect(ledger.map((row) => row.id)).toEqual(Array.from({ length: ROWS }, (_, index) => index + 1));
+		expect(ledger.every((row) => row.body.startsWith(`${row.id}:x`))).toBe(true);
+		// The count is the count of the rows beside it.
+		expect(rowsOf("zz_count")).toEqual([{ singleton: 1, n: ledger.length }]);
+		expect(rowsOf("zz_days")).toEqual([{ day: "2026-12-31", n: 4 }]);
+		expect(rowsOf("zz_later")).toBeUndefined();
+		const keys = Object.fromEntries(out.lines.filter((line) => line.key !== undefined).map((line) => [line.key, line.value]));
+		expect(keys).toMatchObject({ "git-identity": { name: "Ada" }, "draft:1": "before" });
+		expect(keys.reminders).toBeUndefined();
+		expect(out.lines.some((line) => String(line.table).startsWith("backup__"))).toBe(false);
+		expect(out.lines.at(-1)).toMatchObject({ end: true, rows: out.lines.filter((line) => line.row !== undefined).length });
+		// The install itself has what was written, and none of the backup's copies.
+		expect(out.live).toBe(ROWS);
+		expect(out.during).toBeGreaterThan(0);
+		expect(out.copies).toBe(0);
+	});
+
+	it("leaves no copy behind when the download is given up, and drops one an object that stopped left", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("backup-given-up"));
+		const counts = await inside(stub, async (_instance, state) => {
+			const { sql } = state.storage;
+			fill(state);
+			const reader = from(state);
+			await reader.read();
+			const during = copiesIn(sql);
+			await reader.cancel();
+			await new Promise((done) => setTimeout(done, 50));
+			const after = copiesIn(sql);
+			sql.exec('CREATE TABLE "backup__0badc0de__0" AS SELECT * FROM zz_count');
+			const again = from(state);
+			const lines = await rest(again, (await again.read()).value!);
+			dropBackupCopies({ sql: { exec: (query: string, ...bindings: unknown[]) => sql.exec(query, ...bindings) } } as never);
+			return { during, after, left: copiesIn(sql), end: lines.at(-1), tables: lines.filter((line) => line.table !== undefined).map((line) => line.table) };
+		});
+		expect(counts.during).toBeGreaterThan(0);
+		expect(counts.after).toBe(0);
+		expect(counts.left).toBe(0);
+		expect(counts.end).toMatchObject({ end: true });
+		expect(counts.tables).toContain("aa_ledger");
+		expect(counts.tables.some((table: string) => table.startsWith("backup__"))).toBe(false);
+	});
 });

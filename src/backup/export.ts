@@ -18,8 +18,17 @@
  *   failed part way ends in `{ error }` instead. A client must look for `end` (`backupEnd`, src/backup/end.ts): the connection
  *   closes the same way for a whole backup as for a broken one.
  *
- * It is read as the install runs, table by table: what is written meanwhile may be in or out. The object is the one
- * the agent runs in, so it reads only as fast as the download takes it, and lets other work in between.
+ * The database and the kept keys are one moment of the install: the one the download began at. The object is the one
+ * the agent runs in and the download may take minutes, so nothing can hold writes off that long, and the rows are too
+ * many to hold in memory (128 MB). So the first read copies every table, and the kept keys, into tables of the same
+ * database named `backup__<id>__<n>`, in one stretch with no `await` in it and so with no other work between two
+ * tables. The lines are then read from the copies, only as fast as the download takes them, with other work let in
+ * between; each copy is dropped once it is read, and all of them when the backup ends, fails or is given up. A copy
+ * left by an object that stopped in the middle is dropped when the object next starts, and by the next backup.
+ * The cost is the database's size again, for as long as the download takes, and a write per row.
+ *
+ * The workspace's files are another object's and are not part of that moment: each is read when the download reaches
+ * it, whole and as it is then, so a file may be newer than the chat that wrote it.
  */
 
 export const BACKUP_FORMAT = 1;
@@ -35,8 +44,15 @@ const FILE_PIECE = 256 * 1024;
 /** Folder entries asked of the workspace at once. */
 const ENTRIES_AT_ONCE = 500;
 
-/** Tables that aren't in a backup: Cloudflare's own, screenshots (src/tool-images.ts), and scripts' kept results (src/codemode/journal.ts). */
-const skippedTable = (name: string) => name.startsWith("_cf_") || name.startsWith("sqlite_") || name === "pt_tool_images" || name.startsWith("pt_script_");
+/** What a backup's copies of the tables are named: `backup__<id>__<n>`, and `backup__<id>__keys` for the kept keys. */
+const COPY = "backup__";
+/** A kept value's text per row of its copy: under a row's 2 MB whatever its characters are. */
+const KEY_PIECE = 500_000;
+/** The backups being read now, by id: their copies are left alone. In memory, so one whose object stopped isn't here. */
+const reading = new Set<string>();
+
+/** Tables that aren't in a backup: Cloudflare's own, screenshots (src/tool-images.ts), scripts' kept results (src/codemode/journal.ts), and a backup's own copies. */
+const skippedTable = (name: string) => name.startsWith("_cf_") || name.startsWith("sqlite_") || name === "pt_tool_images" || name.startsWith("pt_script_") || name.startsWith(COPY);
 
 /** Keys kept whole, by name. */
 const KEPT_KEYS: ReadonlySet<string> = new Set([
@@ -146,6 +162,8 @@ export function kept(key: string, value: unknown): { readonly value: unknown } |
 export type BackupStorage = {
 	readonly sql: { exec<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]): { toArray(): T[] } };
 	readonly kv: { list<T>(): Iterable<[string, T]>; get<T>(key: string): T | undefined };
+	/** So copies half made are undone if making them fails. */
+	transactionSync?<T>(run: () => T): T;
 };
 
 /** A file or folder of the cloud workspace, as `WorkspaceDO.tree` gives it. */
@@ -189,47 +207,122 @@ export async function* backupLines(source: BackupSource): AsyncGenerator<unknown
 	}
 }
 
+type Sql = BackupStorage["sql"];
+type Copied = { readonly name: string; readonly sql: string; readonly indexes: string[]; readonly copy: string };
+
+const copies = (sql: Sql, prefix = COPY): string[] =>
+	sql
+		.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'backup\\_\\_%' ESCAPE '\\' ORDER BY name")
+		.toArray()
+		.map((row) => row.name)
+		.filter((name) => name.startsWith(prefix));
+
+/**
+ * Drops the copies of backups that are no longer read: all of them when the object starts (none can be), and at a
+ * backup's start those of one whose download never ended.
+ */
+export function dropBackupCopies(storage: Pick<BackupStorage, "sql">, but: ReadonlySet<string> = new Set()): void {
+	for (const name of copies(storage.sql)) if (!but.has(name.slice(COPY.length).split("__")[0]!)) storage.sql.exec(`DROP TABLE IF EXISTS ${quoted(name)}`);
+}
+
+/**
+ * Every table and kept key as it is now, copied aside. No `await`: nothing else of the object runs between the first
+ * copy and the last, so they are one moment. The rows never pass through memory; a kept value does, one at a time.
+ */
+function copyNow(storage: BackupStorage, id: string): { readonly tables: Copied[]; readonly keys: string | undefined } {
+	const { sql, kv } = storage;
+	const run = () => {
+		dropBackupCopies(storage, reading);
+		const tables = sql
+			.exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name")
+			.toArray()
+			.filter((table) => !skippedTable(table.name))
+			.map((table, n): Copied => {
+				const indexes = sql.exec<{ sql: string | null }>("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? ORDER BY name", table.name).toArray().flatMap((index) => index.sql ?? []);
+				const copy = `${COPY}${id}__${n}`;
+				// In rowid order, as the rows were always written. A table without rowids in its key's order.
+				sql.exec(`CREATE TABLE ${quoted(copy)} AS SELECT * FROM ${quoted(table.name)}${/WITHOUT\s+ROWID/i.test(table.sql) ? "" : " ORDER BY rowid"}`);
+				return { name: table.name, sql: table.sql, indexes, copy };
+			});
+		// The names first, in one go: the store allows one listing at a time.
+		const names: string[] = [];
+		for (const [key, value] of kv.list<unknown>()) if (kept(key, value) !== undefined) names.push(key);
+		if (names.length === 0) return { tables, keys: undefined };
+		const keys = `${COPY}${id}__keys`;
+		sql.exec(`CREATE TABLE ${quoted(keys)} (n INTEGER PRIMARY KEY, last INTEGER NOT NULL, text TEXT NOT NULL)`);
+		for (const key of names) {
+			const value = kv.get<unknown>(key);
+			const keep = value === undefined ? undefined : kept(key, value);
+			if (keep === undefined) continue;
+			// The line as it will be written, in pieces that never end between the two halves of one character.
+			const text = JSON.stringify({ key, value: keep.value });
+			for (let at = 0; at < text.length; ) {
+				let to = Math.min(text.length, at + KEY_PIECE);
+				if (to < text.length && (text.charCodeAt(to - 1) & 0xfc00) === 0xd800) to--;
+				sql.exec(`INSERT INTO ${quoted(keys)} (last, text) VALUES (?, ?)`, to === text.length ? 1 : 0, text.slice(at, to));
+				at = to;
+			}
+		}
+		return { tables, keys };
+	};
+	return storage.transactionSync ? storage.transactionSync(run) : run();
+}
+
+/** A copy's rows in the order they were copied, a few at a time; the copy is dropped after the last. */
+function* rowsOf(sql: Sql, copy: string): Generator<Record<string, SqlStorageValue>> {
+	for (let after = -Number.MAX_SAFE_INTEGER, most = ROWS_AT_FIRST; ; ) {
+		const rows = sql.exec<Record<string, SqlStorageValue>>(`SELECT rowid AS "$rowid", * FROM ${quoted(copy)} WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, most).toArray();
+		let chars = 0;
+		for (const { $rowid, ...row } of rows) {
+			chars += sizeOf(row);
+			after = Number($rowid);
+			yield row;
+		}
+		if (rows.length < most) break;
+		most = chars > BATCH_CHARS ? Math.max(1, Math.floor(most / 2)) : Math.min(ROWS_AT_MOST, most * 2);
+	}
+	sql.exec(`DROP TABLE IF EXISTS ${quoted(copy)}`);
+}
+
 async function* lines(source: BackupSource): AsyncGenerator<unknown> {
-	const { sql, kv } = source.storage;
+	const id = crypto.randomUUID().slice(0, 8);
+	reading.add(id);
+	try {
+		yield* linesOf(source, id);
+	} finally {
+		reading.delete(id);
+		// Whatever ended it (the last line, a failure, a download given up), no copy stays. A failure here hides no other.
+		try {
+			for (const name of copies(source.storage.sql, `${COPY}${id}__`)) source.storage.sql.exec(`DROP TABLE IF EXISTS ${quoted(name)}`);
+		} catch {}
+	}
+}
+
+async function* linesOf(source: BackupSource, id: string): AsyncGenerator<unknown> {
+	const { sql } = source.storage;
+	// Before the first line, so before anything waits: the moment the backup is of.
+	const copied = copyNow(source.storage, id);
 	yield { backup: BACKUP_FORMAT, at: source.now, app: source.app, zone: source.zone };
 
 	const counts = { tables: 0, rows: 0, keys: 0, files: 0, skipped: 0 };
-	const tables = sql.exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name").toArray().filter((table) => !skippedTable(table.name));
-	for (const table of tables) {
-		const indexes = sql.exec<{ sql: string | null }>("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? ORDER BY name", table.name).toArray().flatMap((index) => index.sql ?? []);
-		yield { table: table.name, sql: table.sql, indexes };
+	for (const table of copied.tables) {
+		yield { table: table.name, sql: table.sql, indexes: table.indexes };
 		counts.tables++;
-		// A table without rowids is small here (per-day counters): read whole. The others by rowid, a few at a time.
-		if (/WITHOUT\s+ROWID/i.test(table.sql)) {
-			for (const row of sql.exec(`SELECT * FROM ${quoted(table.name)}`).toArray()) {
-				yield rowOf(row);
-				counts.rows++;
-			}
-			continue;
-		}
-		for (let after = -Number.MAX_SAFE_INTEGER, most = ROWS_AT_FIRST; ; ) {
-			const rows = sql.exec<Record<string, SqlStorageValue>>(`SELECT rowid AS "$rowid", * FROM ${quoted(table.name)} WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, most).toArray();
-			let chars = 0;
-			for (const { $rowid, ...row } of rows) {
-				chars += sizeOf(row);
-				yield rowOf(row);
-				counts.rows++;
-				after = Number($rowid);
-			}
-			if (rows.length < most) break;
-			most = chars > BATCH_CHARS ? Math.max(1, Math.floor(most / 2)) : Math.min(ROWS_AT_MOST, most * 2);
+		for (const row of rowsOf(sql, table.copy)) {
+			yield rowOf(row);
+			counts.rows++;
 		}
 	}
 
-	// The names first, in one go: the store allows one listing at a time, and the agent lists too while this waits.
-	const keys: string[] = [];
-	for (const [key, value] of kv.list<unknown>()) if (kept(key, value) !== undefined) keys.push(key);
-	for (const key of keys) {
-		const value = kv.get<unknown>(key);
-		const keep = value === undefined ? undefined : kept(key, value);
-		if (keep === undefined) continue;
-		yield { key, value: keep.value };
-		counts.keys++;
+	if (copied.keys !== undefined) {
+		let text = "";
+		for (const piece of rowsOf(sql, copied.keys)) {
+			text += String(piece.text);
+			if (piece.last !== 1) continue;
+			yield JSON.parse(text);
+			text = "";
+			counts.keys++;
+		}
 	}
 
 	if (source.files !== undefined) {
