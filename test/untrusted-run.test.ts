@@ -376,6 +376,8 @@ describe("a retried Main run (the app's Retry)", () => {
 		const stub = await withHn("retry-main-queued");
 		let live: any;
 		await inside(stub, (instance) => void (live = instance));
+		// Left waiting, as after a failed run whose queued messages were not run (`queuedAfterFailure`).
+		live.queuedAfterFailure = async () => {};
 		const requests: string[] = [];
 		const see = (reply: AssistantMessage, first?: () => Promise<unknown>) => async (context: any) => {
 			requests.push(JSON.stringify(context.messages.filter((m: Message) => m.role !== "system")));

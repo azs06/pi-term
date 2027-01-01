@@ -21,6 +21,7 @@ import { ConversationBusy,
 	type Extension,
 	Harness,
 	hook,
+	InboxDoc,
 	LiveDoc,
 	type ModelRef,
 	ProviderDoc,
@@ -113,7 +114,7 @@ import { memoryExtension, trimMainContext } from "./memory/extension.ts";
 import { type CompactorFallback, DEFAULT_MEMORY_OPTIONS, Memory, type MemoryOptions } from "./memory/memory.ts";
 import { CLAUDE_CODE_STATES, type ClaudeCodeState, type FromRunner, type InstructionsSetFrame, instructionsHash, MAX_INSTRUCTIONS_CHARS, GIT_RUN_ENV, type GitIdentity, type NotesFlushed, type NotesFrame, type NotesKeepFrame, type NotesReport, parseFrame, protocolOf, RECOVERED_NOTES, RESTARTING, type RelayAccounts, type RelayFrame, RUNNER_OSES, RUNNER_SANDBOXES, type RunnerHello, scrubSecrets, type SignInReport, type SignInReports, shownPath, SKILLS_DIR, type SkillsSyncFrame, type ToRunner, WORKSPACE_FOLDER, workspacePath } from "./runner/protocol.ts";
 import { olderThan, supported, versions } from "./runner/versions.ts";
-import { type RelayHop, relayProvider } from "./runner/relay-provider.ts";
+import { type RelayHop, relayProvider, WAITS_FOR_MAC } from "./runner/relay-provider.ts";
 import { type CodeMachine, claudeCodeOrder, type RelayMachine, relayOrder } from "./runner/relay-route.ts";
 import { carry } from "./runner/carry.ts";
 import { DeferredExecutionEnv, RemoteExecutionEnv, RunnerLink, type Settled } from "./runner/remote-env.ts";
@@ -253,6 +254,18 @@ const untrustedRunKey = (conversationId: number) => `untrusted-run:${conversatio
 const agentReadKey = (conversationId: number) => `agent-read-run:${conversationId}`;
 /** Failures that aren't one to retry: the user stopped the run or started a new context, or there was nothing to answer. */
 const NOT_RETRIED: ReadonlySet<string> = new Set(["aborted", "reset", "nothing_to_answer"]);
+/**
+ * Failures that leave the messages queued behind them waiting (`queuedAfterFailure`): the user stopped the run, or the
+ * next run would end the same way (no model to ask, a crash or restart that cut it off).
+ */
+const QUEUE_WAITS: ReadonlySet<string> = new Set(["aborted", "reset", "stale", "no_model", "interrupted", "restart_limit"]);
+/** How long after a failed run a watcher that starts still runs its queue (`queuedAfterFailure`): a trigger missed over a restart. */
+export const queueTiming = { missedMs: 10 * 60_000 };
+/**
+ * Where a run ended without an answer and the messages queued behind it went on (`queuedAfterFailure`): `reason` and
+ * `detail` as `pi.live.runFailure` had them, which the run after it removes. The app shows it as an older failure's line.
+ */
+const RUN_FAILURE_KIND = "pt.run-failure";
 /** `retry`: the requestId of the retry going on from the marked run, kept before it is submitted (`retryRun`). */
 type UntrustedRun = { readonly inputs?: readonly string[]; readonly hosts: readonly string[]; readonly retry?: string };
 /**
@@ -2838,7 +2851,12 @@ export class AgentDO extends DurableObject<Env> {
 				onEvents: (conversationId, events) => {
 					void this.notifyFrom(conversationId, events).catch((error) => console.error(`push: ${String(error)}`));
 					// An agent's run is checked against its daily limit after each answer, and settled at its end.
-					void this.agentCaps.onEvents(conversationId, events).catch((error: unknown) => console.warn(`agent caps: ${String(error)}`));
+					// Then the messages a failed run left queued: after the caps, whose count of failed runs may pause the agent.
+					void this.agentCaps
+						.onEvents(conversationId, events)
+						.catch((error: unknown) => console.warn(`agent caps: ${String(error)}`))
+						.then(() => this.queuedAfterFailure(conversationId, events))
+						.catch((error: unknown) => console.warn(`queued messages after a failed run: ${String(error)}`));
 					if (events.some((event) => event.type === "run_end" || event.type === "snapshot")) {
 						void this.pruneToolImages(conversationId).catch((error: unknown) => console.warn(`tool images prune: ${String(error)}`));
 					}
@@ -2947,7 +2965,10 @@ export class AgentDO extends DurableObject<Env> {
 			await this.finishKeeps();
 			void this.watchForMemory()
 				.catch((error: unknown) => console.error(`memory watcher: ${String(error)}`))
-				.finally(() => this.threads.release());
+				.finally(() => {
+					this.threads.release();
+					this.startedUp.resolve();
+				});
 			if ((ctx.storage.kv.get<ForgetRequest[]>("forget-pending") ?? []).length > 0) this.restartWhenIdle();
 			// The zone changed since daily jobs' next runs were worked out: "09:00" is 09:00 in the new one.
 			// Before any change, they were in the Worker's.
@@ -4454,6 +4475,62 @@ export class AgentDO extends DurableObject<Env> {
 			kv.delete(`${TELEGRAM_REPLY_PREFIX}${requestId}`);
 			throw error instanceof ConversationBusy ? new Error("This chat is already working.") : error;
 		}
+	}
+
+	/** Start-up is over (the main chat is trimmed and watched): until then nothing here may start the harness's work. */
+	private readonly startedUp = Promise.withResolvers<void>();
+
+	/**
+	 * A run ended without an answer (its step limit, a model error) while a message of the user's waited behind it: the
+	 * queue runs now, as it would have after an answer, each message in a run of its own that is what its inputs make
+	 * it. pi-durable keeps them queued until the next input or queued write (`afterFailedRun: "keep"`), so the failure's
+	 * row is that write. Once for a failed run, so a model that fails every time is asked once for each message that
+	 * waited. Everything else waits as before, for the next message or Retry: after a run the user stopped or one that
+	 * would fail the same way again (`QUEUE_WAITS`); when only other work waits (a helper's report, an agent's check),
+	 * so the user's failed run can still be retried and takes it along; and where a new message of the user's would be
+	 * held (an agent over a spend limit that holds them). An agent paused or over a limit runs none of its own work so.
+	 * Seen as the run ends, or found by a watcher that starts (`snapshot`) within `queueTiming.missedMs` of the failure: an
+	 * older one is from before anyone could expect this, and stays.
+	 */
+	private async queuedAfterFailure(conversationId: ConversationId, events: readonly AgentEvent[]): Promise<void> {
+		const ended = events.some((event) => event.type === "run_end");
+		if (!ended && !events.some((event) => event.type === "snapshot" && event.run === undefined && event.runFailure !== undefined && event.inbox.length > 0)) return;
+		await this.startedUp.promise;
+		const id = conversationId as unknown as number;
+		if (conversationId !== ROOT_CONVERSATION_ID && this.conversations.live(id) === undefined) return;
+		const agentId = this.conversations.agentOf(id);
+		const record = agentId === undefined ? undefined : this.agents.live(agentId);
+		if (agentId !== undefined && record === undefined) return;
+		try {
+			// As for a message sent now (`admitUser`); a "Continue once" is not used up: the message was let in before.
+			this.agentCaps.userTurn(id);
+		} catch (error) {
+			if (error instanceof OverLimit) return;
+			throw error;
+		}
+		const ownWorkHeld = record !== undefined && (record.status === "paused" || this.agentCaps.today(record).overLimit);
+		const conversation = await this.harness.conversation(conversationId, context);
+		if (conversation === undefined) return;
+		if (!ended) {
+			const last = (await conversation.entries({ order: "descending" }, 20, undefined, context)).items.map((entry) => (entry.model?.[0] as { timestamp?: number } | undefined)?.timestamp).find((at) => typeof at === "number");
+			if (last === undefined || Date.now() - last > queueTiming.missedMs) return;
+		}
+		const started = await conversation.commit(async (tx) => {
+			const { run, runFailure: failure } = await tx.doc(LiveDoc, conversationId);
+			if (run !== undefined || failure === undefined || QUEUE_WAITS.has(failure.reason) || JSON.stringify(failure.detail ?? "").includes(WAITS_FOR_MAC)) return false;
+			const waiting = (await tx.doc(InboxDoc, conversationId)).items.filter((item) => item.mode !== "write");
+			const users = new Set<unknown>();
+			for (const item of waiting) if (isUsersRequest((await tx.submission(item.id))?.requestId)) users.add(item.id);
+			if (users.size === 0) return false;
+			// What the run would take: the first steer and the first follow-up. Work of the agent's own is not started for one held.
+			const next = [waiting.find((item) => item.mode === "steer"), waiting.find((item) => item.mode === "followUp")].filter((item) => item !== undefined);
+			if (ownWorkHeld && next.some((item) => !users.has(item.id))) return false;
+			const data = { reason: failure.reason, ...(typeof failure.detail === "string" && { detail: failure.detail.slice(0, 2000) }) };
+			// `edits` (none) makes it a write that waits its turn in the queue, which is what places the messages there.
+			await conversation.admit(tx, { type: "write", entry: { kind: RUN_FAILURE_KIND, data, edits: [] }, requestId: `run-failure:${failure.taskId}` });
+			return true;
+		}, context);
+		if (started) await this.submitted(conversationId);
 	}
 
 	/**
@@ -14761,8 +14838,11 @@ export class AgentDO extends DurableObject<Env> {
 		await this.memory.index();
 		if (this.memory.needsKeepAlive) await this.keepAlive();
 		const stream = await watchEvents(this.harness, this.root.id, context);
+		// A failed run whose end no watcher saw (a restart, or this watcher's): its queue is looked at now, as a thread's is.
+		void this.queuedAfterFailure(this.root.id, [stream.snapshot]).catch((error: unknown) => console.warn(`queued messages after a failed run: ${String(error)}`));
 		stream.start(async (events) => {
 			void this.notifyFrom(this.root.id, events).catch((error) => console.error(`push: ${String(error)}`));
+			void this.queuedAfterFailure(this.root.id, events).catch((error: unknown) => console.warn(`queued messages after a failed run: ${String(error)}`));
 			// entry_appended: entries written without a run, such as a scheduled job's report; snapshot: stream overflow recovery.
 			if (!events.some((e) => e.type === "message_end" || e.type === "tool_execution_end" || e.type === "run_end" || e.type === "entry_appended" || e.type === "snapshot")) return;
 			const ended = events.some((e) => e.type === "run_end" || e.type === "snapshot");
