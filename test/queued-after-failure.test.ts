@@ -1,11 +1,12 @@
-import { runInDurableObject } from "cloudflare:test";
+import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { beforeEach, describe, expect, it } from "vitest";
-import { setAgentDepsFactory } from "../src/agent-do.ts";
+import { queueTiming, setAgentDepsFactory } from "../src/agent-do.ts";
+import { WAITS_FOR_MAC } from "../src/runner/relay-provider.ts";
 
 // A run that ends without an answer while messages wait behind it (AgentDO `queuedAfterFailure`).
 
@@ -44,6 +45,7 @@ const rows = (stub: DurableObjectStub) =>
 			.map((entry) => (entry.kind === "pt.run-failure" ? `failed:${entry.data.reason}` : entry.model?.[0]?.stopReason === "error" ? "error" : entry.kind === "pi.user" ? `user:${entry.model[0].content}` : entry.model[0].stopReason === "toolUse" ? "tools" : `answer:${entry.model[0].content[0].text}`));
 	});
 const send = (instance: any, content: string, requestId: string) => instance.root.submit({ type: "input", content, requestId, whenBusy: "followUp" }, BACKGROUND_CONTEXT);
+const REPORT = '[Background helper "x" finished. Its answer, for you to act on or pass to the user:]\n42';
 const retry = (stub: DurableObjectStub) => inside(stub, (instance) => instance.clients.onRetry(instance.root).then(() => undefined, (error: Error) => error.message));
 
 describe("messages queued behind a failed run", () => {
@@ -74,15 +76,58 @@ describe("messages queued behind a failed run", () => {
 		expect((await settled(stub)).failure).toBeUndefined();
 	});
 
-	it("a helper's report that waited runs by itself, so a retry never takes it along", async () => {
+	it("wait when only a helper's report does, and Retry takes it along", async () => {
 		const stub = stubOf("queued-report");
 		await inside(stub, async (instance) => {
-			faux.setResponses([async () => (await send(instance, '[Background helper "x" finished. Its answer, for you to act on or pass to the user:]\n42', "background-report:h1"), failed()), fauxAssistantMessage("It found 42.")] as never);
+			faux.setResponses([async () => (await send(instance, REPORT, "background-report:h1"), failed()), fauxAssistantMessage("It found 42.")] as never);
+			await send(instance, "do it", "u1");
+		});
+		expect(await settled(stub)).toEqual({ busy: false, failure: "model_error", queued: 1 });
+		expect(await retry(stub)).toBeUndefined();
+		expect(await settled(stub)).toEqual({ busy: false, failure: undefined, queued: 0 });
+		expect((await rows(stub)).slice(-2)).toEqual([`user:${REPORT}`, "answer:It found 42."]);
+	});
+
+	it("run with a report that waits before them, each in its own run", async () => {
+		const stub = stubOf("queued-report-and-user");
+		await inside(stub, async (instance) => {
+			faux.setResponses([async () => (await send(instance, REPORT, "background-report:h1"), await send(instance, "and this", "u2"), failed()), fauxAssistantMessage("It found 42."), fauxAssistantMessage("This too.")] as never);
 			await send(instance, "do it", "u1");
 		});
 		expect(await settled(stub)).toEqual({ busy: false, failure: undefined, queued: 0 });
-		expect((await rows(stub)).at(-1)).toBe("answer:It found 42.");
+		expect((await rows(stub)).slice(2)).toEqual(["failed:model_error", `user:${REPORT}`, "answer:It found 42.", "user:and this", "answer:This too."]);
 	});
+
+	it("wait after a failure the next run would meet again", async () => {
+		const stub = stubOf("queued-waits-for-mac");
+		await inside(stub, async (instance) => {
+			faux.setResponses([async () => (await send(instance, "and this", "u2"), fauxAssistantMessage([], { stopReason: "error", errorMessage: `x is unavailable, and ${WAITS_FOR_MAC}` }))] as never);
+			await send(instance, "do it", "u1");
+		});
+		expect(await settled(stub)).toEqual({ busy: false, failure: "model_error", queued: 1 });
+	});
+
+	it("are found after a restart that came before they ran, but not behind an old failure", { timeout: 60_000 }, async () => {
+		for (const old of [false, true]) {
+			const name = `queued-restart-${old}`;
+			await inside(stubOf(name), async (instance) => {
+				instance.queuedAfterFailure = async () => {};
+				faux.setResponses([async () => (await send(instance, "and this", "u2"), failed())] as never);
+				await send(instance, "do it", "u1");
+				await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+			});
+			expect(await state(stubOf(name))).toEqual({ busy: false, failure: "model_error", queued: 1 });
+			await abortAllDurableObjects();
+			faux.setResponses([fauxAssistantMessage("This too.")]);
+			queueTiming.missedMs = old ? -1 : 600_000;
+			try {
+				expect(await settled(stubOf(name))).toEqual(old ? { busy: false, failure: "model_error", queued: 1 } : { busy: false, failure: undefined, queued: 0 });
+			} finally {
+				queueTiming.missedMs = 600_000;
+			}
+		}
+	});
+
 	it("wait after a run the user stopped", async () => {
 		const stub = stubOf("queued-stopped");
 		await inside(stub, async (instance) => {
@@ -94,28 +139,51 @@ describe("messages queued behind a failed run", () => {
 		expect(await settled(stub)).toEqual({ busy: false, failure: "aborted", queued: 1 });
 	});
 
-	it("are answered in an agent's chat, and wait while the agent is paused", async () => {
+	it("run in an agent's chat as a new message of the user's would, and never start a held agent's own work", { timeout: 60_000 }, async () => {
 		const stub = stubOf("queued-agent");
-		const made = await stub.fetch("https://agent/agents", { method: "POST", body: JSON.stringify({ name: "Scout", avatar: "🔭", purpose: "Find ideas", model: { provider: "faux", modelId: "chat" }, extensions: [] }) });
+		const made = await stub.fetch("https://agent/agents", { method: "POST", body: JSON.stringify({ name: "Scout", avatar: "🔭", purpose: "Find ideas", model: { provider: "faux", modelId: "chat" }, extensions: [], dailyUsd: 0.5, runsPerDay: 1 }) });
 		const { id, conversationId } = (await made.json()) as { id: string; conversationId: number };
 		const queued = () =>
 			inside(stub, async (instance) => {
-				await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
-				await new Promise((resolve) => setTimeout(resolve, 300));
+				for (let i = 0; i < 2; i++) {
+					await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
+					await new Promise((resolve) => setTimeout(resolve, 300));
+				}
 				await instance.harness.waitForIdle(BACKGROUND_CONTEXT);
 				return ((await instance.harness.snapshot(InboxDoc, conversationId, BACKGROUND_CONTEXT)) as any)?.items.length ?? 0;
 			});
-		const ask = (pause: boolean) =>
-			inside(stub, async (instance) => {
+		/** A run that fails with messages queued behind it (by request id), after `during`; then the queue is emptied. */
+		const ask = async (behind: string[], during: (instance: any) => unknown = () => {}) => {
+			await inside(stub, async (instance) => {
 				const chat = await instance.harness.conversation(conversationId, BACKGROUND_CONTEXT);
-				const say = (content: string) => chat.submit({ type: "input", content, requestId: crypto.randomUUID(), whenBusy: "followUp" }, BACKGROUND_CONTEXT);
-				faux.setResponses([async () => (await say("and this"), pause && instance.agents.setPause(id, "paused", "user"), failed()), fauxAssistantMessage("This too.")] as never);
-				await say("do it");
+				const say = (content: string, requestId: string) => chat.submit({ type: "input", content, requestId, whenBusy: "followUp" }, BACKGROUND_CONTEXT);
+				faux.setResponses([
+					async () => {
+						for (const requestId of behind) await say("and this", requestId);
+						await during(instance);
+						return failed();
+					},
+					...behind.map(() => fauxAssistantMessage("This too.")),
+				] as never);
+				await say("do it", crypto.randomUUID());
 				await instance.submitted(conversationId);
 			});
-		await ask(false);
-		expect(await queued()).toBe(0);
-		await ask(true);
-		expect(await queued()).toBe(1);
+			const left = await queued();
+			await inside(stub, async (instance) => {
+				for (const item of ((await instance.harness.snapshot(InboxDoc, conversationId, BACKGROUND_CONTEXT)) as any)?.items ?? []) await instance.harness.abortSubmission(item.id, BACKGROUND_CONTEXT);
+			});
+			return left;
+		};
+		const spend = (instance: any) => instance.usage.record({ at: Date.now(), source: "agent", model: "faux/chat", input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 1, agentId: id, conversationId, id: crypto.randomUUID() });
+		expect(await ask([crypto.randomUUID()])).toBe(0);
+		// Over its limits, which don't hold the user (a limit on runs never does; one on spend only when they chose so).
+		expect(await ask([crypto.randomUUID()], spend)).toBe(0);
+		// The agent's own work is not started for it, first in the queue or alone.
+		expect(await ask(["agent-msg:1", crypto.randomUUID()])).toBe(2);
+		expect(await ask(["agent-msg:2"])).toBe(1);
+		await inside(stub, async (instance) => instance.agents.setPause(id, "paused", "user"));
+		expect(await ask([crypto.randomUUID()])).toBe(0);
+		await inside(stub, async (instance) => instance.agentCaps.setHoldsUser(id, true));
+		expect(await ask([crypto.randomUUID()])).toBe(1);
 	});
 });
