@@ -9,7 +9,8 @@
  * someone decides it belongs.
  *
  * The lines, in order:
- * - `{ backup, at, app, zone }`: the format's number, when it was made, and the build that made it;
+ * - `{ backup, at, app, zone, snapshot }`: the format's number, when it was made, the build that made it, and whether
+ *   the database in it is one moment (below);
  * - `{ table, sql, indexes }` then `{ row }` for each of its rows (a BLOB as `{ $bytes: base64 }`);
  * - `{ key, value }` for each key kept;
  * - `{ file, kind, size, mtimeMs, mode, target? }` then `{ bytes }` (base64) for a file's content, in pieces;
@@ -18,16 +19,27 @@
  *   failed part way ends in `{ error }` instead. A client must look for `end` (`backupEnd`, src/backup/end.ts): the connection
  *   closes the same way for a whole backup as for a broken one.
  *
- * The database and the kept keys are one moment of the install: the one the download began at. The object is the one
- * the agent runs in and the download may take minutes, so nothing can hold writes off that long, and the rows are too
- * many to hold in memory (128 MB). So the first read copies every table, and the kept keys, into tables of the same
- * database named `backup__<id>__<n>`, in one stretch with no `await` in it and so with no other work between two
- * tables. The lines are then read from the copies, only as fast as the download takes them, with other work let in
- * between; each copy is dropped once it is read, and all of them when the backup ends, fails or is given up. A copy
- * left by an object that stopped in the middle is dropped when the object next starts, and by the next backup.
- * The cost is the database's size again, for as long as the download takes, and a write per row.
+ * The first line also says `snapshot`: whether the database and the kept keys in the file are one moment of the
+ * install (the one the download began at) or were read as the install went on working.
  *
- * The workspace's files are another object's and are not part of that moment: each is read when the download reaches
+ * One moment, and how. The object is the one the agent runs in and a download may take minutes, so writes can't be
+ * held off that long, and the rows are too many to hold in memory (128 MB). So at its first read the backup does
+ * everything that fixes the moment in one stretch with no `await` in it (`take`), and nothing else of the object runs
+ * inside that stretch:
+ * - A table that only grows while the object runs is read where it is, as the download goes, up to a mark taken in
+ *   that stretch (`growing`). These are the large ones, and reading them costs no write.
+ * - Every other table, and the kept keys, is copied into a table of the same database named `backup__<id>__<n>` and
+ *   read from the copy. A table nobody classed is copied: that is always right.
+ * A copy stalls the object while it is made, takes its size again in storage and is billed a written row per row, so
+ * it is only made when what is to be copied is small (`COPY_ROWS_AT_MOST`, `COPY_BYTES_AT_MOST`). Past that the
+ * backup is read as the install runs, table by table, what is written meanwhile in or out, and says `snapshot: false`;
+ * restore puts the transcript's counters right for such a file (`raiseCounters`).
+ *
+ * The copies go as each is read, and all of them when the backup ends, fails, is given up, or isn't read from for ten
+ * minutes (`IDLE_MS`). One backup is downloaded at a time (`backupRunning`). Copies left by an object that stopped in
+ * the middle are dropped when it next starts (`dropBackupCopies`), and by the next backup.
+ *
+ * The workspace's files are another object's and are never part of that moment: each is read when the download reaches
  * it, whole and as it is then, so a file may be newer than the chat that wrote it.
  */
 
@@ -48,11 +60,21 @@ const ENTRIES_AT_ONCE = 500;
 const COPY = "backup__";
 /** A kept value's text per row of its copy: under a row's 2 MB whatever its characters are. */
 const KEY_PIECE = 500_000;
-/** The backups being read now, by id: their copies are left alone. In memory, so one whose object stopped isn't here. */
-const reading = new Set<string>();
+/**
+ * The most a backup copies to be one moment: rows (each is a written row, of 100,000 a day on Cloudflare's free plan)
+ * and bytes of their values (the copy stalls the object for as long as it takes). A judgment, not a measured edge.
+ */
+export const COPY_ROWS_AT_MOST = 50_000;
+export const COPY_BYTES_AT_MOST = 100 * 1024 * 1024;
+/** A download nobody has read from for this long is given up, and its copies with it. */
+export const IDLE_MS = 10 * 60_000;
 
-/** Tables that aren't in a backup: Cloudflare's own, screenshots (src/tool-images.ts), scripts' kept results (src/codemode/journal.ts), and a backup's own copies. */
-const skippedTable = (name: string) => name.startsWith("_cf_") || name.startsWith("sqlite_") || name === "pt_tool_images" || name.startsWith("pt_script_") || name.startsWith(COPY);
+/**
+ * Tables that aren't in a backup: Cloudflare's own, screenshots (src/tool-images.ts), scripts' kept results
+ * (src/codemode/journal.ts), a backup's own copies, and what a restore that was never finished left staged
+ * (src/backup/restore.ts), which a restore would refuse.
+ */
+const skippedTable = (name: string) => name.startsWith("_cf_") || name.startsWith("sqlite_") || name === "pt_tool_images" || name.startsWith("pt_script_") || name.startsWith(COPY) || name.startsWith("restore__");
 
 /** Keys kept whole, by name. */
 const KEPT_KEYS: ReadonlySet<string> = new Set([
@@ -160,7 +182,7 @@ export function kept(key: string, value: unknown): { readonly value: unknown } |
 
 /** The storage a backup reads: the object's SQL and its key-value store. */
 export type BackupStorage = {
-	readonly sql: { exec<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]): { toArray(): T[] } };
+	readonly sql: { exec<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]): { toArray(): T[]; readonly columnNames?: string[] } };
 	readonly kv: { list<T>(): Iterable<[string, T]>; get<T>(key: string): T | undefined };
 	/** So copies half made are undone if making them fails. */
 	transactionSync?<T>(run: () => T): T;
@@ -183,6 +205,8 @@ export type BackupSource = {
 	readonly app: string;
 	readonly zone: string;
 	readonly now: number;
+	/** In place of `COPY_ROWS_AT_MOST`, `COPY_BYTES_AT_MOST` and `IDLE_MS`. */
+	readonly limits?: { readonly rows?: number; readonly bytes?: number; readonly idleMs?: number };
 };
 
 const base64 = (bytes: Uint8Array): string => {
@@ -198,17 +222,32 @@ const rowOf = (row: Record<string, SqlStorageValue>) => ({ row: Object.fromEntri
 const sizeOf = (row: Record<string, SqlStorageValue>) => Object.values(row).reduce<number>((sum, value) => sum + (typeof value === "string" ? value.length : value instanceof ArrayBuffer ? value.byteLength : 8), 0);
 const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** The backup's lines, one object each. One that fails part way ends in `{ error }`, never in `end`. */
-export async function* backupLines(source: BackupSource): AsyncGenerator<unknown> {
-	try {
-		yield* lines(source);
-	} catch (error) {
-		yield { error: said(error) };
-	}
+type Sql = BackupStorage["sql"];
+/** Rows to read: all of `from`, or those `where` holds for. `drop`: `from` is a copy, dropped after its last row. */
+type Part = { readonly from: string; readonly where?: string; readonly bindings?: readonly unknown[]; readonly drop?: boolean; readonly whole?: boolean };
+type Table = { readonly name: string; readonly sql: string; readonly indexes: string[]; readonly parts: Part[] };
+type Taken = { readonly snapshot: boolean; readonly tables: Table[]; readonly keys: Part | readonly string[] };
+
+/** The backup each storage is giving now, by its id: one at a time. In memory, so an object that stopped holds none. */
+const downloading = new WeakMap<object, string>();
+
+/** Whether a backup of this storage is being downloaded: another isn't started meanwhile. */
+export const backupRunning = (storage: object): boolean => downloading.has(storage);
+
+function claim(storage: object): string {
+	if (downloading.has(storage)) throw new Error("Another backup is being downloaded.");
+	const id = crypto.randomUUID().slice(0, 8);
+	downloading.set(storage, id);
+	return id;
 }
 
-type Sql = BackupStorage["sql"];
-type Copied = { readonly name: string; readonly sql: string; readonly indexes: string[]; readonly copy: string };
+/** The end of a backup, however it came: its copies go. Again does nothing, and a failure here hides no other. */
+function release(storage: BackupStorage, id: string): void {
+	if (downloading.get(storage) === id) downloading.delete(storage);
+	try {
+		for (const name of copies(storage.sql, `${COPY}${id}__`)) storage.sql.exec(`DROP TABLE IF EXISTS ${quoted(name)}`);
+	} catch {}
+}
 
 const copies = (sql: Sql, prefix = COPY): string[] =>
 	sql
@@ -217,37 +256,107 @@ const copies = (sql: Sql, prefix = COPY): string[] =>
 		.map((row) => row.name)
 		.filter((name) => name.startsWith(prefix));
 
+/** Drops every copy a backup left: when the object starts none is being read, and a backup starts with none but its own. */
+export function dropBackupCopies(storage: Pick<BackupStorage, "sql">): void {
+	for (const name of copies(storage.sql)) storage.sql.exec(`DROP TABLE IF EXISTS ${quoted(name)}`);
+}
+
+const withoutRowid = (sql: string) => /WITHOUT\s+ROWID/i.test(sql);
+
 /**
- * Drops the copies of backups that are no longer read: all of them when the object starts (none can be), and at a
- * backup's start those of one whose download never ended.
+ * The tables that only grow while the object runs, and how far each had grown now: they are read where they are. What
+ * is said of each was checked against the code that writes it. A new writer that changes or deletes rows of one while
+ * the object runs must take it out of here.
+ *
+ * - `entries` (pi-durable): only inserted by a commit, with the commit's number, and the counter `next_seq` moves in
+ *   the same transaction. Not bounded by id: ids are given out before the commit, so a lower one can be stored later.
+ *   Forgets and purges change and delete rows, but only in the AgentDO's constructor, which ends any download.
+ * - `record_ids` (pi-durable): only inserted, with the record it names, in the same commit. It has no commit number,
+ *   so an entry's id is in when its entry is, and the few ids of other records are copied.
+ * - `pt_thread_text` (the search text, src/conversations/conversations.ts): only inserted, at a new highest rowid;
+ *   changed and deleted by the same forgets and purges.
+ *
+ * Not here though they mostly grow: `usage_calls` and `tool_calls` (the daily upkeep deletes old rows), `optchat_messages`
+ * (a rebuild empties it), `conversations` (small).
  */
-export function dropBackupCopies(storage: Pick<BackupStorage, "sql">, but: ReadonlySet<string> = new Set()): void {
-	for (const name of copies(storage.sql)) if (!but.has(name.slice(COPY.length).split("__")[0]!)) storage.sql.exec(`DROP TABLE IF EXISTS ${quoted(name)}`);
+function growing(sql: Sql, tables: readonly { name: string; sql: string }[]): Map<string, { readonly live: Part; readonly copied?: string }> {
+	const found = new Map<string, { readonly live: Part; readonly copied?: string }>();
+	const made = (name: string, ...columns: string[]) => {
+		const table = tables.find((each) => each.name === name);
+		return table !== undefined && !withoutRowid(table.sql) && columns.every((column) => new RegExp(`\\b${column}\\b`).test(table.sql));
+	};
+	if (made("entries", "commit_seq") && made("durable_metadata", "next_seq")) {
+		const next = sql.exec<{ next_seq: number }>("SELECT next_seq FROM durable_metadata WHERE singleton = 1").toArray()[0]?.next_seq;
+		if (typeof next === "number") {
+			found.set("entries", { live: { from: "entries", where: "commit_seq < ?", bindings: [next] } });
+			// An id whose entry a purge removed has none: it was there before now, so it is in.
+			if (made("record_ids", "record_type")) {
+				found.set("record_ids", { copied: "record_type <> 'entry'", live: { from: "record_ids", where: "record_type = 'entry' AND COALESCE((SELECT commit_seq FROM entries WHERE entries.id = record_ids.id), -1) < ?", bindings: [next] } });
+			}
+		}
+	}
+	if (made("pt_thread_text")) {
+		const last = sql.exec<{ last: number | null }>("SELECT MAX(rowid) AS last FROM pt_thread_text").toArray()[0]?.last ?? 0;
+		found.set("pt_thread_text", { live: { from: "pt_thread_text", where: "rowid <= ?", bindings: [last] } });
+	}
+	return found;
 }
 
 /**
- * Every table and kept key as it is now, copied aside. No `await`: nothing else of the object runs between the first
- * copy and the last, so they are one moment. The rows never pass through memory; a kept value does, one at a time.
+ * How much a copy of these rows would be: their number, and the bytes of their values (`octet_length`, which reads no
+ * long value to tell its length). Not the pages they take on disk: the object's SQLite has no `dbstat`. It stops
+ * counting a row past `most`, so a large table costs no more to measure than a small one.
  */
-function copyNow(storage: BackupStorage, id: string): { readonly tables: Copied[]; readonly keys: string | undefined } {
+function measure(sql: Sql, from: string, where: string | undefined, most: number): { rows: number; bytes: number } {
+	const columns = sql.exec(`SELECT * FROM ${quoted(from)} LIMIT 0`).columnNames ?? [];
+	const bytes = columns.map((column) => `COALESCE(octet_length(${quoted(column)}), 0)`).join(" + ") || "0";
+	const [sum] = sql.exec<{ rows: number; bytes: number | null }>(`SELECT COUNT(*) AS rows, SUM(bytes) AS bytes FROM (SELECT ${bytes} AS bytes FROM ${quoted(from)}${where === undefined ? "" : ` WHERE ${where}`} LIMIT ?)`, most + 1).toArray();
+	return { rows: Number(sum?.rows ?? 0), bytes: Number(sum?.bytes ?? 0) };
+}
+
+/**
+ * What the backup will read, fixed now. No `await`: nothing else of the object runs between the first mark or copy and
+ * the last, so they are one moment. The rows never pass through memory; a kept value does, one at a time. When the
+ * copies would be too large none is made, and the tables are read as they are.
+ */
+function take(storage: BackupStorage, id: string, limits: BackupSource["limits"]): Taken {
 	const { sql, kv } = storage;
-	const run = () => {
-		dropBackupCopies(storage, reading);
-		const tables = sql
-			.exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name")
-			.toArray()
-			.filter((table) => !skippedTable(table.name))
-			.map((table, n): Copied => {
-				const indexes = sql.exec<{ sql: string | null }>("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? ORDER BY name", table.name).toArray().flatMap((index) => index.sql ?? []);
-				const copy = `${COPY}${id}__${n}`;
-				// In rowid order, as the rows were always written. A table without rowids in its key's order.
-				sql.exec(`CREATE TABLE ${quoted(copy)} AS SELECT * FROM ${quoted(table.name)}${/WITHOUT\s+ROWID/i.test(table.sql) ? "" : " ORDER BY rowid"}`);
-				return { name: table.name, sql: table.sql, indexes, copy };
-			});
-		// The names first, in one go: the store allows one listing at a time.
-		const names: string[] = [];
-		for (const [key, value] of kv.list<unknown>()) if (kept(key, value) !== undefined) names.push(key);
-		if (names.length === 0) return { tables, keys: undefined };
+	dropBackupCopies(storage);
+	const tables = sql
+		.exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name")
+		.toArray()
+		.filter((table) => !skippedTable(table.name))
+		.map((table) => ({ ...table, indexes: sql.exec<{ sql: string | null }>("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? ORDER BY name", table.name).toArray().flatMap((index) => index.sql ?? []) }));
+	// The names first, in one go: the store allows one listing at a time.
+	const names: string[] = [];
+	for (const [key, value] of kv.list<unknown>()) if (kept(key, value) !== undefined) names.push(key);
+
+	const live = growing(sql, tables);
+	let rows = limits?.rows ?? COPY_ROWS_AT_MOST;
+	let bytes = limits?.bytes ?? COPY_BYTES_AT_MOST;
+	rows -= names.length;
+	for (const table of tables) {
+		const rule = live.get(table.name);
+		if (rows < 0 || bytes < 0) break;
+		if (rule !== undefined && rule.copied === undefined) continue;
+		const size = measure(sql, table.name, rule?.copied, rows);
+		rows -= size.rows;
+		bytes -= size.bytes;
+	}
+	if (rows < 0 || bytes < 0) {
+		// As the install runs: each table where it is, whole if it has no rowids to go by (those are small: per-day counters).
+		return { snapshot: false, tables: tables.map((table) => ({ ...table, parts: [{ from: table.name, whole: withoutRowid(table.sql) }] })), keys: names };
+	}
+
+	const copy = (): Taken => {
+		const copied = tables.map((table, n): Table => {
+			const rule = live.get(table.name);
+			if (rule !== undefined && rule.copied === undefined) return { ...table, parts: [rule.live] };
+			const to = `${COPY}${id}__${n}`;
+			// In rowid order, as the rows were always written. A table without rowids in its key's order.
+			sql.exec(`CREATE TABLE ${quoted(to)} AS SELECT * FROM ${quoted(table.name)}${rule === undefined ? "" : ` WHERE ${rule.copied}`}${withoutRowid(table.sql) ? "" : " ORDER BY rowid"}`);
+			return { ...table, parts: [{ from: to, drop: true }, ...(rule === undefined ? [] : [rule.live])] };
+		});
 		const keys = `${COPY}${id}__keys`;
 		sql.exec(`CREATE TABLE ${quoted(keys)} (n INTEGER PRIMARY KEY, last INTEGER NOT NULL, text TEXT NOT NULL)`);
 		for (const key of names) {
@@ -263,15 +372,21 @@ function copyNow(storage: BackupStorage, id: string): { readonly tables: Copied[
 				at = to;
 			}
 		}
-		return { tables, keys };
+		return { snapshot: true, tables: copied, keys: { from: keys, drop: true } };
 	};
-	return storage.transactionSync ? storage.transactionSync(run) : run();
+	// In a transaction, so a copy that fails leaves none of the ones made before it.
+	return storage.transactionSync ? storage.transactionSync(copy) : copy();
 }
 
-/** A copy's rows in the order they were copied, a few at a time; the copy is dropped after the last. */
-function* rowsOf(sql: Sql, copy: string): Generator<Record<string, SqlStorageValue>> {
+/** A part's rows in rowid order, a few at a time. */
+function* rowsOf(sql: Sql, part: Part): Generator<Record<string, SqlStorageValue>> {
+	if (part.whole) {
+		yield* sql.exec<Record<string, SqlStorageValue>>(`SELECT * FROM ${quoted(part.from)}`).toArray();
+		return;
+	}
+	const where = part.where === undefined ? "" : ` AND (${part.where})`;
 	for (let after = -Number.MAX_SAFE_INTEGER, most = ROWS_AT_FIRST; ; ) {
-		const rows = sql.exec<Record<string, SqlStorageValue>>(`SELECT rowid AS "$rowid", * FROM ${quoted(copy)} WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, most).toArray();
+		const rows = sql.exec<Record<string, SqlStorageValue>>(`SELECT rowid AS "$rowid", * FROM ${quoted(part.from)} WHERE rowid > ?${where} ORDER BY rowid LIMIT ?`, after, ...(part.bindings ?? []), most).toArray();
 		let chars = 0;
 		for (const { $rowid, ...row } of rows) {
 			chars += sizeOf(row);
@@ -281,46 +396,62 @@ function* rowsOf(sql: Sql, copy: string): Generator<Record<string, SqlStorageVal
 		if (rows.length < most) break;
 		most = chars > BATCH_CHARS ? Math.max(1, Math.floor(most / 2)) : Math.min(ROWS_AT_MOST, most * 2);
 	}
-	sql.exec(`DROP TABLE IF EXISTS ${quoted(copy)}`);
+	if (part.drop) sql.exec(`DROP TABLE IF EXISTS ${quoted(part.from)}`);
 }
 
-async function* lines(source: BackupSource): AsyncGenerator<unknown> {
-	const id = crypto.randomUUID().slice(0, 8);
-	reading.add(id);
+/**
+ * The backup's lines, one object each. One that fails part way ends in `{ error }`, never in `end`. `claimed`: the id
+ * `backupStream` took for it; without one it takes its own, and is refused while another backup is downloaded.
+ */
+export async function* backupLines(source: BackupSource, claimed?: string): AsyncGenerator<unknown> {
+	let id = claimed;
 	try {
-		yield* linesOf(source, id);
+		id ??= claim(source.storage);
+		yield* lines(source, id);
+	} catch (error) {
+		yield { error: said(error) };
 	} finally {
-		reading.delete(id);
-		// Whatever ended it (the last line, a failure, a download given up), no copy stays. A failure here hides no other.
-		try {
-			for (const name of copies(source.storage.sql, `${COPY}${id}__`)) source.storage.sql.exec(`DROP TABLE IF EXISTS ${quoted(name)}`);
-		} catch {}
+		if (id !== undefined) release(source.storage, id);
 	}
 }
 
-async function* linesOf(source: BackupSource, id: string): AsyncGenerator<unknown> {
-	const { sql } = source.storage;
-	// Before the first line, so before anything waits: the moment the backup is of.
-	const copied = copyNow(source.storage, id);
-	yield { backup: BACKUP_FORMAT, at: source.now, app: source.app, zone: source.zone };
+async function* lines(source: BackupSource, id: string): AsyncGenerator<unknown> {
+	const { sql, kv } = source.storage;
+	// A turn of its own first: whatever was in the middle of a chain of steps that only looks asynchronous (pi-durable's
+	// commit is a transaction of such steps) has finished it, and `take` sees no half of one.
+	await new Promise((turn) => setTimeout(turn, 0));
+	if (downloading.get(source.storage) !== id) throw new Error("The backup was given up.");
+	const taken = take(source.storage, id, source.limits);
+	yield { backup: BACKUP_FORMAT, at: source.now, app: source.app, zone: source.zone, snapshot: taken.snapshot };
 
 	const counts = { tables: 0, rows: 0, keys: 0, files: 0, skipped: 0 };
-	for (const table of copied.tables) {
+	for (const table of taken.tables) {
 		yield { table: table.name, sql: table.sql, indexes: table.indexes };
 		counts.tables++;
-		for (const row of rowsOf(sql, table.copy)) {
-			yield rowOf(row);
-			counts.rows++;
+		for (const part of table.parts) {
+			for (const row of rowsOf(sql, part)) {
+				yield rowOf(row);
+				counts.rows++;
+			}
 		}
 	}
 
-	if (copied.keys !== undefined) {
+	if ("from" in taken.keys) {
 		let text = "";
-		for (const piece of rowsOf(sql, copied.keys)) {
+		for (const piece of rowsOf(sql, taken.keys)) {
 			text += String(piece.text);
 			if (piece.last !== 1) continue;
 			yield JSON.parse(text);
 			text = "";
+			counts.keys++;
+		}
+	} else {
+		// As the install runs: each as it is when the download reaches it, and one gone since isn't written.
+		for (const key of taken.keys) {
+			const value = kv.get<unknown>(key);
+			const keep = value === undefined ? undefined : kept(key, value);
+			if (keep === undefined) continue;
+			yield { key, value: keep.value };
 			counts.keys++;
 		}
 	}
@@ -371,7 +502,9 @@ async function* linesOf(source: BackupSource, id: string): AsyncGenerator<unknow
  * object gets a turn between pieces.
  */
 export function backupStream(source: BackupSource): ReadableStream<Uint8Array> {
-	const from = backupLines(source);
+	// Taken now, not at the first read: a second download is refused from here on, whether or not this one is ever read.
+	const id = claim(source.storage);
+	const from = backupLines(source, id);
 	const encoder = new TextEncoder();
 	const gzip = new CompressionStream("gzip");
 	const writer = gzip.writable.getWriter();
@@ -385,6 +518,24 @@ export function backupStream(source: BackupSource): ReadableStream<Uint8Array> {
 	arm();
 	let writing: Promise<void> | undefined;
 	let finished = false;
+	/** Set once the backup is over for any reason but its last byte: given up, or nobody read it for too long. */
+	let over = false;
+	let idle: ReturnType<typeof setTimeout> | undefined;
+	const end = () => {
+		over = true;
+		clearTimeout(idle);
+		// The copies go now, not when the lines next move: they may be waiting on a file that never comes.
+		release(source.storage, id);
+		void from.return(undefined).catch(() => {});
+	};
+	/** Something moved: the download has `IDLE_MS` from now to move again. */
+	const moved = (controller: ReadableStreamDefaultController<Uint8Array>) => {
+		clearTimeout(idle);
+		idle = setTimeout(() => {
+			end();
+			controller.error(new Error("The backup wasn't read for too long and was given up."));
+		}, source.limits?.idleMs ?? IDLE_MS);
+	};
 	/** The next piece of text, or nothing once the lines are over. */
 	const piece = async (): Promise<string | undefined> => {
 		let text = "";
@@ -397,17 +548,26 @@ export function backupStream(source: BackupSource): ReadableStream<Uint8Array> {
 	};
 	return new ReadableStream<Uint8Array>(
 		{
+			start: moved,
 			async pull(controller) {
+				moved(controller);
 				for (;;) {
+					if (over) return;
 					if (ready !== undefined) {
-						if (ready.done) return controller.close();
+						if (ready.done) {
+							clearTimeout(idle);
+							release(source.storage, id);
+							return controller.close();
+						}
 						controller.enqueue(ready.value);
+						moved(controller);
 						return arm();
 					}
 					if (writing !== undefined) await Promise.race([writing, waiting!]);
 					else if (finished) await waiting!;
 					else {
 						const text = await piece();
+						if (over) return;
 						const written = text === undefined ? writer.close() : writer.write(encoder.encode(text));
 						finished = text === undefined;
 						writing = written.then(() => void (writing = undefined));
@@ -415,7 +575,7 @@ export function backupStream(source: BackupSource): ReadableStream<Uint8Array> {
 					}
 				}
 			},
-			cancel: () => void from.return(undefined),
+			cancel: end,
 		},
 		{ highWaterMark: 0 },
 	);

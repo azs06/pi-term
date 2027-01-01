@@ -200,7 +200,7 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 			const row = line.row as Record<string, unknown>;
 			checkVersion(state.table, row);
 			const columns = state.columns.filter((column) => column in row);
-			// OR REPLACE: a row replaced while the backup read its table can be in it twice, the later the one that stands.
+			// OR REPLACE: in a backup that is not one moment (`snapshot: false`), a row replaced while its table was read can be in it twice, the later the one that stands.
 			storage.sql.exec(`INSERT OR REPLACE INTO ${quoted(STAGED + state.table)} (${columns.map(quoted).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`, ...columns.map((column) => cell(row[column])));
 			state.counts.rows++;
 		} else if (typeof line.key === "string") {
@@ -247,9 +247,11 @@ export function finishRestore(storage: RestoreStorage): RestoreCounts {
 }
 
 /**
- * A backup is read a table at a time while the install may be working, so the transcript's counters (read early, by
+ * A backup too large to be one moment (its first line says `snapshot: false`), and any made before backups were one,
+ * was read a table at a time while the install may have been working, so the transcript's counters (read early, by
  * their table's name) can be behind its rows (read later). An id or a commit number given out twice is refused by
- * pi-durable, and the chat would take nothing: both counters are put past every row there is.
+ * pi-durable, and the chat would take nothing: both counters are put past every row there is. For a backup that is one
+ * moment this changes nothing.
  */
 function raiseCounters(storage: RestoreStorage): void {
 	const most = (table: string, column: string) => {

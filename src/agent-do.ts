@@ -164,7 +164,7 @@ import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEA
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
 import { incomingText, Telegram } from "./telegram.ts";
-import { type BackupFiles, backupName, backupStream, dropBackupCopies } from "./backup/export.ts";
+import { type BackupFiles, backupName, backupRunning, backupStream, dropBackupCopies } from "./backup/export.ts";
 import { applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
 import { providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
 import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
@@ -3138,6 +3138,8 @@ export class AgentDO extends DurableObject<Env> {
 			if (url.pathname === "/restore") return await this.restoreRoute(request, url);
 			if (url.pathname === "/provider-keys") return await this.providerKeysRoute(request, url);
 			if (request.method === "GET" && url.pathname === "/backup") {
+				// One at a time: each may hold copies of the tables while it downloads (src/backup/export.ts).
+				if (backupRunning(this.ctx.storage)) return new Response("A backup is already being downloaded.", { status: 409 });
 				const now = Date.now();
 				const zone = this.reminders.timeZone;
 				const workspaces = this.env.WORKSPACE;
