@@ -19,7 +19,7 @@ beforeEach(() => {
 	host = document.body.appendChild(document.createElement("div"));
 	root = createRoot(host);
 	calls = [];
-	served = { canStore: true, restarting: false, providers: [{ id: "anthropic", label: "Anthropic", set: null }, { id: "deepseek", label: "DeepSeek", set: "secret" }, { id: "openai", label: "OpenAI", set: "settings", ends: "wxyz" }] };
+	served = { canStore: true, pending: false, providers: [{ id: "anthropic", label: "Anthropic", set: null }, { id: "deepseek", label: "DeepSeek", set: "secret" }, { id: "openai", label: "OpenAI", set: "settings", ends: "wxyz" }] };
 	queryClient.clear();
 	vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
 		calls.push({ path, method: init.method ?? "GET", body: init.body === undefined ? undefined : JSON.parse(String(init.body)) });
@@ -76,4 +76,16 @@ it("offers no way to set one while keys can't be kept", async () => {
 	await render();
 	expect(host.textContent).toContain("CONNECTORS_KEY");
 	expect(button(row("anthropic"), "Set").disabled).toBe(true);
+});
+
+it("says a change waits for the current work while the agent hasn't started again over it", async () => {
+	served = { ...served, pending: true };
+	await render();
+	expect(host.querySelector('[role="status"]')?.textContent).toBe("Applies when the current work ends.");
+	act(() => root.unmount());
+	root = createRoot(host);
+	queryClient.clear();
+	served = { ...served, pending: false };
+	await render();
+	expect(host.querySelector('[role="status"]')).toBeNull();
 });
