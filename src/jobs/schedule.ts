@@ -1,6 +1,6 @@
 /**
  * When scheduled jobs run: every N minutes, or daily at a local time on chosen weekdays. Times are wall-clock in the
- * deployment's time zone (wrangler var TIMEZONE), turned into UTC instants with Intl, so a DST change shifts nothing.
+ * install's time zone (src/time-zone.ts), turned into UTC instants with Intl, so a DST change shifts nothing.
  */
 
 /** Every `every` minutes from the last run, or daily at `daily` ("HH:MM") on `days` (0 = Sunday; absent: every day). */

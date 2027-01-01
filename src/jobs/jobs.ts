@@ -464,6 +464,24 @@ export class Jobs {
 		await this.deps.alarmBy(nextAt);
 	}
 
+	/**
+	 * The time zone changed: every active daily job's next run is worked out again in the new one. One already due, or
+	 * waiting for its machine, is left as it is (it runs, and its next is then in the new zone); one that repeats every
+	 * N minutes has no zone.
+	 */
+	async rezoned(): Promise<void> {
+		const now = this.now();
+		let soonest: number | undefined;
+		for (const job of this.list()) {
+			if (job.status !== "active" || "every" in job.schedule || job.nextAt <= now || job.waitingSince !== undefined) continue;
+			const nextAt = nextRun(job.schedule, now, this.deps.timeZone);
+			if (nextAt === job.nextAt) continue;
+			this.put({ ...job, nextAt });
+			soonest = Math.min(soonest ?? nextAt, nextAt);
+		}
+		if (soonest !== undefined) await this.deps.alarmBy(soonest);
+	}
+
 	async pause(id: string, reason?: string): Promise<Job | undefined> {
 		const job = this.get(id);
 		return job && this.put({ ...job, status: "paused", pausedReason: reason, waitingSince: undefined });

@@ -115,7 +115,7 @@ cd pi-term && npm ci
 | Container `image` | Your own: `npm run image -- --force` builds it, pushes it, and writes its digest |
 | `send_email` and `EMAIL_FROM` | Your sender address, or remove them |
 | `APPS_URL` and `DEMOS_URL` | Remove them until you set up [hosted apps](docs/apps.md) |
-| `TIMEZONE` | Your time zone |
+| `TIMEZONE` | Your time zone (the default; Settings → General → Time zone changes it later, with no deploy) |
 
 **3. Deploy and add secrets**
 

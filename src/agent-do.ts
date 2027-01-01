@@ -167,6 +167,7 @@ import { incomingText, Telegram } from "./telegram.ts";
 import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
 import { applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
 import { providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
+import { defaultTimeZone, JOBS_ZONE_KEY, setTimeZone, timeZoneOf } from "./time-zone.ts";
 import { answerStream, ChatModels, JobModels, modelRetry, type StandIn } from "./stand-ins.ts";
 import { todayExtension } from "./today.ts";
 import type { PushMessage } from "./push/webpush.ts";
@@ -408,18 +409,6 @@ export function compactorFallbacks(env: Pick<Env, "DEEPSEEK_API_KEY">, models: P
 		{ provider: "google", modelId: "gemini-helium", reasoning: "low" },
 	];
 	return order.filter((each) => (each.provider !== compactor.provider || each.modelId !== compactor.modelId) && models.getModel(each.provider, each.modelId) !== undefined);
-}
-
-/** The deployment's TIMEZONE if Intl knows it, else UTC (a bad name would make every scheduled time throw). */
-function validTimeZone(name: string | undefined): string {
-	if (!name) return "UTC";
-	try {
-		new Intl.DateTimeFormat("en-US", { timeZone: name });
-		return name;
-	} catch {
-		console.error(`TIMEZONE ${name} is not a time zone; scheduled jobs use UTC`);
-		return "UTC";
-	}
 }
 
 /** What one Brave search costs ($5 per 1,000 requests), counted against scheduled jobs' daily cap. */
@@ -1986,7 +1975,8 @@ export class AgentDO extends DurableObject<Env> {
 							// What a connector returns (mail, documents) marks the run that reads it untrusted, as an integration's does.
 							(conversationId, hosts) => this.readIn(String(conversationId), hosts),
 						);
-			const timeZone = validTimeZone(env.TIMEZONE);
+			// Set in Settings, else the Worker's TIMEZONE (src/time-zone.ts).
+			const timeZone = timeZoneOf(ctx.storage.kv, env.TIMEZONE);
 			// Today's date, last in every chat's prompt (src/today.ts).
 			const today = todayExtension(timeZone);
 			this.agentCaps = new AgentCaps({
@@ -2939,6 +2929,12 @@ export class AgentDO extends DurableObject<Env> {
 				.catch((error: unknown) => console.error(`memory watcher: ${String(error)}`))
 				.finally(() => this.threads.release());
 			if ((ctx.storage.kv.get<ForgetRequest[]>("forget-pending") ?? []).length > 0) this.restartWhenIdle();
+			// The zone changed since daily jobs' next runs were worked out: "09:00" is 09:00 in the new one.
+			// Before any change, they were in the Worker's.
+			if ((ctx.storage.kv.get<string>(JOBS_ZONE_KEY) ?? defaultTimeZone(env.TIMEZONE)) !== timeZone) {
+				await this.jobs.rezoned();
+				ctx.storage.kv.put(JOBS_ZONE_KEY, timeZone);
+			}
 			// Work left unfinished by an evicted or crashed instance continues here; the alarm keeps us alive for it.
 			if (await this.hasPendingWork()) {
 				this.harness.resume();
@@ -3135,6 +3131,7 @@ export class AgentDO extends DurableObject<Env> {
 			}
 			if (url.pathname === "/restore") return await this.restoreRoute(request, url);
 			if (url.pathname === "/provider-keys") return await this.providerKeysRoute(request, url);
+			if (url.pathname === "/time-zone") return await this.timeZoneRoute(request);
 			if (request.method === "GET" && url.pathname === "/backup") {
 				const now = Date.now();
 				const zone = this.reminders.timeZone;
@@ -10412,6 +10409,32 @@ export class AgentDO extends DurableObject<Env> {
 			return view(removed);
 		}
 		throw new BadRequest("GET, PUT or DELETE", 405);
+	}
+
+	/**
+	 * The install's time zone (src/time-zone.ts): read it, or set it. `timeZone` is the one set (the Worker's TIMEZONE
+	 * or UTC with none set); `inUse` is the one this start of the agent works in, which a change replaces at the next
+	 * start, asked for here once nothing is running.
+	 */
+	private async timeZoneRoute(request: Request): Promise<Response> {
+		const kv = this.ctx.storage.kv;
+		const view = (restarting = false) => Response.json({ timeZone: timeZoneOf(kv, this.env.TIMEZONE), inUse: this.reminders.timeZone, restarting });
+		if (request.method === "GET") return view();
+		if (request.method === "PUT") {
+			const body = (await request.json().catch(() => {
+				throw new BadRequest("The request isn't JSON.");
+			})) as { timeZone?: unknown };
+			let set: string;
+			try {
+				set = setTimeZone(kv, body.timeZone);
+			} catch (error) {
+				throw new BadRequest(error instanceof Error ? error.message : String(error));
+			}
+			const changed = set !== this.reminders.timeZone;
+			if (changed) this.restartWhenIdle();
+			return view(changed);
+		}
+		throw new BadRequest("GET or PUT", 405);
 	}
 
 	/**
