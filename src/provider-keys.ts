@@ -57,6 +57,9 @@ export const providerVault = (env: { readonly CONNECTORS_KEY?: string }) => new 
 const provider = (id: string) => SETTABLE.find((each) => each.id === id);
 const stored = (kv: SyncKvStorage) => kv.get<Record<string, Stored>>(KEY) ?? {};
 
+/** What is kept, as one string: differs from the one an agent started with once a key was set or removed since. */
+export const providerKeysStamp = (kv: SyncKvStorage): string => JSON.stringify(stored(kv));
+
 /** The keys set in Settings, by the name of the Worker secret each stands for. One that no longer opens is left out. */
 export async function storedProviderKeys(kv: SyncKvStorage, vault: Vault): Promise<Record<string, string>> {
 	const keys: Record<string, string> = {};

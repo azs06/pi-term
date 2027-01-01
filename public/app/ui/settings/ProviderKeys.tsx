@@ -1,5 +1,5 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "../../lib/toast.ts";
 import { api, qk, queryClient } from "../../store/queries.ts";
 import { LOCK_ICON } from "../common/icons.ts";
@@ -10,9 +10,15 @@ export type GroupedKey = ProviderKey & { group?: string };
 
 /** GET /provider-keys (src/provider-keys.ts): where each provider's key is set, never the key. */
 export type ProviderKey = { id: string; label: string; set: "settings" | "secret" | null; ends?: string; unreadable?: boolean };
-export type ProviderKeysAnswer = { providers: ProviderKey[]; canStore: boolean; restarting: boolean };
+/** `pending`: a change the agent hasn't started again over yet (it does once nothing is running). */
+export type ProviderKeysAnswer = { providers: ProviderKey[]; canStore: boolean; pending: boolean };
 
-export const providerKeysQuery = (open: boolean) => queryOptions({ queryKey: qk.providerKeys, queryFn: () => api<ProviderKeysAnswer>("/provider-keys"), enabled: open });
+/** How often the keys are asked for again while a change waits. A test shortens it. */
+export const keysPoll = { ms: 3_000 };
+
+/** Asked again every few seconds while a change waits, so the page sees it taken up. */
+export const providerKeysQuery = (open: boolean) =>
+	queryOptions({ queryKey: qk.providerKeys, queryFn: () => api<ProviderKeysAnswer>("/provider-keys"), enabled: open, refetchInterval: (query) => (query.state.data?.pending ? keysPoll.ms : false) });
 
 /** A provider's line under its name. */
 export function keyState(provider: ProviderKey): string {
@@ -30,13 +36,20 @@ export function ProviderKeysSection({ open, page = "models" }: { open: boolean; 
 	const [editing, setEditing] = useState<string>();
 	const [key, setKey] = useState("");
 	const [busy, setBusy] = useState(false);
-	const done = (answer: ProviderKeysAnswer) => {
+	const done = async (answer: ProviderKeysAnswer) => {
+		// A read still on its way was asked before the change: its answer must not take this one's place.
+		await queryClient.cancelQueries({ queryKey: qk.providerKeys });
 		queryClient.setQueryData(qk.providerKeys, answer);
 		setEditing(undefined);
 		setKey("");
-		// The agent starts again to use it; the lists that depend on it are read again once it has.
-		if (answer.restarting) setTimeout(() => void queryClient.invalidateQueries({ queryKey: qk.advisorModel }), 3_000);
 	};
+	// The agent started again over a change: the lists that depend on the keys are read again.
+	const pending = data?.pending === true;
+	const waited = useRef(false);
+	useEffect(() => {
+		if (waited.current && !pending) void queryClient.invalidateQueries({ queryKey: qk.advisorModel });
+		waited.current = pending;
+	}, [pending]);
 	const ask = (request: Promise<ProviderKeysAnswer>) => {
 		setBusy(true);
 		request
@@ -54,7 +67,7 @@ export function ProviderKeysSection({ open, page = "models" }: { open: boolean; 
 			<h2 id={page === "models" ? "provider-keys-title" : "connector-keys-title"} className="settings-head">
 				{page === "models" ? "API keys" : "Keys"}
 			</h2>
-			{error ? <p className="sheet-note">Couldn't load them.</p> : data && !data.canStore ? <p className="sheet-note">Set the CONNECTORS_KEY secret to keep keys here.</p> : null}
+			{error ? <p className="sheet-note">Couldn't load them.</p> : data && !data.canStore ? <p className="sheet-note">Set the CONNECTORS_KEY secret to keep keys here.</p> : pending ? <p className="sheet-note" role="status">Applies when the current work ends.</p> : null}
 			<div className="settings-card">
 				{keys
 					?.filter((each) => (each.group === undefined) === (page === "models"))

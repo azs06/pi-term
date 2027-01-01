@@ -22,6 +22,7 @@ import { CloudStorageSection } from "./CloudStorage.tsx";
 import { ApprovalsSection } from "./Approvals.tsx";
 import { InstructionsSection } from "./Instructions.tsx";
 import { ProviderKeysSection } from "./ProviderKeys.tsx";
+import { TimeZoneSection } from "./TimeZone.tsx";
 import { BackupSection } from "./Backup.tsx";
 import { handoff } from "./boot.ts";
 import { ConnectorsSection } from "./Connectors.tsx";
@@ -219,6 +220,7 @@ export function SettingsPage() {
 							</div>
 						</section>
 						<InstructionsSection open={ready} />
+						<TimeZoneSection open={ready} />
 						<AdvisorSection open={ready} />
 						<DevicesSection open={ready} />
 						{!twoPanes && (
