@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -203,6 +203,9 @@ it("goes on deciding by time for a machine whose runner is from before", () => {
 	mac.edit("one");
 	mac.check();
 	old.edit("from the old runner");
+	// Decided by the file's time against when the server took the last: written in the same instant, a file's time can
+	// read a little earlier than the clock's, so this one is plainly later.
+	utimesSync(old.file, new Date(), new Date(Date.now() + 2_000));
 	old.check();
 	expect(server()).toBe("from the old runner");
 	// The new machine is given it; the old one is never sent anything.
