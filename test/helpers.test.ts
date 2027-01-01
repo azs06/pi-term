@@ -2,10 +2,13 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { AgentDoc } from "@earendil-works/pi-durable";
 import { beforeEach, expect, it } from "vitest";
 import { setAgentDepsFactory } from "../src/agent-do.ts";
 import { BackgroundHelpers, backgroundTiming } from "../src/helpers/background.ts";
-import { helperTiming } from "../src/helpers/extension.ts";
+import { MAX_STEPS } from "../src/conversations/compaction.ts";
+import { helperTiming, unansweredWhy } from "../src/helpers/extension.ts";
 
 const main = fauxProvider({ provider: "faux", models: [{ id: "tools" }] });
 const cheap = fauxProvider({ provider: "cheap", models: [{ id: "small" }, { id: "pricey", cost: { input: 1_000_000, output: 1_000_000, cacheRead: 0, cacheWrite: 0 } }] });
@@ -113,6 +116,41 @@ it("stops a helper that runs past its time limit, and says so", async () => {
 	}
 	expect(result?.isError).toBe(true);
 	expect(textOf(result)).toContain("The helper was stopped: it ran longer than");
+});
+
+it("says a helper whose run gave no answer was stopped, and why, and doesn't pass its last words as an answer", async () => {
+	let result: Message | undefined;
+	main.setResponses([
+		fauxAssistantMessage([fauxToolCall("helper", { task: "look it up" })], { stopReason: "toolUse" }),
+		(context) => {
+			result = (context.messages as unknown as Message[]).findLast((m) => m.role === "toolResult");
+			return fauxAssistantMessage("ok");
+		},
+	]);
+	cheap.setResponses([
+		() => {
+			throw new Error("the provider is down");
+		},
+	]);
+	await ask(agent("helper-unanswered"), "go");
+	expect(result?.isError).toBe(true);
+	expect(textOf(result)).toContain("The helper was stopped: its model call failed.");
+	expect(unansweredWhy({ status: "done" })).toBeUndefined();
+	expect(unansweredWhy({ status: "unanswered", reason: "aborted" })).toBeUndefined();
+	expect(unansweredWhy({ status: "unanswered", reason: "turn_limit" })).toBe("it reached its step limit");
+});
+
+it("gives a background helper the step limit every chat has", async () => {
+	main.setResponses([fauxAssistantMessage([fauxToolCall("helper", { task: "dig", background: true })], { stopReason: "toolUse" }), fauxAssistantMessage("Started."), fauxAssistantMessage("Noted.")]);
+	cheap.setResponses([fauxAssistantMessage("Dug.")]);
+	const stub = agent("helper-background-steps");
+	await ask(stub, "dig in the background");
+	const limits: unknown[] = await (runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any) => Promise<unknown[]>) => Promise<unknown[]>)(stub, async (instance) => {
+		const ids = (await instance.harness.commit((tx: any) => tx.scanConversations({}, 50), BACKGROUND_CONTEXT)).items.map((each: any) => each.id).filter((id: number) => id !== 1);
+		return Promise.all(ids.map(async (id: number) => (await instance.harness.snapshot(AgentDoc, id, BACKGROUND_CONTEXT))?.maxTurns));
+	});
+	expect(limits.length).toBeGreaterThan(0);
+	for (const limit of limits) expect(limit).toBe(MAX_STEPS);
 });
 
 it("asks the user before a helper's outward action", async () => {

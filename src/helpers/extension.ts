@@ -79,6 +79,17 @@ export async function answerOf(harness: Harness, id: ConversationId, context: Co
 	return "";
 }
 
+/**
+ * Why a child's run gave no answer of its own, from its settled submission: its last words are then what it said on the
+ * way, not an answer. None for a run that answered, and for one stopped from here (that reason is already known).
+ */
+export function unansweredWhy(settled: { readonly status: string; readonly reason?: string } | undefined): string | undefined {
+	if (settled?.status !== "unanswered" || settled.reason === "aborted") return undefined;
+	if (settled.reason === "turn_limit") return "it reached its step limit";
+	if (settled.reason === "model_error") return "its model call failed";
+	return `it ended without answering (${settled.reason ?? "no reason given"})`;
+}
+
 export type ChildRun = { readonly child: ConversationId; readonly answer: string; readonly usage: Usage; readonly stopped?: string };
 
 /**
@@ -134,7 +145,9 @@ export async function runChild(
 	});
 	try {
 		const submission = await handle.submit({ type: "input", content: run.content, requestId: run.requestId }, context);
-		await submission.wait(context);
+		// Read first: a stop from here, made while this waited, is the reason that stands.
+		const why = unansweredWhy(await submission.wait(context));
+		stopped ??= why;
 	} finally {
 		clearTimeout(timer);
 		await stream?.stop();

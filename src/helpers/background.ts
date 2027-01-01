@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type AgentChange, type Conversation, type ConversationId, type Harness, UsageDoc } from "@earendil-works/pi-durable";
 import { watchEvents } from "../conversations/events.ts";
-import { HELPER_CAP_USD } from "./extension.ts";
+import { HELPER_CAP_USD, unansweredWhy } from "./extension.ts";
 
 /** How a helper's report starts, in the chat it comes into as a message: framed as not the user's (src/agents/extension.ts `readChat`). */
 export const BACKGROUND_REPORT_PREFIX = "[Background helper ";
@@ -256,7 +256,9 @@ export class BackgroundHelpers {
 			let failure: string | undefined;
 			try {
 				const submission = await conversation.submit({ type: "input", content: run.task, requestId: `background:${run.id}` }, context);
-				await submission.wait(context);
+				// Read first: a stop from here, made while this waited, is the reason that stands.
+				const why = unansweredWhy(await submission.wait(context));
+				stopped ??= why;
 			} catch (error) {
 				failure = error instanceof Error ? error.message : String(error);
 			} finally {
