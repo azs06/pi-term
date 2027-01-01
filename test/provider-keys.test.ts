@@ -51,6 +51,8 @@ it("keeps a key set in Settings sealed, and the agent's next start finds it as i
 
 	const saved = await call(stub, "/provider-keys", "PUT", { id: "anthropic", key: "  sk-ant-test-0123456789abcd  " });
 	expect(saved.body).toMatchObject({ pending: true });
+	// Whoever looks before the agent has started again is told the change waits.
+	expect((await call(stub, "/provider-keys")).body.pending).toBe(true);
 	expect(saved.body.providers.find((each: any) => each.id === "anthropic")).toEqual({ id: "anthropic", label: "Anthropic", set: "settings", ends: "abcd" });
 	// Nowhere in an answer, and not in storage as it is.
 	expect(JSON.stringify(saved.body)).not.toContain("sk-ant-test");

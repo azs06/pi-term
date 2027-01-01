@@ -10,9 +10,12 @@ export type ProviderKey = { id: string; label: string; set: "settings" | "secret
 /** `pending`: a change the agent hasn't started again over yet (it does once nothing is running). */
 export type ProviderKeysAnswer = { providers: ProviderKey[]; canStore: boolean; pending: boolean };
 
+/** How often the keys are asked for again while a change waits. A test shortens it. */
+export const keysPoll = { ms: 3_000 };
+
 /** Asked again every few seconds while a change waits, so the page sees it taken up. */
 export const providerKeysQuery = (open: boolean) =>
-	queryOptions({ queryKey: qk.providerKeys, queryFn: () => api<ProviderKeysAnswer>("/provider-keys"), enabled: open, refetchInterval: (query) => (query.state.data?.pending ? 3_000 : false) });
+	queryOptions({ queryKey: qk.providerKeys, queryFn: () => api<ProviderKeysAnswer>("/provider-keys"), enabled: open, refetchInterval: (query) => (query.state.data?.pending ? keysPoll.ms : false) });
 
 /** A provider's line under its name. */
 export function keyState(provider: ProviderKey): string {
@@ -27,7 +30,9 @@ export function ProviderKeysSection({ open }: { open: boolean }) {
 	const [editing, setEditing] = useState<string>();
 	const [key, setKey] = useState("");
 	const [busy, setBusy] = useState(false);
-	const done = (answer: ProviderKeysAnswer) => {
+	const done = async (answer: ProviderKeysAnswer) => {
+		// A read still on its way was asked before the change: its answer must not take this one's place.
+		await queryClient.cancelQueries({ queryKey: qk.providerKeys });
 		queryClient.setQueryData(qk.providerKeys, answer);
 		setEditing(undefined);
 		setKey("");

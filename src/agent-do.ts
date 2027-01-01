@@ -10395,7 +10395,12 @@ export class AgentDO extends DurableObject<Env> {
 		const kv = this.ctx.storage.kv;
 		const vault = providerVault(this.workerSecrets as { CONNECTORS_KEY?: string });
 		// `pending`: a key was set or removed since this start, which still works with the ones it read; the next start, once nothing is running, has the change.
-		const view = async () => Response.json({ providers: await providerKeyViews(kv, vault, this.workerSecrets), canStore: vault.canSeal, pending: providerKeysStamp(kv) !== this.keysAtStart });
+		const view = async () => {
+			const pending = providerKeysStamp(kv) !== this.keysAtStart;
+			// Asked for again by whoever looks while it waits: a start that was given up is not waited for in vain.
+			if (pending) this.restartWhenIdle();
+			return Response.json({ providers: await providerKeyViews(kv, vault, this.workerSecrets), canStore: vault.canSeal, pending });
+		};
 		if (request.method === "GET") return view();
 		if (request.method === "PUT") {
 			// What couldn't be read is never said back: it may be the key itself.
@@ -10430,7 +10435,11 @@ export class AgentDO extends DurableObject<Env> {
 			if (workInFlight(this.ctx.storage)) return attempt();
 			this.ctx.abort("applying queued forgets and purges");
 		};
-		void attempt();
+		// Given up (the harness closing under it): the next one to ask tries again.
+		void attempt().catch((error) => {
+			this.restarting = false;
+			console.warn(`restart when idle: not done (${String(error)})`);
+		});
 	}
 
 	/**
