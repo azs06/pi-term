@@ -45,7 +45,7 @@ it("keeps a key set in Settings sealed, and the agent's next start finds it as i
 	const stub = agent(name);
 	const before = await call(stub, "/provider-keys");
 	expect(before.body.canStore).toBe(true);
-	expect(before.body.providers.map((each: any) => each.id)).toEqual(PROVIDER_KEYS.map((each) => each.id));
+	expect(before.body.providers.filter((each: any) => each.group === undefined).map((each: any) => each.id)).toEqual(PROVIDER_KEYS.map((each) => each.id));
 	expect(before.body.providers.find((each: any) => each.id === "anthropic")).toEqual({ id: "anthropic", label: "Anthropic", set: null });
 	expect(seen.at(-1)!.ANTHROPIC_API_KEY ?? "").toBe("");
 

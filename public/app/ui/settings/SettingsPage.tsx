@@ -347,6 +347,7 @@ export function SettingsPage() {
 					<SkillsSection open={ready} />
 					<IntegrationsGroup />
 					<ConnectorsSection open={ready} />
+					<ProviderKeysSection open={ready} page="connectors" />
 					<EventsSection open={ready} />
 					<section id="integration-page" className="integration-page" data-page="integration">
 						{section === "integration" && shownPlugin !== undefined && <IntegrationPage key={shownPlugin} />}

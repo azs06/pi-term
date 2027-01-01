@@ -163,7 +163,7 @@ import { AgentEvents, checkTriggers, EVENT_DEFAULT_MINUTES, EVENT_RETRY_MS, EVEN
 import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEALTH_MS } from "./agents/health.ts";
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
-import { incomingText, Telegram } from "./telegram.ts";
+import { incomingText, secretMatches, Telegram } from "./telegram.ts";
 import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
 import { applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
 import { providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
@@ -14901,6 +14901,16 @@ export class AgentDO extends DurableObject<Env> {
 	/** Tell the user on every channel: push to their devices but those in use, and their Telegram chat when set up. */
 	private async notify(message: PushMessage): Promise<void> {
 		await Promise.all([this.push.notify(message, { skip: this.skipViewing() }), this.telegram?.send(message.body ? `${message.title}\n${message.body}` : message.title)]);
+	}
+
+	/**
+	 * Whether `given` is the Telegram webhook secret set in Settings (src/provider-keys.ts), which this start laid over
+	 * the Worker's own. Undefined when none is set there, or the same one: the Worker's own check then stands.
+	 */
+	async telegramSecretSetHere(given: string): Promise<boolean | undefined> {
+		const here = this.env.TELEGRAM_WEBHOOK_SECRET;
+		if (!here || here === this.workerSecrets.TELEGRAM_WEBHOOK_SECRET) return undefined;
+		return secretMatches(given, here);
 	}
 
 	/**

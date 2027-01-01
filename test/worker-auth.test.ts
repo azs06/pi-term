@@ -69,7 +69,7 @@ it("answers a Telegram update the agent failed 500, so Telegram sends it again; 
 	const update = (body: string) =>
 		worker.fetch(new Request("https://agent/telegram/webhook", { method: "POST", headers: { "x-telegram-bot-api-secret-token": "s3cret" }, body }), { ...env, TELEGRAM_WEBHOOK_SECRET: "s3cret", AGENT: failing } as unknown as Env);
 	const calls: unknown[] = [];
-	const failing = { idFromName: (name: string) => name, get: () => ({ telegramUpdate: async (u: unknown) => (calls.push(u), Promise.reject(new Error("Durable Object reset because its code was updated."))) }) };
+	const failing = { idFromName: (name: string) => name, get: () => ({ telegramSecretSetHere: async () => undefined, telegramUpdate: async (u: unknown) => (calls.push(u), Promise.reject(new Error("Durable Object reset because its code was updated."))) }) };
 	expect((await update(JSON.stringify({ update_id: 1 }))).status).toBe(500);
 	expect(calls).toEqual([{ update_id: 1 }]);
 	expect((await update("not json")).status).toBe(200);
