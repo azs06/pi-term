@@ -227,6 +227,19 @@ it("lists the keys in one go, and writes them as they were then: a key gone sinc
 	expect(made.copies.size).toBe(0);
 });
 
+it("counts the kept keys in what it would copy", async () => {
+	const keys = { "draft:1": "x".repeat(50_000), "push-vapid": { privateKey: "y".repeat(50_000) } };
+	const header = async (limits: { rows?: number; bytes?: number }) => (await all({ ...source(storage({ keys })), limits }))[0];
+	expect(await header({ bytes: 60_000 })).toMatchObject({ snapshot: true });
+	expect(await header({ bytes: 40_000 })).toMatchObject({ snapshot: false });
+	expect(await header({ rows: 1 })).toMatchObject({ snapshot: true });
+	expect(await header({ rows: 0 })).toMatchObject({ snapshot: false });
+	// Read as the install runs, it is in the file all the same.
+	const out = await all({ ...source(storage({ keys })), limits: { bytes: 40_000 } });
+	expect(out.filter((line) => line.key !== undefined)).toEqual([{ key: "draft:1", value: keys["draft:1"] }]);
+	expect(out.at(-1)).toMatchObject({ end: true, keys: 1 });
+});
+
 it("goes on past a file that went away, and says the size of the bytes it gives", async () => {
 	const entries: BackupEntry[] = [
 		{ path: "/home/pi/workspace", kind: "directory", size: 0, mtimeMs: 1, mode: 0o755 },
@@ -393,8 +406,12 @@ describe("a backup made while the install works", () => {
 		// The backup begins, and waits on its download in the ledger, before the transcript's tables.
 		let reader!: ReadableStreamDefaultReader<Uint8Array>;
 		const chunks: Uint8Array[] = [];
+		const threadText = (sql: Sql) => sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM pt_thread_text").toArray()[0]!.n;
+		const indexed = "INSERT INTO pt_thread_text (conversation_id, entry_id, role, at, text) VALUES (990001, ?, 'user', 1, ?)";
 		const before = await inside(stub, async (_instance, state) => {
 			fill(state);
+			// The search text as a finished run leaves it: a row per message.
+			state.storage.sql.exec(indexed, 1, "harbour hours");
 			reader = from(state);
 			chunks.push((await reader.read()).value!);
 			const { sql } = state.storage;
@@ -402,6 +419,7 @@ describe("a backup made while the install works", () => {
 				copied: sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE name LIKE 'backup%'").toArray().length,
 				tables: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'backup%' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name <> 'pt_tool_images' AND name NOT LIKE 'pt\\_script\\_%' ESCAPE '\\'").toArray()[0]!.n,
 				entries: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM entries").toArray()[0]!.n,
+				threadText: threadText(sql),
 				counters: sql.exec<{ next_id: string; next_seq: number }>("SELECT next_id, next_seq FROM durable_metadata").toArray()[0]!,
 			};
 		});
@@ -409,8 +427,10 @@ describe("a backup made while the install works", () => {
 		expect(before.copied).toBe(before.tables - 3 + 1 + 1);
 		await say("And when does the ferry leave?");
 		const lines = await inside(stub, async (_instance, state) => {
-			// The search text of the new message too, as the app would have it made.
+			// The new message is stored, and its search text, before the download has read either table.
 			expect(state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM entries").toArray()[0]!.n).toBeGreaterThan(before.entries);
+			state.storage.sql.exec(indexed, 2, "timetable of the boats");
+			expect(threadText(state.storage.sql)).toBeGreaterThan(before.threadText);
 			for (let next = await reader.read(); !next.done; next = await reader.read()) chunks.push(next.value);
 			return unpacked(chunks);
 		});
@@ -422,6 +442,11 @@ describe("a backup made while the install works", () => {
 		expect(text).not.toContain("ferry");
 		const entries = rowsIn(lines, "entries")!;
 		expect(entries.length).toBe(before.entries);
+		// The search text up to where it stood: the row there then, none of those written since.
+		const searched = rowsIn(lines, "pt_thread_text")!;
+		expect(searched.length).toBe(before.threadText);
+		expect(searched.map((row) => row.text)).toContain("harbour hours");
+		expect(text).not.toContain("timetable of the boats");
 		// The counters are those of the moment, and past every row in the file.
 		expect(rowsIn(lines, "durable_metadata")).toEqual([{ singleton: 1, ...before.counters }]);
 		expect(Math.max(...entries.map((row) => row.commit_seq))).toBeLessThan(before.counters.next_seq);
@@ -521,24 +546,52 @@ describe("a backup made while the install works", () => {
 		expect(out).toMatchObject({ claimed: true, free: false, unread: "given up" });
 	});
 
-	it("leaves nothing when a copy fails, and says the backup failed", async () => {
+	it("reads the install as it runs when a copy can't be made, and leaves no copy", async () => {
 		const stub = env.AGENT.get(env.AGENT.idFromName("backup-failed-copy"));
 		const out = await inside(stub, async (_instance, state) => {
 			fill(state);
-			// The tables are copied first, then the keys: this one can't be written as a line.
-			state.storage.kv.put("draft:2", 10n);
-			let seen = 0;
+			// An install out of the day's writes, or of storage: the fourth copy is refused.
+			let made = 0;
 			const sql = state.storage.sql;
 			const storage = {
 				kv: state.storage.kv,
 				transactionSync: <T>(run: () => T) => state.storage.transactionSync(run),
-				sql: { exec: (query: string, ...bindings: unknown[]) => (query.startsWith("CREATE TABLE") && seen++, sql.exec(query, ...bindings)) },
+				sql: {
+					exec: (query: string, ...bindings: unknown[]) => {
+						if (query.startsWith('CREATE TABLE "backup__') && ++made === 4) throw new Error("Exceeded allowed rows written in Durable Objects free tier.");
+						return sql.exec(query, ...bindings);
+					},
+				},
 			};
-			const lines = await rest(backupStream({ storage: storage as never, app: "test", zone: "UTC", now: 0 }).getReader(), new Uint8Array());
-			return { lines, seen, copies: copiesIn(sql), running: backupRunning(storage) };
+			const reader = backupStream({ storage: storage as never, app: "test", zone: "UTC", now: 0 }).getReader();
+			const first = (await reader.read()).value!;
+			const during = copiesIn(sql);
+			const lines = await rest(reader, first);
+			return { lines, made, during, copies: copiesIn(sql), running: backupRunning(storage) };
 		});
-		expect(out.seen).toBeGreaterThan(3);
-		expect(out.lines).toEqual([{ error: expect.stringContaining("BigInt") }]);
+		expect(out.made).toBe(4);
+		expect(out.during).toBe(0);
+		expect(out.lines[0]).toMatchObject({ backup: BACKUP_FORMAT, snapshot: false });
+		expect(out.lines.at(-1)).toMatchObject({ end: true, rows: out.lines.filter((line) => line.row !== undefined).length });
+		expect(rowsIn(out.lines, "aa_ledger")!.length).toBe(ROWS);
+		expect(rowsIn(out.lines, "zz_days")).toEqual([{ day: "2026-12-31", n: 4 }]);
+		expect(out.lines.find((line) => line.key === "draft:1").value).toBe("before");
+		expect(out).toMatchObject({ copies: 0, running: false });
+	});
+
+	it("lets go of its place when the download fails on a value that can't be written", async () => {
+		const stub = env.AGENT.get(env.AGENT.idFromName("backup-bad-value"));
+		const out = await inside(stub, async (_instance, state) => {
+			fill(state);
+			state.storage.kv.put("draft:2", 10n);
+			const reader = from(state);
+			const failed = await (async () => {
+				for (let next = await reader.read(); !next.done; next = await reader.read());
+				return "read";
+			})().catch(String);
+			return { failed, copies: copiesIn(state.storage.sql), running: backupRunning(state.storage) };
+		});
+		expect(out.failed).toContain("BigInt");
 		expect(out).toMatchObject({ copies: 0, running: false });
 	});
 

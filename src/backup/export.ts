@@ -61,10 +61,11 @@ const COPY = "backup__";
 /** A kept value's text per row of its copy: under a row's 2 MB whatever its characters are. */
 const KEY_PIECE = 500_000;
 /**
- * The most a backup copies to be one moment: rows (each is a written row, of 100,000 a day on Cloudflare's free plan)
- * and bytes of their values (the copy stalls the object for as long as it takes). A judgment, not a measured edge.
+ * The most a backup copies to be one moment: rows (each is a written row, of 100,000 a day on Cloudflare's free plan,
+ * which a few backups a day must not use up) and bytes of their values (the copy stalls the object for as long as it
+ * takes). A judgment, not a measured edge.
  */
-export const COPY_ROWS_AT_MOST = 50_000;
+export const COPY_ROWS_AT_MOST = 20_000;
 export const COPY_BYTES_AT_MOST = 100 * 1024 * 1024;
 /** A download nobody has read from for this long is given up, and its copies with it. */
 export const IDLE_MS = 10 * 60_000;
@@ -329,12 +330,22 @@ function take(storage: BackupStorage, id: string, limits: BackupSource["limits"]
 		.map((table) => ({ ...table, indexes: sql.exec<{ sql: string | null }>("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? ORDER BY name", table.name).toArray().flatMap((index) => index.sql ?? []) }));
 	// The names first, in one go: the store allows one listing at a time.
 	const names: string[] = [];
-	for (const [key, value] of kv.list<unknown>()) if (kept(key, value) !== undefined) names.push(key);
-
-	const live = growing(sql, tables);
 	let rows = limits?.rows ?? COPY_ROWS_AT_MOST;
 	let bytes = limits?.bytes ?? COPY_BYTES_AT_MOST;
-	rows -= names.length;
+	for (const [key, value] of kv.list<unknown>()) {
+		const keep = kept(key, value);
+		if (keep === undefined) continue;
+		names.push(key);
+		// A row each, or more for a long one, and the length of its line. One that can't be a line fails later, where it is written.
+		let chars = 0;
+		try {
+			chars = key.length + (JSON.stringify(keep.value)?.length ?? 0);
+		} catch {}
+		rows -= Math.ceil((chars + 1) / KEY_PIECE);
+		bytes -= chars;
+	}
+
+	const live = growing(sql, tables);
 	for (const table of tables) {
 		const rule = live.get(table.name);
 		if (rows < 0 || bytes < 0) break;
@@ -343,10 +354,9 @@ function take(storage: BackupStorage, id: string, limits: BackupSource["limits"]
 		rows -= size.rows;
 		bytes -= size.bytes;
 	}
-	if (rows < 0 || bytes < 0) {
-		// As the install runs: each table where it is, whole if it has no rowids to go by (those are small: per-day counters).
-		return { snapshot: false, tables: tables.map((table) => ({ ...table, parts: [{ from: table.name, whole: withoutRowid(table.sql) }] })), keys: names };
-	}
+	// As the install runs: each table where it is, whole if it has no rowids to go by (those are small: per-day counters).
+	const asItRuns = (): Taken => ({ snapshot: false, tables: tables.map((table) => ({ ...table, parts: [{ from: table.name, whole: withoutRowid(table.sql) }] })), keys: names });
+	if (rows < 0 || bytes < 0) return asItRuns();
 
 	const copy = (): Taken => {
 		const copied = tables.map((table, n): Table => {
@@ -374,8 +384,17 @@ function take(storage: BackupStorage, id: string, limits: BackupSource["limits"]
 		}
 		return { snapshot: true, tables: copied, keys: { from: keys, drop: true } };
 	};
-	// In a transaction, so a copy that fails leaves none of the ones made before it.
-	return storage.transactionSync ? storage.transactionSync(copy) : copy();
+	// In a transaction, so a copy that fails leaves none of the ones made before it. An install that can't be written
+	// to (out of the day's writes, or of storage) is the one that most needs a backup: it gets one as it runs.
+	try {
+		return storage.transactionSync ? storage.transactionSync(copy) : copy();
+	} catch (error) {
+		console.warn(`backup: not one moment, the copies couldn't be made (${said(error)})`);
+		try {
+			dropBackupCopies(storage);
+		} catch {}
+		return asItRuns();
+	}
 }
 
 /** A part's rows in rowid order, a few at a time. */
@@ -551,34 +570,43 @@ export function backupStream(source: BackupSource): ReadableStream<Uint8Array> {
 			start: moved,
 			async pull(controller) {
 				moved(controller);
-				for (;;) {
-					if (over) return;
-					if (ready !== undefined) {
-						if (ready.done) {
-							clearTimeout(idle);
-							release(source.storage, id);
-							return controller.close();
-						}
-						controller.enqueue(ready.value);
-						moved(controller);
-						return arm();
-					}
-					if (writing !== undefined) await Promise.race([writing, waiting!]);
-					else if (finished) await waiting!;
-					else {
-						const text = await piece();
-						if (over) return;
-						const written = text === undefined ? writer.close() : writer.write(encoder.encode(text));
-						finished = text === undefined;
-						writing = written.then(() => void (writing = undefined));
-						await new Promise((turn) => setTimeout(turn, 0));
-					}
+				try {
+					await pulled(controller);
+				} catch (error) {
+					// The stream ends with it: so does the backup's hold on the place, now and not when it is found idle.
+					end();
+					throw error;
 				}
 			},
 			cancel: end,
 		},
 		{ highWaterMark: 0 },
 	);
+	async function pulled(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
+		for (;;) {
+			if (over) return;
+			if (ready !== undefined) {
+				if (ready.done) {
+					clearTimeout(idle);
+					release(source.storage, id);
+					return controller.close();
+				}
+				controller.enqueue(ready.value);
+				moved(controller);
+				return arm();
+			}
+			if (writing !== undefined) await Promise.race([writing, waiting!]);
+			else if (finished) await waiting!;
+			else {
+				const text = await piece();
+				if (over) return;
+				const written = text === undefined ? writer.close() : writer.write(encoder.encode(text));
+				finished = text === undefined;
+				writing = written.then(() => void (writing = undefined));
+				await new Promise((turn) => setTimeout(turn, 0));
+			}
+		}
+	}
 }
 
 /** The file's name: the day it was made, in the install's time zone. */

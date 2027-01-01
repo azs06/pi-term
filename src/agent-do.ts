@@ -1645,7 +1645,12 @@ export class AgentDO extends DurableObject<Env> {
 		const restored = applyPendingRestore(ctx.storage);
 		if (restored !== false) console.log(restored === true ? "restore: the backup's tables and settings are in place" : `restore: not done, the install is as it was (${restored.failed})`);
 		// A backup this object stopped in the middle of left its copies of the tables (src/backup/export.ts).
-		dropBackupCopies(ctx.storage);
+		// Never a reason not to start: the next backup drops them too.
+		try {
+			dropBackupCopies(ctx.storage);
+		} catch (error) {
+			console.warn(`backup: copies left by a backup not dropped at start (${String(error)})`);
+		}
 		this.workerSecrets = given as unknown as Readonly<Record<string, unknown>>;
 		this.tokens = new RunnerTokens(ctx.storage.kv);
 		this.pairings = new Pairings(ctx.storage.kv);
