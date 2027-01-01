@@ -2,9 +2,9 @@
 
 `~/workspace` is two stores with one name: the cloud workspace ([cloud-workspace.md](cloud-workspace.md)), where the agent works by default, and the folder on each machine. A note the agent writes in the cloud is not on the Mac, and the other way round. This sync makes them one workspace. PiTerm is cloud first, so **the cloud workspace's copy is the one of record**, and each machine keeps a synced copy that you and the agent there can edit, with edits sent back.
 
-**Status: experimental, and off.** A machine syncs only where you turned it on. Files up to 1 MB sync both ways, conflicts keep both versions, nothing is ever deleted. What is not built is listed at the end.
+**Status: experimental, and off.** A machine syncs only where you turned it on. Notes and their attachments up to 1 MB sync both ways, conflicts keep both versions, nothing is ever deleted. What is not built is listed at the end.
 
-Code: `src/workspace/sync.ts` (server), `runner/workspace-sync.ts` (machine), the frames and what both sides agree on in `src/runner/protocol.ts`. Tests: `test/node/workspace-sync.test.ts` (both sides' real code, two machines), `test/workspace-sync.test.ts` (over the real store and the agent).
+Code: `src/workspace/sync.ts` (server), `runner/workspace-sync.ts` (machine), the frames and what both sides agree on in `src/runner/protocol.ts`. Tests: `test/node/workspace-sync.test.ts` (both sides' real code, two machines), `test/node/workspace-sync-race.test.ts`, `test/workspace-sync.test.ts` (over the real store and the agent).
 
 ## Turning it on
 
@@ -21,16 +21,21 @@ Without `PI_TERM_WORKSPACE_SYNC=on` the runner doesn't say it can sync (`workspa
 
 ## What syncs
 
-The machine's workspace folder (`~/workspace`, or `PI_TERM_NOTES`) and the cloud's `/home/pi/workspace`: plain files up to 1 MB, text or not, at the same path on both sides.
+The machine's workspace folder (`~/workspace`, or `PI_TERM_NOTES`) and the cloud's `/home/pi/workspace`: notes and what is attached to them, up to 1 MB, at the same path on both sides. **A file syncs only if its name ends in one of these** (`SYNC_EXTENSIONS`, any case):
 
-Never synced, either way, and checked by each side for every path the other names:
+`md markdown txt org csv tsv json yaml yml pdf png jpg jpeg gif webp svg heic mp3 m4a wav`
+
+Every other file stays where it is, and the log counts them. A list of what may pass, not of what may not: a program acts on some files where it finds them (a script, a git repository's `config`), and the cloud must never be able to place one on a machine.
+
+Of those, never synced either way, and checked by each side for every path the other names:
 
 - **Nothing whose name, or a folder's on the way to it, begins with a dot.** Dotfiles hold secrets and settings, and programs act on some where they find them (`.git`, `.envrc`, `.vscode/tasks.json`, `.obsidian/`).
   So none leaves a machine, and the cloud can place none on one. Nor what an editor leaves about: `name~`, `name.swp`, `#name#`.
   `.gitignore` is not read: a file it ignores syncs unless these rules leave it out.
-- **A folder that is a git repository of its own** (it holds a `.git` entry, as the disk says), with everything in it. The same rule as the notes sync, on a machine and in the cloud, where the agent's clones live in the same folder.
-- `node_modules`, `__pycache__` and the like; files over 1 MB; videos; `pi-term/USER.md`, whose sync is its own ([memory.md](memory.md)).
-- **Names compared as a Mac's disk compares them:** lower case, accents composed. Every rule here is asked of that form, so `.GIT/config` is `.git/config` and `pi-term/user.md` is the instructions file, on both sides.
+- **A folder that is a git repository of its own**, with everything in it: one that holds a `.git` entry, or the three names of a bare one (`HEAD`, `objects`, `refs`), or would with the file. On a machine and in the cloud, where the agent's clones live in the same folder.
+- `node_modules`, `__pycache__` and the like; files over 1 MB; videos (`runner/media.ts` sends those to R2).
+- **PiTerm's own folder, `pi-term/`.** Everything in it has a sync or a copy of its own: `USER.md` and `skills/` ([memory.md](memory.md)), `handoff/`.
+- **Names compared as a Mac's disk compares them** (`folded`: compatibility forms composed, upper case, then lower, so `ſ` is `s` and `ς` is `σ`). Every rule and comparison uses that form, on both sides: `.GIT/config` is `.git/config`. A name that folds to other ASCII letters than it shows (`uſer.md`, `straße.md`) is refused, and so is a Windows short name (`VSCODE~1`).
 - **Two names that differ only in case or in the form of an accent** (`Notes.md` and `notes.md`): on a Mac they are one file. Neither syncs, whether both are in the cloud, both on the machine, or one on each; the log names them once.
 - Links. A symlink is neither read nor written through, a folder reached by one is not walked, and a file with other hard links is left out: the agent can write this folder, and the sync reads with the runner's rights.
 - A file the agent may not read on that machine, and a file that can't be read whole.
@@ -68,9 +73,10 @@ What a decision is made on is checked again when it is carried out:
 
 - The server decides when the bytes arrive, by what is there then, and writes only if its file is still that version.
 - Each side takes a file only if the bytes match the hash sent with them.
-- A machine writes only where nothing is, or over a file that is, read at that moment, its base. It writes a new, randomly named `.part` file beside the target and moves it into place; a new file is put there only if the name is still free. One left by a runner that stopped midway is cleared at the next pass.
+- A machine writes only where nothing is, or over a file that is, read at that moment, its base. A conflict copy is written only where nothing is: the machine tells the server which copy names it has other files at, and the server picks the next free one. The bytes go to a new, randomly named `.part` file beside the target, which is then moved into place; a new file is put there only if the name is still free. One left by a runner that stopped midway is cleared at the next pass.
 - A machine never writes over a file it can't read, or one that changed while it was read.
-- Node can't open a file relative to an open folder, so a link on the way can't be refused at the open. Every file is opened first, then checked to be the very file (device and inode) at its path below the folder's real path, before a byte is read from it or it is moved into place.
+- Node can't open a file relative to an open folder, so a link on the way can't be refused at the open. A file to send is opened first, then checked to be the very file (device and inode) at its path below the folder's real path, before a byte is read. A file to write is written from inside its folder: the runner steps into the workspace folder and down a folder at a time (`process.chdir`), checks after each step that it is where the path says, and makes and moves the file by names relative to that place, so a link swapped in afterwards leads nowhere. That is one stretch of synchronous code, and the working folder is put back before it ends; the runner starts no worker threads, and nothing in it may use a relative path in a call that is not synchronous.
+- A merge begun in the folder stops the pass: it is looked for again before each file is read to be sent and before each is written.
 
 ## When what a side remembers is not to be trusted
 
@@ -92,6 +98,7 @@ The server's object has a 128 MB heap and the machine's socket carries the bytes
 - A file refused (by either side) rests for an hour unless it changes, then is tried again.
 - 20 conflict copies of one file from one machine; then its upload is refused, and the file stays as it is.
 - What a pass leaves out for its size or its name is said in the runner's log in one line with counts, when it changes.
+- A second runner on the same folder with another state folder is not detected: each syncs on its own, with its own bases.
 
 ## Not built yet
 

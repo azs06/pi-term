@@ -1,7 +1,7 @@
 import type { WorkspaceFileFrame, WorkspaceGetFrame, WorkspacePutFrame, WorkspacePutReply, WorkspaceSyncFrame, WorkspaceSyncReply } from "../runner/protocol.ts";
 import { parentOf, ROOT } from "./paths.ts";
 import { type FileStore, StoreError } from "./store.ts";
-import { byBytes, conflictCopy, contentHash, folded, bytesOfBase64, isHash, SYNC_CHUNK, SYNC_COPIES, SYNC_FILE_BYTES, syncable, toBase64, under } from "../runner/protocol.ts";
+import { byBytes, conflictCopy, contentHash, folded, looksBare, bytesOfBase64, isHash, SYNC_CHUNK, SYNC_COPIES, SYNC_FILE_BYTES, syncable, toBase64, under } from "../runner/protocol.ts";
 
 /**
  * The server's side of the workspace sync (docs/workspace-sync.md). The cloud workspace's copy is the one of record;
@@ -25,11 +25,12 @@ import { byBytes, conflictCopy, contentHash, folded, bytesOfBase64, isHash, SYNC
 export interface SyncFiles {
 	/** Plain files past `after`, up to `upto` (none: to the end), in byte order. `version` changes whenever the bytes may have. */
 	files(after: string, upto: string | undefined): { path: string; size: number; version: string }[];
-	/** Folders that hold a `.git` entry. */
+	/** Folders that hold a `.git` entry, or are a bare repository (`looksBare`); "" for the workspace folder itself being one. */
 	nested(): string[];
 	/**
-	 * Looked up for one path, with no walk of the workspace: whether a folder above it holds a `.git` entry, and a name
-	 * on the way to it, or its own, that is there spelled otherwise (`twin`).
+	 * Looked up for one path, with no walk of the workspace: whether a folder above it holds a `.git` entry or is, or
+	 * with this path would be, a bare repository; and a name on the way to it, or its own, that is there spelled
+	 * otherwise (`twin`).
 	 */
 	above(path: string): { repo: boolean; twin?: string };
 	/** What is at a path: a plain file, nothing (and a file can be made there), or something a sync must not write over. */
@@ -120,7 +121,7 @@ export class WorkspaceSync {
 			this.view = { key, nested: this.files.nested(), spelled };
 		}
 		const { nested, spelled } = this.view;
-		const kept = (path: string) => syncable(path) && !nested.some((folder) => under(path, folder));
+		const kept = (path: string) => syncable(path) && !nested.some((folder) => folder === "" || under(path, folder));
 		const here = new Map(this.files.files(after, upto).map((file) => [file.path, file]));
 		const [same, want, have, twins]: [string[], string[], { path: string; hash: string }[], string[]] = [[], [], [], []];
 		const theirTwins = new Set<string>();
@@ -206,7 +207,10 @@ export class WorkspaceSync {
 			return { ...answer, result: "taken", hash };
 		}
 		// Both changed. This one stays; the machine's goes beside it, under the first name free or already holding it.
+		const avoid = new Set(Array.isArray(frame.avoid) ? frame.avoid : []);
 		for (let n = 1; n <= SYNC_COPIES; n++) {
+			// A name the machine has another file at is never this copy's: its file there may be the only one.
+			if (avoid.has(n)) continue;
 			const copy = conflictCopy(path, machine, n);
 			if (!syncable(copy)) break;
 			if (this.files.above(copy).twin !== undefined) continue;
@@ -263,8 +267,9 @@ export function storeFiles(store: FileStore, sql: SqlStorage): SyncFiles {
 			let [folder, repo, twin]: [string, boolean, string | undefined] = [ROOT, false, undefined];
 			for (const [n, part] of parts.entries()) {
 				const names = children(folder);
-				// The workspace folder's own `.git` makes no repository of it; any folder's below does.
+				// The workspace folder's own `.git` makes no repository of it; any folder's below does. A bare one needs no `.git`.
 				if (n > 0 && names.some((name) => folded(name) === ".git")) repo = true;
+				if (looksBare([...names, part])) repo = true;
 				twin ??= names.find((name) => name !== part && folded(name) === folded(part));
 				folder = `${folder}/${part}`;
 			}
@@ -279,8 +284,14 @@ export function storeFiles(store: FileStore, sql: SqlStorage): SyncFiles {
 			return rows.map((row) => ({ path: row.path.slice(ROOT.length + 1), size: row.size, version: versionOf(row) }));
 		},
 		nested() {
-			const rows = sql.exec<{ path: string }>("SELECT path FROM nodes WHERE path > ? AND path < ? AND path LIKE '%/.git'", `${ROOT}/`, `${ROOT}0`).toArray();
-			return rows.map((row) => parentOf(row.path)).filter((folder) => folder !== ROOT).map((folder) => folder.slice(ROOT.length + 1));
+			const rows = sql.exec<{ path: string }>("SELECT path FROM nodes WHERE path > ? AND path < ? AND (path LIKE '%/.git' OR path LIKE '%/head' OR path LIKE '%/objects' OR path LIKE '%/refs')", `${ROOT}/`, `${ROOT}0`).toArray();
+			const names = new Map<string, string[]>();
+			for (const { path } of rows) names.set(parentOf(path), [...(names.get(parentOf(path)) ?? []), path.slice(path.lastIndexOf("/") + 1)]);
+			const found: string[] = [];
+			for (const [folder, inIt] of names) {
+				if (looksBare(inIt) || (folder !== ROOT && inIt.some((name) => folded(name) === ".git"))) found.push(folder === ROOT ? "" : folder.slice(ROOT.length + 1));
+			}
+			return found;
 		},
 		at,
 		async read(path, version) {

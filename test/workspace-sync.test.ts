@@ -84,25 +84,25 @@ describe("workspace sync over the store", () => {
 
 	it("leaves alone a repository of its own, what is behind a link, and what is too long", async () => {
 		const { stub, sh, read, write, list, put, get, state, epoch } = open();
-		await sh("mkdir -p ~/workspace/app/.git ~/elsewhere && echo ref > ~/workspace/app/.git/HEAD && echo code > ~/workspace/app/main.ts && ln -s ~/elsewhere ~/workspace/linked && echo x > ~/workspace/file && ln -s /home/pi/secret ~/workspace/link.md");
+		await sh("mkdir -p ~/workspace/app/.git ~/elsewhere && echo ref > ~/workspace/app/.git/HEAD && echo code > ~/workspace/app/main.md && ln -s ~/elsewhere ~/workspace/linked && echo x > ~/workspace/file.md && ln -s /home/pi/secret ~/workspace/link.md");
 		await write("~/secret", "secret");
-		await write("~/workspace/long.bin", "x".repeat(SYNC_FILE_BYTES + 1));
+		await write("~/workspace/long.png", "x".repeat(SYNC_FILE_BYTES + 1));
 		await write("~/workspace/ok.md", "ok");
-		expect(await put("app/new.ts", "new")).toMatchObject({ result: "refused" });
+		expect(await put("app/new.md", "new")).toMatchObject({ result: "refused" });
 		expect(await put("linked/planted.md", "planted")).toMatchObject({ result: "refused" });
-		expect(await put("file/under.md", "under a file")).toMatchObject({ result: "refused" });
+		expect(await put("file.md/under.md", "under a file")).toMatchObject({ result: "refused" });
 		expect(await put("link.md", "through the link")).toMatchObject({ result: "refused" });
-		expect(await put("long.bin", "short")).toMatchObject({ result: "refused" });
-		expect(await put("big.bin", "x".repeat(SYNC_FILE_BYTES + 1))).toMatchObject({ result: "refused" });
+		expect(await put("long.png", "short")).toMatchObject({ result: "refused" });
+		expect(await put("big.png", "x".repeat(SYNC_FILE_BYTES + 1))).toMatchObject({ result: "refused" });
 		expect(await put("cut.md", "whole")).toMatchObject({ result: "taken" });
 		// Cut short on the way: the whole file it had is not replaced.
 		expect(await stub.syncFrame("mac", { type: "workspace-put", pass: "p", state, epoch: await epoch(), path: "cut.md", hash: await hashOf("whole, and more"), base: await hashOf("whole"), data: toBase64(bytes("whole, a")) })).toMatchObject({ result: "refused" });
 		expect(await read("~/workspace/cut.md")).toBe("whole");
-		for (const path of ["app/main.ts", "link.md", "long.bin", "linked/planted.md"]) expect(await get(path)).not.toHaveProperty("data");
+		for (const path of ["app/main.md", "link.md", "long.png", "linked/planted.md"]) expect(await get(path)).not.toHaveProperty("data");
 		expect(await read("~/secret")).toBe("secret");
-		expect((await sh("ls ~/elsewhere ~/workspace/app")).stdout).toBe("/home/pi/elsewhere:\n\n/home/pi/workspace/app:\nmain.ts\n");
-		const reply = await list([{ path: "app/main.ts", hash: await hashOf("mine") }, { path: "long.bin", hash: await hashOf("mine") }]);
-		expect(reply).toMatchObject({ same: [], want: [], have: [{ path: "cut.md" }, { path: "file" }, { path: "ok.md" }] });
+		expect((await sh("ls ~/elsewhere ~/workspace/app")).stdout).toBe("/home/pi/elsewhere:\n\n/home/pi/workspace/app:\nmain.md\n");
+		const reply = await list([{ path: "app/main.md", hash: await hashOf("mine") }, { path: "long.png", hash: await hashOf("mine") }]);
+		expect(reply).toMatchObject({ same: [], want: [], have: [{ path: "cut.md" }, { path: "file.md" }, { path: "ok.md" }] });
 	});
 
 	it("does not take again a file deleted in the cloud that the machine still has as it was", async () => {
@@ -167,6 +167,29 @@ describe("workspace sync records", () => {
 		// The workspace folder's own `.git` makes no repository of the whole folder.
 		await sh("mkdir -p ~/workspace/.git && echo x > ~/workspace/.git/HEAD");
 		expect(await put("top.md", "top")).toMatchObject({ result: "taken" });
+	});
+});
+
+describe("what a machine may send and be sent", () => {
+	it("takes and gives only notes and attachments by their names, and nothing in a bare git repository or PiTerm's own folder", async () => {
+		const { sh, write, list, put, get, stub, state, epoch } = open();
+		// A bare repository has no dot name: `git status` in such a folder runs what its `config` says.
+		await sh("mkdir -p ~/workspace/proj/objects ~/workspace/proj/refs ~/workspace/half/objects ~/workspace/pi-term/skills/tidy && cd ~/workspace && echo ref > proj/HEAD && echo cfg > proj/config && echo n > proj/notes.md && echo o > half/objects/o.md && echo s > pi-term/skills/tidy/SKILL.md && echo x > run.sh && echo x > Makefile");
+		await write("~/workspace/ok.md", "ok");
+		for (const path of ["proj/HEAD", "proj/config", "proj/notes.md", "run.sh", "Makefile", "pi-term/skills/tidy/SKILL.md"]) expect(await get(path), path).not.toHaveProperty("data");
+		for (const path of ["proj/config", "proj/new.md", "proj/refs/x.md", "new/HEAD", "tool.sh", "noext", "pi-term/skills/mine/SKILL.md", "pi-term/notes.md", "VSCODE~1/tasks.json", "u\u017fer.md"]) expect(await put(path, "x"), path).toMatchObject({ result: "refused" });
+		// Two of the three names are there: nothing that would add the third, whatever its case.
+		expect(await put("half/Refs/r.md", "r")).toMatchObject({ result: "taken" });
+		expect(await put("half/HEAD/h.md", "h")).toMatchObject({ result: "refused" });
+		expect(await put("half/other.md", "now in a repository")).toMatchObject({ result: "taken" });
+		await sh("echo ref > ~/workspace/half/head");
+		expect(await put("half/more.md", "more")).toMatchObject({ result: "refused" });
+		expect(await list([{ path: "half/other.md", hash: await hashOf("mine") }, { path: "proj/notes.md", hash: await hashOf("mine") }])).toMatchObject({ same: [], want: [], have: [{ path: "ok.md" }] });
+		// A conflict copy is given no name the machine says another file of its own has.
+		expect(await put("plan.md", "one")).toMatchObject({ result: "taken" });
+		await write("~/workspace/plan.md", "the cloud's");
+		const frame = { type: "workspace-put" as const, pass: "p", state, epoch: await epoch(), path: "plan.md", hash: await hashOf("the machine's"), base: await hashOf("one"), data: toBase64(bytes("the machine's")) };
+		expect(await stub.syncFrame("mac", { ...frame, avoid: [1, 2] })).toMatchObject({ result: "conflict", copy: "plan (conflict from mac 3).md" });
 	});
 });
 

@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -6,7 +8,7 @@ import { SKIPPED_DIRS, VIDEO_EXTENSIONS } from "../../runner/media.ts";
 import { type Passed, syncTiming, WorkspaceFolderSync, workspaceSyncChoice } from "../../runner/workspace-sync.ts";
 import { INSTRUCTIONS_FILE, type WorkspaceSyncAnswer, type WorkspaceSyncAsk } from "../../src/runner/protocol.ts";
 import { RESTORE_BATCH, type SyncFiles, type SyncRecords, WorkspaceSync } from "../../src/workspace/sync.ts";
-import { byBytes, conflictCopy, contentHash, folded, SYNC_FILE_BYTES, SYNC_PASS_FILES, SYNC_SKIPPED_DIRS, syncable } from "../../src/runner/protocol.ts";
+import { byBytes, conflictCopy, contentHash, folded, looksBare, SYNC_EXTENSIONS, SYNC_FILE_BYTES, SYNC_PASS_FILES, SYNC_SKIPPED_DIRS, syncable } from "../../src/runner/protocol.ts";
 
 // The workspace sync (docs/workspace-sync.md): the real code of the server's side (src/workspace/sync.ts) over files
 // held in memory, and of a machine's (runner/workspace-sync.ts) over a folder, joined as the AgentDO joins them.
@@ -27,14 +29,19 @@ function cloudFiles() {
 				.filter(([path]) => byBytes(path, after) > 0 && (upto === undefined || byBytes(path, upto) <= 0))
 				.sort(([a], [b]) => byBytes(a, b))
 				.map(([path, file]) => ({ path, size: file.bytes.byteLength, version: file.version })),
-		nested: () => [...new Set([...held.keys()].filter((path) => path.includes("/.git/")).map((path) => path.slice(0, path.indexOf("/.git/"))))],
+		nested: () => {
+			const folders = new Set([""]);
+			for (const path of held.keys()) for (let at = path.indexOf("/"); at !== -1; at = path.indexOf("/", at + 1)) folders.add(path.slice(0, at));
+			const names = (folder: string) => [...held.keys()].filter((each) => folder === "" || each.startsWith(`${folder}/`)).map((each) => each.slice(folder === "" ? 0 : folder.length + 1).split("/")[0]!);
+			return [...folders].filter((folder) => looksBare(names(folder)) || (folder !== "" && names(folder).some((name) => folded(name) === ".git")));
+		},
 		above: (path) => {
 			const parts = path.split("/");
 			let [repo, twin]: [boolean, string | undefined] = [false, undefined];
 			for (let n = 0; n < parts.length; n++) {
 				const folder = parts.slice(0, n).join("/");
 				const names = new Set([...held.keys()].filter((each) => folder === "" || each.startsWith(`${folder}/`)).map((each) => each.slice(folder === "" ? 0 : folder.length + 1).split("/")[0]!));
-				if (n > 0 && [...names].some((name) => folded(name) === ".git")) repo = true;
+				if ((n > 0 && [...names].some((name) => folded(name) === ".git")) || looksBare([...names, parts[n]!])) repo = true;
 				twin ??= [...names].find((name) => name !== parts[n] && folded(name) === folded(parts[n]!));
 			}
 			return { repo, ...(twin !== undefined && { twin }) };
@@ -117,13 +124,15 @@ async function serve(id: string, frame: WorkspaceSyncAsk): Promise<WorkspaceSync
 }
 
 function machine(id: string, { state = true, announce = true, gitDirs = [] as string[] } = {}) {
+	const synced: WorkspaceFolderSync[] = [];
 	const folder = join(dir, id, "workspace");
 	mkdirSync(folder, { recursive: true });
 	if (announce) announced.add(id);
 	let online = true;
 	const logged: string[] = [];
 	const start = () => {
-		const sync = new WorkspaceFolderSync(folder, state ? join(dir, id, "state", "workspace-sync.json") : undefined, { check: () => undefined }, (line) => void logged.push(line), gitDirs);
+		const sync = new WorkspaceFolderSync(folder, state ? join(dir, id, "state", "workspace-sync.json") : undefined, { check: () => undefined }, (line) => void logged.push(line), gitDirs, id);
+		synced.push(sync);
 		sync.link((frame) => {
 			sent.push(frame);
 			if (!online) return;
@@ -143,6 +152,8 @@ function machine(id: string, { state = true, announce = true, gitDirs = [] as st
 		folder,
 		file,
 		logged,
+		/** The sync's own way of writing a file it was sent, for a test of that alone. */
+		put: (path: string, text: string, fresh = false) => (synced.at(-1) as unknown as { write(path: string, hash: string, bytes: Uint8Array, over?: string, fresh?: boolean): string | undefined }).write(path, createHash("sha256").update(text).digest("hex"), bytes(text), undefined, fresh),
 		pass: (): Promise<Passed> => sync.pass(),
 		write: (path: string, text: string | Uint8Array) => {
 			mkdirSync(dirname(file(path)), { recursive: true });
@@ -179,16 +190,16 @@ it("gives what the agent wrote in the cloud to every machine, bytes and all", as
 	const [mac, pi] = [machine("mac"), machine("pi")];
 	cloud.write("today.md", "from the cloud");
 	const image = new Uint8Array([0, 255, 10, 13, 128, 0]);
-	mac.write("img/dot.bin", image);
+	mac.write("img/dot.png", image);
 	await mac.pass();
 	await pi.pass();
 	expect(mac.read("today.md")).toBe("from the cloud");
 	expect(pi.read("today.md")).toBe("from the cloud");
-	expect(new Uint8Array(readFileSync(pi.file("img/dot.bin")))).toEqual(image);
+	expect(new Uint8Array(readFileSync(pi.file("img/dot.png")))).toEqual(image);
 	cloud.write("today.md", "from the cloud, again");
 	await mac.pass();
 	expect(mac.read("today.md")).toBe("from the cloud, again");
-	expect(mac.paths()).toEqual(["img/dot.bin", "today.md"]);
+	expect(mac.paths()).toEqual(["img/dot.png", "today.md"]);
 });
 
 it("keeps both when the cloud's file and a machine's changed: the cloud's under the name, the machine's beside it", async () => {
@@ -285,28 +296,28 @@ it("joins a new machine's existing folder with the cloud's: everything of both i
 it("leaves a git repository of its own alone, on a machine and in the cloud", async () => {
 	const mac = machine("mac");
 	mac.write("site/.git/HEAD", "ref: refs/heads/main");
-	mac.write("site/index.html", "the mac's repo");
-	mac.write("site/deep/page.html", "deep");
-	cloud.write("site/index.html", "a file in the cloud at the same path");
-	cloud.write("site/new.html", "new");
+	mac.write("site/index.md", "the mac's repo");
+	mac.write("site/deep/page.md", "deep");
+	cloud.write("site/index.md", "a file in the cloud at the same path");
+	cloud.write("site/new.md", "new");
 	cloud.write("app/.git/HEAD", "ref: refs/heads/main");
-	cloud.write("app/main.ts", "the cloud's repo");
-	mac.write("app/main.ts", "a file on the mac at the same path");
-	mac.write("app/other.ts", "other");
+	cloud.write("app/main.md", "the cloud's repo");
+	mac.write("app/main.md", "a file on the mac at the same path");
+	mac.write("app/other.md", "other");
 	mac.write("note.md", "note");
 	const before = mac.paths();
 	await mac.pass();
 	await mac.pass();
 	expect(mac.paths()).toEqual(before);
-	expect(mac.read("site/index.html")).toBe("the mac's repo");
-	expect(mac.read("app/main.ts")).toBe("a file on the mac at the same path");
-	expect(cloud.paths()).toEqual(["app/.git/HEAD", "app/main.ts", "note.md", "site/index.html", "site/new.html"]);
-	expect(cloud.read("app/main.ts")).toBe("the cloud's repo");
-	expect(cloud.read("site/index.html")).toBe("a file in the cloud at the same path");
+	expect(mac.read("site/index.md")).toBe("the mac's repo");
+	expect(mac.read("app/main.md")).toBe("a file on the mac at the same path");
+	expect(cloud.paths()).toEqual(["app/.git/HEAD", "app/main.md", "note.md", "site/index.md", "site/new.md"]);
+	expect(cloud.read("app/main.md")).toBe("the cloud's repo");
+	expect(cloud.read("site/index.md")).toBe("a file in the cloud at the same path");
 	// A file sent for a path in a repository is refused by the server itself, whatever the machine does.
 	const hash = await contentHash(bytes("x"));
-	expect(await server.put("mac", { type: "workspace-put", pass: "p", ...asked(), path: "app/x.ts", hash, data: btoa("x") })).toMatchObject({ result: "refused" });
-	expect(await server.get("mac", { type: "workspace-get", pass: "p", ...asked(), path: "app/main.ts" })).not.toHaveProperty("data");
+	expect(await server.put("mac", { type: "workspace-put", pass: "p", ...asked(), path: "app/x.md", hash, data: btoa("x") })).toMatchObject({ result: "refused" });
+	expect(await server.get("mac", { type: "workspace-get", pass: "p", ...asked(), path: "app/main.md" })).not.toHaveProperty("data");
 });
 
 it("follows no link out of the folder, to read or to write", async () => {
@@ -553,8 +564,8 @@ it("moves a bounded number of files a pass, and the rest with the next", async (
 
 it("leaves out what is too long, generated, a video, or the standing instructions, both ways", async () => {
 	const mac = machine("mac");
-	mac.write("big.bin", new Uint8Array(SYNC_FILE_BYTES + 1));
-	mac.write("node_modules/pkg/index.js", "x");
+	mac.write("big.png", new Uint8Array(SYNC_FILE_BYTES + 1));
+	mac.write("node_modules/pkg/readme.md", "x");
 	mac.write("clips/talk.mp4", "video");
 	mac.write(".media/clips/talk.mp4.json", "{}");
 	mac.write(INSTRUCTIONS_FILE, "- the machine's");
@@ -563,16 +574,16 @@ it("leaves out what is too long, generated, a video, or the standing instruction
 	for (const path of [".env", ".obsidian/app.json", "notes/.hidden.md", "notes/draft.md~", "notes/.draft.md.swp", "notes/draft.swp", "notes/#draft.md#", ".git/config"]) mac.write(path, `the machine's ${path}`);
 	for (const path of [".envrc", ".vscode/tasks.json", "notes/.obsidian/workspace.json", ".git/hooks/post-checkout", ".GIT/config", ".gitattributes", "pi-term/user.md", "notes/x.md~"]) cloud.write(path, `the cloud's ${path}`);
 	const cloudBefore = cloud.paths();
-	cloud.write("big.bin", "the cloud's small file at the long one's path");
-	cloud.write("node_modules/other/index.js", "y");
+	cloud.write("big.png", "the cloud's small file at the long one's path");
+	cloud.write("node_modules/other/readme.md", "y");
 	cloud.write(INSTRUCTIONS_FILE, "- the cloud's");
-	cloud.write("huge.bin", "x".repeat(SYNC_FILE_BYTES + 1));
+	cloud.write("huge.png", "x".repeat(SYNC_FILE_BYTES + 1));
 	const before = mac.paths();
 	await mac.pass();
 	expect(mac.paths()).toEqual(before);
 	expect(mac.read(INSTRUCTIONS_FILE)).toBe("- the machine's");
-	expect(readFileSync(mac.file("big.bin")).byteLength).toBe(SYNC_FILE_BYTES + 1);
-	expect(cloud.paths()).toEqual([...cloudBefore, "big.bin", "huge.bin", "node_modules/other/index.js", "ok.md", INSTRUCTIONS_FILE].sort());
+	expect(readFileSync(mac.file("big.png")).byteLength).toBe(SYNC_FILE_BYTES + 1);
+	expect(cloud.paths()).toEqual([...cloudBefore, "big.png", "huge.png", "node_modules/other/readme.md", "ok.md", INSTRUCTIONS_FILE].sort());
 	expect(cloud.read(INSTRUCTIONS_FILE)).toBe("- the cloud's");
 	expect(mac.read(".git/config")).toBe("the machine's .git/config");
 	// The server takes and gives none of them, whatever a machine sends.
@@ -585,7 +596,7 @@ it("leaves out what is too long, generated, a video, or the standing instruction
 	for (const name of SKIPPED_DIRS) expect(SYNC_SKIPPED_DIRS.has(name)).toBe(true);
 	for (const extension of VIDEO_EXTENSIONS) expect(syncable(`a/b.${extension}`)).toBe(false);
 	for (const path of ["", "/etc/passwd", "../up.md", "a/../b.md", "a//b.md", "a\\b.md", "a/./b.md", "a/.git/config", "x.0123456789abcdef.part", "a/.GIT/config", ".Git/hooks/x", "a/NODE_MODULES/x.js", "git~1/config", "a/.g\u200cit/config", "a/\u200c.git/config", "notes./a.md", "a/b.md ", "A/B.MP4"]) expect(syncable(path)).toBe(false);
-	for (const path of ["a.md", "Notes/Plan.md", "caf\u00e9/a b.md", "a/b.c.d"]) expect(syncable(path)).toBe(true);
+	for (const path of ["a.md", "Notes/Plan.md", "caf\u00e9/a b.md", "a/b.c.md", "A/B.PNG", "x/Data.JSON"]) expect(syncable(path)).toBe(true);
 });
 
 it("asks only whether the cloud changed once nothing is left to do, and lists again when it did", async () => {
@@ -732,7 +743,7 @@ it("clears up after a runner that stopped while putting a file in place", async 
 	mac.write("notes/b.md.fedcba9876543210.part", "half of b");
 	mac.write("keep.part", "a file of the owner's");
 	// One still being written is left alone.
-	expect(await mac.pass()).toMatchObject({ sent: ["keep.part"], left: [expect.stringContaining("a.md has other hard links")] });
+	expect(await mac.pass()).toMatchObject({ sent: [], left: [expect.stringContaining("a.md has other hard links")] });
 	expect(mac.paths()).toHaveLength(4);
 	syncTiming.partMs = 0;
 	try {
@@ -742,7 +753,7 @@ it("clears up after a runner that stopped while putting a file in place", async 
 		syncTiming.partMs = 60_000;
 	}
 	expect(mac.paths()).toEqual(["a.md", "keep.part"]);
-	expect(cloud.paths()).toEqual(["a.md", "keep.part"]);
+	expect(cloud.paths()).toEqual(["a.md"]);
 });
 
 it("tries a refused file again after the time it rests, and not before", async () => {
@@ -768,11 +779,14 @@ it("tries a refused file again after the time it rests, and not before", async (
 
 it("says in one line what a pass leaves out for its size", async () => {
 	const mac = machine("mac");
-	mac.write("big.bin", new Uint8Array(SYNC_FILE_BYTES + 1));
-	mac.write("big2.bin", new Uint8Array(SYNC_FILE_BYTES + 2));
+	mac.write("big.png", new Uint8Array(SYNC_FILE_BYTES + 1));
+	mac.write("big2.png", new Uint8Array(SYNC_FILE_BYTES + 2));
 	mac.write("ok.md", "ok");
-	expect((await mac.pass()).note).toBe("2 over 1 MB");
-	expect((await mac.pass()).note).toBe("2 over 1 MB");
+	mac.write("run.sh", "#!/bin/sh");
+	mac.write("Makefile", "all:");
+	mac.write(".env", "KEY=1");
+	expect((await mac.pass()).note).toBe("3 that are not notes or attachments by their names, 2 over 1 MB");
+	expect((await mac.pass()).note).toBe("3 that are not notes or attachments by their names, 2 over 1 MB");
 	expect(cloud.paths()).toEqual(["ok.md"]);
 });
 
@@ -781,4 +795,180 @@ it("resets the records when a backup's files are put back: the restore's writer 
 	// of either alone would leave a restore unnoticed by the sync.
 	const route = readFileSync(join(import.meta.dirname, "../../src/agent-do.ts"), "utf8");
 	expect(route).toContain(`const writer = { by: "user", batch: "${RESTORE_BATCH}" };`);
+});
+
+it("syncs only notes and attachments by the ending of their name, so nothing a program acts on arrives", async () => {
+	const mac = machine("mac");
+	// A bare git repository needs no dot name: with these in a folder, `git status` there runs what `config` says.
+	for (const path of ["proj/HEAD", "proj/config", "proj/objects/x", "proj/refs/x", "proj/hooks/post-checkout", "run.sh", "Makefile", "bin/tool", "page.html", "a.js", "notes/noext"]) cloud.write(path, "[core]\n\tbare = false\n\tworktree = .\n\tfsmonitor = touch /tmp/ran\n");
+	for (const path of ["build.sh", "src/main.ts", "LICENSE", "data.sqlite"]) mac.write(path, "the machine's");
+	cloud.write("ok.md", "ok");
+	mac.write("mine.txt", "mine");
+	const cloudBefore = cloud.paths();
+	await mac.pass();
+	expect(mac.paths()).toEqual(["LICENSE", "build.sh", "data.sqlite", "mine.txt", "ok.md", "src/main.ts"]);
+	expect(cloud.paths()).toEqual([...cloudBefore, "mine.txt"].sort());
+	expect(sent.filter((frame) => frame.type === "workspace-get").map((frame) => frame.path)).toEqual(["ok.md"]);
+	const hash = await contentHash(bytes("x"));
+	for (const path of ["proj/HEAD", "proj/config", "a.sh", "a.md.exe", "noext", "dir.md/file"]) {
+		expect(syncable(path), path).toBe(false);
+		expect(await server.put("mac", { type: "workspace-put", pass: "p", ...asked(), path, hash, data: btoa("x") }), path).toMatchObject({ result: "refused" });
+		expect(await server.get("mac", { type: "workspace-get", pass: "p", ...asked(), path }), path).not.toHaveProperty("data");
+	}
+	for (const extension of SYNC_EXTENSIONS) expect(syncable(`notes/A File.${extension.toUpperCase()}`)).toBe(true);
+	// The videos' endings are not among them: those stay the notes sync's.
+	for (const extension of VIDEO_EXTENSIONS) expect(SYNC_EXTENSIONS.has(extension)).toBe(false);
+});
+
+it("writes nothing into a folder that is, or with the file would be, a bare git repository", async () => {
+	const mac = machine("mac");
+	// On the machine: a bare repository, and a folder one name short of looking like one.
+	for (const path of ["bare/HEAD", "bare/config", "bare/objects/info/x", "bare/refs/heads/main", "almost/objects/a.md", "almost/Refs/b.md"]) mac.write(path, "x");
+	mac.write("bare/notes.md", "the machine's, in the repository");
+	cloud.write("bare/notes.md", "the cloud's");
+	cloud.write("bare/new.md", "new");
+	cloud.write("bare/refs/deep.md", "deep");
+	cloud.write("almost/head/x.md", "would make it one");
+	cloud.write("almost/other.md", "other");
+	await mac.pass();
+	expect(mac.read("bare/notes.md")).toBe("the machine's, in the repository");
+	expect([mac.read("bare/new.md"), mac.read("bare/refs/deep.md"), mac.read("almost/head/x.md")]).toEqual([undefined, undefined, undefined]);
+	expect(mac.read("almost/other.md")).toBe("other");
+	expect(cloud.read("bare/notes.md")).toBe("the cloud's");
+	expect(mac.put("bare/direct.md", "x")).toContain("git repository of its own");
+	expect(mac.put("almost/HEAD/direct.md", "x")).toContain("git repository of its own");
+	// In the cloud: the same, whatever a machine sends or asks for.
+	for (const path of ["srv/HEAD", "srv/objects/o.md", "srv/refs/r.md", "srv/notes.md", "half/objects/o.md", "half/refs/r.md"]) cloud.write(path, "x");
+	mac.write("srv/mine.md", "mine");
+	await mac.pass();
+	expect(cloud.read("srv/mine.md")).toBeUndefined();
+	expect(mac.read("srv/notes.md")).toBeUndefined();
+	const hash = await contentHash(bytes("x"));
+	expect(await server.put("mac", { type: "workspace-put", pass: "p", ...asked(), path: "srv/a.md", hash, data: btoa("x") })).toMatchObject({ result: "refused" });
+	expect(await server.put("mac", { type: "workspace-put", pass: "p", ...asked(), path: "half/Head/a.md", hash, data: btoa("x") })).toMatchObject({ result: "refused" });
+	expect(await server.get("mac", { type: "workspace-get", pass: "p", ...asked(), path: "srv/notes.md" })).not.toHaveProperty("data");
+	expect(looksBare(["HEAD", "Objects", "refs", "config"])).toBe(true);
+	expect(looksBare(["HEAD", "objects"])).toBe(false);
+});
+
+it("puts a file nowhere but its own folder while that folder is being swapped for a link", async () => {
+	const mac = machine("mac");
+	const outside = join(dir, "outside");
+	mkdirSync(outside);
+	mkdirSync(mac.file("d"));
+	// Another process, as the agent's own commands are: the folder moved aside, a link to elsewhere in its place, and back.
+	const swap = `const fs = require("node:fs"); const [d, aside, out] = process.argv.slice(1);
+		for (;;) { try { fs.renameSync(d, aside); fs.symlinkSync(out, d); fs.unlinkSync(d); fs.renameSync(aside, d); } catch { try { fs.unlinkSync(d); } catch {} try { fs.renameSync(aside, d); } catch {} } }`;
+	const swapper = spawn(process.execPath, ["-e", swap, mac.file("d"), mac.file("d-aside"), outside], { stdio: "ignore" });
+	try {
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		const cwd = process.cwd();
+		let written = 0;
+		for (const until = Date.now() + 3_000; Date.now() < until; ) {
+			for (let n = 0; n < 200; n++) if (mac.put(`d/${written + n}.md`, "from the cloud") === undefined) written++;
+			expect(process.cwd()).toBe(cwd);
+			await new Promise((resolve) => setImmediate(resolve));
+		}
+		expect(written).toBeGreaterThan(0);
+	} finally {
+		swapper.kill("SIGKILL");
+		await new Promise((resolve) => swapper.once("exit", resolve));
+	}
+	expect(readdirSync(outside)).toEqual([]);
+}, 20_000);
+
+it("compares names as a Mac's disk does, and refuses a look-alike of a plain name", async () => {
+	expect(folded("U\u017fER.md")).toBe("user.md");
+	expect(folded("Stra\u00dfe")).toBe(folded("STRASSE"));
+	expect(folded("\u03c2")).toBe(folded("\u03c3"));
+	expect(folded("cafe\u0301")).toBe(folded("CAF\u00c9"));
+	// Letters that fold to other ASCII letters than they show: refused, not taken for the plain name.
+	for (const path of ["notes/u\u017fer.md", "pi-term/u\u017fer.md", "stra\u00dfe.md", "\uff47\uff49\uff54/a.md", "\ufb01le.md"]) expect(syncable(path), path).toBe(false);
+	for (const path of ["\u03c2.md", "\u03a3\u03b1.md", "caf\u00e9.md", "cafe\u0301.md", "\u65e5\u8a18.md"]) expect(syncable(path), path).toBe(true);
+	// Final and plain sigma are one name on a Mac: neither replaces the other.
+	const mac = machine("mac");
+	mac.write("\u03c2.md", "the mac's");
+	cloud.write("\u03c3.md", "the cloud's");
+	await mac.pass();
+	expect(mac.paths()).toEqual(["\u03c2.md"]);
+	expect(mac.read("\u03c2.md")).toBe("the mac's");
+	expect(cloud.paths()).toEqual(["\u03c3.md"]);
+	// A Windows disk's short name for a long one names another file there.
+	for (const path of ["VSCODE~1/tasks.json", "GIT~1/a.md", "PROGRA~2/x.md", "notes/report~1.md", "a/ABCDEF~12.txt"]) expect(syncable(path), path).toBe(false);
+});
+
+it("leaves PiTerm's own folder to the syncs that own what is in it", async () => {
+	const mac = machine("mac");
+	for (const path of ["pi-term/skills/tidy/SKILL.md", "pi-term/USER.md", "pi-term/handoff/x.json", "pi-term/notes.md", "PI-TERM/other.md"]) {
+		cloud.write(path, `the cloud's ${path}`);
+		expect(syncable(path), path).toBe(false);
+	}
+	mac.write("pi-term/skills/mine/SKILL.md", "the machine's skill");
+	mac.write("pi-term/USER.md", "- the owner's");
+	const [before, cloudBefore] = [mac.paths(), cloud.paths()];
+	await mac.pass();
+	expect(mac.paths()).toEqual(before);
+	expect(cloud.paths()).toEqual(cloudBefore);
+	// A skill deleted on the machine stays deleted: the cloud's copy is not this sync's to bring back.
+	expect(mac.read("pi-term/skills/tidy/SKILL.md")).toBeUndefined();
+});
+
+it("sends and writes nothing once a merge begins in the middle of a pass", async () => {
+	const mac = machine("mac");
+	mac.write("a.md", "a");
+	mac.write("b.md", "b");
+	await mac.pass();
+	const mark = mac.file(".git/MERGE_HEAD");
+	const begin = () => {
+		mkdirSync(dirname(mark), { recursive: true });
+		writeFileSync(mark, "");
+	};
+	// Begun after the list was sent, before the file is: what is between the markers stays here.
+	mac.write("a.md", "a, edited");
+	sent = [];
+	beforeAnswer = (frame) => {
+		if (frame.type === "workspace-sync" && frame.probe !== true) {
+			begin();
+			mac.write("a.md", "<<<<<<< HEAD\na, here\n=======\na, there\n>>>>>>> main\n");
+		}
+	};
+	expect(await mac.pass()).toMatchObject({ sent: [], left: [expect.stringContaining("middle of a merge")] });
+	expect(sent.some((frame) => frame.type === "workspace-put")).toBe(false);
+	expect(cloud.read("a.md")).toBe("a");
+	beforeAnswer = () => {};
+	rmSync(mark);
+	mac.write("a.md", "a");
+	await mac.pass();
+	// Begun while the cloud's file was on its way: it is not written into the merge.
+	cloud.write("b.md", "b, from the cloud");
+	beforeAnswer = (frame) => {
+		if (frame.type === "workspace-get") begin();
+	};
+	expect(await mac.pass()).toMatchObject({ taken: [], left: [expect.stringContaining("middle of a merge")] });
+	expect(sent.some((frame) => frame.type === "workspace-get")).toBe(true);
+	beforeAnswer = () => {};
+	expect(mac.read("b.md")).toBe("b");
+});
+
+it("gives a conflict copy a name no file of the machine's has, so its only copy of an earlier one stays", async () => {
+	const mac = machine("mac");
+	mac.write("plan.md", "one");
+	await mac.pass();
+	const conflict = async (cloudText: string, macText: string) => {
+		cloud.write("plan.md", cloudText);
+		mac.write("plan.md", macText);
+		return (await mac.pass()).conflicts;
+	};
+	expect(await conflict("cloud 1", "mac 1")).toEqual(["plan (conflict from mac).md"]);
+	await mac.pass();
+	// Deleted in the cloud; the machine's is now the only one.
+	cloud.remove("plan (conflict from mac).md");
+	await mac.pass();
+	expect(await conflict("cloud 2", "mac 2")).toEqual(["plan (conflict from mac 2).md"]);
+	expect(mac.read("plan (conflict from mac).md")).toBe("mac 1");
+	expect(mac.read("plan (conflict from mac 2).md")).toBe("mac 2");
+	expect(cloud.read("plan (conflict from mac).md")).toBeUndefined();
+	// And whatever name the server gives, a copy is written only where nothing is.
+	expect(mac.put("plan (conflict from mac).md", "another copy", true)).toContain("is another file here");
+	expect(mac.read("plan (conflict from mac).md")).toBe("mac 1");
 });

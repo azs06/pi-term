@@ -522,8 +522,12 @@ export type WorkspaceSyncFrame = { readonly type: "workspace-sync"; readonly pas
  * differ only in case or in the form of an accent. `off`: this machine does not sync, and why.
  */
 export type WorkspaceSyncReply = { readonly type: "workspace-sync-reply"; readonly pass: string; readonly seq: number; readonly off?: string; readonly restart?: boolean; readonly epoch?: string; readonly stamp?: string; readonly same?: readonly string[]; readonly want?: readonly string[]; readonly have?: readonly { readonly path: string; readonly hash: string }[]; readonly twins?: readonly string[] };
-/** One file of the machine's, whole, in base64. `base`: the version it was edited from; only that one is replaced. */
-export type WorkspacePutFrame = { readonly type: "workspace-put"; readonly pass: string; readonly state: string; readonly epoch?: string; readonly path: string; readonly hash: string; readonly base?: string; readonly data: string };
+/**
+ * One file of the machine's, whole, in base64. `base`: the version it was edited from; only that one is replaced.
+ * `avoid`: the numbers of the conflict copies' names (`conflictCopy`) the machine has another file at, which a copy of
+ * this one must not take.
+ */
+export type WorkspacePutFrame = { readonly type: "workspace-put"; readonly pass: string; readonly state: string; readonly epoch?: string; readonly path: string; readonly hash: string; readonly base?: string; readonly avoid?: readonly number[]; readonly data: string };
 /**
  * What became of it: `taken`; `same`, the server had it; `conflict`, both changed, so the server's file stays (`hash`)
  * and the machine's is kept beside it as `copy`; `refused`, with why, and nothing changed.
@@ -550,16 +554,27 @@ export const SYNC_PASS_BYTES = 20 * 1024 * 1024;
 /** Conflict copies of one file from one machine; with all the names taken, its upload is refused and the file stays as it is. */
 export const SYNC_COPIES = 20;
 
+/**
+ * The only files that sync: notes and what is attached to them, by the ending of their name. A list of what may pass,
+ * not of what may not: a file of any other name is one a program might act on where it finds it (a git repository's
+ * `HEAD` and `config`, a script, a settings file), and no list of those is ever complete.
+ */
+export const SYNC_EXTENSIONS: ReadonlySet<string> = new Set(["md", "markdown", "txt", "org", "csv", "tsv", "json", "yaml", "yml", "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "mp3", "m4a", "wav"]);
 /** Folders of generated files, and git's own: nothing under one syncs (the machines' notes sync skips the same). */
 export const SYNC_SKIPPED_DIRS: ReadonlySet<string> = new Set(["node_modules", ".npm", ".npmcache", ".wrangler", ".venv", "__pycache__", ".next", ".turbo", ".git"]);
 /** Videos go to R2 by the machines' own sync (runner/media.ts). */
 const VIDEO = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|mpg|mpeg|3gp|ogv|mts|m2ts)$/;
-/** The standing instructions have a sync of their own, with the server's copy outside the workspace (src/instructions.ts). */
-const INSTRUCTIONS = "pi-term/user.md";
+/**
+ * PiTerm's own folder in the workspace: the standing instructions, the skills and the hand-off files each have a sync
+ * or a copy of their own (src/instructions.ts, runner/skills-sync.ts, src/cloud/handoff.ts). Nothing in it syncs here.
+ */
+const OWN_FOLDER = "pi-term";
 /** A file this sync is still writing (`name.<16 hex>.part`). */
 export const PART = /\.[0-9a-f]{16}\.part$/;
 /** What an editor or a system leaves about: `name~`, `name.swp`, `#name#`, `Thumbs.db`. */
 const PASSING = /~$|\.sw[nop]$|^#.*#$|^thumbs\.db$|^desktop\.ini$/;
+/** A short name a Windows disk gives a long one (`VSCODE~1`, `GIT~1`): it names another file there. */
+const SHORT_NAME = /^[^.]{1,8}~\d+(\.[^.]{0,3})?$/;
 /** Characters a Mac's disk leaves out when it compares names: with one, `.g\u200cit` is `.git` there. */
 const IGNORED_ON_DISK = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/;
 const HASH = /^[0-9a-f]{64}$/;
@@ -567,27 +582,45 @@ const HASH = /^[0-9a-f]{64}$/;
 export const isHash = (value: unknown): value is string => typeof value === "string" && HASH.test(value);
 
 /**
- * A name or path as a disk that ignores case and the form of accents compares it (a Mac's): composed, lower case.
- * Every rule below is asked of this form, so `.GIT` is `.git` and `USER.md` is `user.md` on both sides, whatever disk
- * the machine has.
+ * A name or path as a disk that ignores case and the form of a letter compares it (a Mac's): compatibility forms
+ * composed, then upper case, then lower, which is how `ſ` becomes `s`, `ß` `ss` and `ς` `σ`. Every rule and every
+ * comparison of two names is made on this form, on both sides, whatever disk the machine has.
  */
-export const folded = (name: string): string => name.normalize("NFC").toLowerCase();
+export const folded = (name: string): string => name.normalize("NFKC").toUpperCase().toLowerCase();
+
+const asciiLetters = (text: string) => text.replace(/[^a-z]/g, "");
 
 /**
  * Whether a path relative to the workspace folder may sync: plain parts joined by `/`, never leading out of the folder,
- * and none of the names left out. Each side asks this of every path the other sends before it reads or writes.
+ * ending in one of SYNC_EXTENSIONS, and none of the names left out. Each side asks this of every path the other sends
+ * before it reads or writes.
  *
  * No part may begin with a dot: dotfiles hold secrets and settings (`.env`), and a program acts on some where it finds
  * them (`.git`, `.envrc`, `.vscode/tasks.json`), so none leaves a machine and the cloud can place none on one.
  */
 export function syncable(path: unknown): path is string {
 	if (typeof path !== "string" || path === "" || path.length > 1024 || /[\u0000-\u001f\u007f\\]/.test(path) || IGNORED_ON_DISK.test(path)) return false;
-	const parts = folded(path).split("/");
-	// A dot or a space at a name's end is dropped by some disks, and `git~1` is a short name for `.git` on others.
-	if (parts.some((part) => part === "" || part.startsWith(".") || part.endsWith(".") || part.endsWith(" ") || /^git~\d+$/.test(part) || SYNC_SKIPPED_DIRS.has(part))) return false;
-	if (parts.join("/") === INSTRUCTIONS) return false;
+	const whole = folded(path);
+	// A name that folds to other ASCII letters than it shows (`uſer.md`, a full-width `ｇｉｔ`) is a look-alike of
+	// some plain name: refused, not taken for that name.
+	if (asciiLetters(whole) !== asciiLetters(path.normalize("NFC").toLowerCase())) return false;
+	const parts = whole.split("/");
+	// A dot or a space at a name's end is dropped by some disks.
+	if (parts.some((part) => part === "" || part.startsWith(".") || part.endsWith(".") || part.endsWith(" ") || SHORT_NAME.test(part) || SYNC_SKIPPED_DIRS.has(part))) return false;
+	if (parts[0] === OWN_FOLDER) return false;
 	const name = parts.at(-1)!;
+	const dot = name.lastIndexOf(".");
+	if (dot <= 0 || !SYNC_EXTENSIONS.has(name.slice(dot + 1))) return false;
 	return !VIDEO.test(name) && !PART.test(name) && !PASSING.test(name);
+}
+
+/** A folder whose path may hold files that sync: `syncable`, but for the ending a file needs. */
+export const syncableFolder = (path: string): boolean => syncable(`${path}/x.md`);
+
+/** Whether these names (of one folder's entries) are a bare git repository's: git needs no `.git` to act on such a folder. */
+export function looksBare(names: Iterable<string>): boolean {
+	const has = new Set([...names].map(folded));
+	return has.has("head") && has.has("objects") && has.has("refs");
 }
 
 /** Whether `path` is `folder` or in it. */

@@ -166,7 +166,7 @@ const instructions = new InstructionsWatch(notesDir, access, log, join(stateDir,
  */
 const workspaceSyncOn = workspaceSyncChoice(process.env, notes.off !== undefined);
 if (workspaceSyncOn.why !== undefined) log(workspaceSyncOn.why);
-const workspaceSync = new WorkspaceFolderSync(notesDir, join(stateDir, "workspace-sync.json"), access, log, [join(stateDir, "notes.git")]);
+const workspaceSync = new WorkspaceFolderSync(notesDir, join(stateDir, "workspace-sync.json"), access, log, [join(stateDir, "notes.git")], runnerId);
 const skills = new SkillsWatch(notesDir, access, log);
 const skillsSync = new SkillsSync(
 	notesDir,
