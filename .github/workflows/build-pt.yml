@@ -36,6 +36,9 @@ jobs:
       matrix:
         os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
+    # GitHub often has no macOS runner to give for a long while, and the job is then cancelled unrun: that alone doesn't
+    # fail the run. A macOS build that runs and breaks still shows red on its own job.
+    continue-on-error: ${{ matrix.os == 'macos-15' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
