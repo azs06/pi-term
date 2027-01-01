@@ -268,7 +268,7 @@ export class BackgroundHelpers {
 			const answer = await lastAnswer(conversation).catch(() => "");
 			const spent = await spentBy(harness, run.conversationId).catch(() => 0);
 			const outcome = stopped ? `was stopped: ${stopped}` : failure ? `failed: ${failure}` : answer ? "finished" : "finished without an answer";
-			const report = [`${BACKGROUND_REPORT_PREFIX}"${run.title}" ${outcome}. Its answer, for you to act on or pass to the user:]`, answer, `(helper spent $${spent.toFixed(4)})`].filter(Boolean).join("\n");
+			const report = [`${BACKGROUND_REPORT_PREFIX}"${run.title}" ${outcome}. ${stopped ? "What it said last, which is not an answer:" : "Its answer, for you to act on or pass to the user:"}]`, answer, `(helper spent $${spent.toFixed(4)})`].filter(Boolean).join("\n");
 			// Tried again a few times (its request id makes a delivery that did land, then threw, the same one), then set
 			// aside, report and all, for the alarm and restarts to deliver: kept as running, it would hold a place under
 			// MAX_BACKGROUND; dropped, its answer would be lost.

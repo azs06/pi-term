@@ -1,7 +1,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { beforeEach, expect, it } from "vitest";
@@ -127,17 +127,43 @@ it("says a helper whose run gave no answer was stopped, and why, and doesn't pas
 			return fauxAssistantMessage("ok");
 		},
 	]);
+	// It says something on its way to a tool, and its next model call fails.
 	cheap.setResponses([
+		fauxAssistantMessage([fauxText("Let me look that up."), fauxToolCall("web_fetch", { url: "https://nowhere.invalid/" })], { stopReason: "toolUse" }),
 		() => {
 			throw new Error("the provider is down");
 		},
 	]);
 	await ask(agent("helper-unanswered"), "go");
 	expect(result?.isError).toBe(true);
-	expect(textOf(result)).toContain("The helper was stopped: its model call failed.");
+	expect(textOf(result)).toMatch(/^The helper was stopped: it ended without an answer \(the run failed\)\. Its last words:\nLet me look that up\./);
 	expect(unansweredWhy({ status: "done" })).toBeUndefined();
-	expect(unansweredWhy({ status: "unanswered", reason: "aborted" })).toBeUndefined();
-	expect(unansweredWhy({ status: "unanswered", reason: "turn_limit" })).toBe("it reached its step limit");
+	// Stopped by a hook of its own, or before a restart: nobody here knows why, and it still isn't an answer.
+	expect(unansweredWhy({ status: "unanswered", reason: "aborted" })).toBe("it was stopped before it answered");
+	expect(unansweredWhy({ status: "unanswered", reason: "turn_limit" })).toBe("it ended without an answer (The task reached its step limit)");
+});
+
+it("reports a background helper that gave no answer as stopped, its last words not called an answer", async () => {
+	let report = "";
+	main.setResponses([
+		fauxAssistantMessage([fauxToolCall("helper", { task: "dig", background: true })], { stopReason: "toolUse" }),
+		fauxAssistantMessage("Started."),
+		(context) => {
+			report = textOf((context.messages as unknown as Message[]).findLast((m) => m.role === "user"));
+			return fauxAssistantMessage("Noted.");
+		},
+	]);
+	cheap.setResponses([
+		fauxAssistantMessage([fauxText("Digging."), fauxToolCall("web_fetch", { url: "https://nowhere.invalid/" })], { stopReason: "toolUse" }),
+		() => {
+			throw new Error("the provider is down");
+		},
+	]);
+	const stub = agent("helper-background-unanswered");
+	await ask(stub, "dig in the background");
+	for (let tries = 0; tries < 100 && report === ""; tries++) await new Promise((resolve) => setTimeout(resolve, 50));
+	expect(report).toContain("was stopped: it ended without an answer (the run failed). What it said last, which is not an answer:]");
+	expect(report).toContain("Digging.");
 });
 
 it("gives a background helper the step limit every chat has", async () => {

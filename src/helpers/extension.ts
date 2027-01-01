@@ -4,6 +4,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { Context } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { type ChatOf, deliverToOf, mainChatOnly } from "../conversations/deliver.ts";
+import { failureReason } from "../failures.ts";
 import { tooLong } from "../too-long.ts";
 
 /**
@@ -81,13 +82,13 @@ export async function answerOf(harness: Harness, id: ConversationId, context: Co
 
 /**
  * Why a child's run gave no answer of its own, from its settled submission: its last words are then what it said on the
- * way, not an answer. None for a run that answered, and for one stopped from here (that reason is already known).
+ * way, not an answer. None for a run that answered. One aborted was stopped by somebody: from here, and that reason
+ * is already known and stands; or by a hook of its own, or before a restart that this call no longer remembers.
  */
-export function unansweredWhy(settled: { readonly status: string; readonly reason?: string } | undefined): string | undefined {
-	if (settled?.status !== "unanswered" || settled.reason === "aborted") return undefined;
-	if (settled.reason === "turn_limit") return "it reached its step limit";
-	if (settled.reason === "model_error") return "its model call failed";
-	return `it ended without answering (${settled.reason ?? "no reason given"})`;
+export function unansweredWhy(settled: { readonly status: string; readonly reason?: string; readonly detail?: unknown } | undefined): string | undefined {
+	if (settled?.status !== "unanswered") return undefined;
+	if (settled.reason === "aborted") return "it was stopped before it answered";
+	return `it ended without an answer (${failureReason(settled.reason, settled.detail)})`;
 }
 
 export type ChildRun = { readonly child: ConversationId; readonly answer: string; readonly usage: Usage; readonly stopped?: string };
