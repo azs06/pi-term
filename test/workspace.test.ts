@@ -184,6 +184,46 @@ describe("workspace files", () => {
 		});
 	});
 
+	it("takes a file of exactly one part in SQLite, and one of exactly two parts with no empty last part", async () => {
+		await withStore(async (store, _clock, storage) => {
+			for (const [name, size, r2] of [["one", INLINE_BYTES, false], ["two", INLINE_BYTES * 2, true]] as const) {
+				const whole = new Uint8Array(size).map((_, i) => i % 249);
+				const piece = INLINE_BYTES / 2;
+				for (let n = 0; n * piece < size; n++) await store.extend(name, n, whole.subarray(n * piece, (n + 1) * piece));
+				await store.conclude(name, `${ROOT}/${name}.bin`, writer);
+				const { entry, blob } = store.open(`${ROOT}/${name}.bin`);
+				expect(entry.size).toBe(size);
+				const got = new Uint8Array(await new Response(await store.stream(blob, size)).arrayBuffer());
+				expect(got.length === size && got.every((byte, index) => byte === whole[index])).toBe(true);
+				expect(storage.sql.exec<{ r2: string | null }>("SELECT r2 FROM blobs WHERE id = ?", blob).one().r2 !== null).toBe(r2);
+			}
+			expect(rows(storage, "r2_loose")).toBe(0);
+		});
+	});
+
+	it("writes a file down when asked again after its upload ended and before it was", async () => {
+		await withStore(async (store, _clock, storage) => {
+			const size = INLINE_BYTES + 5_000;
+			const whole = new Uint8Array(size).map((_, i) => i % 247);
+			await store.extend("f", 0, whole);
+			// As a first `conclude` left it, cut off once R2 had the whole object.
+			const { key, upload, parts } = storage.sql.exec<{ key: string; upload: string; parts: string }>("SELECT key, upload, parts FROM arriving").one();
+			const open = env.FILES!.resumeMultipartUpload(key, upload);
+			await open.complete([...(JSON.parse(parts) as R2UploadedPart[]), await open.uploadPart(2, whole.subarray(INLINE_BYTES))]);
+			await store.conclude("f", `${ROOT}/f.bin`, writer);
+			const { entry, blob } = store.open(`${ROOT}/f.bin`);
+			const got = new Uint8Array(await new Response(await store.stream(blob, entry.size)).arrayBuffer());
+			expect(got.length === size && got.every((byte, index) => byte === whole[index])).toBe(true);
+			expect([rows(storage, "r2_loose"), rows(storage, "chunks")]).toEqual([0, 0]);
+			// An upload that is gone with no object of that size is still a failure.
+			await store.extend("g", 0, whole);
+			const other = storage.sql.exec<{ key: string; upload: string }>("SELECT key, upload FROM arriving WHERE id = 'g'").one();
+			await env.FILES!.resumeMultipartUpload(other.key, other.upload).abort();
+			await expect(store.conclude("g", `${ROOT}/g.bin`, writer)).rejects.toThrow();
+			expect(store.exists(`${ROOT}/g.bin`)).toBe(false);
+		});
+	});
+
 	it("gives up a file that stopped coming: its upload, its object and what waited in SQLite", async () => {
 		await withStore(async (store, clock, storage) => {
 			const part = new Uint8Array(INLINE_BYTES + 100).fill(5);

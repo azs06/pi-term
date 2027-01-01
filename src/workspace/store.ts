@@ -29,6 +29,8 @@ const LOOSE_MS = 3_600_000;
 /** A file that comes over several calls and got no piece for this long is given up. */
 const ARRIVING_MS = DAY_MS;
 const MAX_LINKS = 40;
+/** What R2 says of an upload that ended or was given up. */
+const NO_UPLOAD = /10024|NoSuchUpload|does not exist/i;
 
 export class StoreError extends Error {
 	constructor(
@@ -91,7 +93,7 @@ export interface Writer {
 
 type Arriving = { id: string; taken: number; size: number; tail: number | null; key: string | null; upload: string | null; parts: string; done: number };
 type Row = { path: string; kind: FileKind; size: number; mtime: number; mode: number; blob: number | null; target: string | null };
-export type Bucket = Pick<R2Bucket, "get" | "put" | "delete" | "createMultipartUpload" | "resumeMultipartUpload">;
+export type Bucket = Pick<R2Bucket, "get" | "head" | "put" | "delete" | "createMultipartUpload" | "resumeMultipartUpload">;
 export type Content = Uint8Array | ReadableStream<Uint8Array>;
 
 /** Children of a folder sort between `folder/` and `folder0`: "0" follows "/". */
@@ -541,8 +543,13 @@ export class FileStore {
 		const key = row.key;
 		const upload = this.bucket!.resumeMultipartUpload(key, row.upload);
 		const parts = JSON.parse(row.parts) as R2UploadedPart[];
-		if (tail.byteLength > 0) parts.push(await upload.uploadPart(parts.length + 1, tail));
-		await upload.complete(parts);
+		try {
+			if (tail.byteLength > 0) parts.push(await upload.uploadPart(parts.length + 1, tail));
+			await upload.complete(parts);
+		} catch (error) {
+			// Asked again after the upload ended and before the file was written down: the object is there, whole.
+			if (!NO_UPLOAD.test(String(error)) || (await this.bucket!.head(key))?.size !== row.size) throw error;
+		}
 		this.storage.transactionSync(() => {
 			const blob = this.newBlob(row.size, writer.batch, key);
 			// From its due time on it is `sweep`'s, which may be deleting it.
@@ -803,7 +810,7 @@ export class FileStore {
 					if (upload !== null) await this.bucket.resumeMultipartUpload(key, upload).abort();
 				} catch (error) {
 					// One that ended, or was given up already, has nothing to abort; anything else is tried again.
-					if (!/10024|NoSuchUpload|does not exist/i.test(String(error))) {
+					if (!NO_UPLOAD.test(String(error))) {
 						this.sql.exec("UPDATE r2_loose SET due = ? WHERE key = ?", this.now() + LOOSE_MS, key);
 						continue;
 					}

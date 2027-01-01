@@ -231,12 +231,25 @@ it("restores a long file through R2 as it comes, holding it once, and a try give
 	expect((await ask(to, "/restore?step=begin", { method: "POST" })).status).toBe(200);
 	expect(await held()).toEqual({ arriving: 0, loose: 0, inSqlite: 0, files: 0 });
 
-	// The whole of it, a batch of it sent twice on the way.
-	for (let n = 0, at = 0; at < lines.length; n++, at += 12) {
-		expect((await batch(n, at, 12)).status).toBe(200);
-		if (n === 3) expect(await (await batch(n, at, 12)).json()).toEqual({ next: n + 1 });
+	// The whole of it. One batch in the middle of the file fails after the workspace took a piece of it (20 lines are
+	// 5 MB, and a piece is handed over at 4), and is sent again: the workspace takes that piece once.
+	const taken = () => inside(workspaceOf(to) as unknown as DurableObjectStub, (_instance, state) => Number(state.storage.sql.exec<{ taken: number }>("SELECT taken FROM arriving").one().taken));
+	let failed = false;
+	for (let n = 0, at = 0; at < lines.length; n++, at += 20) {
+		if (!failed && at > first && lines[at + 20]?.startsWith('{"bytes"') === true) {
+			failed = true;
+			const before = await taken();
+			const bad = await ask(to, `/restore?step=lines&n=${n}`, { method: "POST", body: [...lines.slice(at, at + 20), JSON.stringify({ nonsense: true })].join("\n") });
+			expect(bad.status).toBe(409);
+			expect(await taken()).toBe(before + 1);
+			expect((await batch(n, at, 20)).status).toBe(200);
+			expect(await taken()).toBe(before + 2);
+			continue;
+		}
+		expect((await batch(n, at, 20)).status).toBe(200);
 		expect((await held()).inSqlite).toBeLessThanOrEqual(8 * 1024 * 1024);
 	}
+	expect(failed).toBe(true);
 	expect((await ask(to, "/restore?step=finish", { method: "POST" })).status).toBe(200);
 	expect(await held()).toEqual({ arriving: 0, loose: 0, inSqlite: 0, files: 1 });
 	const workspace = workspaceOf(to);
@@ -249,4 +262,28 @@ it("restores a long file through R2 as it comes, holding it once, and a try give
 	expect(await workspace.list("/tmp")).toMatchObject({ ok: true, value: [] });
 	await new Promise((done) => setTimeout(done, 400));
 	expect(await restarted(to)).toMatchObject({ pending: false, done: {} });
+});
+
+it("refuses a file fewer of whose bytes came than the backup says, and a restore an older version left in the middle of a file", async () => {
+	const { lines } = await source("restore-bytes-from");
+	const at = lines.findIndex((line, index) => line.startsWith('{"bytes"') && lines[index + 1]!.startsWith('{"bytes"'));
+	const to = "restore-bytes";
+	await ask(to, "/restore?step=begin", { method: "POST" });
+	const lost = await ask(to, "/restore?step=lines&n=0", { method: "POST", body: [...lines.slice(0, at), ...lines.slice(at + 1)].join("\n") });
+	expect(lost.status).toBe(409);
+	expect(await lost.text()).toMatch(/big\.bin has 700000 bytes and \d+ came/);
+	expect((await workspaceOf(to).stream(`${ROOT}/big.bin`)).ok).toBe(false);
+
+	// As the version before kept a long file: its parts as scratch files, and no name of its own for the restore.
+	const old = "restore-old-state";
+	await ask(old, "/restore?step=begin", { method: "POST" });
+	expect((await ask(old, "/restore?step=lines&n=0", { method: "POST", body: lines.slice(0, at + 1).join("\n") })).status).toBe(200);
+	await inside(stubOf(old), (_instance, state) => {
+		const { id: _id, pieces: _pieces, ...kept } = state.storage.kv.get<Record<string, unknown>>("restore-state")!;
+		state.storage.kv.put("restore-state", { ...kept, parts: ["/tmp/restore-parts/3-0"] });
+	});
+	const next = await ask(old, "/restore?step=lines&n=1", { method: "POST", body: lines.slice(at + 1).join("\n") });
+	expect(next.status).toBe(409);
+	expect(await next.text()).toContain("Begin it again");
+	expect((await ask(old, "/restore?step=finish", { method: "POST" })).status).toBe(409);
 });

@@ -47,6 +47,9 @@ type State = {
 	/** The file bytes now go to, and how many pieces of it the workspace has (one that came whole is written at once, with none). */
 	file?: string;
 	pieces?: number;
+	/** How long the backup says that file is, and how many of its bytes came. */
+	size?: number;
+	got?: number;
 	counts: RestoreCounts;
 	/** The backup's `end` line, once it came. */
 	end?: RestoreCounts & { skipped?: number };
@@ -148,6 +151,8 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 	if (restorePending(storage)) throw new RestoreError("This restore is finished and waits for the install to start again.");
 	if (n === state.next - 1) return state.next;
 	if (n !== state.next) throw new RestoreError(`Batch ${state.next} is wanted next, not ${n}.`);
+	// A restore an older version began kept a long file another way: what came of the file then can't be gone on from.
+	if (state.file !== undefined && state.id === undefined) throw new RestoreError("This restore was begun by an older version of PiTerm, in the middle of a file. Begin it again.");
 
 	// A file's bytes are gathered across lines. One that came whole is written at once. A longer one, or one a batch
 	// ends in the middle of, is handed to the workspace a piece at a time (each by its number, so a batch taken again
@@ -182,12 +187,17 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 			const piece = bytesOf(line.bytes);
 			held.push(piece);
 			heldBytes += piece.length;
+			state.got = (state.got ?? 0) + piece.length;
 			if (heldBytes >= WRITE_BYTES) await flush(false);
 			continue;
 		}
+		// Before it is put at its path: a file with bytes lost on the way is no file.
+		if (state.file !== undefined && state.size !== undefined && state.got !== state.size) throw new RestoreError(`The backup says ${state.file} has ${state.size} bytes and ${state.got ?? 0} came.`);
 		await flush(true);
 		state.file = undefined;
 		state.pieces = undefined;
+		state.size = undefined;
+		state.got = undefined;
 		if (state.end !== undefined) throw new RestoreError("The backup goes on after its end.");
 		if (typeof line.error === "string") throw new RestoreError(`This backup failed part way when it was made: ${line.error}`);
 		if (line.backup !== undefined) {
@@ -225,6 +235,8 @@ export async function stageLines(storage: RestoreStorage, files: RestoreFiles | 
 			else {
 				state.file = line.file;
 				state.pieces = 0;
+				state.size = typeof line.size === "number" ? line.size : undefined;
+				state.got = 0;
 			}
 		} else if (typeof line.skipped === "string") {
 			// A file the backup couldn't read: nothing to put back.
