@@ -1,7 +1,7 @@
 // The read and the write of a synced file, against a folder swapped for a link at the one moment that matters: after
 // every check of the path, as the file is opened or made. (The loop in workspace-sync.test.ts swaps at random and rarely hits it.)
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, utimesSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -110,4 +110,23 @@ it("leaves a file whose way fails as no rule foresaw, and throws nothing", () =>
 	};
 	expect(write("bad/x.md", "x")).toContain("could not be written (EIO)");
 	expect(write("good.md", "x")).toBeUndefined();
+});
+
+it("clears a leftover `.part` file only in the folder itself, never through a link put in the folder's place", () => {
+	const [folder, outside] = [join(dir, "workspace"), join(dir, "outside")];
+	mkdirSync(join(folder, "real"), { recursive: true });
+	mkdirSync(outside);
+	const part = "note.md.0123456789abcdef.part";
+	const long = new Date(Date.now() - 3_600_000);
+	for (const file of [join(outside, part), join(folder, "real", part)]) {
+		writeFileSync(file, "left");
+		utimesSync(file, long, long);
+	}
+	symlinkSync(outside, join(folder, "d"));
+	const sync = new WorkspaceFolderSync(folder, undefined, { check: () => undefined });
+	const cwd = process.cwd();
+	(sync as unknown as { sweep(parts: string[]): void }).sweep([`d/${part}`, `real/${part}`, "gone/x.md.0123456789abcdef.part"]);
+	expect(readdirSync(outside)).toEqual([part]);
+	expect(readdirSync(join(folder, "real"))).toEqual([]);
+	expect(process.cwd()).toBe(cwd);
 });

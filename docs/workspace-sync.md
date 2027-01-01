@@ -33,13 +33,13 @@ Of those, never synced either way, and checked by each side for every path the o
   So none leaves a machine, and the cloud can place none on one. Nor what an editor leaves about: `name~`, `name.swp`, `#name#`.
   `.gitignore` is not read: a file it ignores syncs unless these rules leave it out.
 - **A folder that is a git repository of its own**, with everything in it: one that holds a `.git` entry, or the three names of a bare one (`HEAD`, `objects`, `refs`), or would with the file. On a machine and in the cloud, where the agent's clones live in the same folder.
-- **`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `SKILL.md`**, in any folder and any case: a coding agent started there takes them for its instructions.
+- **`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `SKILL.md`**, in any folder and any case, and with anything before the `.md` (`CLAUDE.local.md`): a coding agent started there takes them for its instructions. And `CMakeLists.txt`.
 - A name over 200 bytes or a path over 900 (a conflict copy's name is cut to fit).
 - `node_modules`, `__pycache__` and the like; files over 1 MB; videos (`runner/media.ts` sends those to R2).
 - **PiTerm's own folder, `pi-term/`.** Everything in it has a sync or a copy of its own: `USER.md` and `skills/` ([memory.md](memory.md)), `handoff/`.
 - **Names compared as a Mac's disk compares them** (`folded`: compatibility forms composed, upper case, then lower, so `ſ` is `s` and `ς` is `σ`). Every rule and comparison uses that form, on both sides: `.GIT/config` is `.git/config`. A name that folds to other ASCII letters than it shows (`uſer.md`, `straße.md`) is refused, and so is a Windows short name (`VSCODE~1`).
 - **Two names that differ only in case or in the form of an accent** (`Notes.md` and `notes.md`): on a Mac they are one file. Neither syncs, whether both are in the cloud, both on the machine, or one on each; the log names them once.
-- Links. A symlink is neither read nor written through, a folder reached by one is not walked, and a file with other hard links is left out: the agent can write this folder, and the sync reads with the runner's rights.
+- Links. A symlink is neither read nor written through, a folder reached by one is not walked, and a file with other hard links is left out: the agent can write this folder, and the sync reads with the runner's rights. A named pipe is not waited for.
 - A file the agent may not read on that machine, and a file that can't be read whole.
 - The cloud's `/tmp` and the rest of `/home/pi`. File times.
 
@@ -83,7 +83,8 @@ What a decision is made on is checked again when it is carried out:
 ## When what a side remembers is not to be trusted
 
 - **A machine with no state, or another's** (a first connect, a lost state file, an old folder put back, a machine paired again under the same id): it has no base, so every file that differs is kept twice. The server drops its `sync_seen` for a machine that comes with another state id.
-- **An old folder put back with its state file:** its files are their own bases, so it is only behind, and fetches the cloud's newer ones.
+- **A folder that is not the one last synced.** The state is kept outside the folder, so the two are tied by a token: in the state, and in `.pi-term-sync` at the folder's root (never synced), both written anew whenever a base is noted. A pass that finds the marker missing, unreadable or another's drops every base, and every file that differs is kept twice. That catches the whole folder put back from an older copy, an empty mount point, and the disk mounted again after a pass over one.
+- **Not caught:** single files put back in place from a backup, the marker left as it is. Those look like edits and replace the cloud's; what they replaced stays a version there for 30 days, the last 30 of a file. A folder put back together with its state file is only behind, and fetches the cloud's newer files.
 - **The cloud workspace restored from a backup** ([backup.md](backup.md)): the restore's writes give the server's records a new epoch and empty them. A machine that meets another epoch drops every base, and every file that differs is kept twice. Frames sent under the old epoch are refused.
 
 ## Offline
@@ -102,7 +103,7 @@ The server's object has a 128 MB heap and the machine's socket carries the bytes
 - 20 conflict copies of one file from one machine; then its upload is refused, and the file stays as it is.
 - What a pass leaves out for its size or its name is said in the runner's log in one line with counts, when it changes.
 - A second runner on the same folder with another state folder is not detected: each syncs on its own, with its own bases.
-- **Markdown the cloud model places reaches the machine**, and is read by whatever you point at the folder there: another agent, a site builder. Only the four names above are held back.
+- **Markdown the cloud model places reaches the machine**, and is read by whatever you point at the folder there: another agent, a site builder. Only the names above are held back.
 - An SVG or a PDF from the cloud is as trustworthy as the cloud workspace: open one as you would a download.
 
 ## Not built yet

@@ -3,7 +3,7 @@ import { closeSync, constants, type Dirent, fchmodSync, fstatSync, linkSync, lst
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { WorkspaceFileFrame, WorkspacePutReply, WorkspaceSyncAnswer, WorkspaceSyncAsk, WorkspaceSyncReply } from "../src/runner/protocol.ts";
-import { byBytes, conflictCopy, folded, bytesOfBase64, isHash, looksBare, PART, SYNC_COPIES, syncableFolder, SYNC_CHUNK, SYNC_FILE_BYTES, SYNC_MAX_FILES, SYNC_PASS_BYTES, SYNC_PASS_FILES, syncable, under } from "../src/runner/protocol.ts";
+import { byBytes, conflictCopy, folded, bytesOfBase64, isHash, looksBare, PART, SYNC_COPIES, SYNC_MARKER, syncableFolder, SYNC_CHUNK, SYNC_FILE_BYTES, SYNC_MAX_FILES, SYNC_PASS_BYTES, SYNC_PASS_FILES, syncable, under } from "../src/runner/protocol.ts";
 import type { AccessControl } from "./access.ts";
 
 /**
@@ -31,6 +31,26 @@ import type { AccessControl } from "./access.ts";
  * else in this process runs while its working folder is another (the runner starts no worker threads), and the
  * folder it was in is put back before the stretch ends.
  */
+
+/** A small plain file's text, or none: never through a link, and never waiting for a pipe a command put at its name. */
+function smallFile(path: string): string {
+	let fd: number;
+	try {
+		fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	} catch {
+		return "";
+	}
+	try {
+		const stat = fstatSync(fd);
+		if (!stat.isFile() || stat.size > 4096) return "";
+		const text = Buffer.alloc(4096);
+		return text.toString("utf8", 0, readSync(fd, text, 0, text.length, 0));
+	} catch {
+		return "";
+	} finally {
+		closeSync(fd);
+	}
+}
 
 /** How long an answer is waited for, when passes run, and how long a refused file and a leftover `.part` file rest. Tests shorten these. */
 export const syncTiming = { replyMs: 60_000, settleMs: 3_000, moreMs: 30_000, everyMs: 5 * 60_000, refusedMs: 3_600_000, partMs: 60_000 };
@@ -107,6 +127,16 @@ export class WorkspaceFolderSync {
 
 	/** The folder this process works in, which `inside` leaves and comes back to: noted once, so that no read or write begins by asking for it. */
 	private back: string;
+	/**
+	 * What ties the state to the folder's contents: a token kept in the state and in SYNC_MARKER at the folder's root,
+	 * made anew with every save. A folder that comes with another (an older copy put back, an empty mount point, the
+	 * real one mounted again) is not the one the bases were noted of: they are dropped, so a file that differs is kept
+	 * twice and none is replaced.
+	 */
+	private mark: string | undefined;
+	/** The state as last saved, and whether the pair must be written whatever it is. */
+	private saved: string | undefined;
+	private remark = false;
 	/** What the last pass left, as it was logged. */
 	private leftSaid: string | undefined;
 
@@ -124,11 +154,12 @@ export class WorkspaceFolderSync {
 		this.gitDirs = gitDirs;
 		if (statePath === undefined) return;
 		try {
-			const kept = JSON.parse(readFileSync(statePath, "utf8")) as { id?: unknown; epoch?: unknown; base?: Record<string, unknown> };
+			const kept = JSON.parse(readFileSync(statePath, "utf8")) as { id?: unknown; epoch?: unknown; mark?: unknown; base?: Record<string, unknown> };
 			// A state with no id or no epoch is not one to go by: its versions are dropped with it.
 			if (typeof kept.id !== "string" || !/^[0-9a-f]{32}$/.test(kept.id) || typeof kept.epoch !== "string") return;
 			this.id = kept.id;
 			this.epoch = kept.epoch;
+			if (typeof kept.mark === "string") this.mark = kept.mark;
 			for (const [path, hash] of Object.entries(kept.base ?? {})) if (syncable(path) && isHash(hash)) this.base.set(path, hash);
 		} catch {
 			// None yet, or unreadable: every file is then one this machine has not synced, so nothing is written over.
@@ -137,14 +168,44 @@ export class WorkspaceFolderSync {
 
 	private save(): void {
 		if (this.statePath === undefined) return;
+		const state = JSON.stringify({ id: this.id, epoch: this.epoch, base: Object.fromEntries(this.base) });
+		// Nothing noted since the pair was written: a copy of the folder made since is still this folder.
+		if (state === this.saved && !this.remark) return;
+		// The folder's half first, then the state's: stopped between the two, they differ, and the bases are dropped.
+		const mark = randomBytes(16).toString("hex");
+		const failed = this.inside<string | undefined>(SYNC_MARKER, false, (name) => {
+			const part = `${name}.${randomBytes(8).toString("hex")}.part`;
+			try {
+				writeFileSync(part, mark, { flag: "wx", mode: 0o600 });
+				renameSync(part, name);
+				return undefined;
+			} catch (error) {
+				rmSync(part, { force: true });
+				return code(error);
+			}
+		}, (why) => why);
+		if (failed !== undefined) this.once(`the folder could not be marked as the one synced (${failed}): until it can, every file that differs is kept twice`);
 		try {
 			mkdirSync(dirname(this.statePath), { recursive: true });
 			const part = `${this.statePath}.${randomBytes(8).toString("hex")}.part`;
-			writeFileSync(part, JSON.stringify({ id: this.id, epoch: this.epoch, base: Object.fromEntries(this.base) }), { flag: "wx", mode: 0o600 });
+			writeFileSync(part, JSON.stringify({ ...JSON.parse(state), mark }), { flag: "wx", mode: 0o600 });
 			renameSync(part, this.statePath);
+			[this.mark, this.saved, this.remark] = [mark, state, false];
 		} catch (error) {
 			this.log(`workspace sync: the versions this machine has could not be noted (${String(error)})`);
 		}
+	}
+
+	/** Whether the folder is the one the state was noted of (its marker holds the state's token). If not, the bases are dropped. */
+	private sameFolder(): void {
+		if (this.statePath === undefined) return;
+		const marker = this.inside<Read>(SYNC_MARKER, false, (name) => this.readHere(SYNC_MARKER, name), (error) => ({ error }));
+		if (this.mark !== undefined && "bytes" in marker && marker.bytes.toString("utf8") === this.mark) return;
+		if (this.base.size > 0) this.log("workspace sync: this folder is not the one last synced (an older copy, or another disk); starting over, and every file that differs is kept twice");
+		this.base.clear();
+		this.clean = undefined;
+		this.refused.clear();
+		this.remark = true;
 	}
 
 	private once(what: string): void {
@@ -301,8 +362,8 @@ export class WorkspaceFolderSync {
 		const dirs = [...this.gitDirs, own];
 		try {
 			// A `.git` file names the directory.
-			const stat = lstatSync(own, { throwIfNoEntry: false });
-			if (stat?.isFile() && stat.size < 4096) dirs.push(resolve(this.dir, /^gitdir: (.+)$/m.exec(readFileSync(own, "utf8"))?.[1]?.trim() ?? ".git"));
+			const named = /^gitdir: (.+)$/m.exec(smallFile(own))?.[1]?.trim();
+			if (named !== undefined) dirs.push(resolve(this.dir, named));
 		} catch {
 			// Not readable: only the directories known are looked in.
 		}
@@ -346,7 +407,7 @@ export class WorkspaceFolderSync {
 					} catch {
 						// Gone since.
 					}
-				} else if (entry.isFile()) other++;
+				} else if (entry.isFile() && path !== SYNC_MARKER) other++;
 			}
 		}
 		return { files: files.sort((a, b) => byBytes(a.path, b.path)), nested, parts, other };
@@ -358,12 +419,13 @@ export class WorkspaceFolderSync {
 	 */
 	private sweep(parts: readonly string[]): void {
 		for (const path of parts) {
-			try {
-				const file = join(this.dir, path);
-				if (Date.now() - lstatSync(file).mtimeMs >= syncTiming.partMs) rmSync(file);
-			} catch {
+			// From inside its folder, by its name there: a folder swapped for a link leads to no file elsewhere.
+			this.inside<void>(path, false, (name) => {
+				const stat = lstatSync(name);
+				if (stat.isFile() && Date.now() - stat.mtimeMs >= syncTiming.partMs) rmSync(name);
+			}, () => {
 				// Gone since, or not removable: it is never read as a note either way.
-			}
+			});
 		}
 	}
 
@@ -425,7 +487,8 @@ export class WorkspaceFolderSync {
 	private readHere(path: string, name: string): Read {
 		let fd: number;
 		try {
-			fd = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW);
+			// Not waiting either: a pipe put at a note's name would hold this open, and the runner with it, for good.
+			fd = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 		} catch (error) {
 			return { error: `${path} could not be opened (${code(error)})` };
 		}
@@ -566,6 +629,7 @@ export class WorkspaceFolderSync {
 		const passed: Passed = { sent: [], taken: [], conflicts: [], left: [], more: false };
 		if (this.off !== undefined) return { ...passed, off: this.off };
 		if (this.merging()) return { ...passed, left: [MERGE] };
+		this.sameFolder();
 		const pass = `${Date.now().toString(36)}-${++this.passes}-${randomBytes(4).toString("hex")}`;
 		const walked = this.walk();
 		if (walked.over === true) return { ...passed, left: [`more than ${WALK_MAX} files in the folder: it does not sync`] };

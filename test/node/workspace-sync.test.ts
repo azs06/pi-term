@@ -1,14 +1,14 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, linkSync, mkdirSync, renameSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SKIPPED_DIRS, VIDEO_EXTENSIONS } from "../../runner/media.ts";
 import { type Passed, syncTiming, WorkspaceFolderSync, workspaceSyncChoice } from "../../runner/workspace-sync.ts";
 import { INSTRUCTIONS_FILE, type WorkspaceSyncAnswer, type WorkspaceSyncAsk } from "../../src/runner/protocol.ts";
 import { RESTORE_BATCH, type SyncFiles, type SyncRecords, WorkspaceSync } from "../../src/workspace/sync.ts";
-import { byBytes, conflictCopy, contentHash, folded, looksBare, SYNC_EXTENSIONS, SYNC_FILE_BYTES, SYNC_NAME_BYTES, SYNC_PATH_BYTES, SYNC_PASS_FILES, SYNC_SKIPPED_DIRS, syncable } from "../../src/runner/protocol.ts";
+import { byBytes, conflictCopy, contentHash, folded, looksBare, SYNC_EXTENSIONS, SYNC_FILE_BYTES, SYNC_MARKER, SYNC_NAME_BYTES, SYNC_PATH_BYTES, SYNC_PASS_FILES, SYNC_SKIPPED_DIRS, syncable } from "../../src/runner/protocol.ts";
 
 // The workspace sync (docs/workspace-sync.md): the real code of the server's side (src/workspace/sync.ts) over files
 // held in memory, and of a machine's (runner/workspace-sync.ts) over a folder, joined as the AgentDO joins them.
@@ -163,7 +163,7 @@ function machine(id: string, { state = true, announce = true, gitDirs = [] as st
 		read: (path: string) => (existsSync(file(path)) ? readFileSync(file(path), "utf8") : undefined),
 		remove: (path: string) => rmSync(file(path)),
 		/** Every file in the folder, as the disk has them. */
-		paths: () => (readdirSync(folder, { recursive: true, withFileTypes: true }) as { name: string; parentPath: string; isFile(): boolean }[]).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(folder.length + 1)).sort(),
+		paths: () => (readdirSync(folder, { recursive: true, withFileTypes: true }) as { name: string; parentPath: string; isFile(): boolean }[]).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(folder.length + 1)).filter((path) => path !== SYNC_MARKER).sort(),
 		offline: () => void (online = false),
 		online: () => void (online = true),
 		/** A new process: only the folder and the state file are left. */
@@ -1073,4 +1073,120 @@ it("comes back to the runner's home, and says so once, when the folder it was st
 	}
 	expect(mac.put("c.md", "c")).toBeUndefined();
 	expect(process.cwd()).toBe(was);
+});
+
+it("does not wait for a pipe put at a note's name, or at the folder's `.git`", async () => {
+	const mac = machine("mac");
+	cloud.write("plan.md", "the cloud's plan");
+	cloud.write("ok.md", "ok");
+	execFileSync("mkfifo", [mac.file("plan.md")]);
+	execFileSync("mkfifo", [mac.file(".git")]);
+	const passed = await mac.pass();
+	expect(passed.taken).toEqual(["ok.md"]);
+	expect(passed.left).toEqual([expect.stringContaining("plan.md is not a plain file")]);
+	expect(statSync(mac.file("plan.md")).isFIFO()).toBe(true);
+	mac.restart();
+	expect((await mac.pass()).left).toEqual([expect.stringContaining("plan.md is not a plain file")]);
+});
+
+describe("a folder that is not the one last synced", () => {
+	/** A machine with `plan.md` synced at its first version, and an older copy of its folder alone (the state is kept elsewhere). */
+	const synced = async () => {
+		const mac = machine("mac");
+		mac.write("plan.md", "v1");
+		mac.write("same.md", "same");
+		await mac.pass();
+		cpSync(mac.folder, join(dir, "older"), { recursive: true });
+		return mac;
+	};
+	const copies = () => cloud.paths().filter((path) => path.includes("conflict from"));
+
+	it("keeps the cloud's newer file when the folder alone is put back from an older copy", async () => {
+		const mac = await synced();
+		const pi = machine("pi");
+		await pi.pass();
+		pi.write("plan.md", "v2");
+		await pi.pass();
+		expect(await mac.pass()).toMatchObject({ taken: ["plan.md"], conflicts: [] });
+		// The folder as it was, its marker with it; the state, in the runner's own folder, is today's.
+		rmSync(mac.folder, { recursive: true });
+		cpSync(join(dir, "older"), mac.folder, { recursive: true });
+		mac.restart();
+		expect(await mac.pass()).toMatchObject({ sent: [], conflicts: ["plan (conflict from mac).md"] });
+		expect(cloud.read("plan.md")).toBe("v2");
+		expect(cloud.read("plan (conflict from mac).md")).toBe("v1");
+		expect(mac.read("plan.md")).toBe("v2");
+		expect(mac.logged.filter((line) => line.includes("not the one last synced"))).toHaveLength(1);
+		await pi.pass();
+		expect(pi.read("plan.md")).toBe("v2");
+		// From here on it is the folder synced: its edits are edits again.
+		mac.write("plan.md", "v3");
+		expect(await mac.pass()).toMatchObject({ sent: ["plan.md"], conflicts: [] });
+		expect(mac.logged.filter((line) => line.includes("not the one last synced"))).toHaveLength(1);
+	});
+
+	it("keeps the cloud's newer file when a disk comes back after a pass over its empty mount point", async () => {
+		const mac = await synced();
+		// Unmounted: an empty folder is where the disk was.
+		renameSync(mac.folder, join(dir, "the-disk"));
+		mkdirSync(mac.folder);
+		cloud.write("plan.md", "v2");
+		expect((await mac.pass()).taken).toEqual(["plan.md", "same.md"]);
+		// Mounted again.
+		rmSync(mac.folder, { recursive: true });
+		renameSync(join(dir, "the-disk"), mac.folder);
+		expect(await mac.pass()).toMatchObject({ sent: [], conflicts: ["plan (conflict from mac).md"] });
+		expect(cloud.read("plan.md")).toBe("v2");
+		expect(cloud.read("plan (conflict from mac).md")).toBe("v1");
+		expect(cloud.read("same.md")).toBe("same");
+	});
+
+	it("takes nothing on trust when the marker is gone, is a link, or is another's", async () => {
+		for (const spoil of [(marker: string) => rmSync(marker), (marker: string) => writeFileSync(marker, "0".repeat(32)), (marker: string) => (rmSync(marker), symlinkSync(join(dir, "older", SYNC_MARKER), marker))]) {
+			const mac = await synced();
+			cloud.write("plan.md", "the cloud's");
+			spoil(mac.file(SYNC_MARKER));
+			// With its bases it would only fetch; with none, its file is one both changed.
+			expect(await mac.pass()).toMatchObject({ taken: [], conflicts: ["plan (conflict from mac).md"] });
+			expect(cloud.read("plan (conflict from mac).md")).toBe("v1");
+			expect(statSync(mac.file(SYNC_MARKER)).mode & 0o777).toBe(0o600);
+			rmSync(dir, { recursive: true });
+			mkdirSync(dir);
+			cloud = cloudFiles();
+			server = new WorkspaceSync(cloud.files, records());
+		}
+	});
+
+	it("keeps its bases from pass to pass and over a restart, and marks the folder anew only when something was noted", async () => {
+		const mac = await synced();
+		const marker = () => readFileSync(mac.file(SYNC_MARKER), "utf8");
+		const first = marker();
+		expect(first).toMatch(/^[0-9a-f]{32}$/);
+		await mac.pass();
+		await mac.pass();
+		expect(marker()).toBe(first);
+		cloud.write("plan.md", "v2");
+		expect(await mac.pass()).toMatchObject({ taken: ["plan.md"], conflicts: [] });
+		expect(marker()).not.toBe(first);
+		mac.restart();
+		cloud.write("plan.md", "v3");
+		expect(await mac.pass()).toMatchObject({ taken: ["plan.md"], conflicts: [] });
+		mac.write("plan.md", "v4");
+		expect(await mac.pass()).toMatchObject({ sent: ["plan.md"], conflicts: [] });
+		expect(copies()).toEqual([]);
+		expect(mac.logged.filter((line) => line.includes("not the one last synced"))).toEqual([]);
+		// The marker is the sync's own: not listed, not counted, not sent.
+		expect(cloud.paths()).toEqual(["plan.md", "same.md"]);
+		expect((await mac.pass()).note).toBeUndefined();
+	});
+});
+
+it("refuses the names agent tools and builds load by pattern, and cuts a conflict copy's name by the measure it is judged by", () => {
+	for (const path of ["CLAUDE.local.md", "a/AGENTS.override.md", "Gemini.v2.MD", "deep/er/skill.draft.md", "CMakeLists.txt", "src/cmakelists.TXT"]) expect(syncable(path), path).toBe(false);
+	for (const path of ["claude-notes.md", "skills.md", "agentsmith.md", "about claude.md", "lists.txt"]) expect(syncable(path), path).toBe(true);
+	// A letter that is longer as it is compared than as it is spelled (6 bytes for 2).
+	const name = `${"\u0390".repeat(30)}.md`;
+	expect(syncable(name)).toBe(true);
+	for (const n of [1, 20]) expect(syncable(conflictCopy(name, "mac", n)), String(n)).toBe(true);
+	expect(syncable(conflictCopy(`${"d/".repeat(300)}${name}`, "a-machine", 2))).toBe(true);
 });

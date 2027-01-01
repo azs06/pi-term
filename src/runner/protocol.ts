@@ -571,9 +571,12 @@ const VIDEO = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|mpg|mpeg|3gp|ogv|mts|m2ts)$/;
 const OWN_FOLDER = "pi-term";
 /**
  * Markdown that a coding agent reads as its instructions wherever it is started (Claude Code, Codex, Gemini), at any
- * depth: the cloud must not be able to place one on a machine. (`.cursorrules` and the like are dot names.)
+ * depth, with whatever is put before the `.md` (`CLAUDE.local.md`, `AGENTS.override.md`): the cloud must not be able to
+ * place one on a machine. (`.cursorrules` and the like are dot names.) And `CMakeLists.txt`, which a build runs.
  */
-const AGENT_FILES: ReadonlySet<string> = new Set(["claude.md", "agents.md", "gemini.md", "skill.md"]);
+const AGENT_FILES = /^(claude|agents|gemini|skill)(\..*)?\.md$|^cmakelists\.txt$/;
+/** The file at the root of a machine's folder that ties the sync's state to that folder's contents (runner/workspace-sync.ts). A dot name: never synced. */
+export const SYNC_MARKER = ".pi-term-sync";
 /** The longest name and path that sync, in UTF-8 bytes: under what a disk takes (255 a name), with room for a `.part` ending. */
 export const SYNC_NAME_BYTES = 200;
 export const SYNC_PATH_BYTES = 900;
@@ -598,6 +601,9 @@ export const isHash = (value: unknown): value is string => typeof value === "str
  */
 export const folded = (name: string): string => name.normalize("NFKC").toUpperCase().toLowerCase();
 
+/** Whether a path and each name in it are short enough to sync: as they are spelled, and as they are compared. */
+const fits = (path: string): boolean => [path, folded(path)].every((form) => bytesIn(form) <= SYNC_PATH_BYTES && form.split("/").every((part) => bytesIn(part) <= SYNC_NAME_BYTES));
+
 const asciiLetters = (text: string) => text.replace(/[^a-z]/g, "");
 
 /**
@@ -612,7 +618,7 @@ export function syncable(path: unknown): path is string {
 	if (typeof path !== "string" || path === "" || path.length > SYNC_PATH_BYTES || /[\u0000-\u001f\u007f\\]/.test(path) || IGNORED_ON_DISK.test(path)) return false;
 	const whole = folded(path);
 	// A name a disk can't hold makes every call that names it fail: as it is spelled, and as it is compared.
-	for (const form of [path, whole]) if (bytesIn(form) > SYNC_PATH_BYTES || form.split("/").some((part) => bytesIn(part) > SYNC_NAME_BYTES)) return false;
+	if (!fits(path)) return false;
 	// A name that folds to other ASCII letters than it shows (`uſer.md`, a full-width `ｇｉｔ`) is a look-alike of
 	// some plain name: refused, not taken for that name.
 	if (asciiLetters(whole) !== asciiLetters(path.normalize("NFC").toLowerCase())) return false;
@@ -623,7 +629,7 @@ export function syncable(path: unknown): path is string {
 	const name = parts.at(-1)!;
 	const dot = name.lastIndexOf(".");
 	if (dot <= 0 || !SYNC_EXTENSIONS.has(name.slice(dot + 1))) return false;
-	return !AGENT_FILES.has(name) && !VIDEO.test(name) && !PART.test(name) && !PASSING.test(name);
+	return !AGENT_FILES.test(name) && !VIDEO.test(name) && !PART.test(name) && !PASSING.test(name);
 }
 
 /** A folder whose path may hold files that sync: `syncable`, but for the ending a file needs. */
@@ -662,7 +668,7 @@ export function conflictCopy(path: string, machine: string, n = 1): string {
 	const copy = (kept: string) => `${path.slice(0, slash + 1)}${kept} (conflict from ${who}${n > 1 ? ` ${n}` : ""})${ext}`;
 	// A long name is cut to leave room for what is added: the copy's must sync as the file's did.
 	const letters = [...stem];
-	while (letters.length > 1 && (bytesIn(copy(letters.join("")).slice(slash + 1)) > SYNC_NAME_BYTES || bytesIn(copy(letters.join(""))) > SYNC_PATH_BYTES)) letters.pop();
+	while (letters.length > 1 && !fits(copy(letters.join("")))) letters.pop();
 	return copy(letters.join("").trimEnd() || letters.join(""));
 }
 
