@@ -4,7 +4,7 @@
 
 **Status: experimental, and off.** A machine syncs only where you turned it on. Files up to 1 MB sync both ways, conflicts keep both versions, nothing is ever deleted. What is not built is listed at the end.
 
-Code: `src/workspace/sync.ts` (server), `runner/workspace-sync.ts` (machine), `src/workspace/sync-rules.ts` (what both agree on), frames in `src/runner/protocol.ts`. Tests: `test/node/workspace-sync.test.ts` (both sides' real code, two machines), `test/workspace-sync.test.ts` (over the real store and the agent).
+Code: `src/workspace/sync.ts` (server), `runner/workspace-sync.ts` (machine), the frames and what both sides agree on in `src/runner/protocol.ts`. Tests: `test/node/workspace-sync.test.ts` (both sides' real code, two machines), `test/workspace-sync.test.ts` (over the real store and the agent).
 
 ## Turning it on
 

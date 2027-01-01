@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, type Dirent, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { WorkspaceFileFrame, WorkspacePutReply, WorkspaceSyncAnswer, WorkspaceSyncAsk, WorkspaceSyncReply } from "../src/runner/protocol.ts";
-import { byBytes, folded, fromBase64, isHash, PART, SYNC_CHUNK, SYNC_FILE_BYTES, SYNC_MAX_FILES, SYNC_PASS_BYTES, SYNC_PASS_FILES, syncable, under } from "../src/workspace/sync-rules.ts";
+import { byBytes, folded, bytesOfBase64, isHash, PART, SYNC_CHUNK, SYNC_FILE_BYTES, SYNC_MAX_FILES, SYNC_PASS_BYTES, SYNC_PASS_FILES, syncable, under } from "../src/runner/protocol.ts";
 import type { AccessControl } from "./access.ts";
 
 /**
@@ -581,7 +581,7 @@ export class WorkspaceFolderSync {
 			const file = await this.ask<WorkspaceFileFrame>(`get:${pass}:${path}`, { type: "workspace-get", pass, state: this.id, epoch, path });
 			if (file === undefined) return `${path}: the server did not answer`;
 			if (file.restart === true) restart = true;
-			const data = isHash(file.hash) && typeof file.data === "string" ? fromBase64(file.data) : undefined;
+			const data = isHash(file.hash) && typeof file.data === "string" ? bytesOfBase64(file.data) : undefined;
 			if (data === undefined) return `${path}: ${file.why ?? "not sent"}`;
 			bytes += data.byteLength;
 			return this.write(path, file.hash!, data, over);

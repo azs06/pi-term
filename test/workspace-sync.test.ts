@@ -4,7 +4,7 @@ import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSyncFrame } from "../src/runner/protocol.ts";
 import { WorkspaceEnv } from "../src/workspace/env.ts";
-import { contentHash, SYNC_FILE_BYTES, toBase64 } from "../src/workspace/sync-rules.ts";
+import { contentHash, SYNC_FILE_BYTES, toBase64 } from "../src/runner/protocol.ts";
 import { fakeRunner, mintRunnerToken } from "./helpers.ts";
 
 // The workspace sync's server side over the real store (src/workspace/sync.ts `storeFiles`), through the workspace's

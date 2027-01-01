@@ -1,7 +1,7 @@
 import type { WorkspaceFileFrame, WorkspaceGetFrame, WorkspacePutFrame, WorkspacePutReply, WorkspaceSyncFrame, WorkspaceSyncReply } from "../runner/protocol.ts";
 import { parentOf, ROOT } from "./paths.ts";
 import { type FileStore, StoreError } from "./store.ts";
-import { byBytes, conflictCopy, contentHash, folded, fromBase64, isHash, SYNC_CHUNK, SYNC_COPIES, SYNC_FILE_BYTES, syncable, toBase64, under } from "./sync-rules.ts";
+import { byBytes, conflictCopy, contentHash, folded, bytesOfBase64, isHash, SYNC_CHUNK, SYNC_COPIES, SYNC_FILE_BYTES, syncable, toBase64, under } from "../runner/protocol.ts";
 
 /**
  * The server's side of the workspace sync (docs/workspace-sync.md). The cloud workspace's copy is the one of record;
@@ -179,7 +179,7 @@ export class WorkspaceSync {
 		if (!isHash(hash) || !syncable(path)) return refused("not a file that syncs");
 		const barred = this.barred(path);
 		if (barred !== undefined) return refused(barred);
-		const bytes = typeof frame.data === "string" ? fromBase64(frame.data) : undefined;
+		const bytes = typeof frame.data === "string" ? bytesOfBase64(frame.data) : undefined;
 		if (bytes === undefined || bytes.byteLength > SYNC_FILE_BYTES) return refused("too long, or unreadable as sent");
 		// A file cut short on the way must never take a whole one's place.
 		if ((await contentHash(bytes)) !== hash) return refused("it did not arrive whole");

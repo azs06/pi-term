@@ -6,7 +6,7 @@ import { SKIPPED_DIRS, VIDEO_EXTENSIONS } from "../../runner/media.ts";
 import { type Passed, syncTiming, WorkspaceFolderSync, workspaceSyncChoice } from "../../runner/workspace-sync.ts";
 import { INSTRUCTIONS_FILE, type WorkspaceSyncAnswer, type WorkspaceSyncAsk } from "../../src/runner/protocol.ts";
 import { RESTORE_BATCH, type SyncFiles, type SyncRecords, WorkspaceSync } from "../../src/workspace/sync.ts";
-import { byBytes, conflictCopy, contentHash, folded, SYNC_FILE_BYTES, SYNC_PASS_FILES, SYNC_SKIPPED_DIRS, syncable } from "../../src/workspace/sync-rules.ts";
+import { byBytes, conflictCopy, contentHash, folded, SYNC_FILE_BYTES, SYNC_PASS_FILES, SYNC_SKIPPED_DIRS, syncable } from "../../src/runner/protocol.ts";
 
 // The workspace sync (docs/workspace-sync.md): the real code of the server's side (src/workspace/sync.ts) over files
 // held in memory, and of a machine's (runner/workspace-sync.ts) over a folder, joined as the AgentDO joins them.
