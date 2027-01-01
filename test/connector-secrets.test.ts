@@ -5,12 +5,16 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { createAgentDeps, setAgentDepsFactory } from "../src/agent-do.ts";
 import worker, { type Env } from "../src/index.ts";
 import { Vault } from "../src/plugins/vault.ts";
+import { registerWebhook, telegramApi } from "../src/telegram.ts";
 import { CONNECTOR_SECRETS, PROVIDER_KEYS, providerKeyViews, removeProviderKey, sealingKey, setProviderKey, storedProviderKeys } from "../src/provider-keys.ts";
 
 // Connectors' credentials set in Settings: the store the model providers' keys are in (src/provider-keys.ts).
 
 const productionDeps = createAgentDeps;
 const fromSecret = sealingKey.of;
+const telegramFetch = telegramApi.fetch;
+/** What Telegram's API was asked, in place of asking it. */
+let asked: { url: string; body: any }[];
 const inside = runInDurableObject as unknown as <T>(stub: DurableObjectStub, fn: (instance: any, state: DurableObjectState) => T | Promise<T>) => Promise<T>;
 const agent = (name: string) => env.AGENT.get(env.AGENT.idFromName(name));
 async function call(stub: DurableObjectStub, path: string, method = "GET", body?: unknown) {
@@ -34,6 +38,8 @@ let seen: Record<string, string | undefined>[];
 beforeEach(() => {
 	seen = [];
 	sealingKey.of = () => "a-test-sealing-key";
+	asked = [];
+	telegramApi.fetch = (async (url: string, init: RequestInit) => (asked.push({ url, body: JSON.parse(String(init.body)) }), new Response("{}"))) as unknown as typeof fetch;
 	setAgentDepsFactory((given) => {
 		seen.push(Object.fromEntries(CONNECTOR_SECRETS.map(({ env: name }) => [name, (given as unknown as Record<string, string | undefined>)[name]])));
 		const faux = fauxProvider({ provider: "faux", models: [{ id: "chat" }] });
@@ -44,6 +50,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	sealingKey.of = fromSecret;
+	telegramApi.fetch = telegramFetch;
 	setAgentDepsFactory(productionDeps);
 });
 
@@ -166,6 +173,11 @@ it("gives Telegram its bot and its webhook's secret from Settings, which the Wor
 
 	await restarted(name);
 	expect(await inside(agent(name), (instance) => instance.telegram?.chatId)).toBe("42");
+	// Telegram was told of the webhook and its secret, at the install's own address, when that is known.
+	const publicUrl = await inside(agent(name), (instance) => instance.env.PUBLIC_URL as string | undefined);
+	if (publicUrl) expect(asked).toEqual([{ url: "https://api.telegram.org/bot123456:made-up-bot-token-0123456789/setWebhook", body: { url: new URL("/telegram/webhook", publicUrl).href, secret_token: "a-webhook-secret-0123456789" } }]);
+	// A short value shows none of itself.
+	expect(one((await call(agent(name), "/provider-keys")).body, "telegram-chat")).toEqual({ id: "telegram-chat", label: "Telegram chat ID", group: "Telegram", set: "settings" });
 	expect((await post("a-webhook-secret-0123456789", bare)).status).toBe(200);
 	expect((await post("a-webhook-secret-0123456780", bare)).status).toBe(401);
 	expect((await post(undefined, bare)).status).toBe(503);
@@ -178,6 +190,65 @@ it("gives Telegram its bot and its webhook's secret from Settings, which the Wor
 	await restarted(name);
 	expect((await post("a-webhook-secret-0123456789", deployed)).status).toBe(401);
 	expect((await post("the-deployed-webhook-secret", deployed)).status).toBe(200);
+
+	// Set again, then no longer readable (the sealing secret changed): nobody is let in, not even with the Worker's
+	// own secret, which may be the one it replaced.
+	await call(agent(name), "/provider-keys", "PUT", { id: "telegram-webhook", key: "a-webhook-secret-0123456789" });
+	sealingKey.of = () => "another-sealing-key";
+	const unreadable = await restarted(name);
+	expect(one(unreadable.body, "telegram-webhook")).toMatchObject({ set: "settings", unreadable: true });
+	const told = asked.length;
+	expect((await post("the-deployed-webhook-secret", deployed)).status).toBe(401);
+	expect((await post("a-webhook-secret-0123456789", deployed)).status).toBe(401);
+	expect((await post("a-webhook-secret-0123456789", bare)).status).toBe(401);
+	expect(asked).toHaveLength(told);
+});
+
+it("tells Telegram of the webhook once, again when the bot, the secret or the address changes, and keeps no value of them", async () => {
+	const kv = memory();
+	const bot = { token: "123456:made-up-bot-token-0123456789", secret: "a-webhook-secret-0123456789", publicUrl: "https://pi.example.com/" };
+	expect(await registerWebhook(kv, bot)).toBe(true);
+	expect(asked).toEqual([{ url: `https://api.telegram.org/bot${bot.token}/setWebhook`, body: { url: "https://pi.example.com/telegram/webhook", secret_token: bot.secret } }]);
+	expect(JSON.stringify(kv.get("telegram-webhook-registered"))).not.toMatch(/made-up-bot-token|a-webhook-secret/);
+	expect(await registerWebhook(kv, bot)).toBe(false);
+	expect(asked).toHaveLength(1);
+	expect(await registerWebhook(kv, { ...bot, secret: "another-webhook-secret-0123" })).toBe(true);
+	expect(await registerWebhook(kv, { ...bot, token: "654321:another-made-up-token-0123" })).toBe(true);
+	expect(asked).toHaveLength(3);
+	// Nowhere Telegram can call, or no secret it takes: not asked.
+	expect(await registerWebhook(kv, { ...bot, publicUrl: "http://localhost:8787" })).toBe(false);
+	expect(await registerWebhook(kv, { ...bot, secret: "has a space" })).toBe(false);
+	expect(asked).toHaveLength(3);
+	// Refused or unreachable: not recorded, so tried again, and the token is in nothing it says.
+	telegramApi.fetch = (async () => new Response("{}", { status: 401 })) as unknown as typeof fetch;
+	await expect(registerWebhook(kv, bot)).rejects.toThrow("Telegram answered 401");
+	telegramApi.fetch = (async (url: string) => Promise.reject(new Error(`fetch failed: ${url}`))) as unknown as typeof fetch;
+	const failure = await registerWebhook(kv, bot).catch((error: Error) => error.message);
+	expect(failure).toBe("Telegram could not be reached");
+	telegramApi.fetch = (async (url: string) => (asked.push({ url, body: {} }), new Response("{}"))) as unknown as typeof fetch;
+	expect(await registerWebhook(kv, bot)).toBe(true);
+});
+
+it("removes only what the list names and storage itself holds", async () => {
+	const name = "connector-secrets-remove";
+	await call(agent(name), "/provider-keys", "PUT", { id: "brave", key: "brave-test-0123456789abcd" });
+	await restarted(name);
+	const starts = seen.length;
+	for (const id of ["constructor", "__proto__", "toString", "nobody", "BRAVE_API_KEY", ""]) {
+		const answer = await call(agent(name), `/provider-keys?id=${id}`, "DELETE");
+		expect(answer.status, id).toBe(200);
+		expect(one(answer.body, "brave"), id).toMatchObject({ set: "settings" });
+	}
+	// None of them was a removal: the agent did not start again.
+	await new Promise((done) => setTimeout(done, 500));
+	expect((await call(agent(name), "/provider-keys")).status).toBe(200);
+	expect(seen).toHaveLength(starts);
+	const kv = memory();
+	const vault = new Vault("pi-term provider keys", "a-test-sealing-key");
+	await setProviderKey(kv, vault, "brave", "brave-test-0123456789abcd");
+	for (const id of ["constructor", "__proto__", "nobody"]) expect(removeProviderKey(kv, id), id).toBe(false);
+	expect(removeProviderKey(kv, "brave")).toBe(true);
+	expect(removeProviderKey(kv, "brave")).toBe(false);
 });
 
 it("is not for a page of another origin, and is in no backup", async () => {

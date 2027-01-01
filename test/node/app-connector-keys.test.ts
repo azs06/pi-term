@@ -8,7 +8,7 @@ import type { GroupedKey } from "../../public/app/ui/settings/ProviderKeys.tsx";
 // Settings → Connectors → Keys: the connectors' credentials, set, replaced and removed as the models' API keys are.
 
 const { queryClient } = await import("../../public/app/store/queries.ts");
-const { ProviderKeysSection } = await import("../../public/app/ui/settings/ProviderKeys.tsx");
+const { ProviderKeysSection, keyState } = await import("../../public/app/ui/settings/ProviderKeys.tsx");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLElement;
@@ -49,6 +49,8 @@ const row = (id: string) => host.querySelector<HTMLElement>(`[data-provider="${i
 const button = (within: Element, text: string) => [...within.querySelectorAll("button")].find((each) => each.textContent === text)!;
 
 it("lists the connectors' on the Connectors page and the models' on the Models page, each saying only where it is set", async () => {
+	// A short value (a chat's id) comes with no end to show.
+	expect(keyState({ id: "a", label: "A", set: "settings" })).toBe("Set here");
 	await render("connectors");
 	expect(host.querySelector("section")!.dataset.page).toBe("connectors");
 	expect(host.querySelector("h2")!.textContent).toBe("Keys");

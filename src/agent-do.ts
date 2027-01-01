@@ -163,7 +163,8 @@ import { AgentEvents, checkTriggers, EVENT_DEFAULT_MINUTES, EVENT_RETRY_MS, EVEN
 import { AgentHealth, type AgentHealthView, type Dependency, forgetInHealth, HEALTH_MS } from "./agents/health.ts";
 import { deviceId, Devices } from "./push/devices.ts";
 import { Push } from "./push/push.ts";
-import { incomingText, secretMatches, Telegram } from "./telegram.ts";
+import { incomingText, registerWebhook, secretMatches, Telegram } from "./telegram.ts";
+import { storedProviderKey } from "./provider-keys.ts";
 import { type BackupFiles, backupName, backupStream } from "./backup/export.ts";
 import { applyPendingRestore, beginRestore, cancelRestore, finishRestore, RestoreError, type RestoreFiles, restoreDone, restoreFailed, restorePending, stageLines } from "./backup/restore.ts";
 import { providerKeyViews, providerVault, removeProviderKey, setProviderKey, storedProviderKeys } from "./provider-keys.ts";
@@ -1634,6 +1635,9 @@ export class AgentDO extends DurableObject<Env> {
 	/** The schema the database is at (src/storage/schema.ts). */
 	private schema!: SchemaState;
 
+	/** The Telegram webhook secret set in Settings as this start found it: none (undefined), or one that no longer opens (null). */
+	private webhookSecretSetHere: string | null | undefined;
+
 	/** The Worker's own secrets, as deployed: what a provider key set in Settings is laid over. */
 	private readonly workerSecrets: Readonly<Record<string, unknown>>;
 
@@ -1758,6 +1762,12 @@ export class AgentDO extends DurableObject<Env> {
 			Object.assign(env, await storedProviderKeys(ctx.storage.kv, providerVault(given)).catch(() => ({})));
 			const { models, model, memory: memoryOptions, cloud, notes: notesHub, web, github, fallbacks = [FALLBACK_MODEL], jobModel = FALLBACK_MODEL, jobStandIns = [], newPlace, advisorModel, gateFetch, pushFetch, transcribe, approvals: approvalsWanted, telegram, mcpFetch, mcpServers, connectorsKey, sandboxImage, sandboxFetch, browserConnector, cloudShots, selfDeployRepo = env.SELF_DEPLOY_REPO, deployRepo = env.DEPLOY_REPO ?? env.SELF_DEPLOY_REPO, runningVersion = env.CF_VERSION_METADATA?.id ? { id: env.CF_VERSION_METADATA.id, ...(env.CF_VERSION_METADATA.timestamp ? { timestamp: env.CF_VERSION_METADATA.timestamp } : {}) } : undefined, email, tickerFetch, images = imageMakers(env), plugins: pluginList = PLUGINS, pluginFetch } = createAgentDeps(env);
 			this.telegram = telegram ?? (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? new Telegram({ token: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID }) : undefined);
+			this.webhookSecretSetHere = await storedProviderKey(ctx.storage.kv, providerVault(given), "telegram-webhook").catch(() => null);
+			// The user's own agent is the one Telegram's updates reach. Telegram is told of a changed bot or secret without
+			// holding this start up; not told, the next start tries again. A secret that no longer opens is not registered.
+			if ((ctx.id.name ?? "root") === "root" && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET && env.PUBLIC_URL && this.webhookSecretSetHere !== null) {
+				ctx.waitUntil(registerWebhook(ctx.storage.kv, { token: env.TELEGRAM_BOT_TOKEN, secret: env.TELEGRAM_WEBHOOK_SECRET, publicUrl: env.PUBLIC_URL }).catch((error: unknown) => console.warn(`telegram webhook: not registered (${error instanceof Error ? error.message : "failed"})`)));
+			}
 			this.transcribe = transcribe ?? (env.AI ? workersAiTranscriber(env.AI) : undefined);
 			this.push = new Push({ kv: ctx.storage.kv, subject: env.PUBLIC_URL ?? "https://pi-term.invalid", fetch: pushFetch });
 			this.github = github ?? evalGitHub(env.EVAL_WEB_URL, ctx.id.name ?? "root") ?? gitHubAppFrom(env);
@@ -14904,13 +14914,13 @@ export class AgentDO extends DurableObject<Env> {
 	}
 
 	/**
-	 * Whether `given` is the Telegram webhook secret set in Settings (src/provider-keys.ts), which this start laid over
-	 * the Worker's own. Undefined when none is set there, or the same one: the Worker's own check then stands.
+	 * Whether `given` is the Telegram webhook secret set in Settings (src/provider-keys.ts), as this start found it.
+	 * Undefined when none is set there: the Worker's own check then stands.
 	 */
 	async telegramSecretSetHere(given: string): Promise<boolean | undefined> {
-		const here = this.env.TELEGRAM_WEBHOOK_SECRET;
-		if (!here || here === this.workerSecrets.TELEGRAM_WEBHOOK_SECRET) return undefined;
-		return secretMatches(given, here);
+		const here = this.webhookSecretSetHere;
+		// Set there but no longer readable: nobody is let in. The Worker's own may be the one it replaced.
+		return here === undefined ? undefined : here !== null && secretMatches(given, here);
 	}
 
 	/**

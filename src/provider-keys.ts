@@ -42,12 +42,14 @@ export const CONNECTOR_SECRETS: readonly Settable[] = [
 
 /** Everything that may be set here. Nothing else is ever stored, opened, or laid over the Worker's secrets. */
 const SETTABLE: readonly Settable[] = [...PROVIDER_KEYS, ...CONNECTOR_SECRETS];
-type Stored = { readonly sealed: Sealed; /** Its last four characters, to tell one key from another without opening it. */ readonly ends: string; readonly at: number };
+type Stored = { readonly sealed: Sealed; /** Its last four characters, to tell one key from another without opening it. None for a short value, of which they would be most. */ readonly ends?: string; readonly at: number };
 
 const KEY = "provider-keys";
 const MAX_KEY_CHARS = 400;
 /** Shorter is no key, and its last four characters would be most of it. */
 const MIN_KEY_CHARS = 16;
+/** A value of another shape (a chat's id) may be shorter: under this, none of it is shown. */
+const MIN_ENDS_CHARS = 12;
 
 /** Where the sealing key comes from: the CONNECTORS_KEY secret. A test, which can't give the object a secret, supplies its own. */
 export const sealingKey = { of: (env: { readonly CONNECTORS_KEY?: string }): string | undefined => env.CONNECTORS_KEY };
@@ -66,6 +68,18 @@ export async function storedProviderKeys(kv: SyncKvStorage, vault: Vault): Promi
 	return keys;
 }
 
+/**
+ * One of them as it is now kept: undefined when none is set in Settings, null when one is but no longer opens. For a
+ * credential others are let in by, where falling back to the Worker's own secret would let a replaced one in again.
+ */
+export async function storedProviderKey(kv: SyncKvStorage, vault: Vault, id: string): Promise<string | null | undefined> {
+	const known = provider(id);
+	const held = stored(kv);
+	if (known === undefined || !Object.hasOwn(held, id)) return undefined;
+	const opened = await vault.open(known.env, held[id]!.sealed).catch(() => undefined);
+	return typeof opened === "string" && opened !== "" ? opened : null;
+}
+
 export type ProviderKeyView = { readonly id: string; readonly label: string; /** A connector's credential: the group it is listed under. A model provider's key has none. */ readonly group?: string; /** Where its key is set: in Settings, as a Worker secret, or nowhere. */ readonly set: "settings" | "secret" | null; readonly ends?: string; /** Set here, but it no longer opens (the CONNECTORS_KEY secret changed or is gone): it isn't used until set again. */ readonly unreadable?: boolean };
 
 /** What Settings shows: never a key, only where each is set and how one set here ends. `secrets`: the Worker's own, before any of these. */
@@ -74,7 +88,7 @@ export async function providerKeyViews(kv: SyncKvStorage, vault: Vault, secrets:
 	const opens = await storedProviderKeys(kv, vault);
 	return SETTABLE.map(({ id, env, label, group }) => {
 		const here = held[id];
-		if (here !== undefined) return { id, label, ...(group !== undefined && { group }), set: "settings" as const, ends: here.ends, ...(opens[env] === undefined && { unreadable: true }) };
+		if (here !== undefined) return { id, label, ...(group !== undefined && { group }), set: "settings" as const, ...(here.ends !== undefined && { ends: here.ends }), ...(opens[env] === undefined && { unreadable: true }) };
 		return { id, label, ...(group !== undefined && { group }), set: typeof secrets[env] === "string" && (secrets[env] as string).trim() !== "" ? ("secret" as const) : null };
 	});
 }
@@ -89,13 +103,15 @@ export async function setProviderKey(kv: SyncKvStorage, vault: Vault, id: string
 	if (!vault.canSeal) throw new Error("Keys can be kept here once the CONNECTORS_KEY secret is set.");
 	// Sealed before the others are read: a change made while this waited isn't undone.
 	const sealed = await vault.seal(known.env, value);
-	kv.put(KEY, { ...stored(kv), [id]: { sealed, ends: value.slice(-4), at: now } satisfies Stored });
+	kv.put(KEY, { ...stored(kv), [id]: { sealed, ...(value.length >= MIN_ENDS_CHARS && { ends: value.slice(-4) }), at: now } satisfies Stored });
 }
 
 /** Returns whether there was one to remove. */
 export function removeProviderKey(kv: SyncKvStorage, id: string): boolean {
-	const { [id]: gone, ...rest } = stored(kv);
-	if (gone === undefined) return false;
+	const held = stored(kv);
+	// Only what the list names and this holds itself: "constructor" is neither.
+	if (provider(id) === undefined || !Object.hasOwn(held, id)) return false;
+	const { [id]: _gone, ...rest } = held;
 	kv.put(KEY, rest);
 	return true;
 }

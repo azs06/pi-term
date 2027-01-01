@@ -17,7 +17,7 @@ export const providerKeysQuery = (open: boolean) => queryOptions({ queryKey: qk.
 /** A provider's line under its name. */
 export function keyState(provider: ProviderKey): string {
 	if (provider.unreadable) return "Can't be read · set it again";
-	if (provider.set === "settings") return `Set here · ends in ${provider.ends ?? "…"}`;
+	if (provider.set === "settings") return provider.ends ? `Set here · ends in ${provider.ends}` : "Set here";
 	return provider.set === "secret" ? "Set as a Worker secret" : "Not set";
 }
 

@@ -40,7 +40,9 @@ Your own Telegram bot is a second way in: anything you write to it goes to the a
 1. In Telegram, @BotFather → `/newbot` → copy the token. Send your bot any message, then read your chat id from `curl https://api.telegram.org/bot<TOKEN>/getUpdates` (`message.chat.id`).
 2. In **Settings → Connectors → Keys**, set the Telegram bot token, chat ID, and webhook secret (any long random string of letters and digits: `openssl rand -hex 32`). They are used once the agent is idle. Or set them as Worker secrets instead: `npx wrangler secret put TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, and `TELEGRAM_WEBHOOK_SECRET`; one set in Settings is used in place of the Worker secret.
 3. An Access bypass for `/telegram` (like the GitHub webhook's), so Telegram can reach the Worker; the secret header is its credential.
-4. `curl -F url=https://<worker>/telegram/webhook -F secret_token=<the secret> https://api.telegram.org/bot<TOKEN>/setWebhook`.
+4. PiTerm registers the webhook with Telegram itself (`PUBLIC_URL/telegram/webhook`, with the secret) when the agent next starts, and again whenever the bot token or the secret changes, wherever they are set. Without the `PUBLIC_URL` var, do it by hand, and again after each change: `curl -F url=https://<worker>/telegram/webhook -F secret_token=<the secret> https://api.telegram.org/bot<TOKEN>/setWebhook`.
+
+A webhook secret set in Settings that can no longer be read (the `CONNECTORS_KEY` secret changed) refuses every update until it is set again; it does not fall back to the Worker secret it replaced. A replaced or removed one stays in use until the agent next starts.
 
 
 ## Email
