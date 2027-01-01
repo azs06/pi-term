@@ -4,7 +4,9 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import type { Message, SystemMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { AgentDoc } from "@earendil-works/pi-durable";
 import { beforeEach, describe, expect, it } from "vitest";
+import { MAX_STEPS } from "../src/conversations/compaction.ts";
 import { cloudTiming, setAgentDepsFactory } from "../src/agent-do.ts";
 import { forgetInJobs, jobTiming } from "../src/jobs/jobs.ts";
 import { mergeSystemMessages } from "../src/memory/extension.ts";
@@ -254,6 +256,13 @@ describe("scheduled jobs", () => {
 		expect(seen?.input).not.toContain("var t=1");
 		expect(await reports(stub)).toEqual([expect.objectContaining({ title: "Status", text: "All green." })]);
 		expect(main.state.callCount).toBe(mainCalls); // the main chat's model was never asked
+		// Its conversation is no chat's child, so the step limit every chat has is given to it outright.
+		const limits: unknown[] = await (runInDurableObject as unknown as (stub: DurableObjectStub, fn: (instance: any) => Promise<unknown[]>) => Promise<unknown[]>)(stub, async (instance) => {
+			const ids = (await instance.harness.commit((tx: any) => tx.scanConversations({}, 50), BACKGROUND_CONTEXT)).items.map((each: any) => each.id).filter((each: number) => each !== 1);
+			return Promise.all(ids.map(async (each: number) => (await instance.harness.snapshot(AgentDoc, each, BACKGROUND_CONTEXT))?.maxTurns));
+		});
+		expect(limits.length).toBeGreaterThan(0);
+		for (const limit of limits) expect(limit).toBe(MAX_STEPS);
 
 		// Unchanged page: the gate stops the run before any model call.
 		const before = cheap.state.callCount;
