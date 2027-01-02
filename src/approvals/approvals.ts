@@ -460,6 +460,50 @@ function pageCall(what: string, raw: string, linked: () => readonly string[]): {
 	return { what, detail: `${raw}\n\nThis run read what other people wrote, and this page ${url.search !== "" ? "has a query string" : "is on a site nothing it read linked to"}: what the address carries goes out to that site.` };
 }
 
+/** The tools whose results are web pages' words: a run that calls one has read the web (`ApprovalDeps.readWeb`). */
+const READS_WEB: ReadonlySet<string> = new Set(["web_search", "web_fetch", "browser"]);
+
+/** The one place words read in a run could make themselves lasting: the user's standing instructions, and skills. */
+export function lastingCall(call: Pick<ToolCall, "name" | "arguments">): { what: string; detail: string } | undefined {
+	const args = (call.arguments ?? {}) as Record<string, unknown>;
+	// What it says is in every request from then on.
+	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && isUserMd(args.path)) {
+		return { what: "Change your standing instructions (USER.md)", detail: argumentsDetail(args) };
+	}
+	// A command can write it too (one that hides the name is the shell's residual, as its reads are).
+	if (call.name === "bash" && typeof args.command === "string" && NAMES_USER_MD.test(args.command)) {
+		return { what: "Run a command on your standing instructions (USER.md)", detail: args.command };
+	}
+	if (call.name === "bash" && typeof args.command === "string" && NAMES_SKILLS.test(args.command)) {
+		return { what: "Run a command touching skills", detail: args.command };
+	}
+	return undefined;
+}
+
+/** A connector tool its server doesn't mark read-only asks, whatever Settings says. */
+function connectorCall(call: Pick<ToolCall, "name" | "arguments">, readOnly: (server: string, tool: string) => boolean, destructive: (server: string, tool: string) => boolean): { what: string; detail: string } | undefined {
+	const args = (call.arguments ?? {}) as Record<string, unknown>;
+	if (call.name !== "mcp" || args.action !== "call") return undefined;
+	const server = String(args.server ?? "");
+	const tool = String(args.tool ?? "");
+	if (readOnly(server, tool)) return undefined;
+	return { what: `Use ${server}: ${tool}`, detail: connectorDetail(args.arguments ?? {}, destructive(server, tool)) };
+}
+
+/**
+ * What else asks in a run that read a web page (`ApprovalDeps.webRead`), beyond `outwardCall`: what would make a page's
+ * words lasting (`lastingCall`), and a connector's write that Settings lets run without approval. Far less than an
+ * untrusted run (`untrustedCall`), which would ask for nearly every page after the first: pages, pull requests, apps
+ * and an email to the user stay unasked.
+ */
+export function webReadCall(
+	call: Pick<ToolCall, "name" | "arguments">,
+	readOnly: (server: string, tool: string) => boolean = () => false,
+	destructive: (server: string, tool: string) => boolean = () => false,
+): { what: string; detail: string } | undefined {
+	return lastingCall(call) ?? connectorCall(call, readOnly, destructive);
+}
+
 /**
  * What else asks in a run a scout's words started, or that read an integration's results (`ApprovalDeps.untrusted`),
  * beyond `outwardCall`: what Main otherwise does unasked because the user asked for it or it only proposes (a pull
@@ -479,17 +523,8 @@ export function untrustedCall(
 	linked: () => readonly string[] = () => [],
 ): ReturnType<typeof outwardCall> {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
-	// What it says is in every request from then on: the one place words read here could make themselves lasting.
-	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && isUserMd(args.path)) {
-		return { what: "Change your standing instructions (USER.md)", detail: argumentsDetail(args) };
-	}
-	// A command can write it too (one that hides the name is the shell's residual, as its reads are).
-	if (call.name === "bash" && typeof args.command === "string" && NAMES_USER_MD.test(args.command)) {
-		return { what: "Run a command on your standing instructions (USER.md)", detail: args.command };
-	}
-	if (call.name === "bash" && typeof args.command === "string" && NAMES_SKILLS.test(args.command)) {
-		return { what: "Run a command touching skills", detail: args.command };
-	}
+	const lasting = lastingCall(call);
+	if (lasting !== undefined) return lasting;
 	const integration = plugin(call.name);
 	if (integration?.effect === "read" && integration.sendsText === true) return { ...integration.card(args), plugin: integration.plugin };
 	// What a query string carries is the model's to choose; a host nothing here linked to is too. A link the browser
@@ -526,13 +561,7 @@ export function untrustedCall(
 	if (call.name === "project_notes" && typeof args.project === "string") {
 		return { what: "Replace a project's notes", detail: `${args.project}:\n\n${String(args.notes ?? "")}` };
 	}
-	if (call.name === "mcp" && args.action === "call") {
-		const server = String(args.server ?? "");
-		const tool = String(args.tool ?? "");
-		if (readOnly(server, tool)) return undefined;
-		return { what: `Use ${server}: ${tool}`, detail: connectorDetail(args.arguments ?? {}, destructive(server, tool)) };
-	}
-	return undefined;
+	return connectorCall(call, readOnly, destructive);
 }
 
 export type ApprovalDeps = {
@@ -614,6 +643,13 @@ export type ApprovalDeps = {
 	 * rerun): everything outward asks there (`untrustedCall`), and no grant applies.
 	 */
 	readonly untrusted?: (conversationId: string) => Promise<boolean>;
+	/**
+	 * Whether the run going in a conversation read a web page (a search's results, a page fetched or opened), or is a
+	 * helper of one: what would make a page's words lasting asks there (`webReadCall`), and no grant applies.
+	 */
+	readonly webRead?: (conversationId: string) => Promise<boolean>;
+	/** The run going in a conversation calls a tool whose results are web pages' words (`READS_WEB`): marked from here on. */
+	readonly readWeb?: (conversationId: string) => Promise<void>;
 	/** The hosts what an integration returned in the run going in a conversation linked to: a page there may be fetched unasked. */
 	readonly linkedHosts?: (conversationId: string) => Promise<readonly string[]>;
 	/** Connector tools their server marks read-only (and not set to ask): all that runs unasked in such a run. */
@@ -1156,8 +1192,11 @@ export class Approvals {
 	 * untrusted run, what `untrustedCall` adds, so a script is refused it rather than left waiting on a card. Its label.
 	 */
 	async strictWhat(call: Pick<ToolCall, "name" | "arguments">, conversationId: string): Promise<string | undefined> {
+		if (READS_WEB.has(call.name)) await this.deps.readWeb?.(conversationId);
 		const strict = await this.strictCall(call, conversationId);
-		return strict !== undefined && (await this.deps.untrusted?.(conversationId)) === true ? strict.what : undefined;
+		if (strict !== undefined && (await this.deps.untrusted?.(conversationId)) === true) return strict.what;
+		const held = webReadCall(call, this.deps.readOnly, this.deps.destructive);
+		return held !== undefined && (await this.deps.webRead?.(conversationId)) === true ? held.what : undefined;
 	}
 
 	/**
@@ -1214,6 +1253,8 @@ export class Approvals {
 		// Main's grants for Main's chats; an agent's own for it and its helpers (never another's, never Main's).
 		const scope = this.scopeOf(conversationId);
 		const skips = this.deps.skipsApproval;
+		// Before the tool runs: what the page says is in the run's context by its next call.
+		if (READS_WEB.has(call.name)) await this.deps.readWeb?.(conversationId);
 		if (await this.takesTheirs(call, conversationId)) return { block: `Nothing in this call ran. ${STAGE_BY_NAME}` };
 		const asked: ReturnType<typeof outwardCall> =
 			(await this.losesFiles(call, conversationId)) ??
@@ -1222,7 +1263,11 @@ export class Approvals {
 		// up, so everyday work doesn't read the run's inputs.
 		const strict = asked ?? (await this.strictCall(call, conversationId));
 		const told = (asked !== undefined || strict !== undefined) && (await this.deps.untrusted?.(conversationId)) === true;
-		const plain = told ? strict : asked;
+		// In a run that read a web page, far less: what would make a page's words lasting, and no grant for what asks
+		// (below). Looked up only for a call either holds.
+		const held: ReturnType<typeof outwardCall> = told ? undefined : (asked ?? webReadCall(call, this.deps.readOnly, this.deps.destructive));
+		const webRead = held !== undefined && (await this.deps.webRead?.(conversationId)) === true;
+		const plain = told ? strict : webRead ? held : asked;
 		if (plain === undefined) return undefined;
 		const web = this.apiCall(call);
 		if (web !== undefined && "refused" in web) return { block: web.refused };
@@ -1243,8 +1288,8 @@ export class Approvals {
 		if (this.deps.unattended(api.conversationId)) {
 			return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 		}
-		// No grant in an untrusted run: neither one given before, nor "Always" on its card.
-		const grant = told || web?.grantable === false ? undefined : grantFor(call, outward, scope);
+		// No grant in an untrusted run, nor in one that read a web page: neither one given before, nor "Always" on its card.
+		const grant = told || webRead || web?.grantable === false ? undefined : grantFor(call, outward, scope);
 		const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
 		if (this.granted(scope, grant?.key)) {
 			// The Artifacts write window opens for its few minutes only, for this scope on the machine the push runs on: a
@@ -1281,7 +1326,7 @@ export class Approvals {
 		}
 		const options = {
 			// A plain push's kind offers "Always", which a scout's run doesn't.
-			...(outward.kind && !told ? { kind: outward.kind } : {}),
+			...(outward.kind && !told && !webRead ? { kind: outward.kind } : {}),
 			...(runnerId ? { runnerId } : {}),
 			...(pushTo ? { pushTo } : {}),
 			digest,
