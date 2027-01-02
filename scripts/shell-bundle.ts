@@ -28,8 +28,9 @@ export async function buildShell(): Promise<void> {
 		define: { "import.meta.url": '"file:///shell.js"' },
 		// Its build for Node asks for crypto by `require`, which an isolate has not; the other uses the platform's.
 		alias: { "isomorphic-git": `${root}node_modules/isomorphic-git/index.js` },
-		// Native add-ons (zstd, xz) can't load in an isolate; whether they are there depends on how npm installed them.
-		external: ["cloudflare:*", "node:*", "*.node", ...builtinModules],
+		// Native add-ons (zstd, xz) can't load in an isolate. They are optional packages of just-bash, which npm may leave
+		// out: named here, the bundle is the same with and without them, and builds either way.
+		external: ["cloudflare:*", "node:*", "*.node", "node-liblzma", "@mongodb-js/zstd", ...builtinModules],
 		banner: { js: 'import { Buffer } from "node:buffer";' },
 		minify: true,
 		// Command names and error classes are read at run time.
