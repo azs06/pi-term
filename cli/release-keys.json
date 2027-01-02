@@ -1,3 +1,12 @@
 {
-	"keys": []
+	"keys": [
+		{
+			"name": "main",
+			"key": "pT0fvLKgI0QyrtIqY7SMd7nUOwTD2ZjsgfllC2Lqdkc"
+		},
+		{
+			"name": "spare",
+			"key": "9QHJfE2hQPhtIvZWhDi8viEx1ZWiLwpd96D4Uwmf6JA"
+		}
+	]
 }
