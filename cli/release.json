@@ -1,1 +1,6 @@
-{ "version": null, "repo": "azs06/pi-term" }
+{
+	"version": "0.2.0",
+	"protocol": 1,
+	"commit": "961ed4e9b9ff4ab9771d1813fe3045a645eb2d98",
+	"repo": "azs06/pi-term"
+}
