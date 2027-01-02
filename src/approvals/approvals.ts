@@ -178,6 +178,11 @@ export type Approval = {
 	/** Server-owned: asked in an untrusted run (`ApprovalDeps.untrusted`), so a late approval's rerun run is held so too. */
 	readonly untrusted?: true;
 	/**
+	 * Server-owned: asked in a run that read a web page (`ApprovalDeps.webRead`), so a late approval's rerun is held so
+	 * too, and it grants nothing: the app is shown it without its `kind`, which offers "Always" (`owned`).
+	 */
+	readonly webRead?: true;
+	/**
 	 * Server-owned: how long this card waits, when not the usual (`approvalTiming.waitMs`), and that unanswered it is
 	 * denied rather than parked. A machine fallback card (src/agent-do.ts `choose`) waits two minutes, then the run goes to
 	 * the cloud machine: approving it later would move a chat that has carried on elsewhere.
@@ -460,6 +465,59 @@ function pageCall(what: string, raw: string, linked: () => readonly string[]): {
 	return { what, detail: `${raw}\n\nThis run read what other people wrote, and this page ${url.search !== "" ? "has a query string" : "is on a site nothing it read linked to"}: what the address carries goes out to that site.` };
 }
 
+/** The tools whose results are web pages' words: a run that calls one has read the web (`ApprovalDeps.readWeb`). */
+const READS_WEB: ReadonlySet<string> = new Set(["web_search", "web_fetch", "browser"]);
+const OWN_HOST = /^(localhost|127(\.\d+){3}|\[::1\])$/i;
+
+/** Whether a call brings a web page's words, or its picture, into the run: a screenshot of a page that isn't this machine's own too. */
+export function readsWeb(call: Pick<ToolCall, "name" | "arguments">): boolean {
+	if (READS_WEB.has(call.name)) return true;
+	const url = call.name === "screenshot" ? (call.arguments as { url?: unknown } | undefined)?.url : undefined;
+	const page = typeof url === "string" ? URL.parse(url) : null;
+	return page !== null && (page.protocol === "http:" || page.protocol === "https:") && !OWN_HOST.test(page.hostname);
+}
+
+/** Where words read in a run could make themselves lasting for every chat: the user's standing instructions, and skills. */
+export function lastingCall(call: Pick<ToolCall, "name" | "arguments">): { what: string; detail: string } | undefined {
+	const args = (call.arguments ?? {}) as Record<string, unknown>;
+	// What it says is in every request from then on.
+	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && isUserMd(args.path)) {
+		return { what: "Change your standing instructions (USER.md)", detail: argumentsDetail(args) };
+	}
+	// A command can write it too (one that hides the name is the shell's residual, as its reads are).
+	if (call.name === "bash" && typeof args.command === "string" && NAMES_USER_MD.test(args.command)) {
+		return { what: "Run a command on your standing instructions (USER.md)", detail: args.command };
+	}
+	if (call.name === "bash" && typeof args.command === "string" && NAMES_SKILLS.test(args.command)) {
+		return { what: "Run a command touching skills", detail: args.command };
+	}
+	return undefined;
+}
+
+/** A connector tool its server doesn't mark read-only asks, whatever Settings says. */
+function connectorCall(call: Pick<ToolCall, "name" | "arguments">, readOnly: (server: string, tool: string) => boolean, destructive: (server: string, tool: string) => boolean): { what: string; detail: string } | undefined {
+	const args = (call.arguments ?? {}) as Record<string, unknown>;
+	if (call.name !== "mcp" || args.action !== "call") return undefined;
+	const server = String(args.server ?? "");
+	const tool = String(args.tool ?? "");
+	if (readOnly(server, tool)) return undefined;
+	return { what: `Use ${server}: ${tool}`, detail: connectorDetail(args.arguments ?? {}, destructive(server, tool)) };
+}
+
+/**
+ * What else asks in a run that read a web page (`ApprovalDeps.webRead`), beyond `outwardCall`: what would make a page's
+ * words lasting (`lastingCall`), and a connector's write that Settings lets run without approval. Far less than an
+ * untrusted run (`untrustedCall`), which would ask for nearly every page after the first: pages, pull requests, apps
+ * and an email to the user stay unasked.
+ */
+export function webReadCall(
+	call: Pick<ToolCall, "name" | "arguments">,
+	readOnly: (server: string, tool: string) => boolean = () => false,
+	destructive: (server: string, tool: string) => boolean = () => false,
+): { what: string; detail: string } | undefined {
+	return lastingCall(call) ?? connectorCall(call, readOnly, destructive);
+}
+
 /**
  * What else asks in a run a scout's words started, or that read an integration's results (`ApprovalDeps.untrusted`),
  * beyond `outwardCall`: what Main otherwise does unasked because the user asked for it or it only proposes (a pull
@@ -479,17 +537,8 @@ export function untrustedCall(
 	linked: () => readonly string[] = () => [],
 ): ReturnType<typeof outwardCall> {
 	const args = (call.arguments ?? {}) as Record<string, unknown>;
-	// What it says is in every request from then on: the one place words read here could make themselves lasting.
-	if ((call.name === "write" || call.name === "edit") && typeof args.path === "string" && isUserMd(args.path)) {
-		return { what: "Change your standing instructions (USER.md)", detail: argumentsDetail(args) };
-	}
-	// A command can write it too (one that hides the name is the shell's residual, as its reads are).
-	if (call.name === "bash" && typeof args.command === "string" && NAMES_USER_MD.test(args.command)) {
-		return { what: "Run a command on your standing instructions (USER.md)", detail: args.command };
-	}
-	if (call.name === "bash" && typeof args.command === "string" && NAMES_SKILLS.test(args.command)) {
-		return { what: "Run a command touching skills", detail: args.command };
-	}
+	const lasting = lastingCall(call);
+	if (lasting !== undefined) return lasting;
 	const integration = plugin(call.name);
 	if (integration?.effect === "read" && integration.sendsText === true) return { ...integration.card(args), plugin: integration.plugin };
 	// What a query string carries is the model's to choose; a host nothing here linked to is too. A link the browser
@@ -526,13 +575,7 @@ export function untrustedCall(
 	if (call.name === "project_notes" && typeof args.project === "string") {
 		return { what: "Replace a project's notes", detail: `${args.project}:\n\n${String(args.notes ?? "")}` };
 	}
-	if (call.name === "mcp" && args.action === "call") {
-		const server = String(args.server ?? "");
-		const tool = String(args.tool ?? "");
-		if (readOnly(server, tool)) return undefined;
-		return { what: `Use ${server}: ${tool}`, detail: connectorDetail(args.arguments ?? {}, destructive(server, tool)) };
-	}
-	return undefined;
+	return connectorCall(call, readOnly, destructive);
 }
 
 export type ApprovalDeps = {
@@ -614,6 +657,13 @@ export type ApprovalDeps = {
 	 * rerun): everything outward asks there (`untrustedCall`), and no grant applies.
 	 */
 	readonly untrusted?: (conversationId: string) => Promise<boolean>;
+	/**
+	 * Whether the run going in a conversation read a web page (a search's results, a page fetched or opened), or is a
+	 * helper of one: what would make a page's words lasting asks there (`webReadCall`), and no grant applies.
+	 */
+	readonly webRead?: (conversationId: string) => Promise<boolean>;
+	/** The run going in a conversation calls a tool whose results are web pages' words (`READS_WEB`): marked from here on. */
+	readonly readWeb?: (conversationId: string) => Promise<void>;
 	/** The hosts what an integration returned in the run going in a conversation linked to: a page there may be fetched unasked. */
 	readonly linkedHosts?: (conversationId: string) => Promise<readonly string[]>;
 	/** Connector tools their server marks read-only (and not set to ask): all that runs unasked in such a run. */
@@ -739,7 +789,10 @@ export class Approvals {
 	/** A record as the app and the matching see it: its owner filled in when it was stored without one. */
 	private owned(approval: Approval): Approval {
 		const owner = this.ownerOf(approval);
-		return owner === MAIN_SCOPE || approval.agentId !== undefined ? approval : { ...approval, agentId: owner };
+		const { kind, ...rest } = approval;
+		// A push asked in a run that read a web page keeps its kind for a late approval's rerun, and shows none.
+		const shown = approval.webRead === true && kind === "push" ? rest : approval;
+		return owner === MAIN_SCOPE || approval.agentId !== undefined ? shown : { ...shown, agentId: owner };
 	}
 
 	private ciGrant(scope: string, repo: string): CiRepository | undefined {
@@ -943,6 +996,7 @@ export class Approvals {
 
 	/** What "always" on this record grants: its stored grant, or a plain push's from before agents (a wake grants nothing). */
 	private grantOf(approval: Approval): Grantable | undefined {
+		if (approval.webRead === true) return undefined;
 		return approval.grant ?? (approval.kind === "push" ? { key: approval.kind, label: "Plain pushes" } : undefined);
 	}
 
@@ -1047,14 +1101,14 @@ export class Approvals {
 		what: string,
 		detail: string,
 		context: Context,
-		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"]; readonly untrusted?: true; readonly lead?: CardLead; readonly waitMs?: number; readonly noPark?: true } = {},
+		call: Omit<Asked, "detail"> & { readonly agentId?: string; readonly grant?: Grantable; readonly wake?: Approval["wake"]; readonly untrusted?: true; readonly webRead?: true; readonly lead?: CardLead; readonly waitMs?: number; readonly noPark?: true } = {},
 	): Promise<"approved" | "denied" | "timed-out"> {
 		let record = this.deps.kv.get<Approval>(PREFIX + id);
 		if (record === undefined) {
 			// A call of a chat deleted while it ran (its abort is on its way): nobody is asked, and nothing is kept.
 			if (this.deps.gone?.(conversationId) === true) return "denied";
 			this.prune();
-			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding, untrusted, lead, waitMs, noPark } = call;
+			const { kind, runnerId, digest, pushTo, agentId, grant, wake, plugin, binding, untrusted, webRead, lead, waitMs, noPark } = call;
 			const bound = { ...(plugin ? { plugin } : {}), ...(binding ? { binding } : {}) };
 			const resume = this.resumed(conversationId, { ...call, detail });
 			if (resume !== undefined) {
@@ -1076,6 +1130,7 @@ export class Approvals {
 				...(wake ? { wake } : {}),
 				...bound,
 				...(untrusted ? { untrusted } : {}),
+				...(webRead ? { webRead } : {}),
 				...(lead ? { lead } : {}),
 				...(waitMs !== undefined ? { waitMs } : {}),
 				...(noPark ? { noPark } : {}),
@@ -1156,8 +1211,11 @@ export class Approvals {
 	 * untrusted run, what `untrustedCall` adds, so a script is refused it rather than left waiting on a card. Its label.
 	 */
 	async strictWhat(call: Pick<ToolCall, "name" | "arguments">, conversationId: string): Promise<string | undefined> {
+		if (readsWeb(call)) await this.deps.readWeb?.(conversationId);
 		const strict = await this.strictCall(call, conversationId);
-		return strict !== undefined && (await this.deps.untrusted?.(conversationId)) === true ? strict.what : undefined;
+		if (strict !== undefined && (await this.deps.untrusted?.(conversationId)) === true) return strict.what;
+		const held = webReadCall(call, this.deps.readOnly, this.deps.destructive);
+		return held !== undefined && (await this.deps.webRead?.(conversationId)) === true ? held.what : undefined;
 	}
 
 	/**
@@ -1165,10 +1223,11 @@ export class Approvals {
 	 * it goes can't be read. Sent back to the agent with how to write it, while a plain push may run unasked here. Not a
 	 * call already asked (a restart) or approved late, which runs as it was approved; and the same call made again asks.
 	 */
-	private async splitFirst(call: Pick<ToolCall, "name" | "arguments">, outward: NonNullable<ReturnType<typeof outwardCall>>, conversationId: string, taskId: string, scope: string): Promise<string | undefined> {
+	private async splitFirst(call: Pick<ToolCall, "name" | "arguments">, outward: NonNullable<ReturnType<typeof outwardCall>>, conversationId: string, taskId: string, scope: string, noGrant = false): Promise<string | undefined> {
 		const unnamed = outward.kind === "push" && pushProbe(outward.detail) === undefined;
 		if (outward.split !== true && !unnamed) return undefined;
-		const granted = this.granted(scope, "push");
+		// No grant applies in a run that read a web page: as if there were none.
+		const granted = !noGrant && this.granted(scope, "push");
 		if (unnamed ? granted || !this.autoPush() : !granted && !this.autoPush()) return undefined;
 		if (this.find(taskId) !== undefined) return undefined;
 		const digest = await callDigest(call, outward.binding);
@@ -1214,6 +1273,8 @@ export class Approvals {
 		// Main's grants for Main's chats; an agent's own for it and its helpers (never another's, never Main's).
 		const scope = this.scopeOf(conversationId);
 		const skips = this.deps.skipsApproval;
+		// Before the tool runs: what the page says is in the run's context by its next call.
+		if (readsWeb(call)) await this.deps.readWeb?.(conversationId);
 		if (await this.takesTheirs(call, conversationId)) return { block: `Nothing in this call ran. ${STAGE_BY_NAME}` };
 		const asked: ReturnType<typeof outwardCall> =
 			(await this.losesFiles(call, conversationId)) ??
@@ -1222,7 +1283,11 @@ export class Approvals {
 		// up, so everyday work doesn't read the run's inputs.
 		const strict = asked ?? (await this.strictCall(call, conversationId));
 		const told = (asked !== undefined || strict !== undefined) && (await this.deps.untrusted?.(conversationId)) === true;
-		const plain = told ? strict : asked;
+		// In a run that read a web page, far less: what would make a page's words lasting, and no grant for what asks
+		// (below). Looked up only for a call either holds.
+		const held: ReturnType<typeof outwardCall> = told ? undefined : (asked ?? webReadCall(call, this.deps.readOnly, this.deps.destructive));
+		const webRead = held !== undefined && (await this.deps.webRead?.(conversationId)) === true;
+		const plain = told ? strict : webRead ? held : asked;
 		if (plain === undefined) return undefined;
 		const web = this.apiCall(call);
 		if (web !== undefined && "refused" in web) return { block: web.refused };
@@ -1238,13 +1303,13 @@ export class Approvals {
 		// A plain push git sends to pi-term's GitHub proxy, which enforces the branch rules: runs unasked when autoGithubPush
 		// is enabled (default true, never in an untrusted run). It opens no Artifacts write window.
 		if (probed?.github === true && !told && this.autoPush()) return undefined;
-		const split = told ? undefined : await this.splitFirst(call, outward, conversationId, String(api.taskId), scope);
+		const split = told ? undefined : await this.splitFirst(call, outward, conversationId, String(api.taskId), scope, webRead);
 		if (split !== undefined) return { block: split };
 		if (this.deps.unattended(api.conversationId)) {
 			return { block: `${outward.what} needs the user's approval, and a scheduled job can't ask for it. Say in your report what you would do instead.` };
 		}
-		// No grant in an untrusted run: neither one given before, nor "Always" on its card.
-		const grant = told || web?.grantable === false ? undefined : grantFor(call, outward, scope);
+		// No grant in an untrusted run, nor in one that read a web page: neither one given before, nor "Always" on its card.
+		const grant = told || webRead || web?.grantable === false ? undefined : grantFor(call, outward, scope);
 		const runnerId = call.name === "bash" ? await this.deps.machine?.(conversationId) : undefined;
 		if (this.granted(scope, grant?.key)) {
 			// The Artifacts write window opens for its few minutes only, for this scope on the machine the push runs on: a
@@ -1290,6 +1355,7 @@ export class Approvals {
 			// An agent's card names it, and offers "Always allow for <agent>" when this call can be always allowed.
 			...(scope === MAIN_SCOPE ? {} : { agentId: scope, ...(grant ? { grant } : {}) }),
 			...(told ? { untrusted: true as const } : {}),
+			...(webRead ? { webRead: true as const } : {}),
 			...(lead ? { lead } : {}),
 		};
 		const answer = await this.ask(String(api.taskId), conversationId, outward.what, outward.detail, context, options);

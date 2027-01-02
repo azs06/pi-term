@@ -266,6 +266,18 @@ export const queueTiming = { missedMs: 10 * 60_000 };
  * `detail` as `pi.live.runFailure` had them, which the run after it removes. The app shows it as an older failure's line.
  */
 const RUN_FAILURE_KIND = "pt.run-failure";
+/**
+ * `web-read:<id>`: the run going in a conversation read a web page (a search's results, a page fetched or opened in the
+ * browser), so what would make a page's words lasting asks there and no grant applies (src/approvals/approvals.ts
+ * `webReadCall`). A chat's is its run's, by its inputs, and goes at the run's end; a helper's or a job's is its task's.
+ */
+const webReadKey = (conversationId: number) => `web-read:${conversationId}`;
+type WebRead = { readonly inputs?: readonly string[] };
+/**
+ * `web-read-input:<requestId>`: what this request brings into its chat follows from a page read elsewhere (a background
+ * helper's report, a late approval's rerun), so the run it starts is held as one that read the page. Gone at that run's end.
+ */
+const webReadInputKey = (requestId: string) => `web-read-input:${requestId}`;
 /** `retry`: the requestId of the retry going on from the marked run, kept before it is submitted (`retryRun`). */
 type UntrustedRun = { readonly inputs?: readonly string[]; readonly hosts: readonly string[]; readonly retry?: string };
 /**
@@ -275,7 +287,7 @@ type UntrustedRun = { readonly inputs?: readonly string[]; readonly hosts: reado
  */
 const isUsersRequest = (requestId: string | undefined) => requestId === undefined || !requestId.includes(":") || /^((telegram|session-task|ask):[^:]+|mention:[^:]+:[^:]+)$/.test(requestId);
 /** Whether a mark is the run whose inputs these are: one of them is (a run with none marks only a run with none). */
-const sameRun = (mark: UntrustedRun, inputs: readonly string[]) => (mark.inputs === undefined || mark.inputs.length === 0 ? inputs.length === 0 : inputs.some((input) => mark.inputs!.includes(input)));
+const sameRun = (mark: Pick<UntrustedRun, "inputs">, inputs: readonly string[]) => (mark.inputs === undefined || mark.inputs.length === 0 ? inputs.length === 0 : inputs.some((input) => mark.inputs!.includes(input)));
 /**
  * An input whose words are a scout's, or follow from them, by its requestId, into the chat it goes to (the value): a
  * scout's message or report to Main, a message or a helper's report from a run they started, a late approval's rerun
@@ -1861,6 +1873,8 @@ export class AgentDO extends DurableObject<Env> {
 				watchWoken: (conversationId) => this.watchWoken(conversationId),
 				untrusted: (conversationId) => this.untrusted(conversationId),
 				linkedHosts: async (conversationId) => (await this.untrustedRun(Number(conversationId) as unknown as ConversationId))?.hosts ?? [],
+				webRead: (conversationId) => this.webRead(conversationId),
+				readWeb: (conversationId) => this.readWeb(conversationId),
 				readOnly: (server, tool) => mcpReadOnly(ctx.storage.kv, server, tool),
 				resume: (approval) =>
 					void this.resumeApproved(approval).catch((error: unknown) => {
@@ -2766,6 +2780,8 @@ export class AgentDO extends DurableObject<Env> {
 						this.ctx.storage.kv.put(watchWokenReportKey(report.requestId), deliverTo);
 					}
 					// So is what a helper of a run a scout's words started found: the run it starts asks for everything outward.
+					// What the helper read on the web comes with its report, into the run the report starts.
+					if (this.ctx.storage.kv.get(webReadKey(helper as unknown as number)) !== undefined) this.ctx.storage.kv.put(webReadInputKey(report.requestId), true);
 					if (this.ctx.storage.kv.get<boolean>(scoutToldKey(helper as unknown as number)) === true) {
 						this.ctx.storage.kv.put(scoutToldInputKey(report.requestId), deliverTo ?? (ROOT_CONVERSATION_ID as unknown as number));
 					}
@@ -2812,6 +2828,7 @@ export class AgentDO extends DurableObject<Env> {
 					this.ctx.storage.kv.delete(scoutToldKey(conversationId as unknown as number));
 					this.ctx.storage.kv.delete(untrustedRunKey(conversationId as unknown as number));
 					this.ctx.storage.kv.delete(agentReadKey(conversationId as unknown as number));
+					this.ctx.storage.kv.delete(webReadKey(conversationId as unknown as number));
 				},
 				online: (runnerId) => this.link(runnerId)?.alive ?? false,
 				needsUpdate: (runnerId) => this.needsUpdate(runnerId),
@@ -4357,6 +4374,47 @@ export class AgentDO extends DurableObject<Env> {
 		kv.put(key, { hosts: [...new Set([...(before?.hosts ?? []), ...hosts])] } satisfies UntrustedRun);
 	}
 
+	/**
+	 * The run going in a conversation calls a tool whose results are web pages' words: marked from here (`webReadKey`).
+	 * A chat (the user's or an agent's) by the run's inputs, as `readIn` marks one; a helper's or job's conversation whole.
+	 */
+	private async readWeb(conversationId: string): Promise<void> {
+		const id = Number(conversationId) as unknown as ConversationId;
+		const kv = this.ctx.storage.kv;
+		const key = webReadKey(id as unknown as number);
+		if (id !== this.root.id && this.conversations.userConversation(id) === undefined) return void kv.put(key, {} satisfies WebRead);
+		const inputs = ((await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? []).map(String);
+		const before = kv.get<WebRead>(key);
+		kv.put(key, { inputs: [...new Set([...(before?.inputs !== undefined && sameRun(before, inputs) ? before.inputs : []), ...inputs])] } satisfies WebRead);
+	}
+
+	/** Whether the run going in a conversation read a web page (`readWeb`), or is a helper of one that did. */
+	private async webRead(conversationId: string): Promise<boolean> {
+		const id = Number(conversationId) as unknown as ConversationId;
+		const mark = this.ctx.storage.kv.get<WebRead>(webReadKey(id as unknown as number));
+		if (mark !== undefined && mark.inputs === undefined) return true;
+		const inputs = (await this.harness.snapshot(LiveDoc, id, context))?.run?.inputs ?? [];
+		if (mark !== undefined && sameRun(mark, inputs.map(String))) return true;
+		// Started by what followed from a page: a background helper's report, a late approval's rerun.
+		for (const input of inputs) {
+			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
+			if (requestId !== undefined && this.ctx.storage.kv.get(webReadInputKey(requestId)) !== undefined) return true;
+		}
+		return false;
+	}
+
+	/** A chat's run ended: its web mark goes, unless it failed and can be retried (its context still holds the page). */
+	private async webReadEnded(id: ConversationId): Promise<void> {
+		const key = webReadKey(id as unknown as number);
+		const mark = this.ctx.storage.kv.get<WebRead>(key);
+		if (mark?.inputs === undefined) return;
+		const live = await this.harness.snapshot(LiveDoc, id, context);
+		const failed = (live?.runFailure?.inputs ?? []).map(String);
+		const going = (live?.run?.inputs ?? []).map(String);
+		if (mark.inputs.length > 0 && ((live?.runFailure !== undefined && sameRun(mark, failed)) || (going.length > 0 && sameRun(mark, going)))) return;
+		this.ctx.storage.kv.delete(key);
+	}
+
 	/** The mark `readIn` left on the run going in a conversation, if it is still that run's. */
 	private async untrustedRun(id: ConversationId, key = untrustedRunKey(id as unknown as number)): Promise<UntrustedRun | undefined> {
 		const mark = this.ctx.storage.kv.get<UntrustedRun>(key);
@@ -4457,6 +4515,9 @@ export class AgentDO extends DurableObject<Env> {
 				return await conversation.admit(tx, { type: "continue", requestId });
 			}, context);
 			if (untrusted) kv.put(key, { ...mark, inputs: [...new Set([...(mark.inputs ?? []), String(submissionId)])] } satisfies UntrustedRun);
+			// The page the failed run read is in this one's context too.
+			const pages = kv.get<WebRead>(webReadKey(id as unknown as number));
+			if (pages?.inputs !== undefined && pages.inputs.length > 0 && sameRun(pages, failure.inputs.map(String))) kv.put(webReadKey(id as unknown as number), { inputs: [...new Set([...pages.inputs, String(submissionId)])] } satisfies WebRead);
 			for (const from of telegram) kv.delete(from);
 			// What the user's message asked for beside its words goes with it, before its first tool call: the sandbox's size,
 			// and the chats it tagged this agent from.
@@ -4562,6 +4623,7 @@ export class AgentDO extends DurableObject<Env> {
 		for (const input of inputs) {
 			const requestId = (await (await this.harness.submission(input as SubmissionId, context))?.status(context).catch(() => undefined))?.requestId;
 			if (requestId !== undefined) this.ctx.storage.kv.delete(scoutToldInputKey(requestId));
+			if (requestId !== undefined) this.ctx.storage.kv.delete(webReadInputKey(requestId));
 		}
 	}
 
@@ -4582,6 +4644,8 @@ export class AgentDO extends DurableObject<Env> {
 		// Its machine follows the chat it works for (a helper's helper, that chat too): `machineOwner`.
 		this.ctx.storage.kv.put(helperOwnerKey(helper as unknown as number), this.ctx.storage.kv.get<number>(helperOwnerKey(parent as unknown as number)) ?? (parent as unknown as number));
 		if (await this.watchWoken(String(parent))) this.ctx.storage.kv.put(watchWokenKey(helper as unknown as number), true);
+		// Its task is words of a run that read a web page.
+		if (await this.webRead(String(parent))) this.ctx.storage.kv.put(webReadKey(helper as unknown as number), {} satisfies WebRead);
 		if (await this.untrusted(String(parent))) {
 			this.ctx.storage.kv.put(scoutToldKey(helper as unknown as number), true);
 			// What the parent's results linked to, its helper may fetch too.
@@ -4597,6 +4661,8 @@ export class AgentDO extends DurableObject<Env> {
 	 * its parent's run didn't already read (a thread's run is marked by what it read itself, `readIn`).
 	 */
 	private async helperReturned(helper: ConversationId, parent: ConversationId): Promise<void> {
+		// What a helper read on the web comes back in its answer, into any chat's run.
+		if (this.ctx.storage.kv.get<WebRead>(webReadKey(helper as unknown as number)) !== undefined) await this.readWeb(String(parent));
 		if (parent !== this.root.id || this.ctx.storage.kv.get<boolean>(scoutToldKey(helper as unknown as number)) !== true) return;
 		await this.readIn(String(parent), this.ctx.storage.kv.get<UntrustedRun>(untrustedRunKey(helper as unknown as number))?.hosts ?? []);
 	}
@@ -9472,6 +9538,7 @@ export class AgentDO extends DurableObject<Env> {
 					scoutToldKey(id),
 					untrustedRunKey(id),
 					agentReadKey(id),
+					webReadKey(id),
 					agentScoutKey(id),
 					askMainDeadlineKey(id),
 					...this.everyRunner().map((runnerId) => gitRunKey(id, runnerId)),
@@ -9765,6 +9832,8 @@ export class AgentDO extends DurableObject<Env> {
 	private async resumeApproved(approval: Approval): Promise<void> {
 		// Asked in a run a scout's words started: the run its rerun starts asks for everything outward too.
 		if (approval.untrusted === true) this.ctx.storage.kv.put(scoutToldInputKey(`approval:${approval.id}`), Number(approval.conversationId));
+		// Asked in a run that read a web page: the rest of what the page asked for is held in the rerun too.
+		if (approval.webRead === true) this.ctx.storage.kv.put(webReadInputKey(`approval:${approval.id}`), true);
 		if (approval.kind === "cloud-wake") {
 			// The start is the agent's to make: its rerun of cloud_machine start goes through once (Approvals' resume).
 			const content = `(The user approved waking the cloud machine in the app, after you had stopped waiting. Call cloud_machine with action "start" now: it starts it once. Then carry on with the task.)`;
@@ -14949,6 +15018,7 @@ export class AgentDO extends DurableObject<Env> {
 				void this.handoffRun(event.inputs, "end", this.lastAnswer.get(conversationId)).catch((error: unknown) => console.warn(`handoffs: ${String(error)}`));
 				void this.scoutToldAnswered(event.inputs).catch((error: unknown) => console.warn(`scout-told inputs: ${String(error)}`));
 				void this.untrustedRunEnded(conversationId).catch((error: unknown) => console.warn(`untrusted run: ${String(error)}`));
+				void this.webReadEnded(conversationId).catch((error: unknown) => console.warn(`web-read run: ${String(error)}`));
 				void this.saveAfterRun().catch((error: unknown) => console.warn(`~/cloud not saved after a run: ${String(error)}`));
 				if (main) void this.projectRunEnded().catch((error: unknown) => console.warn(`project files not copied back after a run: ${String(error)}`));
 				const answer = this.lastAnswer.get(conversationId) ?? "";
